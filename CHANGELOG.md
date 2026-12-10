@@ -6,6 +6,31 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.1-beta] - 2026-12-10
+
+The first public beta of A1Edit, with installers for Linux (AppImage and
+.deb, x86_64 and ARM64), Windows x64 (installer and portable .zip) and
+macOS (Apple Silicon and Intel). Earlier test builds (0.1.0 to 0.2.0)
+have been withdrawn; everything they had is part of this release.
+
+- The installers carry ONNX Runtime, so the AI tools (Object Mask,
+  Remove Background, AI Shape tracking) need only their models, which
+  download the first time a tool is used.
+- The version comes from one place, the VERSION file, and follows
+  Semantic Versioning.
+
+### Highlights
+
+- Premiere-style Editing workspace: Source and Program monitors, Effect
+  Controls, Project bin, tools, a multitrack timeline and audio meters.
+- GPU decoding and compositing, Lumetri-style color, scopes and LUTs.
+- Audio Track Mixer with automation (read, latch, touch, write), submixes,
+  track effects and Safe During Write.
+- Text-based editing with transcripts, filler-word and pause removal.
+- Export through FFmpeg, plus XML, AAF, EDL and caption interchange.
+- Installers for Linux (AppImage, .deb), Windows and macOS (Apple Silicon
+  and Intel).
+
 ### Icons
 
 - Every icon is redrawn in one style, closer to Premiere's: one stroke
@@ -276,9 +301,7 @@ follow [Semantic Versioning](https://semver.org/).
   middle, and In or Out from its ends. The range is shaded over the
   ruler's height instead of sharing the render bar's line.
 
-## [0.2.0]
-
-### Fixes
+### Windows and macOS packages
 
 - Windows and macOS: the ffmpeg and ffprobe shipped with A1Edit are
   found beside the app, so the start-up check no longer asks you to
@@ -343,7 +366,7 @@ follow [Semantic Versioning](https://semver.org/).
   own effect types now, so they no longer load the video effects'
   settings. Older projects are converted when opened.
 
-## [0.1.1]
+### Playback and stability
 
 - macOS: smoother playback and scrubbing; stepping backward reuses the
   frames decoded on the way instead of seeking again.
@@ -360,21 +383,5 @@ follow [Semantic Versioning](https://semver.org/).
   doesn't carry.
 - Floating panel windows keep their panels when they are rebuilt.
 
-## [0.1.0]
-
-The first public release.
-
-- Premiere-style Editing workspace: Source and Program monitors, Effect
-  Controls, Project bin, tools, a multitrack timeline and audio meters.
-- GPU decoding and compositing, Lumetri-style color, scopes and LUTs.
-- Audio Track Mixer with automation (read, latch, touch, write), submixes,
-  track effects and Safe During Write.
-- Text-based editing with transcripts, filler-word and pause removal.
-- Export through FFmpeg, plus XML, AAF, EDL and caption interchange.
-- Installers for Linux (AppImage, .deb), Windows and macOS (Apple Silicon
-  and Intel).
-
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/panelab/a1edit/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/panelab/a1edit/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/panelab/a1edit/releases/tag/v0.1.0
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...HEAD
+[0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta

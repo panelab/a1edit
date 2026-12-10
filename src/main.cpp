@@ -1,5 +1,10 @@
 // a1edit: a non-linear video editor in the shape of Premiere Pro.
 
+// From VERSION, set by CMake or qmake.
+#ifndef A1EDIT_VERSION
+#define A1EDIT_VERSION "0.0.0-dev"
+#endif
+
 #include "hdroutput.h"
 #include "keyedlistmodel.h"
 #include "sequenceindex.h"
@@ -241,13 +246,18 @@ int main(int argc, char *argv[])
     const bool command = cli::handles(argc, argv);
     // Commands never show a window. With a display they still connect to it,
     // which is what lets Vulkan render exports on the GPU; without one they
-    // run offscreen and render on the CPU.
-    if (command && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY"))
+    // run offscreen and render on the CPU. Only where a display is optional:
+    // macOS and Windows always have theirs (and their packages carry only the
+    // cocoa or windows platform plugin, so offscreen would fail to start).
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    if (command && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY")
+        && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("a1edit");
-    app.setApplicationVersion("0.2.0");
+    app.setApplicationVersion(QStringLiteral(A1EDIT_VERSION));
     // The Windows package carries ffmpeg.exe and ffprobe.exe next to
     // a1edit.exe; put that folder first on PATH so every lookup and every
     // QProcess finds them, not only Windows' own search of the app folder.

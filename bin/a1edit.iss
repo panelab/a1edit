@@ -1,15 +1,20 @@
 ; Windows installer for A1Edit, made by bin/package-windows.ps1 from the
 ; deployed dist\A1Edit folder:
-;   iscc /DAppVersion=0.1.0 /DSourceDir=dist\A1Edit /DOutputDir=dist bin\a1edit.iss
+;   iscc /DAppVersion=0.0.1-beta /DAppNumericVersion=0.0.1.0 /DSourceDir=dist\A1Edit /DOutputDir=dist bin\a1edit.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.0.1-beta"
+#endif
+#ifndef AppNumericVersion
+  #define AppNumericVersion "0.0.1.0"
 #endif
 
 [Setup]
 AppId={{6F1C2A9E-4B7D-4E1A-9A1E-A1ED17000001}
 AppName=A1Edit
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppNumericVersion}
+VersionInfoProductTextVersion={#AppVersion}
 AppPublisher=Pane Labs
 AppPublisherURL=https://github.com/panelab/a1edit
 AppSupportURL=https://github.com/panelab/a1edit/issues
