@@ -9,6 +9,22 @@ export const FAQ: [string, string][] = [
     "A1Edit runs on Linux (x86_64 and ARM64, as an AppImage or .deb), Windows 10 and 11 (x64) and macOS on Apple Silicon and Intel.",
   ],
   [
+    "Is A1Edit a free alternative to Premiere Pro?",
+    "A1Edit follows Premiere Pro's panels, tools, menus and keyboard shortcuts, so Premiere editors can start without relearning. It is a separate program written from scratch and is not made by or affiliated with Adobe. A few Adobe-only features, such as Team Projects, Frame.io, .mogrt files and Dynamic Link to After Effects, are not available.",
+  ],
+  [
+    "How is A1Edit different from DaVinci Resolve, Kdenlive or Shotcut?",
+    "DaVinci Resolve has a free version, but it is closed source and some features need the paid Studio version. Kdenlive and Shotcut are mature open-source editors licensed under the GPL and built on the MLT framework. A1Edit is MIT licensed, has its own GPU renderer, and is laid out like Premiere Pro, with its panels, tools and shortcuts.",
+  ],
+  [
+    "Is A1Edit ready for real projects?",
+    "A1Edit is in public beta, starting with v0.0.1-beta. Editing, color, audio, titles and export all work, and autosave with crash recovery is on by default. Expect bugs, keep backups of important projects, and please report what you find on GitHub.",
+  ],
+  [
+    "Do I need a powerful computer?",
+    "No. A1Edit decodes on the GPU where it can (NVDEC, VA-API, VideoToolbox or D3D11VA), decodes frames only as large as the monitor shows them, and falls back to multithreaded software decoding. It is built to stay smooth on long sequences and on older machines with few cores.",
+  ],
+  [
     "Can I move projects in from another editor?",
     "Yes. A1Edit imports and exports XML, AAF, EDL and ALE, so timelines can move between A1Edit and other professional editors.",
   ],
