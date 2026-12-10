@@ -7,20 +7,26 @@ Allow: /
 Disallow: /ph/
 Disallow: /api/
 
-# AI search crawlers
+# Search and AI search crawlers
 User-agent: OAI-SearchBot
 User-agent: Claude-SearchBot
 User-agent: PerplexityBot
+User-agent: Applebot
+User-agent: Bingbot
+User-agent: DuckAssistBot
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 Disallow: /ph/
+Disallow: /api/
 
 # AI assistants fetching a page for a user
 User-agent: ChatGPT-User
 User-agent: Claude-User
 User-agent: Perplexity-User
+User-agent: MistralAI-User
 Allow: /
 Disallow: /ph/
+Disallow: /api/
 
 # AI training crawlers
 User-agent: GPTBot
@@ -28,8 +34,11 @@ User-agent: ClaudeBot
 User-agent: Google-Extended
 User-agent: Applebot-Extended
 User-agent: CCBot
+User-agent: Meta-ExternalAgent
+User-agent: Amazonbot
 Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 Disallow: /ph/
+Disallow: /api/
 
 Sitemap: https://a1edit.app/sitemap.xml

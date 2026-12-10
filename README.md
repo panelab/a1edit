@@ -31,9 +31,8 @@ The current version is **0.0.1-beta**, the first public beta
 | Linux x86_64 | `A1Edit-<version>-x86_64.AppImage` or `a1edit_<version>_amd64.deb` | |
 | Linux ARM64 | `A1Edit-<version>-aarch64.AppImage` or `a1edit_<version>_arm64.deb` | |
 
-- **Windows:** the installer isn't code-signed yet (a signing application is
-  with the SignPath Foundation), so SmartScreen may warn you. Choose
-  *More info > Run anyway*.
+- **Windows:** the installer isn't code-signed yet, so SmartScreen may warn
+  you. Choose *More info > Run anyway*.
 - **macOS:** drag A1Edit to Applications. The app isn't notarized yet, so
   the first time, right-click it and choose *Open*, or run
   `xattr -dr com.apple.quarantine /Applications/A1Edit.app`.
