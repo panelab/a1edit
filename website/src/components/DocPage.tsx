@@ -8,7 +8,7 @@ export function DocPage({ title, updated, children }: { title: string; updated: 
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <Nav downloadHref="/#download" />
+      <Nav />
       <main id="main">
         <article className="doc">
           <h1>{title}</h1>
