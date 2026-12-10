@@ -1057,7 +1057,19 @@ void MediaPool::setMarks(const QString &path, qint64 inUs, qint64 outUs)
 void MediaPool::bump()
 {
     ++m_revision;
+    if (m_batch > 0) {
+        m_bumpPending = true;
+        return;
+    }
     emit revisionChanged();
+}
+
+void MediaPool::endBatch()
+{
+    if (m_batch > 0 && --m_batch == 0 && m_bumpPending) {
+        m_bumpPending = false;
+        emit revisionChanged();
+    }
 }
 
 QVariantList MediaPool::items() const

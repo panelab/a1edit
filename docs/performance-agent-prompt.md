@@ -64,6 +64,29 @@ judder, a freeze on click, slow open)
 - **Caches keyed only by file path.** A file replaced at the same path kept its
   old transcript and its old Remove Background cut-outs. Key caches on path
   plus size and modification time.
+- **Attached properties per item.** `Window.window` (and `Screen`) in an
+  item makes an attached watcher; when the item leaves its window (a clip
+  scrolled out of view loses its parent) Qt disconnects it with a string
+  search over all of the window's connections. Keyframe icons on 720 clips
+  made that most of a timeline scroll step. Pass the window down once
+  (`Icon.hostWindow`).
+- **`prefs.x` in delegates.** `prefs` is a `QQmlPropertyMap`, which QML
+  can't cache: every read searches it by name. Mirror the few values a
+  delegate needs in a typed `QtObject` on the panel (`clipPrefs`).
+- **Flickable rounding.** A Flickable rounds `contentX` to a whole pixel
+  whenever its content width changes, so a zoom that sets the scale and
+  then a fractional `contentX` moves the view twice. Set whole pixels.
+- **`dataChanged` per row, or with roles that didn't change.** Emit runs
+  of neighbouring rows, and only the roles that really changed: a var
+  role (a map of keyframes) is turned into a JS object for each row
+  announced.
+- **Bindings on everything off screen.** Cull in both directions (rows
+  scrolled out of their half too), and have off-screen items skip their
+  bindings (`y: !near ? 0 : ...`); per-pixel reads of the scroll belong
+  only to the few items across an edge (quantize the rest to 256 px).
+- **Measuring the timeline:** `bin/timeline-bench` (720 clips, 20 tracks,
+  keyframes, markers) prints per-step costs of scroll, zoom, scrub, track
+  height, Select All, add track, drag, trim and rubber-band selection.
 
 ## Techniques to apply
 

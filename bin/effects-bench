@@ -1,0 +1,45 @@
+#!/bin/bash
+# Measures the effects workflow on a heavy case: a 500-clip timeline whose
+# first clip carries 14 effects (Lumetri, blurs, warps, ...) with keyframes
+# and masks, Effect Controls shown. Prints one BENCH line per number:
+# selecting the clip, a slider drag step, a playhead step, a keyframe
+# move, scrolling, an Effects-panel search keystroke, add/remove/reorder.
+# Then the render benches (a1edit_tests) when present.
+#   bin/effects-bench                     the cmake build
+#   APP=/other/a1edit bin/effects-bench   another build, to compare
+# Runs in PERF_DIR (a fresh temporary folder by default) with A1EDIT_HOME
+# and HOME there, so the real profile is never touched.
+set -u
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+W="${PERF_DIR:-$(mktemp -d)}"
+APP="${APP:-$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit}"
+[ -x "$APP" ] || APP="$ROOT/build/a1edit"
+# A fresh profile each run: the panels a run left shown would stay shown.
+rm -rf "$W/home"
+mkdir -p "$W/home"
+export A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_HOME="$W/home/config" \
+    XDG_CACHE_HOME="$W/home/cache" XDG_DATA_HOME="$W/home/data"
+[ -f "$W/a.mp4" ] || ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=1920x1080:r=30:d=6" -f lavfi -i "sine=f=330:d=6" \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$W/a.mp4"
+"$APP" new "$W/big.a1edit" "$W/a.mp4" "$W/a.mp4" "$W/a.mp4" >/dev/null
+python3 - "$W/big.a1edit" <<'PY'
+import copy, json, sys
+p = sys.argv[1]; d = json.load(open(p)); s = d["sequences"][0]["sequence"]
+base = list(s["clips"]); length = max(c["start"] + c["duration"] for c in base)
+for k in range(1, 167):
+    for c in base:
+        c = copy.deepcopy(c)
+        c["id"] += 10 * k; c["link"] += 10 * k; c["start"] += length * k
+        s["clips"].append(c)
+s["nextId"] = max(c["id"] for c in s["clips"]) + 1
+s["nextLink"] = max(c["link"] for c in s["clips"]) + 1
+json.dump(d, open(p, "w"))
+PY
+QT_QPA_PLATFORM="${PLATFORM:-offscreen}" QT_FORCE_STDERR_LOGGING=1 A1EDIT_SCRIPT="$ROOT/tests/perf/effects-bench.json" timeout 300 \
+    "$APP" "$W/big.a1edit" 2>&1 >/dev/null | grep -E "^qml: BENCH|error|Error" | sed "s/^qml: //"
+TESTS="${TESTS:-$ROOT/build-cmake/a1edit_tests}"
+if [ -x "$TESTS" ] && [ -z "${NO_RENDER:-}" ]; then
+    for mode in lumetri blur twirl lumetri+blur+unsharp+twirl; do
+        A1EDIT_BENCH=$mode QT_QPA_PLATFORM=offscreen "$TESTS" renderBenchmark 2>&1 | grep -E "60 frames" | sed 's/^QINFO  : A1EditTests::[a-zA-Z]*() /RENDER cpu /'
+    done
+fi

@@ -263,7 +263,11 @@ ApplicationWindow {
         }
         else if (purpose === "save") {
             mediaPool.setViewState("workspace", Ui.projectWorkspace())
-            if (project.save(paths[0]) && win.quitting)
+            // Written on a pool thread like Ctrl+S (on a big project the
+            // write held the window for tens of ms), unless quitting.
+            if (!win.quitting)
+                project.saveInBackground(paths[0])
+            else if (project.save(paths[0]))
                 Qt.quit()
         } else if (purpose === "saveCopy")
             project.saveCopy(paths[0])
@@ -2341,7 +2345,7 @@ ApplicationWindow {
     }
     Connections {
         target: timeline
-        function onSelectionChanged() { Ui.selectedKeys = []; if (timeline.selection.length > 0) Ui.selectedGap = null }
+        function onSelectionChanged() { if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []; if (timeline.selection.length > 0) Ui.selectedGap = null }
         function onStateChanged() { Ui.selectedGap = null }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
@@ -2391,6 +2395,28 @@ ApplicationWindow {
         prefs.set("playbackMuteScope", scope)
         prefs.set("playbackMonitorMute", true)
     }
+    // Shortcut glyphs the menu font lacks (↵, ⌫, arrows) send the text
+    // engine through the system's fonts for a fallback the first time one
+    // is laid out: 2.5 ms for ↵ alone, inside the first opening of a menu
+    // that shows it. Laid out once while idle, a few glyphs per step; the
+    // fallback fonts found stay with the menu font for the session.
+    function warmMenuGlyphs() {
+        const seen = new Set()
+        for (const b of keymap.bindings)
+            for (const ch of keymap.shortcutText(b.id))
+                if (ch.charCodeAt(0) > 127)
+                    seen.add(ch)
+        const glyphs = Array.from(seen)
+        for (let i = 0; i < glyphs.length; i += 4) {
+            const part = glyphs.slice(i, i + 4).join("")
+            Ui.whenIdle(() => {
+                glyphMetrics.font = appMenuBar.menuAt(0).font
+                glyphMetrics.text = part
+                return glyphMetrics.advanceWidth
+            })
+        }
+    }
+    TextMetrics { id: glyphMetrics }
     Component.onCompleted: {
         // The GPU failed last time and the interface draws in software now:
         // say so once, and where to try the GPU again.
@@ -2403,6 +2429,7 @@ ApplicationWindow {
         win.applyMute()
         Ui.restoreWorkspaces()
         Qt.callLater(applySizes)
+        Ui.whenIdle(warmMenuGlyphs)
         program.resolution = prefs.playbackResolution
         program.loop = prefs.playbackLoop
         if (project.recoveryAvailable)
@@ -2807,8 +2834,26 @@ ApplicationWindow {
             }
             Cmd { command: "clip.createMulticam" }
             AppMenu {
+                id: multicamMenu
                 title: qsTr("Multi-Camera")
-                Cmd { command: "clip.multicamEnable"; checkable: true; checked: timeline.selection.some(id => timeline.multicamEnabled(id)) }
+                // The selection's multicam clips, read as the submenu opens
+                // and while it shows. Closed, its rows went over the whole
+                // selection (one pass each) on every selection change.
+                property var picked: []
+                property bool anyEnabled: false
+                property int cameras: 4
+                function readSelection() {
+                    picked = ops.selectedMulticams()
+                    anyEnabled = timeline.selection.some(id => timeline.multicamEnabled(id))
+                    cameras = Math.max(4, picked.length > 0 ? clipOps.cameraCount(picked[0]) : 4)
+                }
+                onAboutToShow: readSelection()
+                Connections {
+                    target: timeline
+                    enabled: multicamMenu.visible
+                    function onSelectionChanged() { multicamMenu.readSelection() }
+                }
+                Cmd { command: "clip.multicamEnable"; checkable: true; checked: multicamMenu.anyEnabled }
                 Cmd { command: "clip.multicamFlatten" }
                 PMenuSeparator {}
                 Cmd { command: "multicam.view"; checkable: true; checked: Ui.multicamView }
@@ -2816,13 +2861,13 @@ ApplicationWindow {
                 // Camera N: the selected multicam clip shows that camera
                 // whole; without one, a cut at the playhead (the 1-9 keys).
                 Repeater {
-                    model: { timeline.selection; const ids = ops.selectedMulticams(); return Math.max(4, ids.length > 0 ? clipOps.cameraCount(ids[0]) : 4) }
+                    model: multicamMenu.cameras
                     Cmd {
                         required property int index
                         shortcut: { keymap.revision; return index < 9 ? keymap.shortcutText("multicam.angle" + (index + 1)) : "" }
                         text: qsTr("Camera %1").arg(index + 1)
-                        checkable: ops.selectedMulticams().length > 0
-                        checked: { timeline.selection; if (!clipMenu.opened) return false; const ids = ops.selectedMulticams(); return ids.length > 0 && timeline.clip(ids[0]).angle === index }
+                        checkable: multicamMenu.picked.length > 0
+                        checked: { if (!clipMenu.opened) return false; const ids = multicamMenu.picked; return ids.length > 0 && timeline.clip(ids[0]).angle === index }
                         onTriggered: { const ids = ops.selectedMulticams(); if (ids.length > 0) clipOps.setMulticamAngle(ids, index); else win.cutToAngle(index) }
                     }
                 }

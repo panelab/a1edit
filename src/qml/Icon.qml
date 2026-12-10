@@ -11,6 +11,13 @@ Item {
     property color color: Style.text
     property real size: 16
     readonly property var glyph: Style.icons[name] || ({})
+    // The window this icon shows in, when its owner already knows it (the
+    // timeline's clips): the Window attached property is then never made.
+    // Each one is a watcher on the window, and an item leaving the window
+    // (a clip scrolled out of view) searched all of the window's
+    // connections to drop it: most of a timeline scroll step.
+    property var hostWindow: undefined
+    readonly property var shownIn: hostWindow !== undefined ? hostWindow : Window.window
 
     implicitWidth: size
     implicitHeight: size
@@ -19,7 +26,7 @@ Item {
     // icons wait hidden (rows of closed menus, unchecked marks, submenu
     // arrows, panels and dialogs not open yet). A dialog's own window counts:
     // its items stay "visible" while it is closed.
-    readonly property bool showing: visible && Window.window !== null && Window.window.visible
+    readonly property bool showing: visible && shownIn !== null && shownIn.visible
     // Follows `showing` until it first changes, then stays true.
     property bool made: showing
     onShowingChanged: made = true
@@ -46,13 +53,28 @@ Item {
     }
     // Device pixels of the screen this icon's own window is on (a floating
     // panel or dialog on another monitor has its own scale), so it is crisp
-    // on Retina and on 1x screens alike.
-    readonly property real density: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : Ui.devicePixelRatio
+    // on Retina and on 1x screens alike. Read from the window's one screen
+    // object, not the Screen attached property: that gave every icon its own
+    // screen watcher, and each one leaving a window (a menu closing, with
+    // three icons a row) searched all of the screen's connections to drop
+    // its own, about 10 ms for one long menu.
+    readonly property real density: {
+        const s = shownIn ? shownIn.screen : null
+        return s && s.devicePixelRatio > 0 ? s.devicePixelRatio : Ui.devicePixelRatio
+    }
     readonly property int pixels: Math.max(1, Math.round(size * density))
     // The glyph's part of the id, encoded once per glyph: a hover changes
     // only the colour, which re-encoded every path string before.
-    readonly property string glyphPart: (glyph.w || 2) + "/" + (glyph.c ? glyph.c[0] : 0) + "/" + (glyph.c ? glyph.c[1] : 0) + "/"
-                                        + encode(glyph.f) + "/" + encode(glyph.s)
+    readonly property string glyphPart: {
+        const memo = Style.glyphParts
+        let part = memo[name]
+        if (part === undefined) {
+            const g = glyph
+            part = (g.w || 2) + "/" + (g.c ? g.c[0] : 0) + "/" + (g.c ? g.c[1] : 0) + "/" + encode(g.f) + "/" + encode(g.s)
+            memo[name] = part
+        }
+        return part
+    }
 
     Image {
         anchors.fill: parent

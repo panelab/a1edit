@@ -55,7 +55,7 @@ Item {
     readonly property string masterPath: anyClip.kind === "media" ? (anyClip.path || "") : ""
     property var masterList: []
     function refreshMaster() { masterList = masterMode && masterPath ? timeline.masterEffects(masterPath) : [] }
-    onMasterModeChanged: refreshMaster()
+    onMasterModeChanged: { refreshMaster(); syncFxModels() }
     onMasterPathChanged: { if (!masterPath) masterMode = false; refreshMaster() }
     Connections { target: timeline; function onChanged() { if (controls.masterMode) controls.refreshMaster() } }
     // Pin to Clip (the panel menu): the lane spans the clip; unpinned, the
@@ -245,6 +245,8 @@ Item {
             return
         }
         stale = false
+        // About a panel's height of rows made at once.
+        rowBudget = firstBudget
         // Each assignment is skipped when nothing changed (Ui.shareClip
         // hands back the same object).
         videoClip = Ui.shareClip(videoId, program.position, videoClip)
@@ -292,6 +294,103 @@ Item {
         rowMemo[key] = rows
         return rows
     }
+    // The blocks, one row per effect in a ListModel kept in step with the
+    // clip's effects by a diff of their types: adding, removing or moving
+    // one effect makes or drops that block alone, and another clip with
+    // the same effects keeps the blocks (their rows take the new values).
+    // A Repeater counting the effects remade every block on each change
+    // of the count (about 370 rows, half a second, on a heavy clip).
+    readonly property var noFx: ({ params: [], strings: [], index: -1, type: "" })
+    ListModel { id: videoFxModel }
+    ListModel { id: audioFxModel }
+    function fxKeys(clipId, clip) {
+        const out = []
+        if (!clipId || masterMode)
+            return out
+        for (const e of clip.effects || [])
+            out.push(e.type + "\u0001" + (e.instanceName || ""))
+        return out
+    }
+    function syncFxModel(model, keys) {
+        const old = []
+        for (let i = 0; i < model.count; ++i)
+            old.push(model.get(i).k)
+        let head = 0
+        while (head < old.length && head < keys.length && old[head] === keys[head])
+            ++head
+        let tail = 0
+        while (tail < old.length - head && tail < keys.length - head && old[old.length - 1 - tail] === keys[keys.length - 1 - tail])
+            ++tail
+        const gone = old.length - head - tail, come = keys.length - head - tail
+        if (gone === 0 && come === 0)
+            return
+        // One effect moved within the changed stretch (Move Up, a drag).
+        if (gone === come && gone > 1) {
+            const a = old.slice(head, head + gone), b = keys.slice(head, head + come)
+            if (a[0] === b[b.length - 1] && a.slice(1).every((k, i) => k === b[i])) {
+                model.move(head, head + gone - 1, 1)
+                return
+            }
+            if (a[a.length - 1] === b[0] && a.slice(0, -1).every((k, i) => k === b[i + 1])) {
+                model.move(head + gone - 1, head, 1)
+                return
+            }
+        }
+        if (gone > 0)
+            model.remove(head, gone)
+        for (let i = 0; i < come; ++i)
+            model.insert(head + i, { k: keys[head + i] })
+    }
+    function syncFxModels() {
+        syncFxModel(videoFxModel, fxKeys(videoId, videoClip))
+        syncFxModel(audioFxModel, fxKeys(audioId, audioClip))
+    }
+    onVideoClipChanged: syncFxModels()
+    onAudioClipChanged: syncFxModels()
+
+    // A block makes its rows when it may be seen: the first screenful at
+    // once, the rest a few at a time on the ticks after (each under about
+    // 6 ms), so a clip with many effects shows in a frame or two instead
+    // of building every row of every effect first. Blocks not made yet
+    // hold their rows' height, so the scroll range stays right.
+    property int rowBudget: 0
+    readonly property int firstBudget: Math.max(12, Math.ceil(height / 26) + 2)
+    property var unmadeBlocks: []
+    function takeRows(block, count) {
+        // A block that doesn't fit what's left waits, and so do the ones
+        // after it (further down); the first one is always made.
+        if (rowBudget > 0 && (count <= rowBudget || unmadeBlocks.length === 0 && rowBudget === firstBudget)) {
+            rowBudget -= Math.max(1, count)
+            return true
+        }
+        rowBudget = 0
+        unmadeBlocks.push(block)
+        if (!makeTimer.running)
+            makeTimer.start()
+        return false
+    }
+    function makeSoon() {
+        const started = Date.now()
+        while (unmadeBlocks.length > 0 && Date.now() - started < 6) {
+            const block = unmadeBlocks.shift()
+            if (block && !block.made)
+                block.made = true
+        }
+        if (unmadeBlocks.length > 0)
+            makeTimer.start()
+    }
+    // Every block made now (a script or test about to look for a row).
+    function makeAll() {
+        makeTimer.stop()
+        while (unmadeBlocks.length > 0) {
+            const block = unmadeBlocks.shift()
+            if (block && !block.made)
+                block.made = true
+        }
+    }
+    // A frame apart, so the panel shows its first screenful before the rest
+    // is made (at 0 ms the ticks ran ahead of the first frame).
+    Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
     onVisibleChanged: if (visible && stale) refresh()
     onVideoIdChanged: { resetView(); refresh() }
     onAudioIdChanged: { resetView(); refresh() }
@@ -1222,13 +1321,13 @@ Item {
 
                 SectionHeader { visible: controls.videoId !== 0 && !controls.masterMode; text: qsTr("Video"); clipData: controls.videoId ? controls.videoClip : null }
                 Repeater {
-                    model: controls.videoId && !controls.masterMode ? (controls.videoClip.effects || []).length : 0
-                    EffectBlock { required property int index; clipId: controls.videoId; fx: controls.videoClip.effects[index] }
+                    model: videoFxModel
+                    EffectBlock { required property int index; clipId: controls.videoId; fx: (controls.videoClip.effects || [])[index] || controls.noFx }
                 }
                 SectionHeader { visible: controls.audioId !== 0 && !controls.masterMode; text: qsTr("Audio"); audio: true; clipData: controls.videoId ? null : controls.audioClip }
                 Repeater {
-                    model: controls.audioId && !controls.masterMode ? (controls.audioClip.effects || []).length : 0
-                    EffectBlock { required property int index; clipId: controls.audioId; fx: controls.audioClip.effects[index] }
+                    model: audioFxModel
+                    EffectBlock { required property int index; clipId: controls.audioId; fx: (controls.audioClip.effects || [])[index] || controls.noFx }
                 }
                 Item { width: 1; height: 24 }
             }
@@ -1612,7 +1711,8 @@ Item {
         height: 22
         Icon { anchors.centerIn: parent; name: nav.icon; size: nav.iconSize; color: navMouse.containsMouse && nav.enabled ? Style.strong : nav.ink }
         MouseArea { id: navMouse; anchors.fill: parent; hoverEnabled: true; enabled: nav.enabled; onClicked: nav.clicked() }
-        PTip { visible: navMouse.containsMouse && nav.tip !== ""; text: nav.tip }
+        // Made on first hover (three of these on every property row).
+        Loader { active: navMouse.containsMouse && nav.tip !== ""; sourceComponent: PTip { visible: navMouse.containsMouse; text: nav.tip } }
     }
 
     component SectionHeader: Rectangle {
@@ -1672,11 +1772,14 @@ Item {
         property bool picked: false
         // The effect's keyframes, for the summary on the heading's lane.
         property var effectData: null
+        // The block's rows are made (EffectBlock.made): till then the lane
+        // shows no keys either, as the rows show none.
+        property bool made: true
         readonly property bool collapsedNow: controls.collapsed[clipId + ":" + blockKey] === true
         // One entry per time any property has a key: {frame, entries}.
         readonly property var summaryKeys: {
             const fx = effectData
-            if (!fx || !fx.params)
+            if (!made || !fx || !fx.params)
                 return []
             const byFrame = {}
             for (const p of fx.params)
@@ -1842,12 +1945,15 @@ Item {
             height: parent.height
             clip: true
             visible: blockHeader.summaryKeys.length > 0
+            // Keyed by count: a new list on every edit or playhead step
+            // remade every dot; now they take their new entry.
             Repeater {
-                model: blockHeader.summaryKeys
+                model: blockHeader.summaryKeys.length
                 Item {
                     id: summaryKey
                     objectName: "summaryKey"
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: blockHeader.summaryKeys[index] || ({ frame: 0, entries: [] })
                     readonly property bool picked: { Ui.selectedKeys; return modelData.entries.every(e => Ui.isKeySelected(e.clipId, e.index, e.key, e.frame)) }
                     readonly property real shownFrame: modelData.frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
                     x: controls.laneX(shownFrame) - width / 2
@@ -1956,6 +2062,9 @@ Item {
             }
         }
         onRowsChanged: syncRows()
+        // Rows made yet (controls.takeRows): then for good.
+        property bool made: false
+        Component.onCompleted: made = controls.takeRows(block, rows.length)
         // The Color panel's Adjustments sit under a Color Mode Effect >
         // Clip heading, each mask under its Adjustment.
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
@@ -1988,6 +2097,7 @@ Item {
 
         BlockHeader {
             title: block.fx.name || ""
+            made: block.made
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.isEffectPicked(block.clipId, block.fx.index)
             onPickedRequested: (modifiers) => {
@@ -2337,7 +2447,7 @@ Item {
 
                 Repeater {
                     id: rowRepeater
-                    model: block.rows.length
+                    model: block.made && block.open ? block.rows.length : 0
                     Column {
                         id: rowColumn
                         required property int index
@@ -2397,7 +2507,9 @@ Item {
                             }
                         }
                     }
-            }
+                }
+                // The rows' room until they're made.
+                Item { width: 1; height: visible ? block.rows.length * 26 : 0; visible: !block.made }
             }
             // Premiere's footer: how many channels the effect takes in and
             // gives out on this clip (its layout and Channel Map).
@@ -2615,7 +2727,7 @@ Item {
             font.pixelSize: Style.small
             elide: Text.ElideRight
             MouseArea { id: errorHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
-            PTip { visible: errorHover.containsMouse; text: propertyRow.modError }
+            Loader { active: errorHover.containsMouse; sourceComponent: PTip { visible: errorHover.containsMouse; text: propertyRow.modError } }
         }
         // A mask's heading: twirl, name on a bar lit while it's picked, the
         // Inverted switch; right-click for its menu, double-click to rename.
@@ -2724,6 +2836,10 @@ Item {
                     height: parent.height
                     sourceComponent: TextField {
                         objectName: "maskRenameField"
+                        id: maskRenameInput
+                        // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                        ContextMenu.menu: null
+                        ContextMenu.onRequested: (position) => Ui.openTextMenu(maskRenameInput, position)
                         text: propertyRow.row.label || ""
                         font.family: Style.font
                         font.pixelSize: Style.body
@@ -2980,30 +3096,45 @@ Item {
                     }
                 }
             }
-            PCheckBox {
-                visible: propertyRow.row.kind === "check"
-                text: ""
-                checked: propertyRow.row.param ? propertyRow.row.param.value >= 0.5 : false
-                enabled: !propertyRow.locked
-                onToggled: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.param.key, checked ? 1 : 0, program.position)
+            // Made on the rows that use them: hidden on every other row, they
+            // were a good part of making each one.
+            Loader {
+                active: propertyRow.row.kind === "check"
+                visible: active
+                sourceComponent: PCheckBox {
+                    text: ""
+                    checked: propertyRow.row.param ? propertyRow.row.param.value >= 0.5 : false
+                    enabled: !propertyRow.locked
+                    onToggled: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.param.key, checked ? 1 : 0, program.position)
+                }
             }
-            PComboBox {
-                visible: propertyRow.row.kind === "choice"
-                width: Math.min(150, controls.leftWidth - 158 - 92)
-                sections: propertyRow.row.param && propertyRow.row.param.key === "blend" ? [2, 7, 12, 19, 23] : []
-                model: propertyRow.row.param ? propertyRow.row.param.choices : []
-                currentIndex: propertyRow.row.param ? Math.round(propertyRow.row.param.value) : 0
-                enabled: !propertyRow.locked
-                onActivated: (index) => timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.param.key, index, program.position)
+            Loader {
+                active: propertyRow.row.kind === "choice"
+                visible: active
+                sourceComponent: PComboBox {
+                    width: Math.min(150, controls.leftWidth - 158 - 92)
+                    sections: propertyRow.row.param && propertyRow.row.param.key === "blend" ? [2, 7, 12, 19, 23] : []
+                    model: propertyRow.row.param ? propertyRow.row.param.choices : []
+                    currentIndex: propertyRow.row.param ? Math.round(propertyRow.row.param.value) : 0
+                    enabled: !propertyRow.locked
+                    onActivated: (index) => timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.param.key, index, program.position)
+                }
             }
         }
         // Premiere's keyframe navigator: previous, add/remove (blue on a
         // keyframe), next; the arrows dim when there's no key that way.
-        Row {
-            objectName: "ecKeyNavigator"
+        // Made while the property is keyframed.
+        Loader {
             x: controls.leftWidth - 92
             anchors.verticalCenter: parent.verticalCenter
-            visible: propertyRow.animated
+            active: propertyRow.animated
+            visible: active
+            sourceComponent: keyNavigator
+        }
+        Component {
+            id: keyNavigator
+        Row {
+            objectName: "ecKeyNavigator"
             spacing: 0
             readonly property bool hasPrev: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame < controls.playhead - 0.5)
             readonly property bool hasNext: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame > controls.playhead + 0.5)
@@ -3035,6 +3166,7 @@ Item {
                 onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
             }
         }
+        }
         IconButton {
             x: controls.leftWidth - 30
             anchors.verticalCenter: parent.verticalCenter
@@ -3062,12 +3194,14 @@ Item {
             // Empty lane: click deselects keyframes, drag draws a marquee
             // that can span rows; Shift or Ctrl adds to the selection.
             MarqueeArea { anchors.fill: parent }
+            // Keyed by count, as the heading's dots.
             Repeater {
-                model: propertyRow.keyFrames
+                model: propertyRow.keyFrames.length
                 Item {
                     id: keyItem
                     objectName: "ecKey"
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: propertyRow.keyFrames[index] || ({ frame: 0, interpolation: 0, rove: false })
                     readonly property bool picked: { Ui.selectedKeys; return propertyRow.params.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)) }
                     // This keyframe as selection entries, one per parameter keyed here.
                     function entries() {
@@ -3305,6 +3439,9 @@ Item {
             clip: true
             TextArea {
                 id: area
+                // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                ContextMenu.menu: null
+                ContextMenu.onRequested: (position) => Ui.openTextMenu(area, position)
                 property string sent: ""
                 property bool typing: false
                 text: textRoot.entry ? textRoot.entry.value : ""

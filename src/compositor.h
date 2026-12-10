@@ -222,6 +222,10 @@ struct RenderOptions {
     bool draft = false;
     // Not playing: decoders prefer software, far quicker to seek (VideoDecoder::setPreferSoftware).
     bool paused = false;
+    // Where the layers sit, not their pixels (Timeline::layerGeometry): a
+    // media clip whose display size is known from probing is placed
+    // without decoding its frame, as an Image layer with no image.
+    bool layoutOnly = false;
     bool operator==(const RenderOptions &) const = default;
 };
 

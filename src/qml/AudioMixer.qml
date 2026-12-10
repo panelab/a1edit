@@ -17,6 +17,8 @@ Item {
     property bool showEffects: true
     // The right-click menu of the strips' background.
     readonly property alias contextMenu: mixerMenu
+    // The effect slots' one menu (for scripts).
+    readonly property alias slotMenu: slotMenu
     // Show/Hide Tracks hides strips (not sound) in the track mixer.
     readonly property var hiddenKeys: clipMixer ? [] : Array.from(prefs.audioMixerHidden || [])
     function shown(label) { return !hiddenKeys.includes(timeline.activeSequence + ":" + label) }
@@ -44,6 +46,16 @@ Item {
     // The strips are made the first time the mixer shows: hidden, it would
     // build a strip (with its menus) per track at startup for nothing.
     property bool everShown: visible
+    // Once it shows, the slot menu's effect submenus are made while idle.
+    onEverShownChanged: queueSlotMenu()
+    property bool slotMenuQueued: false
+    function queueSlotMenu() {
+        if (!everShown || clipMixer || slotMenuQueued)
+            return
+        slotMenuQueued = true
+        for (let i = 0; i < categories.length; ++i)
+            Ui.whenIdle(() => slotMenu.buildNext())
+    }
     // Keyed by track, so a mute, a fader move or a new track updates the
     // strips in place instead of rebuilding every one.
     KeyedListModel { id: trackStripModel; keyProperty: "index"; values: mixer.everShown ? mixer.audioTracks : [] }
@@ -101,7 +113,7 @@ Item {
             timeline.toggleKey(clip.clipId, fx.index, key, program.position)
         timeline.setParam(clip.clipId, fx.index, key, value, program.position)
     }
-    Component.onCompleted: refresh()
+    Component.onCompleted: { refresh(); queueSlotMenu() }
     // The one chip an insert drags as between mixer slots.
     Rectangle {
         id: fxDrag
@@ -604,6 +616,115 @@ Item {
         Keys.onSpacePressed: if (toggle.enabled) toggle.clicked()
     }
 
+    // The effect slots' menu: one for the mixer, moved to the strip whose
+    // slot asks (a menu per strip made the whole audio catalogue again for
+    // each strip's first opening, 25 ms). Its effect submenus are made once,
+    // a category per idle step after the mixer first shows, or all at the
+    // first opening if that comes sooner.
+    PMenu {
+        id: slotMenu
+        property Item strip: null
+        readonly property var info: strip ? strip.trackInfo : ({})
+        readonly property int track: strip ? strip.trackIndex : -1
+        property int slot: 0
+        property bool filled: false
+        property var presets: []
+        // Categories made so far, in mixer.categories' order.
+        function buildNext() {
+            if (categoryModel.count >= mixer.categories.length)
+                return false
+            categoryModel.append({ name: mixer.categories[categoryModel.count] })
+            return true
+        }
+        onAboutToShow: { while (buildNext()) {} }
+        ListModel { id: categoryModel }
+        Connections {
+            target: mixer
+            // Made again (all at once) only if it had been made.
+            function onCategoriesChanged() {
+                const had = categoryModel.count > 0
+                categoryModel.clear()
+                if (had)
+                    while (slotMenu.buildNext()) {}
+            }
+        }
+        PMenuItem { enabled: slotMenu.filled; text: qsTr("Edit…"); onTriggered: Ui.openTrackFx(slotMenu.track, slotMenu.slot) }
+        PMenu {
+            title: qsTr("Presets")
+            enabled: slotMenu.presets.length > 0
+            Repeater {
+                model: slotMenu.presets
+                PMenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    onTriggered: timeline.setTrackEffectParams(slotMenu.track, slotMenu.slot, modelData.values, qsTr("Apply Preset"))
+                }
+            }
+        }
+        PMenuItem {
+            enabled: slotMenu.filled
+            text: qsTr("Bypass")
+            checkable: true
+            checked: slotMenu.filled && (slotMenu.info.effectsOn || [])[slotMenu.slot] === false
+            onTriggered: {
+                const fx = timeline.trackEffects(slotMenu.track)[slotMenu.slot]
+                if (fx)
+                    timeline.setTrackEffectEnabled(slotMenu.track, slotMenu.slot, !fx.enabled)
+            }
+        }
+        PMenuItem { text: slotMenu.filled ? qsTr("Remove") : qsTr("None"); onTriggered: timeline.setTrackEffect(slotMenu.track, slotMenu.slot, "") }
+        PMenuSeparator {}
+        PMenuItem {
+            text: qsTr("Copy Effect Chain")
+            // Reactive (the JSON was read once, at creation); it's
+            // serialised only when picked.
+            enabled: (slotMenu.info.effectCount || 0) > 0
+            onTriggered: Ui.effectChainClipboard = timeline.trackEffectsJson(slotMenu.track)
+        }
+        PMenuItem {
+            text: qsTr("Paste Effect Chain")
+            enabled: !!Ui.effectChainClipboard
+            onTriggered: timeline.pasteTrackEffects(slotMenu.track, Ui.effectChainClipboard, true)
+        }
+        PMenuItem {
+            text: qsTr("Paste Effect Chain into Free Slots")
+            enabled: !!Ui.effectChainClipboard
+            onTriggered: timeline.pasteTrackEffects(slotMenu.track, Ui.effectChainClipboard, false)
+        }
+        PMenuItem {
+            text: qsTr("Paste Effect Chain to Selected Clips")
+            enabled: !!Ui.effectChainClipboard && timeline.selection.length > 0
+            onTriggered: timeline.applyEffects(timeline.selection, Ui.effectChainClipboard, qsTr("Paste Effect Chain"))
+        }
+        PMenuSeparator {}
+        // Submenus come in through insertMenu; a Repeater can't make menus.
+        Instantiator {
+            model: categoryModel
+            onObjectAdded: (index, object) => slotMenu.insertMenu(slotMenu.count, object)
+            onObjectRemoved: (index, object) => slotMenu.removeMenu(object)
+            delegate: PMenu {
+                id: categoryMenu
+                // Instantiator hands delegates the model through
+                // context properties; a required property stays
+                // empty, and so did every submenu title.
+                readonly property string category: model.name
+                title: category
+                Repeater {
+                    model: mixer.catalog.filter(e => e.category === categoryMenu.category)
+                    PMenuItem {
+                        required property var modelData
+                        text: modelData.name
+                        onTriggered: {
+                            const count = (slotMenu.info.effectCount || 0)
+                            timeline.setTrackEffect(slotMenu.track, slotMenu.slot, modelData.type)
+                            Ui.openTrackFx(slotMenu.track, Math.min(slotMenu.slot, count))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     component Strip: Rectangle {
         id: strip
         property var trackInfo: ({})
@@ -844,6 +965,7 @@ Item {
                                 color: arrowMouse.containsMouse ? Style.strong : Style.textDim
                             }
                             function openMenu() {
+                                slotMenu.strip = strip
                                 slotMenu.slot = slot.index
                                 slotMenu.filled = slot.effect !== ""
                                 const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
@@ -1022,91 +1144,6 @@ Item {
                         checkable: true
                         checked: sendMenu.send.pre
                         onTriggered: timeline.setTrackSend(strip.trackIndex, sendMenu.row, sendMenu.send.target, sendMenu.send.level, !sendMenu.send.pre)
-                    }
-                }
-                PMenu {
-                    id: slotMenu
-                    property int slot: 0
-                    property bool filled: false
-                    property var presets: []
-                    // The effect submenus (the whole audio catalog) are
-                    // made the first time this menu opens.
-                    property bool armed: false
-                    onAboutToShow: armed = true
-                    PMenuItem { enabled: slotMenu.filled; text: qsTr("Edit…"); onTriggered: Ui.openTrackFx(strip.trackIndex, slotMenu.slot) }
-                    PMenu {
-                        title: qsTr("Presets")
-                        enabled: slotMenu.presets.length > 0
-                        Repeater {
-                            model: slotMenu.presets
-                            PMenuItem {
-                                required property var modelData
-                                text: modelData.name
-                                onTriggered: timeline.setTrackEffectParams(strip.trackIndex, slotMenu.slot, modelData.values, qsTr("Apply Preset"))
-                            }
-                        }
-                    }
-                    PMenuItem {
-                        enabled: slotMenu.filled
-                        text: qsTr("Bypass")
-                        checkable: true
-                        checked: slotMenu.filled && (strip.trackInfo.effectsOn || [])[slotMenu.slot] === false
-                        onTriggered: {
-                            const fx = timeline.trackEffects(strip.trackIndex)[slotMenu.slot]
-                            if (fx)
-                                timeline.setTrackEffectEnabled(strip.trackIndex, slotMenu.slot, !fx.enabled)
-                        }
-                    }
-                    PMenuItem { text: slotMenu.filled ? qsTr("Remove") : qsTr("None"); onTriggered: timeline.setTrackEffect(strip.trackIndex, slotMenu.slot, "") }
-                    PMenuSeparator {}
-                    PMenuItem {
-                        text: qsTr("Copy Effect Chain")
-                        // Reactive (the JSON was read once, at creation); it's
-                        // serialised only when picked.
-                        enabled: (strip.trackInfo.effectCount || 0) > 0
-                        onTriggered: Ui.effectChainClipboard = timeline.trackEffectsJson(strip.trackIndex)
-                    }
-                    PMenuItem {
-                        text: qsTr("Paste Effect Chain")
-                        enabled: !!Ui.effectChainClipboard
-                        onTriggered: timeline.pasteTrackEffects(strip.trackIndex, Ui.effectChainClipboard, true)
-                    }
-                    PMenuItem {
-                        text: qsTr("Paste Effect Chain into Free Slots")
-                        enabled: !!Ui.effectChainClipboard
-                        onTriggered: timeline.pasteTrackEffects(strip.trackIndex, Ui.effectChainClipboard, false)
-                    }
-                    PMenuItem {
-                        text: qsTr("Paste Effect Chain to Selected Clips")
-                        enabled: !!Ui.effectChainClipboard && timeline.selection.length > 0
-                        onTriggered: timeline.applyEffects(timeline.selection, Ui.effectChainClipboard, qsTr("Paste Effect Chain"))
-                    }
-                    PMenuSeparator {}
-                    // Submenus come in through insertMenu; a Repeater can't make menus.
-                    Instantiator {
-                        model: slotMenu.armed ? mixer.categories : []
-                        onObjectAdded: (index, object) => slotMenu.insertMenu(slotMenu.count, object)
-                        onObjectRemoved: (index, object) => slotMenu.removeMenu(object)
-                        delegate: PMenu {
-                            id: categoryMenu
-                            // Instantiator hands delegates the model through
-                            // context properties; a required property stays
-                            // empty, and so did every submenu title.
-                            readonly property string category: modelData
-                            title: category
-                            Repeater {
-                                model: mixer.catalog.filter(e => e.category === categoryMenu.category)
-                                PMenuItem {
-                                    required property var modelData
-                                    text: modelData.name
-                                    onTriggered: {
-                                        const count = (strip.trackInfo.effectCount || 0)
-                                        timeline.setTrackEffect(strip.trackIndex, slotMenu.slot, modelData.type)
-                                        Ui.openTrackFx(strip.trackIndex, Math.min(slotMenu.slot, count))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }

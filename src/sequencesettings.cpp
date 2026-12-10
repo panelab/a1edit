@@ -166,6 +166,16 @@ QVariantMap preset(const QString &family, const Format &f, const QString &mode)
 
 QVariantList SequencePresets::families()
 {
+    // Built once (about 300 presets, each with a translated description:
+    // 45 ms of the GUI thread per read, and the New Sequence dialog reads
+    // it as it's made), again only when the language changed. GUI thread
+    // only, like every caller.
+    static QVariantList cached;
+    static QString cachedFor;
+    const QString language = QObject::tr("No fields (Progressive Scan)");
+    if (!cached.isEmpty() && cachedFor == language)
+        return cached;
+    cachedFor = language;
     struct Family {
         QString name;
         QString mode;
@@ -274,6 +284,7 @@ QVariantList SequencePresets::families()
             presets.append(preset(family.name, f, family.mode));
         out.append(QVariantMap{{"name", family.name}, {"presets", presets}});
     }
+    cached = out;
     return out;
 }
 

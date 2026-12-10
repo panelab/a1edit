@@ -75,6 +75,9 @@ PDialog {
             Layout.preferredHeight: 110
             TextArea {
                 id: source
+                // The app's own context menu, not Qt's default (Ui.openTextMenu).
+                ContextMenu.menu: null
+                ContextMenu.onRequested: (position) => Ui.openTextMenu(source, position)
                 objectName: "expressionSource"
                 color: Style.text
                 font.family: "monospace"
