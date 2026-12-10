@@ -6,8 +6,38 @@
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <image:image><image:loc>https://a1edit.app/shots/hero.webp</image:loc></image:image>
+    <image:image><image:loc>https://a1edit.app/shots/effects.webp</image:loc></image:image>
     <image:image><image:loc>https://a1edit.app/shots/color.webp</image:loc></image:image>
+    <image:image><image:loc>https://a1edit.app/shots/scopes.webp</image:loc></image:image>
     <image:image><image:loc>https://a1edit.app/shots/audio.webp</image:loc></image:image>
+    <image:image><image:loc>https://a1edit.app/shots/graphics.webp</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://a1edit.app/free-video-editor</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+    <image:image><image:loc>https://a1edit.app/shots/effects.webp</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://a1edit.app/open-source-video-editor</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+    <image:image><image:loc>https://a1edit.app/shots/audio.webp</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://a1edit.app/linux-video-editor</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+    <image:image><image:loc>https://a1edit.app/shots/color.webp</image:loc></image:image>
+  </url>
+  <url>
+    <loc>https://a1edit.app/premiere-pro-alternative</loc>
+    <lastmod>2026-12-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
     <image:image><image:loc>https://a1edit.app/shots/graphics.webp</image:loc></image:image>
   </url>
   <url>

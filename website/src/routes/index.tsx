@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getSiteData } from "~/lib/site";
-import { SITE } from "~/lib/meta";
+import { SITE, faqPage, ldJson } from "~/lib/meta";
+import { FAQ } from "~/lib/faq";
+import { VERSION_TAG } from "~/lib/version";
 import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
@@ -14,7 +16,17 @@ import { Footer } from "~/components/Footer";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [{ property: "og:url", content: `${SITE}/` }],
-    links: [{ rel: "canonical", href: `${SITE}/` }],
+    links: [
+      { rel: "canonical", href: `${SITE}/` },
+      {
+        rel: "preload",
+        as: "image",
+        href: "/shots/hero-1200.webp",
+        imageSrcSet: "/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w",
+        imageSizes: "(max-width: 940px) 100vw, 900px",
+      },
+    ],
+    scripts: [ldJson([faqPage("/", FAQ)])],
   }),
   loader: () => getSiteData(),
   component: Home,
@@ -23,7 +35,7 @@ export const Route = createFileRoute("/")({
 const MAIN: Record<Platform, string> = { linux: "x86_64.AppImage", windows: "windows-x64-setup.exe", mac: "arm64.dmg" };
 
 function primaryFor(detected: Platform | null, release: Release | null): PrimaryDownload {
-  const tag = release?.tag ?? "v0.2.0";
+  const tag = release?.tag ?? VERSION_TAG;
   if (!detected) return { label: "Download", href: "#download", note: "No account needed. Free forever.", tag };
   const a = assetFor(release, MAIN[detected]);
   const what = detected === "mac" ? "macOS, Apple Silicon" : detected === "windows" ? "Windows 10/11 x64" : "Linux x86_64 AppImage";

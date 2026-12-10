@@ -10,6 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as FreeVideoEditorRouteImport } from './routes/free-video-editor'
+import { Route as LinuxVideoEditorRouteImport } from './routes/linux-video-editor'
+import { Route as OpenSourceVideoEditorRouteImport } from './routes/open-source-video-editor'
+import { Route as PremiereProAlternativeRouteImport } from './routes/premiere-pro-alternative'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as ApiReleaseRouteImport } from './routes/api/release'
@@ -17,6 +21,26 @@ import { Route as ApiReleaseRouteImport } from './routes/api/release'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FreeVideoEditorRoute = FreeVideoEditorRouteImport.update({
+  id: '/free-video-editor',
+  path: '/free-video-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LinuxVideoEditorRoute = LinuxVideoEditorRouteImport.update({
+  id: '/linux-video-editor',
+  path: '/linux-video-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OpenSourceVideoEditorRoute = OpenSourceVideoEditorRouteImport.update({
+  id: '/open-source-video-editor',
+  path: '/open-source-video-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PremiereProAlternativeRoute = PremiereProAlternativeRouteImport.update({
+  id: '/premiere-pro-alternative',
+  path: '/premiere-pro-alternative',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -37,12 +61,20 @@ const ApiReleaseRoute = ApiReleaseRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/free-video-editor': typeof FreeVideoEditorRoute
+  '/linux-video-editor': typeof LinuxVideoEditorRoute
+  '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
+  '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/api/release': typeof ApiReleaseRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/free-video-editor': typeof FreeVideoEditorRoute
+  '/linux-video-editor': typeof LinuxVideoEditorRoute
+  '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
+  '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/api/release': typeof ApiReleaseRoute
@@ -50,20 +82,53 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/free-video-editor': typeof FreeVideoEditorRoute
+  '/linux-video-editor': typeof LinuxVideoEditorRoute
+  '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
+  '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
   '/terms': typeof TermsRoute
   '/api/release': typeof ApiReleaseRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/privacy' | '/terms' | '/api/release'
+  fullPaths:
+    | '/'
+    | '/free-video-editor'
+    | '/linux-video-editor'
+    | '/open-source-video-editor'
+    | '/premiere-pro-alternative'
+    | '/privacy'
+    | '/terms'
+    | '/api/release'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/privacy' | '/terms' | '/api/release'
-  id: '__root__' | '/' | '/privacy' | '/terms' | '/api/release'
+  to:
+    | '/'
+    | '/free-video-editor'
+    | '/linux-video-editor'
+    | '/open-source-video-editor'
+    | '/premiere-pro-alternative'
+    | '/privacy'
+    | '/terms'
+    | '/api/release'
+  id:
+    | '__root__'
+    | '/'
+    | '/free-video-editor'
+    | '/linux-video-editor'
+    | '/open-source-video-editor'
+    | '/premiere-pro-alternative'
+    | '/privacy'
+    | '/terms'
+    | '/api/release'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  FreeVideoEditorRoute: typeof FreeVideoEditorRoute
+  LinuxVideoEditorRoute: typeof LinuxVideoEditorRoute
+  OpenSourceVideoEditorRoute: typeof OpenSourceVideoEditorRoute
+  PremiereProAlternativeRoute: typeof PremiereProAlternativeRoute
   PrivacyRoute: typeof PrivacyRoute
   TermsRoute: typeof TermsRoute
   ApiReleaseRoute: typeof ApiReleaseRoute
@@ -76,6 +141,34 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/free-video-editor': {
+      id: '/free-video-editor'
+      path: '/free-video-editor'
+      fullPath: '/free-video-editor'
+      preLoaderRoute: typeof FreeVideoEditorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/linux-video-editor': {
+      id: '/linux-video-editor'
+      path: '/linux-video-editor'
+      fullPath: '/linux-video-editor'
+      preLoaderRoute: typeof LinuxVideoEditorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/open-source-video-editor': {
+      id: '/open-source-video-editor'
+      path: '/open-source-video-editor'
+      fullPath: '/open-source-video-editor'
+      preLoaderRoute: typeof OpenSourceVideoEditorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/premiere-pro-alternative': {
+      id: '/premiere-pro-alternative'
+      path: '/premiere-pro-alternative'
+      fullPath: '/premiere-pro-alternative'
+      preLoaderRoute: typeof PremiereProAlternativeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -104,6 +197,10 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  FreeVideoEditorRoute: FreeVideoEditorRoute,
+  LinuxVideoEditorRoute: LinuxVideoEditorRoute,
+  OpenSourceVideoEditorRoute: OpenSourceVideoEditorRoute,
+  PremiereProAlternativeRoute: PremiereProAlternativeRoute,
   PrivacyRoute: PrivacyRoute,
   TermsRoute: TermsRoute,
   ApiReleaseRoute: ApiReleaseRoute,

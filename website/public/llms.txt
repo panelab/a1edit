@@ -1,17 +1,20 @@
 # A1Edit
 
-> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS. It has a multitrack timeline, color grading with scopes, audio mixing, titles, on-device AI masking and GPU acceleration. No account, no subscription, no watermark.
+> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS, laid out like Adobe Premiere Pro. It has a multitrack timeline, color grading with scopes, audio mixing, titles, on-device AI masking and background removal, and GPU acceleration. No account, no subscription, no watermark.
 
 Key facts:
 
-- Price: free. License: MIT. No account or sign-in required.
-- Current release: v0.2.0 (December 2026).
+- Price: free. License: MIT. No account or sign-in required. No watermark, no trial, no paid tier.
+- Current release: v0.0.1-beta, released 10 December 2026. This is the first public beta.
 - Platforms: Linux x86_64 and ARM64 (AppImage, .deb, Arch via PKGBUILD), Windows 10/11 x64 (installer or portable zip), macOS Apple Silicon and Intel (.dmg).
-- GPU rendering: Metal (macOS), Vulkan (Linux, Windows), Direct3D 11 (Windows), OpenGL (all platforms).
+- Interface: follows Premiere Pro's panels, tools, menus and keyboard shortcuts. Not made by or affiliated with Adobe.
+- Written in C++20 with Qt Quick and FFmpeg.
+- GPU rendering: Metal (macOS), Vulkan (Linux, Windows), Direct3D 11 (Windows), OpenGL (all platforms), plus a CPU software renderer.
 - Hardware decoding: VideoToolbox (macOS), NVDEC (NVIDIA), VA-API (Linux), D3D11VA (Windows), with software fallback.
 - AI tools (object mask, AI shape tracking, background removal) run locally on CPU or NVIDIA GPU (CUDA). Footage is never uploaded.
 - Interchange: XML, AAF, EDL and ALE import and export.
 - Export: H.264, H.265, AV1, VP9, ProRes (incl. 4444 with alpha), DNxHR, image sequences, audio; hardware encoders when available; SRT streaming.
+- Command line and MCP server for scripting and AI agents (`a1edit`).
 - Interface languages: English, German, Spanish, French, Japanese, Nepali.
 
 ## Get it
@@ -19,6 +22,14 @@ Key facts:
 - [Download page](https://a1edit.app/#download): picks the right build for your OS
 - [Latest release on GitHub](https://github.com/panelab/a1edit/releases/latest): all installers and SHA-256 checksums
 - [Changelog](https://github.com/panelab/a1edit/blob/master/CHANGELOG.md)
+
+## Guides
+
+- [Free video editor with no watermark](https://a1edit.app/free-video-editor): what is free, what is included
+- [Open-source video editor](https://a1edit.app/open-source-video-editor): license, code, building and contributing, Kdenlive and Shotcut
+- [Video editor for Linux](https://a1edit.app/linux-video-editor): packages, GPU support, command line
+- [Premiere Pro alternative](https://a1edit.app/premiere-pro-alternative): what matches Premiere Pro, what is missing, moving projects over
+- [Full description for AI agents](https://a1edit.app/llms-full.txt): every fact on one page
 
 ## Project
 
