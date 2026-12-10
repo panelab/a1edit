@@ -1,4 +1,5 @@
 #include "player.h"
+#include "audiosinkthread.h"
 #include <QPointer>
 #include <QThreadPool>
 #include <set>
@@ -1224,10 +1225,14 @@ void Player::advance()
     } else if (m_sink && m_audioLive) {
         // The sound card's clock: what it has played, less what still
         // waits in its buffer. Otherwise the system timer, less the latency.
-        if (m_audioOptions.deviceClock && m_sink->processedUSecs() > m_sinkUsBase) {
+        qint64 processed = 0;
+        qsizetype queuedBytes = 0;
+        if (m_audioOptions.deviceClock)
+            m_sink->clock(&processed, &queuedBytes);
+        if (m_audioOptions.deviceClock && processed > m_sinkUsBase) {
             const QAudioFormat format = m_sink->format();
-            const double queued = double(m_sink->bufferSize() - m_sink->bytesFree()) / qMax(1, format.bytesForDuration(1'000'000));
-            elapsed = (m_sink->processedUSecs() - m_sinkUsBase) / 1e6 - queued;
+            const double queued = double(queuedBytes) / qMax(1, format.bytesForDuration(1'000'000));
+            elapsed = (processed - m_sinkUsBase) / 1e6 - queued;
         } else {
             elapsed -= m_latency;
         }
@@ -1426,7 +1431,7 @@ void Player::scrub(qint64 frame)
         m_scrubRelease.stop();
         m_sink->resume(); // the stream kept from the last scrub
     } else if (m_sink->state() != QAudio::ActiveState && m_sink->state() != QAudio::IdleState) {
-        m_sink->start(m_feed);
+        m_sink->start();
     }
     m_scrubIdle.start();
 }
@@ -1479,7 +1484,7 @@ void Player::scrubSample(qint64 sample)
         m_scrubRelease.stop();
         m_sink->resume();
     } else if (m_sink->state() != QAudio::ActiveState && m_sink->state() != QAudio::IdleState) {
-        m_sink->start(m_feed);
+        m_sink->start();
     }
     m_scrubIdle.start();
 }
@@ -1557,10 +1562,9 @@ bool Player::ensureAudio()
         m_feed = new AudioFeed(format.sampleFormat() == QAudioFormat::Float, options);
         m_feed->setMuted(m_muted);
         m_feed->open(QIODevice::ReadOnly);
-        m_sink = new QAudioSink(device, format);
         // Extend buffer doubles the device's buffer as well as the mix ahead.
         const int bufferMs = options.bufferMs * (options.extendBuffer ? 2 : 1);
-        m_sink->setBufferSize(format.bytesForDuration(qint64(bufferMs) * 1000));
+        m_sink = new AudioSinkThread(device, format, format.bytesForDuration(qint64(bufferMs) * 1000), m_feed);
         setAudioError({});
     }
     return m_sink != nullptr;
@@ -1604,7 +1608,7 @@ void Player::startAudio()
     if (m_sink->state() == QAudio::SuspendedState)
         m_sink->resume(); // the scrub's stream, already open
     else if (m_sink->state() != QAudio::ActiveState && m_sink->state() != QAudio::IdleState)
-        m_sink->start(m_feed); // (still open from before a seek: the feed restarted above)
+        m_sink->start(); // (still open from before a seek: the feed restarted above)
     if (m_sink->error() != QAudio::NoError) {
         setAudioError(tr("The audio device refused to start; playing without sound."));
         m_sink->stop();

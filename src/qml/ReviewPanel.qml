@@ -37,7 +37,8 @@ Item {
                 id: field
                 objectName: "reviewNoteField"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Note at %1...").arg(timeline.timecode(Math.round(program.position)))
+                // Read only while it shows: a hidden panel laid it out on every playhead step.
+                placeholderText: visible ? qsTr("Note at %1...").arg(timeline.timecode(Math.round(program.position))) : ""
                 onAccepted: panel.addFromField()
             }
             PButton { text: qsTr("Add"); compact: true; enabled: field.text.trim() !== ""; onClicked: panel.addFromField() }
