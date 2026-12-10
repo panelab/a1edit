@@ -23,6 +23,16 @@ public:
     static void setCacheLimit(int count);
 };
 
+// image://lookpreview/<microseconds>/<media path>/<look path> (paths in
+// UTF-8 hex, Timeline::lookPreviewId): Lumetri's Creative Look preview, the
+// media's frame with the look applied, made on the thumbnail threads
+// (newest first; a request the preview has moved past is dropped).
+class LookPreviewProvider : public QQuickAsyncImageProvider {
+public:
+    QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
+    static QImage render(const QString &path, qint64 us, const QString &look, QSize size);
+};
+
 // image://seqthumb/<sequence id>/<microseconds>/<mode>/<revision>: one
 // frame of a sequence for its Project panel tile, rendered in software from
 // the scene the main thread last handed over. A Multi-Camera Source
@@ -172,6 +182,7 @@ private:
     };
     // Columns for item pixels [from, to).
     QVector<Column> columns(int from, int to);
+    QRectF viewportPart() const;
     void redraw();
     // Only the part of the item near the viewport (a clip's waveform can be
     // hundreds of thousands of pixels wide): columns [m_columnsFrom,

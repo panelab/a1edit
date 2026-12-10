@@ -1,0 +1,23 @@
+[
+ {"wait": 800},
+ {"eval": "const id = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([id]); const c = timeline.clip(id); const op = c.effects.find(e => e.type === 'opacity'); timeline.setParams(id, op.index, { maskShape: 1, maskX: 40, maskY: 40, maskWidth: 20, maskHeight: 20 }, 30); timeline.addMask(id, 30, 1, op.index); prefs.set('maskTrackMethod', 0); program.seek(30); Ui.showPanel('effectControls'); Ui.transitionClipboard = { id: id, index: op.index, find: (root, n) => { const out = []; (function f(o, d) { if (!o || d > 40) return; if (o.objectName === n) out.push(o); for (const k of ['children', 'contentData', 'resources']) for (const c of Array.from(o[k] || [])) if (c !== o) f(c, d + 1); if (o.subMenu) f(o.subMenu, d + 1) })(root, 0); return out.filter((x, i) => out.indexOf(x) === i) } }; true"},
+ {"wait": 500},
+ {"check": "timeline.masksOf(Ui.transitionClipboard.id, Ui.transitionClipboard.index).length === 2", "note": "the opacity has two masks"},
+ {"eval": "const C = Ui.transitionClipboard; C.wrenches = C.find(effectControlsPanel, 'maskTrackWrench').filter(w => w.visible); true"},
+ {"eval": "const C = Ui.transitionClipboard; C.wrenches = C.find(effectControlsPanel, 'maskTrackOptions').filter(w => w.visible); true"},
+ {"check": "Ui.transitionClipboard.wrenches.length === 2 && Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackMenu').length === 2", "note": "each Mask Path has its own Track Method wrench"},
+ {"check": "Ui.transitionClipboard.wrenches[0].method === 0 && Ui.transitionClipboard.wrenches[0].flags === 1", "note": "Track Method starts at Location (Position only)"},
+ {"eval": "Ui.transitionClipboard.wrenches[0].setFlags(7); true"},
+ {"wait": 200},
+ {"check": "timeline.maskTrackMethod(Ui.transitionClipboard.id, Ui.transitionClipboard.index, 1) === 2 && timeline.maskTrackMethod(Ui.transitionClipboard.id, Ui.transitionClipboard.index, 2) === -1 && timeline.undoText === 'Track Method'", "note": "the method is the first mask's own (one undo step); the second mask keeps none"},
+ {"check": "Ui.transitionClipboard.wrenches[1].method === 2", "note": "a mask with no method of its own uses the last one picked"},
+ {"eval": "const C = Ui.transitionClipboard; timeline.setMaskTrackMethod(C.id, C.index, 2, 0); true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.wrenches[1].method === 0 && Ui.transitionClipboard.wrenches[1].flags === 1 && Ui.transitionClipboard.wrenches[0].method === 2", "note": "the second mask's wrench shows its own method; the first keeps its"},
+ {"eval": "const C = Ui.transitionClipboard; timeline.trackMask(C.id, 30, 1, false, 2, C.index, 1); true"},
+ {"wait": 3000},
+ {"check": "(() => { const C = Ui.transitionClipboard; timeline.copyMask(C.id, C.index, 1); const s = timeline.pasteMask(C.id, C.index); return s > 0 && timeline.maskTrackMethod(C.id, C.index, s) === 2 })()", "note": "copy / paste keeps the mask's method"},
+ {"eval": "prefs.set('maskTrackMethod', 0); true"},
+ {"eval": "prefs.set('maskTrackMethod', 0); true"},
+ {"quit": 0}
+]

@@ -1,0 +1,12 @@
+[
+ { "wait": 800 },
+ { "eval": "Ui.snapping = false; Ui.pxPerFrame = 1; Ui.activePanel = 'timeline'; true" },
+ { "wait": 300 },
+ { "eval": "const id = timeline.clipAt(0, 310); timeline.clearSelection(); let item = null; (function f(o, d) { if (!o || item || d > 80) return; if (o.clipId === id && o.shownStart !== undefined && o.visible) { item = o; return } for (const c of Array.from(o.children || [])) f(c, d + 1) })(timelinePanel, 0); const p = item.mapToItem(null, Math.min(40, item.width / 2), item.height / 2); Ui.transitionClipboard = { id: id, start: timeline.clip(id).start, x: Math.round(p.x), y: Math.round(p.y), ppf: timelinePanel.ppf }; id > 0" },
+ { "queue": "[[Ui.transitionClipboard.x, Ui.transitionClipboard.y, 'press']]", "wait": 100 },
+ { "queue": "[10, 20, 30, 40, 50, 60, 70, 80].map(d => [Ui.transitionClipboard.x + d, Ui.transitionClipboard.y])", "wait": 100 },
+ { "check": "timelinePanel.dragMode === 'move' && timelinePanel.dragFrames === Math.round(80 / Ui.transitionClipboard.ppf)", "note": "a backlog of moves handled together leaves the drag at the last one" },
+ { "queue": "[90, 100, 110, 120].map(d => [Ui.transitionClipboard.x + d, Ui.transitionClipboard.y]).concat([[Ui.transitionClipboard.x + 120, Ui.transitionClipboard.y, 'release']])", "wait": 400 },
+ { "check": "timeline.clip(Ui.transitionClipboard.id).start === Ui.transitionClipboard.start + Math.round(120 / Ui.transitionClipboard.ppf)", "note": "and moves queued with the release still count: the clip lands where the button came up" },
+ { "quit": 0 }
+]

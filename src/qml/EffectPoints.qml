@@ -50,7 +50,7 @@ Item {
         const shown = puppets.find(p => p.showMesh)
         meshLines = shown ? timeline.puppetMesh(clipId, shown.index, Math.round(position), frameW, frameH) : []
     }
-    onMeshLinesChanged: mesh.requestPaint()
+    onMeshLinesChanged: if (mesh.visible) mesh.requestPaint()
 
     // The clip's frame in sequence pixels, before Motion's scale: the
     // space effect points are in.
@@ -133,14 +133,20 @@ Item {
     onPositionChanged: if (animated) refresh()
     Connections { target: timeline; function onChanged() { points.refresh() } }
     Component.onCompleted: refresh()
-    onHandlesChanged: outline.requestPaint()
-    onWidthChanged: outline.requestPaint()
-    onHeightChanged: outline.requestPaint()
+    onHandlesChanged: if (outline.visible) outline.requestPaint()
+    onWidthChanged: if (outline.visible) outline.requestPaint()
+    onHeightChanged: if (outline.visible) outline.requestPaint()
 
-    // Corner Pin's quad.
+    // Corner Pin's quad. The canvas is as big as the clip on the monitor
+    // (five times the monitor at 500% scale), and clearing it on every
+    // resize or scale step took most of a splitter or slider drag: it is
+    // shown, and sized, only while there's a quad or an emitter to draw.
     Canvas {
         id: outline
-        anchors.fill: parent
+        visible: points.handles.some(h => h.type === "cornerPin" || (h.type === "particles" && h.emitter >= 2))
+        width: visible ? parent.width : 1
+        height: visible ? parent.height : 1
+        onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
@@ -190,8 +196,10 @@ Item {
     // only (never rendered).
     Canvas {
         id: mesh
-        anchors.fill: parent
         visible: points.meshLines.length > 0
+        width: visible ? parent.width : 1
+        height: visible ? parent.height : 1
+        onVisibleChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
@@ -208,8 +216,8 @@ Item {
             }
             ctx.stroke()
         }
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
+        onWidthChanged: if (visible) requestPaint()
+        onHeightChanged: if (visible) requestPaint()
     }
 
     // With Puppet picked, a click on the picture puts a pin there, keyed

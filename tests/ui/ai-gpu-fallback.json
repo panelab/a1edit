@@ -1,0 +1,20 @@
+[
+ { "eval": "preferencesLoader.item.openNamed('Media Analysis & Transcription')" },
+ { "wait": 600 },
+ { "eval": "Ui.transitionClipboard = { find: (name) => { let hit = null; (function f(o) { if (!o || hit) return; if (o.objectName === name) hit = o; for (const c of Array.from(o.children || [])) f(c) })(preferencesLoader.item.contentItem); return hit } }" },
+ { "check": "prefs.aiUseGpu === true && Ui.transitionClipboard.find('aiUseGpu') !== null && Ui.transitionClipboard.find('aiUseGpu').checked", "note": "Use the GPU for AI models is there, and on by default" },
+ { "check": "aiModels.models.some(m => m.id === 'gpu') === (Ui.transitionClipboard.find('aiModel_gpu') !== null)", "note": "the GPU pack is listed only where there is one for this computer and its GPU" },
+ { "check": "!aiModels.models.some(m => m.id === 'gpu') || /GB/.test(aiModels.models.find(m => m.id === 'gpu').size)", "note": "with its download size" },
+ { "check": "aiModels.isInstalled('gpu') || aiModels.runtimeStatus.indexOf('GPU (CUDA)') < 0", "note": "GPU on but its pack not installed: it doesn't claim the GPU" },
+ { "check": "aiModels.isInstalled('gpu') || !aiModels.runtimeReady || aiModels.runtimeStatus.startsWith('Processor, ONNX Runtime')", "note": "it says the processor runs them" },
+ { "wait": 1500 },
+ { "check": "!aiModels.isInstalled('gpu') || !aiModels.runtimeReady || /^GPU \\(CUDA\\): |^Processor \\(GPU unavailable: .+\\)/.test(aiModels.runtimeStatus)", "note": "with the pack: on the GPU, or the processor and why not" },
+ { "eval": "prefs.set('aiUseGpu', false)" },
+ { "wait": 200 },
+ { "check": "!aiModels.runtimeReady || aiModels.runtimeStatus.startsWith('Processor, ONNX Runtime')", "note": "switched off: the processor" },
+ { "check": "Ui.transitionClipboard.find('aiRuntimeStatus').text === aiModels.runtimeStatus", "note": "and Runs on shows it" },
+ { "eval": "prefs.set('aiUseGpu', true)" },
+ { "wait": 200 },
+ { "check": "Ui.transitionClipboard.find('aiUseGpu').checked && Ui.transitionClipboard.find('aiRuntimeStatus').text === aiModels.runtimeStatus", "note": "back on" },
+ { "eval": "preferencesLoader.item.visible = false" }
+]

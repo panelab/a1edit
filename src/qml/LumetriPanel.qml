@@ -560,6 +560,102 @@ Item {
                     resetKeys: ["look", "lookIntensity", "fadedFilm", "creativeSharpen", "creativeVibrance", "creativeSaturation",
                                 "shadowTintX", "shadowTintY", "highlightTintX", "highlightTintY", "tintBalance"]
                     Sub { text: qsTr("Look") }
+                    // The Look preview, as Premiere's: the clip's frame through
+                    // the look under the arrows, which step through the looks
+                    // without applying one; a click on the picture applies it.
+                    // The arrows beside the menu below apply instead.
+                    // Made on the thumbnail threads, and only for a settled
+                    // playhead (not each frame of playback or a scrub).
+                    Item {
+                        id: lookPreview
+                        objectName: "lumetriLookPreview"
+                        // A thumbnail, as Premiere's: no larger than the frame
+                        // it decodes, centered in a wide panel.
+                        width: Math.min(parent.width - 24, 320)
+                        x: Math.round((parent.width - width) / 2)
+                        height: Math.round(width * 9 / 16)
+                        visible: panel.targetId !== 0 && looks.length > 0
+                        readonly property var looks: library.looks
+                        readonly property string current: panel.text("look", "")
+                        property int at: -1
+                        readonly property string shownPath: at >= 0 && at < looks.length ? looks[at].path : ""
+                        readonly property string shownName: at >= 0 && at < looks.length ? looks[at].name : ""
+                        property real settledFrame: -1
+                        function sync() {
+                            const i = looks.findIndex(l => l.path === current)
+                            if (i >= 0)
+                                at = i
+                            else if (at < 0 || at >= looks.length)
+                                at = looks.length ? 0 : -1
+                        }
+                        function step(delta) {
+                            if (looks.length)
+                                at = ((at < 0 ? 0 : at) + delta + looks.length) % looks.length
+                        }
+                        onCurrentChanged: sync()
+                        onLooksChanged: sync()
+                        onVisibleChanged: if (visible) settle.restart()
+                        Component.onCompleted: { sync(); settle.restart() }
+                        Timer { id: settle; interval: 150; onTriggered: lookPreview.settledFrame = program.position }
+                        Connections {
+                            target: program
+                            enabled: lookPreview.visible
+                            function onPositionChanged() { if (!program.playing) settle.restart() }
+                            function onPlayingChanged() { if (!program.playing) settle.restart() }
+                        }
+                        Rectangle { anchors.fill: parent; color: "black"; radius: 3 }
+                        Image {
+                            id: lookImage
+                            objectName: "lumetriLookImage"
+                            anchors.fill: parent
+                            asynchronous: true
+                            cache: false
+                            fillMode: Image.PreserveAspectFit
+                            sourceSize: Qt.size(320, 180)
+                            readonly property string previewId: lookPreview.visible && lookPreview.settledFrame >= 0 && lookPreview.shownPath !== ""
+                                                                ? timeline.lookPreviewId(panel.targetId, lookPreview.settledFrame, lookPreview.shownPath) : ""
+                            source: previewId !== "" ? "image://lookpreview/" + previewId : ""
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (lookPreview.shownPath !== "") panel.setText("look", lookPreview.shownPath)
+                        }
+                        // The look's name, on a band along the bottom.
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 18
+                            color: Qt.rgba(0, 0, 0, 0.55)
+                            Text {
+                                objectName: "lumetriLookName"
+                                anchors.centerIn: parent
+                                width: parent.width - 8
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideMiddle
+                                text: lookPreview.shownName + (lookPreview.shownPath === lookPreview.current ? "  ✓" : "")
+                                color: "white"
+                                font.pixelSize: Style.small
+                            }
+                        }
+                        IconButton {
+                            objectName: "lumetriLookPreviewPrev"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: "chevronLeft"
+                            tip: qsTr("Previous look")
+                            onClicked: lookPreview.step(-1)
+                        }
+                        IconButton {
+                            objectName: "lumetriLookPreviewNext"
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: "chevronRight"
+                            tip: qsTr("Next look")
+                            onClicked: lookPreview.step(1)
+                        }
+                    }
                     RowLayout {
                         width: parent.width - 24
                         x: 12

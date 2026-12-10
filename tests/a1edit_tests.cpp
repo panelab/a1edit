@@ -86,7 +86,10 @@
 #include "textpath.h"
 #include "behaviors.h"
 #include "trimcursors.h"
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include "motionblur.h"
 #include "pixelblur.h"
 #include "typewriterfx.h"
@@ -108,6 +111,7 @@
 #include "teammerge.h"
 #include "teamproject.h"
 #include "theme.h"
+#include "textviewportsweep.h"
 #include "timeline.h"
 #include "masktracker.h"
 #include "transcriber.h"
@@ -9844,6 +9848,33 @@ private slots:
         item.setRangeDb(30);
         const QImage narrow = item.render(QSize(200, 100));
         QVERIFY(qGray(narrow.pixel(150, y4)) < qGray(image.pixel(150, y4)));
+    }
+
+    void emptyTextsStopObservingTheViewport()
+    {
+        // A Text with no text keeps ItemObservesViewport, which makes Qt walk
+        // every item above it on each move; the sweep clears it there, leaves
+        // long text (drawn only where it's in view) alone, and a Text given
+        // text later lays out and sets the flag as it needs.
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nWindow { width: 200; height: 100\n"
+                          "  Item { Text { objectName: 'empty'; text: '' } }\n"
+                          "  Text { objectName: 'long'; visible: false; text: 'x'.repeat(20000) } }", QUrl());
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        auto *empty = window->findChild<QQuickItem *>("empty");
+        auto *big = window->findChild<QQuickItem *>("long");
+        QVERIFY(empty && big);
+        QVERIFY(empty->flags().testFlag(QQuickItem::ItemObservesViewport));
+        TextViewportSweep sweep(window);
+        QCOMPARE(sweep.sweep(), 1);
+        QVERIFY(!empty->flags().testFlag(QQuickItem::ItemObservesViewport));
+        QVERIFY(big->flags().testFlag(QQuickItem::ItemObservesViewport));
+        empty->setProperty("text", QString(20000, QLatin1Char('x')));
+        QVERIFY(empty->flags().testFlag(QQuickItem::ItemObservesViewport));
     }
 
     void waveformShowsClippingInRed()
@@ -22225,6 +22256,29 @@ private slots:
         Effect vertical = text;
         vertical.strings["orientation"] = "Vertical";
         QVERIFY(Compositor::layerBox(vertical, 0).height() > plain.height());
+        // One stacked column is about one character wide, and the box hugs
+        // the ink the renderer draws (what the monitor's box and the align
+        // buttons line up).
+        {
+            Effect column = text;
+            column.strings["text"] = "Crazyh";
+            column.strings["orientation"] = "Vertical";
+            const double size = column.param("size", 0);
+            const QRectF box = Compositor::layerBox(column, 0);
+            QVERIFY2(box.width() > size * 0.5 && box.width() < size * 1.6, qPrintable(QString::number(box.width())));
+            QVERIFY(box.height() > size * 5);
+            const QImage drawn = Compositor::renderGraphic({column}, 0, 1, QSize(1920, 1080));
+            int left = drawn.width(), right = -1;
+            for (int y = 0; y < drawn.height(); ++y)
+                for (int x = 0; x < drawn.width(); ++x)
+                    if (drawn.pixelColor(x, y).alpha() > 0) {
+                        left = std::min(left, x);
+                        right = std::max(right, x);
+                    }
+            QVERIFY(right >= left);
+            QVERIFY2(left >= 960 + box.left() - 2 && right <= 960 + box.right() + 2,
+                     qPrintable(QString("ink %1..%2, box %3..%4").arg(left).arg(right).arg(960 + box.left()).arg(960 + box.right())));
+        }
         Effect tsume = text;
         tsume.params["tsume"].value = 100;
         QVERIFY(Compositor::layerBox(tsume, 0).width() < plain.width());
@@ -22268,6 +22322,34 @@ private slots:
         // Inverted, the text keeps only its letters: the corner goes.
         mask.params["maskInvert"].value = 1;
         QCOMPARE(Compositor::renderGraphic({under, mask}, 0, 0.25, QSize(1920, 1080)).pixelColor(10, 10).alpha(), 0);
+        // Paragraph text: the box is its size, long lines wrap inside its
+        // width, and lines past its height stay hidden.
+        Effect para = effects::make("text");
+        para.strings["text"] = "one two three four five six seven eight nine ten eleven twelve";
+        para.params["size"].value = 50;
+        para.params["boxWidth"].value = 300;
+        const QRectF grown = Compositor::layerBox(para, 0);
+        QCOMPARE(grown.width(), 300.0);
+        QVERIFY(grown.height() > 150); // several lines
+        para.params["boxHeight"].value = 120;
+        QCOMPARE(Compositor::layerBox(para, 0).height(), 120.0);
+        // Drawn: ink only inside the box (centered: x 810-1110, y 480-600).
+        const auto inkOutside = [](const QImage &image) {
+            int ink = 0, outside = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (image.pixelColor(x, y).alpha() > 0) {
+                        ++ink;
+                        outside += x < 806 || x > 1114 || y < 470 || y > 610;
+                    }
+            return std::pair(ink, outside);
+        };
+        const auto [ink, outside] = inkOutside(Compositor::renderGraphic({para}, 0, 1, QSize(1920, 1080)));
+        QVERIFY(ink > 100);
+        QCOMPARE(outside, 0);
+        para.strings["text"] = QString(12, QChar('W'));     // one word wider than the box
+        para.params["boxHeight"].value = 120;
+        QCOMPARE(inkOutside(Compositor::renderGraphic({para}, 0, 1, QSize(1920, 1080))).second, 0);
         // Mask with Shape: a shape on top cuts its outline out of the one under
         // it; inverted, it keeps only that outline.
         Effect hole = effects::make("shape");

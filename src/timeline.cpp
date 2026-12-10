@@ -13,6 +13,7 @@
 #include "colorlut.h"
 
 #include <QElapsedTimer>
+#include <future>
 #include <QSet>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -112,7 +113,9 @@ public:
             setObsolete(m_after == m_before);
             return true;
         }
-        if (command->m_mergeKey != m_mergeKey || m_clock.elapsed() > 1500)
+        // A tracking run's writes ("track:" keys) are one step however long
+        // it takes between them.
+        if (command->m_mergeKey != m_mergeKey || (m_clock.elapsed() > 1500 && !m_mergeKey.startsWith(QLatin1String("track:"))))
             return false;
         m_after = command->m_after;
         m_clock.restart();
@@ -9117,6 +9120,16 @@ bool Timeline::setMaskHandle(int id, qint64 frame, int point, int side, double u
     const QPointF handle = QPointF(at.x() / m.box.width(), at.y() / m.box.height()) - pts[i];
     QPointF &own = handles[2 * i + side];
     QPointF &other = handles[2 * i + (1 - side)];
+    if (mode == 0) {
+        // A point broken with Alt stays broken, as in Premiere: its handles
+        // aren't in line (on screen), so each one moves alone from then on.
+        const QSizeF box = m.box.size();
+        const QPointF a(own.x() * box.width(), own.y() * box.height());
+        const QPointF b(other.x() * box.width(), other.y() * box.height());
+        const double la = std::hypot(a.x(), a.y()), lb = std::hypot(b.x(), b.y());
+        if (la > 1e-6 && lb > 1e-6 && (a.x() * b.x() + a.y() * b.y()) / (la * lb) > -0.999)
+            mode = 1;
+    }
     own = handle;
     if (mode == 2) {
         // Pulled out of the point: both sides alike, as the Pen's drag.
@@ -10174,7 +10187,6 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
         return false;
     }
     const Clip *clip = m_state.find(id);
-    const auto K = [mask](const char *suffix) { return effects::maskKey(mask, QLatin1StringView(suffix)); };
     const double startTime = keyTime(*clip, frame);
     QVector<double> backTimes, forwardTimes;
     for (const qint64 f : back)
@@ -10192,16 +10204,20 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
     const QString effectType = clip->effects[index].type;
     const Effect op = clip->effects[index];
     const SequenceSet set = scene();
+    // Every write of this run (as it goes, then the smoothed whole) is one
+    // step in History.
+    const QString mergeKey = QStringLiteral("track:shape:%1:%2:%3:%4").arg(id).arg(index).arg(mask).arg(++m_trackSerial);
     backgroundPool()->start([self, cancel, id, index, mask, frame, startTime, back, forward, backTimes, forwardTimes, sequence, effectType, op, set,
-                             K] {
+                             mergeKey] {
         constexpr int kSide = 1024, kMaskSide = 512, kPoints = 128;
-        struct Found { double time; QVariantMap values; };
-        QVector<Found> found;
+        QElapsedTimer clock;
+        clock.start();
+        TrackedShapes found;
         QString problem;
         qint64 lostAt = -1;
         const double total = std::max<qsizetype>(1, back.size() + forward.size());
         int done = 0;
-        auto picture = [&](qint64 f, QImage *image, Timeline::ObjectGeometry *geometry) {
+        auto picture = [&set, id](qint64 f, QImage *image, Timeline::ObjectGeometry *geometry) {
             return Timeline::objectPicture(set, id, f, kSide, image, geometry);
         };
         QImage startPicture;
@@ -10212,25 +10228,62 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
             const MaskFrame m = maskFrameOf(op, startTime, startGeometry.size, mask);
             startMask = rasterMask(m, startGeometry, maskSize);
         }
+        // A frame's picture doesn't depend on the frame before it: the next
+        // one's is decoded on a thread of its own while this one is
+        // embedded and its mask cut. The embedding stays on this thread:
+        // one encoder run at a time (on the GPU two would share its memory
+        // and time), always from the same thread (a CUDA session sets up
+        // per thread). On the GPU the decode is the longer part (about
+        // 110 ms against 60 for the embedding of a 1080p frame).
+        struct Prepared {
+            bool ok = false;
+            QImage image;
+            Timeline::ObjectGeometry geometry;
+        };
+        auto prepare = [picture](qint64 f) {
+            Prepared p;
+            p.ok = picture(f, &p.image, &p.geometry);
+            return p;
+        };
+        // What's found goes on the clip about twice a second, so the mask
+        // follows the playhead while tracking (and a cancel keeps it).
+        qsizetype posted = 0;
+        QElapsedTimer sincePost;
+        sincePost.start();
+        auto post = [&](bool now) {
+            if (found.size() == posted || (!now && sincePost.elapsed() < 500))
+                return;
+            TrackedShapes part = found.mid(posted);
+            posted = found.size();
+            sincePost.restart();
+            QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, part, sequence, effectType, mergeKey] {
+                if (self)
+                    self->applyTrackedShapes(id, index, mask, startTime, part, sequence, effectType, mergeKey);
+            }, Qt::QueuedConnection);
+        };
         // One direction from the start: each frame prompted by the last
         // one's box, middle and logits.
         auto run = [&](const QVector<qint64> &frames, const QVector<double> &times) {
             QImage previous = startMask;
             std::vector<float> lowRes;
             int previousArea = maskArea(previous);
+            std::future<Prepared> ahead;
+            if (!frames.isEmpty())
+                ahead = std::async(std::launch::async, prepare, frames[0]);
             for (int i = 0; i < frames.size() && !cancel->load(); ++i) {
-                QImage image;
-                Timeline::ObjectGeometry geometry;
-                if (!picture(frames[i], &image, &geometry))
+                const Prepared current = ahead.get();
+                if (i + 1 < frames.size())
+                    ahead = std::async(std::launch::async, prepare, frames[i + 1]);
+                if (!current.ok)
+                    break;
+                const std::shared_ptr<const aiseg::Embedding> embedding = aiseg::embed(current.image, &problem);
+                if (!embedding)
                     break;
                 QPointF middle;
                 QRectF box;
                 if (!aiseg::maskPrompt(previous, &middle, &box))
                     break;
-                const auto embedding = aiseg::embed(image, &problem);
-                if (!embedding)
-                    break;
-                const QSize maskSize = image.size().scaled(kMaskSide, kMaskSide, Qt::KeepAspectRatio);
+                const QSize maskSize = current.image.size().scaled(kMaskSide, kMaskSide, Qt::KeepAspectRatio);
                 const aiseg::Selection got = aiseg::select(*embedding, aiseg::Prompt{{aiseg::Point{middle, true}}, box, lowRes}, maskSize, &problem);
                 const objectmask::Selection piece = got.mask.isNull() ? objectmask::Selection{} : objectmask::fromMask(got.mask, middle);
                 // Gone, or suddenly something else (a fifth or five times
@@ -10240,7 +10293,7 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
                     break;
                 }
                 QString why;
-                QVariantMap values = Timeline::objectMaskValues(piece, geometry, kPoints, &why);
+                QVariantMap values = Timeline::objectMaskValues(piece, current.geometry, kPoints, &why);
                 if (values.isEmpty()) {
                     lostAt = frames[i];
                     break;
@@ -10256,6 +10309,7 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
                 previous = next;
                 previousArea = piece.area;
                 lowRes = got.lowRes;
+                post(false);
                 const double overall = ++done / total;
                 const qint64 reached = frames[i];
                 QMetaObject::invokeMethod(qApp, [self, overall, reached] {
@@ -10266,6 +10320,10 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
                     }
                 }, Qt::QueuedConnection);
             }
+            // A frame made ahead and not used: wait for it (its thread reads
+            // this run's data) before going on.
+            if (ahead.valid())
+                ahead.wait();
         };
         if (!startMask.isNull() && maskArea(startMask) > 0) {
             run(back, backTimes);
@@ -10273,88 +10331,105 @@ bool Timeline::trackShape(int id, int index, int mask, qint64 frame, const QVect
             if (!cancel->load())
                 run(forward, forwardTimes);
         }
-        std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.time < b.time; });
+        post(true);
+        const qsizetype tracked = found.size();
+        std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
         // A 1-2-1 pass over neighbouring frames (box and points): the
         // model's edges flicker by a pixel or two from frame to frame.
         if (found.size() >= 3) {
-            const QVector<Found> raw = found;
+            const TrackedShapes raw = found;
             const char *boxKeys[] = {"maskX", "maskY", "maskWidth", "maskHeight"};
             for (int i = 1; i + 1 < raw.size(); ++i) {
                 for (const char *key : boxKeys)
-                    found[i].values[key] = (raw[i - 1].values.value(key).toDouble() + 2 * raw[i].values.value(key).toDouble()
-                                            + raw[i + 1].values.value(key).toDouble()) / 4;
-                const QVector<QPointF> a = maskshape::parsePoints(raw[i - 1].values.value("maskPoints").toString());
-                const QVector<QPointF> b = maskshape::parsePoints(raw[i].values.value("maskPoints").toString());
-                const QVector<QPointF> c = maskshape::parsePoints(raw[i + 1].values.value("maskPoints").toString());
+                    found[i].second[key] = (raw[i - 1].second.value(key).toDouble() + 2 * raw[i].second.value(key).toDouble()
+                                            + raw[i + 1].second.value(key).toDouble()) / 4;
+                const QVector<QPointF> a = maskshape::parsePoints(raw[i - 1].second.value("maskPoints").toString());
+                const QVector<QPointF> b = maskshape::parsePoints(raw[i].second.value("maskPoints").toString());
+                const QVector<QPointF> c = maskshape::parsePoints(raw[i + 1].second.value("maskPoints").toString());
                 if (a.size() == b.size() && c.size() == b.size()) {
                     QVector<QPointF> mid(b.size());
                     for (int k = 0; k < b.size(); ++k)
                         mid[k] = (a[k] + 2 * b[k] + c[k]) / 4;
-                    found[i].values["maskPoints"] = maskshape::formatPoints(mid);
+                    found[i].second["maskPoints"] = maskshape::formatPoints(mid);
                 }
             }
         }
-        QMetaObject::invokeMethod(qApp, [self, id, index, startTime, found, K, sequence, effectType, problem, lostAt] {
+        if (tracked > 0)
+            qInfo("AI Shape tracked %lld frames in %.1f s (%lld ms a frame)", static_cast<long long>(tracked), clock.elapsed() / 1000.0,
+                  static_cast<long long>(clock.elapsed() / tracked));
+        QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, found, sequence, effectType, problem, lostAt, mergeKey] {
             if (!self)
                 return;
             self->m_maskTracking = false;
             emit self->maskTrackingChanged();
-            const Clip *now = self->m_state.find(id);
             if (lostAt >= 0)
                 emit self->message(tr("AI Shape tracking lost the object at %1; the frames before it are keyed.").arg(self->timecode(lostAt)));
             else if (found.isEmpty() && !problem.isEmpty())
                 emit self->message(problem);
-            if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size() || now->effects[index].type != effectType)
-                return;
-            const QStringList boxKeys{K("X"), K("Y"), K("Width"), K("Height")};
-            const QStringList names{"maskX", "maskY", "maskWidth", "maskHeight"};
-            self->edit(tr("Track Mask"), [&](TimelineState &state) {
-                Clip *target = state.find(id);
-                Effect &fx = target->effects[index];
-                // The mask as it stands is the first key; a box mask becomes
-                // the polygon of its corners (or the ellipse's outline).
-                const QString shapeKey = K("Shape"), pointsKey = K("Points"), shapesKey = K("Shapes");
-                const int shape = int(fx.param(shapeKey, startTime));
-                QString startPoints = fx.strings.value(pointsKey).toString();
-                if (shape == maskshape::Ellipse || shape == maskshape::Rectangle || startPoints.isEmpty()) {
-                    QVector<QPointF> corners;
-                    if (shape == maskshape::Ellipse)
-                        for (int k = 0; k < 64; ++k)
-                            corners.append(QPointF(0.5 * std::cos(2 * M_PI * k / 64), 0.5 * std::sin(2 * M_PI * k / 64)));
-                    else
-                        corners = maskshape::defaultPoints();
-                    startPoints = maskshape::formatPoints(corners);
-                    fx.strings[pointsKey] = startPoints;
-                }
-                QVector<QPair<double, QString>> keys = effects::parseShapeKeys(fx.strings.value(shapesKey).toString());
-                keys.removeIf([&](const auto &k) { return std::any_of(found.begin(), found.end(), [&](const auto &f) { return std::abs(f.time - k.first) < 1e-6; }); });
-                if (!std::any_of(keys.begin(), keys.end(), [&](const auto &k) { return std::abs(k.first - startTime) < 1e-6; }))
-                    keys.append({startTime, startPoints});
-                for (const auto &f : found)
-                    keys.append({f.time, f.values.value("maskPoints").toString()});
-                std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-                fx.strings[shapesKey] = effects::formatShapeKeys(keys);
-                state.setParam(id, index, shapeKey, maskshape::Polygon, startTime);
-                // The traced shapes stand upright: a turned mask turns back
-                // to 0 over the first tracked frame.
-                QStringList keyed = boxKeys;
-                QStringList named = names;
-                if (std::abs(fx.param(K("Rotation"), startTime)) > 1e-6) {
-                    keyed << K("Rotation");
-                    named << "maskRotation";
-                }
-                for (const QString &key : keyed) {
-                    state.setAnimated(id, index, key, true, startTime);
-                    state.setParam(id, index, key, state.find(id)->effects[index].param(key, startTime), startTime);
-                }
-                for (const auto &f : found)
-                    for (int k = 0; k < keyed.size(); ++k)
-                        state.setParam(id, index, keyed[k], f.values.value(named[k]).toDouble(), f.time);
-            });
-            emit self->maskTracked(id, int(found.size()));
+            // The smoothed shapes over the ones written while tracking.
+            if (self->applyTrackedShapes(id, index, mask, startTime, found, sequence, effectType, mergeKey))
+                emit self->maskTracked(id, int(found.size()));
         }, Qt::QueuedConnection);
     });
     return true;
+}
+
+// AI Shape tracking's results on the mask: the shape and its box keyed at
+// each tracked frame, the mask as it stood keyed at the start. One History
+// step per tracking run (`mergeKey`), however many times it's called.
+bool Timeline::applyTrackedShapes(int id, int index, int mask, double startTime, const TrackedShapes &found, int sequence,
+                                  const QString &effectType, const QString &mergeKey)
+{
+    const Clip *now = m_state.find(id);
+    if (found.isEmpty() || !now || m_active != sequence || index >= now->effects.size() || now->effects[index].type != effectType)
+        return false;
+    const auto K = [mask](const char *suffix) { return effects::maskKey(mask, QLatin1StringView(suffix)); };
+    const QStringList boxKeys{K("X"), K("Y"), K("Width"), K("Height")};
+    const QStringList names{"maskX", "maskY", "maskWidth", "maskHeight"};
+    return edit(tr("Track Mask"), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        Effect &fx = target->effects[index];
+        // The mask as it stands is the first key; a box mask becomes
+        // the polygon of its corners (or the ellipse's outline).
+        const QString shapeKey = K("Shape"), pointsKey = K("Points"), shapesKey = K("Shapes");
+        const int shape = int(fx.param(shapeKey, startTime));
+        QString startPoints = fx.strings.value(pointsKey).toString();
+        if (shape == maskshape::Ellipse || shape == maskshape::Rectangle || startPoints.isEmpty()) {
+            QVector<QPointF> corners;
+            if (shape == maskshape::Ellipse)
+                for (int k = 0; k < 64; ++k)
+                    corners.append(QPointF(0.5 * std::cos(2 * M_PI * k / 64), 0.5 * std::sin(2 * M_PI * k / 64)));
+            else
+                corners = maskshape::defaultPoints();
+            startPoints = maskshape::formatPoints(corners);
+            fx.strings[pointsKey] = startPoints;
+        }
+        QVector<QPair<double, QString>> keys = effects::parseShapeKeys(fx.strings.value(shapesKey).toString());
+        keys.removeIf([&](const auto &k) { return std::any_of(found.begin(), found.end(), [&](const auto &f) { return std::abs(f.first - k.first) < 1e-6; }); });
+        if (!std::any_of(keys.begin(), keys.end(), [&](const auto &k) { return std::abs(k.first - startTime) < 1e-6; }))
+            keys.append({startTime, startPoints});
+        for (const auto &f : found)
+            keys.append({f.first, f.second.value("maskPoints").toString()});
+        std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        fx.strings[shapesKey] = effects::formatShapeKeys(keys);
+        state.setParam(id, index, shapeKey, maskshape::Polygon, startTime);
+        // The traced shapes stand upright: a turned mask turns back
+        // to 0 over the first tracked frame.
+        QStringList keyed = boxKeys;
+        QStringList named = names;
+        if (std::abs(fx.param(K("Rotation"), startTime)) > 1e-6) {
+            keyed << K("Rotation");
+            named << "maskRotation";
+        }
+        for (const QString &key : keyed) {
+            if (!state.find(id)->effects[index].params.value(key).animated())
+                state.setAnimated(id, index, key, true, startTime);
+            state.setParam(id, index, key, state.find(id)->effects[index].param(key, startTime), startTime);
+        }
+        for (const auto &f : found)
+            for (int k = 0; k < keyed.size(); ++k)
+                state.setParam(id, index, keyed[k], f.second.value(named[k]).toDouble(), f.first);
+    }, mergeKey);
 }
 
 // Color Mode's rule: only Clip operations are keyframed, masked and
@@ -10623,6 +10698,19 @@ bool Timeline::resetEffect(int id, int index)
     });
 }
 
+QString Timeline::lookPreviewId(int id, qint64 frame, const QString &look) const
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->path.isEmpty() || look.isEmpty())
+        return {};
+    const double at = std::clamp(double(frame), double(clip->start), double(qMax(clip->start, clip->end() - 1)));
+    const double fps = m_state.fps() > 0 ? m_state.fps() : 30;
+    const qint64 us = qint64(std::llround(qMax(0.0, clip->sourceAt(at)) / fps * 1e6));
+    // Paths in hex: no URL decoding can split them.
+    return QString::number(us) + u'/' + QString::fromLatin1(clip->path.toUtf8().toHex()) + u'/'
+           + QString::fromLatin1(look.toUtf8().toHex());
+}
+
 qint64 Timeline::nextKey(int id, qint64 frame, bool forward) const
 {
     const Clip *clip = m_state.find(id);
@@ -10643,6 +10731,25 @@ qint64 Timeline::nextKey(int id, qint64 frame, bool forward) const
     return (best < 0 || best == std::numeric_limits<qint64>::max()) ? frame : best;
 }
 
+QTransform Timeline::graphicMotion(const Clip &clip, qint64 frame) const
+{
+    const double time = keyTime(clip, frame);
+    const double W = m_state.width, H = m_state.height;
+    const double scale = clip.param("motion", "scale", time, 100) / 100.0;
+    const double scaleWidth = clip.param("motion", "uniform", time, 1) >= 0.5 ? scale : clip.param("motion", "scaleWidth", time, 100) / 100.0;
+    const QPointF anchor(clip.param("motion", "anchorX", time, 0), clip.param("motion", "anchorY", time, 0));
+    const QPointF center = QPointF(W / 2 + clip.param("motion", "x", time, 0), H / 2 + clip.param("motion", "y", time, 0))
+                           + Compositor::rollOffset(clip, frame - clip.start, time, QSizeF(W, H)) * scale;
+    // Scaled about the center, turned about the anchor (the compositor's order).
+    QTransform motion;
+    motion.translate(center.x() + anchor.x(), center.y() + anchor.y());
+    motion.rotate(clip.param("motion", "rotation", time, 0));
+    motion.translate(-anchor.x(), -anchor.y());
+    motion.scale(scaleWidth, scale);
+    motion.translate(-W / 2, -H / 2);
+    return motion;
+}
+
 QVariantList Timeline::graphicLayers(int id, qint64 frame) const
 {
     const Clip *clip = m_state.find(id);
@@ -10653,13 +10760,7 @@ QVariantList Timeline::graphicLayers(int id, qint64 frame) const
     const double W = m_state.width, H = m_state.height;
     const double clipScale = clip->param("motion", "scale", time, 100) / 100.0;
     const double clipRotation = clip->param("motion", "rotation", time, 0);
-    const QPointF clipCenter = QPointF(W / 2 + clip->param("motion", "x", time, 0), H / 2 + clip->param("motion", "y", time, 0))
-                               + Compositor::rollOffset(*clip, frame - clip->start, time, QSizeF(W, H)) * clipScale;
-    QTransform motion;
-    motion.translate(clipCenter.x(), clipCenter.y());
-    motion.rotate(clipRotation);
-    motion.scale(clipScale, clipScale);
-    motion.translate(-W / 2, -H / 2);
+    const QTransform motion = graphicMotion(*clip, frame);
     const QVector<Effect> pinned = Compositor::pinLayers(clip->effects, time, QSizeF(W, H));
     for (int i = 0; i < pinned.size(); ++i) {
         const Effect &e = pinned[i];
@@ -10681,6 +10782,7 @@ QVariantList Timeline::graphicLayers(int id, qint64 frame) const
                                 {"weight", e.strings.value("weight", "Bold").toString()},
                                 {"italic", e.strings.value("style").toString() == "Italic"},
                                 {"align", e.strings.value("align", "Center").toString()},
+                                {"paragraph", e.type == QLatin1String("text") && e.param("boxWidth", time) > 0},
                                 {"color", e.strings.value("color", "#ffffff").toString()}});
     }
     return list;
@@ -10702,7 +10804,11 @@ int Timeline::pictureClipAt(qint64 frame, double x, double y, bool fitToFrame) c
         const double px = b.value("cx").toDouble() + ax, py = b.value("cy").toDouble() + ay; // the pivot
         const double dx = x - px, dy = y - py;
         const double lx = std::cos(-a) * dx - std::sin(-a) * dy + ax, ly = std::sin(-a) * dx + std::cos(-a) * dy + ay;
-        if (std::abs(lx) <= b.value("w").toDouble() / 2 && std::abs(ly) <= b.value("h").toDouble() / 2) {
+        // A graphic is picked on what it draws, not its whole frame.
+        const bool hugs = b.contains("bw");
+        const double bx = b.value("bx").toDouble(), by = b.value("by").toDouble();
+        const double bw = b.value(hugs ? "bw" : "w").toDouble(), bh = b.value(hugs ? "bh" : "h").toDouble();
+        if (std::abs(lx - bx) <= bw / 2 && std::abs(ly - by) <= bh / 2) {
             best = clip.id;
             bestTrack = clip.track;
         }
@@ -10763,7 +10869,7 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame, int effe
                 {"transformEffect", true},
                 {"motionIndex", effect}};
     }
-    return {{"valid", true},
+    QVariantMap bounds{{"valid", true},
             {"start", clip->start},
             {"end", clip->end()},
             {"cx", m_state.width / 2.0 + clip->param("motion", "x", time, 0)},
@@ -10779,6 +10885,23 @@ QVariantMap Timeline::clipBounds(int id, qint64 frame, bool fitToFrame, int effe
             {"ax", clip->param("motion", "anchorX", time, 0)},
             {"ay", clip->param("motion", "anchorY", time, 0)},
             {"motionIndex", [clip] { for (int i = 0; i < clip->effects.size(); ++i) if (clip->effects[i].type == "motion") return i; return -1; }()}};
+    // A graphic's box hugs what it draws (every layer's box, a credit roll's
+    // offset with it), not the whole frame its layers sit in.
+    if (clip->kind == "title") {
+        const QSizeF frameSize(m_state.width, m_state.height);
+        QRectF content;
+        for (const Effect &e : Compositor::pinLayers(clip->effects, time, frameSize))
+            if (e.enabled && effects::isLayer(e.type))
+                content = content.united(Compositor::layerFrameRect(e, time));
+        if (content.isValid()) {
+            const QPointF offset = content.center() + Compositor::rollOffset(*clip, frame - clip->start, time, frameSize);
+            bounds.insert("bx", offset.x() * scaleWidth);
+            bounds.insert("by", offset.y() * scale);
+            bounds.insert("bw", content.width() * scaleWidth);
+            bounds.insert("bh", content.height() * scale);
+        }
+    }
+    return bounds;
 }
 
 QVariant Timeline::clipBoundsIfChanged(int id, qint64 frame, bool fitToFrame, const QVariantMap &previous, int effect) const
@@ -10822,6 +10945,9 @@ Timeline::BandTarget Timeline::bandTarget(const Clip &clip) const
     const QVariantMap picked = pickedIt != clip.item.constEnd() ? pickedIt->toMap() : QVariantMap();
     int index = picked.value("index", -1).toInt();
     QString key = picked.value("key").toString();
+    // Time Remapping, picked on the clip (it isn't one of its effects).
+    if (index == BandTimeRemap && clip.video)
+        return {"timeRemap", "speed", "speed"};
     const QString &trackMode = m_state.validTrack(clip.track) ? m_state.tracks.at(clip.track).keyframes : QString();
     if (!(index >= 0 && index < clip.effects.size() && clip.effects[index].params.contains(key))
         && trackMode.startsWith(QLatin1String("fx:"))) {
@@ -10951,7 +11077,8 @@ bool Timeline::setClipBand(int id, int index, const QString &key)
     const Clip *clip = m_state.find(id);
     if (!clip)
         return false;
-    if (!key.isEmpty() && (index < 0 || index >= clip->effects.size() || !clip->effects[index].params.contains(key)))
+    const bool remap = index == BandTimeRemap && key == QLatin1String("speed") && clip->video && clip->kind == QLatin1String("media");
+    if (!key.isEmpty() && !remap && (index < 0 || index >= clip->effects.size() || !clip->effects[index].params.contains(key)))
         return false;
     return edit(tr("Show Clip Keyframes"), [&](TimelineState &state) {
         Clip *c = state.find(id);
@@ -11032,6 +11159,10 @@ QVariantList Timeline::bandChoices(int id) const
         if (!params.isEmpty())
             out.append(QVariantMap{{"index", i}, {"name", def->name}, {"type", effect.type}, {"params", params}});
     }
+    // Time Remapping's speed, as the track header offers it.
+    if (clip->video && clip->kind == QLatin1String("media"))
+        out.append(QVariantMap{{"index", BandTimeRemap}, {"name", tr("Time Remapping")}, {"type", "timeRemap"},
+                               {"params", QVariantList{QVariantMap{{"key", "speed"}, {"label", tr("Speed")}, {"shown", shown.kind == QLatin1String("speed")}}}}});
     return out;
 }
 

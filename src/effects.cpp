@@ -777,6 +777,8 @@ static QVector<EffectDef> builtinCatalog()
                                                      // Paragraph text (the Type tool dragged): lines wrap at this
                                                      // width; 0 is point text, one line per Return.
                                                      {"boxWidth", tr("Text Box Width"), 0, 0, 20000, 1, 0, "", {}, false},
+                                                     // Its height: lines past it stay hidden; 0 grows with the text.
+                                                     {"boxHeight", tr("Text Box Height"), 0, 0, 20000, 1, 0, "", {}, false},
                                                      // Text on a path (textpath.h): the guide's size, where
                                                      // the text sits on it, and how.
                                                      {"pathWidth", tr("Path Width"), 800, 1, 20000, 1, 0, ""},

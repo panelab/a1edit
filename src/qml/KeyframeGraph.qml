@@ -14,6 +14,11 @@ Item {
     property real laneWidth: 200
     property real clipStart: 0
     property real clipLength: 1
+    // Where a key may go in time (the clip, not just the part in view) and
+    // how a dragged key snaps: Effect Controls passes its own rule.
+    property real keyFirst: clipStart
+    property real keyLast: clipStart + clipLength - 1
+    property var snapFrame: (frame, force) => frame
     property bool locked: false
     readonly property real valueHeight: 92
     readonly property real velocityHeight: 58
@@ -275,6 +280,12 @@ Item {
         // What the press caught: {kind: "key"|"handle"|"vhandle", key, index, side}.
         property var grab: null
         property real keyFrame
+        // A key's drag: where it started (frame, value, pointer) and the
+        // index it had in the graph (frozen while dragging).
+        property real startFrame
+        property real startValue
+        property point pressAt
+        property int grabIndex: -1
         function hit(px, py) {
             const x = px + graph.laneLeft
             const fps = timeline.fps
@@ -320,7 +331,12 @@ Item {
                 return
             }
             graph.frozen = true
-            keyFrame = graph.graphs[grab.key].keys[grab.index].frame
+            const k0 = graph.graphs[grab.key].keys[grab.index]
+            keyFrame = k0.frame
+            startFrame = k0.frame
+            startValue = k0.value
+            grabIndex = grab.index
+            pressAt = Qt.point(event.x, event.y)
             // One drag (a Ctrl-drag's switch to Bezier included) is one undo step.
             timeline.beginGesture()
             dragged = false
@@ -356,23 +372,45 @@ Item {
             }
             if (!pressed || !grab)
                 return
-            dragged = true
             const g = graph.graphs[grab.key]
             const list = g.keys
-            const i = list.findIndex(k => Math.abs(k.frame - keyFrame) < 0.5)
-            if (i < 0)
+            const i = grab.kind === "key" ? grabIndex : list.findIndex(k => Math.abs(k.frame - keyFrame) < 0.5)
+            if (i < 0 || i >= list.length)
                 return
             const k = list[i], s = graph.spans(list, i)
             const x = event.x + graph.laneLeft
             if (grab.kind === "key") {
-                timeline.moveKey(graph.clipId, graph.effectIndex, grab.key, k.frame, k.frame, graph.valueOf(event.y))
-                graph.valueReadout = graph.valueText(graph.valueOf(event.y))
+                // A key moves in time and value, as in Premiere's graph. Shift
+                // keeps it to the way the pointer has gone further, and a
+                // move in time then snaps as a Shift-drag on the lane does.
+                const dx = event.x - pressAt.x, dy = event.y - pressAt.y
+                if (!dragged && Math.hypot(dx, dy) < 3)
+                    return
+                dragged = true
+                const constrain = (event.modifiers & Qt.ShiftModifier) !== 0
+                const alongTime = Math.abs(dx) >= Math.abs(dy)
+                // Between its neighbours (the graph is frozen while dragging)
+                // and inside the clip.
+                const lo = i > 0 ? list[i - 1].frame + 1 : graph.keyFirst
+                const hi = i + 1 < list.length ? list[i + 1].frame - 1 : graph.keyLast
+                let to = startFrame
+                if (!constrain || alongTime) {
+                    to = Math.round(startFrame + dx / Math.max(1e-6, graph.laneWidth) * graph.clipLength)
+                    if (constrain)
+                        to = Math.round(graph.snapFrame(to, true))
+                    to = Math.max(lo, Math.min(hi, to))
+                }
+                const value = constrain && alongTime ? startValue : graph.valueOf(event.y)
+                if (timeline.moveKey(graph.clipId, graph.effectIndex, grab.key, keyFrame, to, value))
+                    keyFrame = to
+                graph.valueReadout = graph.valueText(value)
                 graph.velocityReadout = ""
                 return
             }
             const span = grab.side < 0 ? s.before : s.after
             if (span <= 0)
                 return
+            dragged = true
             const influence = Math.max(0.01, Math.min(1, Math.abs(graph.frameOf(x) - k.frame) / span))
             let speed
             if (grab.kind === "handle") {

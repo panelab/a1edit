@@ -49,6 +49,8 @@
 #include "interfacebackend.h"
 #include "parallel.h"
 #include "perfprobe.h"
+#include "textviewportsweep.h"
+#include "movecoalescer.h"
 #include "player.h"
 #include "filepicker.h"
 #include "portalfilepicker.h"
@@ -59,6 +61,7 @@
 #include "voicesession.h"
 #include "programview.h"
 #include "scopes.h"
+#include "screencolor.h"
 #include "collab.h"
 #include "keymap.h"
 #include "windowfilters.h"
@@ -322,6 +325,19 @@ int main(int argc, char *argv[])
         if (!uiGpuProblem.isEmpty())
             qWarning("Drawing without the GPU: %s", qPrintable(uiGpuProblem));
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
+
+    // The GPU's pipelines kept on disk between runs: the transition shader's
+    // pipeline took 14.5 s to compile on every launch on NVIDIA's Vulkan
+    // driver, the window frozen meanwhile ("not responding"). With the
+    // cache, only the first launch after an install or a driver update pays.
+    if (!softwareUi && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_SAVE")
+        && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_LOAD")) {
+        const QString folder = apppaths::writable(QStandardPaths::CacheLocation);
+        QDir().mkpath(folder);
+        const QByteArray file = QFile::encodeName(folder + "/pipelines.qtcache");
+        qputenv("QSG_RHI_PIPELINE_CACHE_SAVE", file);
+        qputenv("QSG_RHI_PIPELINE_CACHE_LOAD", file);
     }
 
     // Matches the window to a1edit.desktop, so the compositor and the
@@ -897,6 +913,12 @@ int main(int argc, char *argv[])
     bgremove::MatteTool matteTool(&timeline);
     QObject::connect(&matteTool, &bgremove::MatteTool::changed, &program, resync);
     // The optional AI models, and the Object Mask tool's live selection.
+    // On the GPU unless that's switched off (sessions reopen on a change).
+    aimodels::setUseGpu(prefs.get("aiUseGpu").toBool());
+    QObject::connect(&prefs, &Settings::changed, &app, [&prefs](const QString &key) {
+        if (key == "aiUseGpu")
+            aimodels::setUseGpu(prefs.get("aiUseGpu").toBool());
+    });
     aimodels::AiModels aiModels;
     // A model arriving: analyses that failed for want of it may run now.
     QObject::connect(&aiModels, &aimodels::AiModels::installed, &program, [resync] {
@@ -917,6 +939,8 @@ int main(int argc, char *argv[])
     qmlRegisterType<KeyedListModel>("A1Edit", 1, 0, "KeyedListModel");
     qmlRegisterType<SequenceIndexModel>("A1Edit", 1, 0, "SequenceIndexModel");
     qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScopeSource", ScopeSource::instance());
+    // The swatches' eyedropper, reading anywhere on screen (screencolor.h).
+    qmlRegisterSingletonInstance("A1Edit", 1, 0, "ScreenColor", new ScreenColor(&app));
     qmlRegisterUncreatableType<Player>("A1Edit", 1, 0, "Player", "Players come from C++");
     qmlRegisterUncreatableType<FilePicker>("A1Edit", 1, 0, "FilePicker", "Pickers come from C++");
 
@@ -956,6 +980,7 @@ int main(int argc, char *argv[])
             engine.collectGarbage();
     });
     engine.addImageProvider("thumb", new ThumbnailProvider);
+    engine.addImageProvider("lookpreview", new LookPreviewProvider);
     engine.addImageProvider("icon", new IconProvider);
     engine.addImageProvider("seqthumb", new SequenceThumbProvider);
     engine.addImageProvider("srcfx", new SourceFxThumbProvider);
@@ -1197,6 +1222,14 @@ int main(int argc, char *argv[])
                                     app.arguments().mid(1));
             QCoreApplication::exit(3);
         }, Qt::QueuedConnection);
+    }
+
+    // Empty Texts made every panel resize walk the whole window
+    // (textviewportsweep.h).
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+        new TextViewportSweep(window);
+        // A backlog of pointer moves is handled as its last one (movecoalescer.h).
+        new MoveCoalescer(window);
     }
 
     // A1EDIT_PERF=1 measures stalls and frame times (perfprobe.h); scripts

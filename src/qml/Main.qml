@@ -678,10 +678,16 @@ ApplicationWindow {
         if (Ui.activePanel === "text" && textPanel.pasteTranscript())
             return
         // Band keys copied on the Timeline go back on the picked clip under
-        // the playhead (else the first picked).
+        // the playhead (else the first picked): of a linked pair, the one
+        // with the copied effect (Volume keys go to the audio).
         if (Ui.activePanel === "timeline" && Ui.keyClipboardBand && Ui.keyClipboard.length > 0 && timeline.selection.length > 0) {
-            const under = timeline.selection.find(id => { const c = timeline.clip(id); return c && program.position >= c.start && program.position < c.start + c.length })
-            if (timeline.pasteKeys(under || timeline.selection[0], Ui.keyClipboard, program.position))
+            const type = Ui.keyClipboard[0].type
+            const clips = timeline.selection.map(id => ({ id: id, c: timeline.clip(id) })).filter(p => !!p.c)
+            const fits = clips.filter(p => (p.c.effects || []).some(e => e.type === type))
+            const pool = fits.length > 0 ? fits : clips
+            const under = pool.find(p => program.position >= p.c.start && program.position < p.c.start + p.c.length)
+            const target = under || pool[0]
+            if (target && timeline.pasteKeys(target.id, Ui.keyClipboard, program.position))
                 return
         }
         if (Ui.activePanel === "effectControls" && Ui.keyClipboard.length > 0) {
@@ -1516,7 +1522,21 @@ ApplicationWindow {
                 else timeline.addMarker(program.position)
             } },
             { id: "markers.edit", label: qsTr("Edit Marker…"), category: qsTr("Markers"), keys: [], enabled: () => timeline.markerIndexAt(program.position) >= 0, run: () => Ui.editMarker(program.position) },
-            { id: "markers.clear", label: qsTr("Clear Selected Marker"), category: qsTr("Markers"), keys: ["Ctrl+Alt+M"], enabled: () => timeline.markerIndexAt(program.position) >= 0, run: () => timeline.removeMarker(program.position) },
+            // The markers picked on the ruler (one undo step), else the one at the playhead.
+            { id: "markers.clear", label: qsTr("Clear Selected Marker"), category: qsTr("Markers"), keys: ["Ctrl+Alt+M"],
+              enabled: () => Ui.pickedMarkers.length > 0 || timeline.markerIndexAt(program.position) >= 0,
+              run: () => {
+                  const picked = Ui.pickedMarkers.filter(f => timeline.markerIndexAt(f) >= 0)
+                  Ui.pickedMarkers = []
+                  if (picked.length === 0) {
+                      timeline.removeMarker(program.position)
+                      return
+                  }
+                  timeline.beginGesture()
+                  for (const f of picked)
+                      timeline.removeMarker(f)
+                  timeline.endGesture()
+              } },
             { id: "markers.clearAll", label: qsTr("Clear All Markers"), category: qsTr("Markers"), keys: ["Ctrl+Alt+Shift+M"], enabled: () => timeline.markers.length > 0, run: () => timeline.clearMarkers() },
             { id: "lumetri.saveCube", label: qsTr("Save .cube…"), category: qsTr("Color"), keys: [], enabled: () => lumetriPanel.targetId !== 0,
               run: () => win.saveFile("lumetriCube", qsTr("Save .cube"), (lumetriPanel.target.name || "Lumetri").replace(/\.[^.]*$/, "") + ".cube", qsTr("Cube LUTs"), ["*.cube"]) },
