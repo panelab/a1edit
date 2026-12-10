@@ -37,6 +37,16 @@
   "note": "Ctrl+wheel switches to up and down"
  },
  {
+  "eval": "Ui.transitionClipboard.x = Ui.transitionClipboard.lanes.contentX; Ui.transitionClipboard.audio = timelinePanel.audioScroll; 0"
+ },
+ {
+  "wheel": "[Ui.transitionClipboard.at[0], Ui.transitionClipboard.at[1], 120, 0, '', 'shift']"
+ },
+ {
+  "check": "Ui.transitionClipboard.lanes.contentX < Ui.transitionClipboard.x && timelinePanel.audioScroll === Ui.transitionClipboard.audio",
+  "note": "Shift+wheel goes across with Horizontal scrolling too, not up and down"
+ },
+ {
   "eval": "Ui.transitionClipboard.ppf = timelinePanel.ppf !== undefined ? timelinePanel.ppf : 0; Ui.transitionClipboard.w = Ui.transitionClipboard.lanes.contentWidth"
  },
  {
