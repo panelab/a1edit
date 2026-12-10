@@ -22268,6 +22268,34 @@ private slots:
         // Inverted, the text keeps only its letters: the corner goes.
         mask.params["maskInvert"].value = 1;
         QCOMPARE(Compositor::renderGraphic({under, mask}, 0, 0.25, QSize(1920, 1080)).pixelColor(10, 10).alpha(), 0);
+        // Paragraph text: the box is its size, long lines wrap inside its
+        // width, and lines past its height stay hidden.
+        Effect para = effects::make("text");
+        para.strings["text"] = "one two three four five six seven eight nine ten eleven twelve";
+        para.params["size"].value = 50;
+        para.params["boxWidth"].value = 300;
+        const QRectF grown = Compositor::layerBox(para, 0);
+        QCOMPARE(grown.width(), 300.0);
+        QVERIFY(grown.height() > 150); // several lines
+        para.params["boxHeight"].value = 120;
+        QCOMPARE(Compositor::layerBox(para, 0).height(), 120.0);
+        // Drawn: ink only inside the box (centered: x 810-1110, y 480-600).
+        const auto inkOutside = [](const QImage &image) {
+            int ink = 0, outside = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (image.pixelColor(x, y).alpha() > 0) {
+                        ++ink;
+                        outside += x < 806 || x > 1114 || y < 470 || y > 610;
+                    }
+            return std::pair(ink, outside);
+        };
+        const auto [ink, outside] = inkOutside(Compositor::renderGraphic({para}, 0, 1, QSize(1920, 1080)));
+        QVERIFY(ink > 100);
+        QCOMPARE(outside, 0);
+        para.strings["text"] = QString(12, QChar('W'));     // one word wider than the box
+        para.params["boxHeight"].value = 120;
+        QCOMPARE(inkOutside(Compositor::renderGraphic({para}, 0, 1, QSize(1920, 1080))).second, 0);
         // Mask with Shape: a shape on top cuts its outline out of the one under
         // it; inverted, it keeps only that outline.
         Effect hole = effects::make("shape");

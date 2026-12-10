@@ -2,6 +2,7 @@
 #include "asyncimageresponse.h"
 
 #include "audiodecoder.h"
+#include "colorlut.h"
 #include "compositor.h"
 #include "mediainfo.h"
 #include "timeline.h"
@@ -208,6 +209,48 @@ QImage ThumbnailProvider::render(const QString &path, qint64 us, QSize size, boo
 QQuickImageResponse *ThumbnailProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
     return new ThumbnailResponse(id, requestedSize);
+}
+
+QImage LookPreviewProvider::render(const QString &path, qint64 us, const QString &look, QSize size)
+{
+    QImage frame = ThumbnailProvider::render(path, us, size.isValid() ? size : QSize(320, 180));
+    if (frame.isNull() || look.isEmpty())
+        return frame;
+    const std::shared_ptr<const ColorLut> lut = lumetri::loadCube(look); // cached by path
+    if (!lut || lut->isNull())
+        return frame;
+    frame = frame.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < frame.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+        for (int x = 0; x < frame.width(); ++x) {
+            float r = qRed(line[x]) / 255.f, g = qGreen(line[x]) / 255.f, b = qBlue(line[x]) / 255.f;
+            lut->apply(r, g, b);
+            line[x] = qRgb(qBound(0, int(r * 255.f + 0.5f), 255), qBound(0, int(g * 255.f + 0.5f), 255),
+                           qBound(0, int(b * 255.f + 0.5f), 255));
+        }
+    }
+    return frame;
+}
+
+namespace {
+class LookPreviewResponse : public AsyncImageResponse {
+public:
+    LookPreviewResponse(const QString &id, QSize size)
+    {
+        const qint64 us = id.section('/', 0, 0).toLongLong();
+        const QString path = QString::fromUtf8(QByteArray::fromHex(id.section('/', 1, 1).toLatin1()));
+        const QString look = QString::fromUtf8(QByteArray::fromHex(id.section('/', 2, 2).toLatin1()));
+        start(thumbnailPool(), [path, us, look, size] {
+            becomeBackgroundThread();
+            return LookPreviewProvider::render(path, us, look, size);
+        }, thumbnailOrder.fetch_add(1));
+    }
+};
+}
+
+QQuickImageResponse *LookPreviewProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new LookPreviewResponse(id, requestedSize);
 }
 
 namespace {
