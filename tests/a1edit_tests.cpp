@@ -1528,6 +1528,48 @@ private slots:
         same("added");
     }
 
+    // A scrub step over an unchanged clip remakes only its keyed values
+    // (params and colors): the texts at each frame are still those a fresh
+    // timeline makes there, and only the keyed parts are sent.
+    void clipPartsFollowThePlayhead()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(m_colors, 0).first().toInt();
+        for (const char *type : {"glow", "tint", "puppet"})
+            QVERIFY(timeline.addEffect({id}, type));
+        auto indexOf = [&](const QString &type) {
+            for (const QVariant &e : timeline.clip(id).value("effects").toList())
+                if (e.toMap().value("type").toString() == type)
+                    return e.toMap().value("index").toInt();
+            return -1;
+        };
+        QVERIFY(timeline.setAnimated(id, indexOf("glow"), "radius", true, 0));
+        QVERIFY(timeline.setParam(id, indexOf("glow"), "radius", 80, 20));
+        QVERIFY(timeline.setColorAnimated(id, indexOf("tint"), "white", true, 0));
+        QVERIFY(timeline.setColor(id, indexOf("tint"), "white", "#204060", 24));
+        QStringList held = timeline.clipParts(id, 2, {}).value("texts").toStringList();
+        for (const qint64 frame : {6, 7, 19, 3, 24, 30, 6}) {
+            const QVariantMap step = timeline.clipParts(id, frame, held);
+            Timeline fresh(&pool);
+            fresh.reset(timeline.state());
+            const QStringList theirs = fresh.clipParts(id, frame, {}).value("texts").toStringList();
+            QCOMPARE(step.value("count").toInt(), theirs.size());
+            const QVariantList at = step.value("at").toList();
+            const QStringList sent = step.value("texts").toStringList();
+            for (int i = 0; i < at.size(); ++i)
+                held[at[i].toInt()] = sent[i];
+            QCOMPARE(held, theirs);
+            // Only keyed parts move: the glow's radius and the tint's white.
+            QVERIFY(at.size() <= 2);
+            for (const QString &text : sent)
+                QVERIFY(text.contains("\"key\":\"radius\"") || text.contains("\"key\":\"white\""));
+        }
+    }
+
     // Graded clips across frames (audit A, compositor.cpp:2586/2603/2640,
     // re-checked): a still grade hands out the very same baked table every
     // frame, an edit or a keyframe gets a new one. A1EDIT_GPU_BENCH=1

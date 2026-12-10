@@ -1040,7 +1040,8 @@ Item {
                     model: ["topLeft", "topRight", "bottomLeft", "bottomRight"]
                     Rectangle {
                         required property string modelData
-                        readonly property string value: overlayText.textFor(overlayText.cfg[modelData] || "none")
+                        // Worked out only while overlays show (off by default).
+                        readonly property string value: overlayText.visible ? overlayText.textFor(overlayText.cfg[modelData] || "none") : ""
                         objectName: "overlay_" + modelData
                         visible: value !== ""
                         x: modelData.endsWith("Left") ? 6 : overlayText.width - width - 6
@@ -1481,7 +1482,9 @@ Item {
                             onClicked: trimView.looping ? trimView.stopLoop() : trimView.startLoop()
                         }
                         // The Large Trim Offset buttons: Preferences > Trim's offset.
-                        PButton { objectName: "trimBackMany"; text: "-" + Ui.largeTrimFrames(); onClicked: Ui.trimNudge(-Ui.largeTrimFrames()) }
+                        // Worked out only in trim mode: hidden, each looked the edit
+                        // point up on every playhead step.
+                        PButton { objectName: "trimBackMany"; text: trimView.visible ? "-" + Ui.largeTrimFrames() : ""; onClicked: Ui.trimNudge(-Ui.largeTrimFrames()) }
                         PButton { text: "-1"; onClicked: Ui.trimNudge(-1) }
                         PComboBox {
                             Layout.preferredWidth: 160
@@ -1492,7 +1495,7 @@ Item {
                             onActivated: (index) => Ui.trimKind = kinds[index]
                         }
                         PButton { text: "+1"; onClicked: Ui.trimNudge(1) }
-                        PButton { objectName: "trimForwardMany"; text: "+" + Ui.largeTrimFrames(); onClicked: Ui.trimNudge(Ui.largeTrimFrames()) }
+                        PButton { objectName: "trimForwardMany"; text: trimView.visible ? "+" + Ui.largeTrimFrames() : ""; onClicked: Ui.trimNudge(Ui.largeTrimFrames()) }
                         // Apply Default Transitions: video and audio on this edit.
                         IconButton {
                             objectName: "trimApplyTransitions"
@@ -2077,7 +2080,9 @@ Item {
                         id: recLabel
                         x: 20
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("Recording %1 · Stop").arg(timeline.timecode(Math.max(0, program.position - voiceOver.startFrame)))
+                        // Read only while it shows: hidden, it laid its text
+                        // out again on every playhead step.
+                        text: parent.visible && !monitor.isSource ? qsTr("Recording %1 · Stop").arg(timeline.timecode(Math.max(0, program.position - voiceOver.startFrame))) : ""
                         color: "white"
                         font.family: Style.font
                         font.pixelSize: Style.small
@@ -2259,8 +2264,19 @@ Item {
                 property int slot: 1
                 onEffectChanged: refresh()
                 onPickedSlotChanged: refresh()
-                property var geo: ({})
-                property var info: ({ shape: 0 })
+                property var geo: noGeo
+                property var info: noInfo
+                // No mask: these two, kept, so a scrub over a clip without
+                // one doesn't hand the outline and handle bindings a new
+                // empty object (and re-run them) on every step.
+                readonly property var noGeo: ({})
+                readonly property var noInfo: ({ shape: 0 })
+                function clearMask() {
+                    if (geo !== noGeo)
+                        geo = noGeo
+                    if (info !== noInfo)
+                        info = noInfo
+                }
                 property var drawn: []
                 // Points Undo took back while drawing, for Redo.
                 property var undone: []
@@ -2437,8 +2453,7 @@ Item {
                     if (program.playing && !drawing)
                         return // hidden while playing; refreshed when it stops
                     if (monitor.isSource || clipId <= 0) {
-                        geo = ({})
-                        info = ({ shape: 0 })
+                        clearMask()
                         return
                     }
                     // Placing the layer composes the frame (opening and
@@ -2452,8 +2467,7 @@ Item {
                         slot = used.indexOf(pickedSlot) >= 0 ? pickedSlot : used.length > 0 ? used[0] : pickedSlot
                     }
                     if (!drawing && !(timeline.maskOutline(clipId, program.position, 1000, 1000, effect, slot).shape > 0)) {
-                        geo = ({})
-                        info = ({ shape: 0 })
+                        clearMask()
                         // Cleared once: repainting the empty, monitor-sized
                         // canvas on every edit and click cost each one a copy
                         // of the whole bitmap.
