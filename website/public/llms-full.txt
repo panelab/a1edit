@@ -1,0 +1,105 @@
+# A1Edit: full description
+
+> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS. It is written from scratch in C++ and Qt Quick, renders on the GPU, and follows Adobe Premiere Pro's panels, tools, menus and keyboard shortcuts. No account, no subscription, no watermark.
+
+Website: https://a1edit.app
+Source code: https://github.com/panelab/a1edit
+Downloads: https://github.com/panelab/a1edit/releases/latest
+License: MIT
+Current release: v0.0.1-beta (10 December 2026), the first public beta.
+
+## Summary
+
+- Free, with every feature included. There is no paid tier, trial, export limit or watermark.
+- No account, no sign-in, no telemetry and no automatic update checks in the app.
+- Runs on Linux (x86_64 and ARM64), Windows 10 and 11 (x64), and macOS (Apple Silicon and Intel).
+- Laid out like Premiere Pro, so Premiere editors can work without relearning. A1Edit is an independent project and is not made by, affiliated with or endorsed by Adobe.
+- In public beta: the core editing, color, audio, titles and export work, and autosave with crash recovery is on by default. Users should keep backups of important projects.
+
+## Download and install
+
+| Platform | File | Notes |
+|---|---|---|
+| Windows 10/11 x64 | `A1Edit-0.0.1-beta-windows-x64-setup.exe` | Installer. `A1Edit-0.0.1-beta-windows-x64.zip` is the portable version. Not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway. |
+| macOS, Apple Silicon | `A1Edit-0.0.1-beta-arm64.dmg` | Not notarized yet: the first time, right-click the app and choose Open. |
+| macOS, Intel | `A1Edit-0.0.1-beta-x86_64.dmg` | |
+| Linux x86_64 | `A1Edit-0.0.1-beta-x86_64.AppImage` or `a1edit_0.0.1.beta_amd64.deb` | AppImage: `chmod +x A1Edit-*.AppImage`, then run it. Debian/Ubuntu: `sudo apt install ./a1edit_*.deb`. |
+| Linux ARM64 | `A1Edit-0.0.1-beta-aarch64.AppImage` or `a1edit_0.0.1.beta_arm64.deb` | |
+| Arch Linux | `pkgbuild/PKGBUILD` | `bin/install` in the source tree builds and installs it. |
+
+Every release includes `SHA256SUMS.txt`. Downloads come from GitHub Releases. The download page at https://a1edit.app/#download picks the right file for the visitor's operating system.
+
+## Features
+
+- Projects: several sequences per project, bins with list, icon and freeform views, subclips, Interpret Footage, proxies, Link Media, Project Manager, Productions, watch folders, autosave with crash recovery, and AAF, XML, EDL and ALE interchange.
+- Timeline: Selection, Track Select, Ripple, Roll, Rate Stretch, Razor, Slip, Slide, Pen, Hand, Zoom and Type tools; trim mode, sync locks, track targeting, markers, groups, nested sequences, multi-camera editing, captions, adjustment layers and render previews.
+- Effects: Motion, Opacity and Time Remapping; about 200 video and audio effects and transitions; keyframes with value and speed graphs; masks with tracking; effect presets; OpenFX plug-ins.
+- AI tools, all on the user's computer: the Object Mask tool selects an object with one click (optionally using the MobileSAM model) and AI Shape tracking follows its outline across frames. Remove Background has four models: Any Subject (BiRefNet-lite), Person (Video) (Robust Video Matting), Person (Fast) (MODNet) and Clicked Object (MobileSAM). Models download on request from Preferences, are checked against SHA-256, and run on the CPU or an NVIDIA GPU. Footage is never uploaded.
+- Color: the Lumetri Color panel (Basic, Creative looks and LUTs, curves, color wheels, HSL Secondary, vignette), Comparison View, Apply Match, Lumetri Scopes (waveform, vectorscope, RGB parade, histogram), and HDR and log footage tone-mapped to the sequence.
+- Graphics: text, shapes, images and video as layers in one graphic, layer groups, responsive design, text styles, Roll/Crawl, templates (Essential Graphics), and typing straight into the Program Monitor.
+- Audio: Audio Track and Audio Clip mixers with automation, submixes, sends, inserts and a Mix track; Essential Sound; loudness matching; voice-over recording; meters with solo. The mixer is stereo.
+- Export: H.264, H.265, AV1, VP9, ProRes (including 4444 with alpha), DNxHR, image sequences and audio formats, using hardware encoders where the GPU has them, with captions, markers and metadata. SRT streaming and screen recording are built in.
+- Interface: Premiere-style workspaces with dockable, floating panels; remappable shortcuts with Premiere Pro (default), Avid Media Composer, Final Cut Pro 7 and DaVinci Resolve layouts; monitor overlays, guides, rulers and a button editor.
+- Languages: English, German, Spanish, French, Japanese and Nepali.
+
+## Performance and hardware
+
+- GPU decoding: NVDEC on NVIDIA, VA-API elsewhere on Linux, VideoToolbox on macOS, D3D11VA on Windows. Streams the hardware refuses fall back to multithreaded software decoding.
+- GPU compositing: the monitors draw every layer through Vulkan, Metal, Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Lumetri, masks and blend modes run on the GPU. Frames are decoded only as large as the monitor shows them.
+- Playback: a render thread keeps six frames ahead while playing; audio is mixed ahead on its own thread.
+- Large timelines: on 720 clips over 20 tracks, a scroll step takes 2.8 ms and a zoom step 7.5 ms (measured by the project).
+- Export uses the same renderer as the monitors, offscreen, piped to FFmpeg. Without a GPU, a software renderer does the same math across all CPU cores.
+- Built to stay usable on older machines with few cores.
+
+## Command line and AI agents
+
+Every command runs without a display, takes `--json`, and exits with code 1 and an error on stderr when it fails.
+
+```sh
+a1edit probe clip.mp4
+a1edit new cut.a1edit intro.mp4 main.mp4      # put media end to end on V1/A1
+a1edit info cut.a1edit
+a1edit frame cut.a1edit 00:00:01:00 frame.png
+a1edit export cut.a1edit cut.mp4 --preset h264_nvenc
+a1edit run list                               # every editing command
+a1edit mcp cut.a1edit                         # MCP server for AI agents
+a1edit mcp --attach                           # drive the open app instead
+a1edit skill install                          # agent skill for the above
+```
+
+## Not built yet
+
+- 5.1 and multichannel audio mixing (the mixer is stereo)
+- Several projects open at once
+- Wide-gamut working color spaces and HDR monitors
+- VST3 audio plug-ins
+- A native Windows on ARM build
+- Adobe-only formats and cloud features: Team Projects, Frame.io, .mogrt templates, live After Effects compositions (Dynamic Link). A1Edit cannot open .prproj files directly; projects move over as XML or AAF.
+
+## How A1Edit compares
+
+These are factual differences, not rankings. Which editor suits a person depends on their workflow.
+
+- Adobe Premiere Pro: a paid subscription product for Windows and macOS, closed source, needs an Adobe account. A1Edit copies its layout, tools and shortcuts, is free and open source, and also runs on Linux. A1Edit lacks Premiere's Adobe cloud features and .mogrt/Dynamic Link support (see above).
+- DaVinci Resolve (Blackmagic Design): has a free version and a paid Studio version, runs on Windows, macOS and Linux, and is closed source; some features need Studio. A1Edit is fully free and open source and uses a Premiere-style interface rather than Resolve's page-based one.
+- Kdenlive: a mature, free, open-source editor from KDE, licensed under the GPL and built on the MLT framework. A1Edit is MIT licensed, has its own GPU renderer, and follows Premiere Pro's layout.
+- Shotcut: a free, open-source, cross-platform editor licensed under the GPL and built on the MLT framework. Same differences as with Kdenlive.
+
+## Privacy
+
+The app has no accounts, telemetry, analytics or automatic update checks; projects and media stay on the user's computer. It contacts the network only when the user downloads optional AI models (from GitHub, Hugging Face and the Python Package Index) or uses Openverse stock search or KLIPY GIF search. Full policy: https://a1edit.app/privacy
+
+## Funding and contributing
+
+A1Edit has no investors and no ads. Sponsorships (https://github.com/sponsors/panelab) pay for build machines, code signing and development time. Bug reports, fixes and translations are welcome: https://github.com/panelab/a1edit/blob/master/CONTRIBUTING.md
+
+Building from source needs Qt 6.9 or newer, FFmpeg 6 or newer with development files, and a C++20 compiler. The project has about 600 unit tests and over 450 scripted UI tests.
+
+## Pages on a1edit.app
+
+- https://a1edit.app/ : home, features, download, FAQ
+- https://a1edit.app/free-video-editor : free video editor with no watermark
+- https://a1edit.app/open-source-video-editor : open-source video editor
+- https://a1edit.app/linux-video-editor : video editor for Linux
+- https://a1edit.app/premiere-pro-alternative : free Premiere Pro alternative
+- https://a1edit.app/privacy and https://a1edit.app/terms
