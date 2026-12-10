@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QTransform>
 #include <QUndoStack>
 #include <atomic>
 #include <functional>
@@ -1511,7 +1512,10 @@ public:
     // center, size and rotation, for the monitor's transform handles.
     // `effect`: a Transform effect's index to give its box instead of
     // Motion's (its own position, scale, rotation and anchor; `rotationBase`
-    // the turn Motion adds), -1 for Motion's.
+    // the turn Motion adds), -1 for Motion's. A graphic's box is what it
+    // draws, not its whole frame: `bx`, `by` (its center's offset from the
+    // clip's center, Motion's scale applied but not its turn) and `bw`, `bh`
+    // (its size); `w`, `h` stay the frame's, the space effect points use.
     Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame, int effect = -1) const;
     // The type of clip `id`'s effect `index` ("" when none): cheap, without
     // handing over the whole clip.
@@ -1649,6 +1653,10 @@ private:
     QList<int> expand(const QList<int> &ids) const;
     void fixTargets();
     double keyTime(const Clip &clip, qint64 frame) const;
+    // A graphic's own frame into the sequence frame at `frame`: Motion's
+    // position, scale (Scale Width too), rotation about the anchor, and a
+    // credit roll's offset, as the compositor draws it.
+    QTransform graphicMotion(const Clip &clip, qint64 frame) const;
     int entryIndex(int id) const;
     // An entry's state, the live one for the active sequence (read loops
     // over m_sequences with this instead of copying library()).

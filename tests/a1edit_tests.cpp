@@ -22225,6 +22225,29 @@ private slots:
         Effect vertical = text;
         vertical.strings["orientation"] = "Vertical";
         QVERIFY(Compositor::layerBox(vertical, 0).height() > plain.height());
+        // One stacked column is about one character wide, and the box hugs
+        // the ink the renderer draws (what the monitor's box and the align
+        // buttons line up).
+        {
+            Effect column = text;
+            column.strings["text"] = "Crazyh";
+            column.strings["orientation"] = "Vertical";
+            const double size = column.param("size", 0);
+            const QRectF box = Compositor::layerBox(column, 0);
+            QVERIFY2(box.width() > size * 0.5 && box.width() < size * 1.6, qPrintable(QString::number(box.width())));
+            QVERIFY(box.height() > size * 5);
+            const QImage drawn = Compositor::renderGraphic({column}, 0, 1, QSize(1920, 1080));
+            int left = drawn.width(), right = -1;
+            for (int y = 0; y < drawn.height(); ++y)
+                for (int x = 0; x < drawn.width(); ++x)
+                    if (drawn.pixelColor(x, y).alpha() > 0) {
+                        left = std::min(left, x);
+                        right = std::max(right, x);
+                    }
+            QVERIFY(right >= left);
+            QVERIFY2(left >= 960 + box.left() - 2 && right <= 960 + box.right() + 2,
+                     qPrintable(QString("ink %1..%2, box %3..%4").arg(left).arg(right).arg(960 + box.left()).arg(960 + box.right())));
+        }
         Effect tsume = text;
         tsume.params["tsume"].value = 100;
         QVERIFY(Compositor::layerBox(tsume, 0).width() < plain.width());

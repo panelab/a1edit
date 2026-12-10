@@ -72,12 +72,15 @@ bool Timeline::alignLayers(int id, const QVariantList &indexes, const QString &h
     struct Item { int index; QRectF box; };
     QVector<Item> items;
     // Pinned layers line up where they show; the shift goes on their own values.
+    // Boxes are where the layers show in the video frame, through the clip's
+    // Motion: a moved or scaled graphic still aligns its text to the frame.
+    const QTransform motion = graphicMotion(*clip, frame);
     const QVector<Effect> pinned = Compositor::pinLayers(clip->effects, time, size);
     for (const QVariant &v : indexes) {
         const int i = v.toInt();
         if (i >= 0 && i < clip->effects.size() && effects::isLayer(clip->effects[i].type)
             && !std::any_of(items.begin(), items.end(), [i](const Item &it) { return it.index == i; }))
-            items.append({i, layerRect(pinned[i], time, size)});
+            items.append({i, motion.mapRect(layerRect(pinned[i], time, size))});
     }
     if (items.isEmpty())
         return false;
@@ -123,6 +126,14 @@ bool Timeline::alignLayers(int id, const QVariantList &indexes, const QString &h
             shifts[it.index] = d;
         }
     }
+    // Back from the video frame into the graphic's own: Motion's scale and
+    // turn undone (its position doesn't change a shift).
+    bool invertible = false;
+    const QTransform back = QTransform(motion.m11(), motion.m12(), motion.m21(), motion.m22(), 0, 0).inverted(&invertible);
+    if (!invertible)
+        return false;
+    for (QPointF &shift : shifts)
+        shift = back.map(shift);
     return editWith(distribute ? tr("Distribute Layers") : tr("Align Layers"), [&](TimelineState &state) {
         for (auto it = shifts.begin(); it != shifts.end(); ++it) {
             const Effect &e = state.find(id)->effects[it.key()];
