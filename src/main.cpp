@@ -324,6 +324,19 @@ int main(int argc, char *argv[])
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     }
 
+    // The GPU's pipelines kept on disk between runs: the transition shader's
+    // pipeline took 14.5 s to compile on every launch on NVIDIA's Vulkan
+    // driver, the window frozen meanwhile ("not responding"). With the
+    // cache, only the first launch after an install or a driver update pays.
+    if (!softwareUi && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_SAVE")
+        && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_LOAD")) {
+        const QString folder = apppaths::writable(QStandardPaths::CacheLocation);
+        QDir().mkpath(folder);
+        const QByteArray file = QFile::encodeName(folder + "/pipelines.qtcache");
+        qputenv("QSG_RHI_PIPELINE_CACHE_SAVE", file);
+        qputenv("QSG_RHI_PIPELINE_CACHE_LOAD", file);
+    }
+
     // Matches the window to a1edit.desktop, so the compositor and the
     // launcher pick up the installed icon.
     app.setDesktopFileName("a1edit");
