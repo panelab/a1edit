@@ -1,14 +1,14 @@
 import { useId } from "react";
 
-/** The A1Edit mark: a blue badge, a geometric A1, in/out brackets in two corners. */
+/** The A1Edit mark: an ember orange badge, a geometric A1, in/out brackets in two corners. */
 export function Mark({ size = 32, className }: { size?: number; className?: string }) {
   const id = useId();
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#4b93ff" />
-          <stop offset="1" stopColor="#2e72ea" />
+          <stop offset="0" stopColor="#ff8038" />
+          <stop offset="1" stopColor="#ee5410" />
         </linearGradient>
       </defs>
       <rect x="2" y="2" width="60" height="60" rx="15" fill={`url(#${id})`} />
