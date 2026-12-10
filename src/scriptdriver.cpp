@@ -70,7 +70,7 @@ void ScriptDriver::next()
     int delay = 60;
     // A click or drag may give its coordinates as an expression that
     // returns the array, to aim at items found at run time.
-    for (const QString &name : {QStringLiteral("click"), QStringLiteral("doubleClick"), QStringLiteral("drag"), QStringLiteral("wheel"), QStringLiteral("press"), QStringLiteral("move"), QStringLiteral("release"), QStringLiteral("hover")})
+    for (const QString &name : {QStringLiteral("click"), QStringLiteral("doubleClick"), QStringLiteral("drag"), QStringLiteral("wheel"), QStringLiteral("press"), QStringLiteral("move"), QStringLiteral("release"), QStringLiteral("hover"), QStringLiteral("queue")})
         if (step.value(name).isString()) {
             QQmlContext *context = m_engine->contextForObject(m_window) ? m_engine->contextForObject(m_window) : m_engine->rootContext();
             QQmlExpression expression(context, m_window, step.value(name).toString());
@@ -116,6 +116,21 @@ void ScriptDriver::next()
             mouse(QEvent::MouseMove, at, Qt::NoButton, Qt::LeftButton, mods);
         } else {
             mouse(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton, mods);
+        }
+        delay = step.value("wait").toInt(16);
+    } else if (step.contains("queue")) {
+        // Pointer input the way a platform hands it over: queued, then
+        // handled together the next time the event loop runs, as a backlog
+        // after a busy frame: {"queue": [[x, y, "press"|"move"|"hover"|"release"], ...]}.
+        for (const QJsonValue &value : step.value("queue").toArray()) {
+            const QJsonArray a = value.toArray();
+            const QPointF at(a.at(0).toDouble(), a.at(1).toDouble());
+            const QString kind = a.at(2).toString(QStringLiteral("move"));
+            const QEvent::Type type = kind == "press" ? QEvent::MouseButtonPress
+                                    : kind == "release" ? QEvent::MouseButtonRelease : QEvent::MouseMove;
+            const Qt::MouseButtons held = kind == "release" || kind == "hover" ? Qt::NoButton : Qt::LeftButton;
+            QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::AsynchronousDelivery>(
+                m_window, at, m_window->mapToGlobal(at), held, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, type);
         }
         delay = step.value("wait").toInt(16);
     } else if (step.contains("doubleClick")) {
@@ -175,8 +190,11 @@ void ScriptDriver::next()
             m_window->grabWindow().save(held);
         }
         mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, mods);
-    } else if (step.contains("key")) {
-        const QKeySequence sequence(step.value("key").toString());
+    } else if (step.contains("key") || step.contains("keyDown") || step.contains("keyUp")) {
+        // "keyDown" presses and holds, "keyUp" lets go, so a check can run
+        // while a key is held; "key" does both.
+        const bool down = !step.contains("keyUp"), up = !step.contains("keyDown");
+        const QKeySequence sequence(step.value(step.contains("key") ? "key" : down ? "keyDown" : "keyUp").toString());
         if (!sequence.isEmpty()) {
             // Through the window system interface, as a keyboard would, so
             // shortcuts are matched exactly as for real key presses.
@@ -196,11 +214,13 @@ void ScriptDriver::next()
             // Shortcuts first, as the platform does: on macOS Qt leaves the
             // shortcut map to the Cocoa plugin, so a bare key event (as here,
             // offscreen) never reached a Shortcut at all.
-            const bool taken = QWindowSystemInterface::handleShortcutEvent(keyWindow(), 0, combo.key(), combo.keyboardModifiers(),
-                                                                           0, 0, 0, text, false, 1);
-            if (!taken)
-                QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
-                    keyWindow(), QEvent::KeyPress, combo.key(), combo.keyboardModifiers(), text);
+            if (down) {
+                const bool taken = QWindowSystemInterface::handleShortcutEvent(keyWindow(), 0, combo.key(), combo.keyboardModifiers(),
+                                                                               0, 0, 0, text, false, 1);
+                if (!taken)
+                    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+                        keyWindow(), QEvent::KeyPress, combo.key(), combo.keyboardModifiers(), text);
+            }
             // {"key": "C", "hold": 400}: the key stays down that long, as a
             // held key (Premiere's momentary tools), then comes up.
             const int hold = step.value("hold").toInt();
@@ -211,7 +231,7 @@ void ScriptDriver::next()
                     QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(keyWindow(), QEvent::KeyRelease, key, mods, text);
                 });
                 delay = hold + 60;
-            } else {
+            } else if (up) {
                 QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
                     keyWindow(), QEvent::KeyRelease, combo.key(), combo.keyboardModifiers(), text);
             }

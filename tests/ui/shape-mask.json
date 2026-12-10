@@ -1,0 +1,18 @@
+[
+ { "wait": 600 },
+ { "eval": "program.seek(30)" },
+ { "key": "Ctrl+T" },
+ { "wait": 300 },
+ { "eval": "const g = timeline.selection[0]; const C = Ui.transitionClipboard = { g: g }; const fx = () => timeline.clip(g).effects; const t = fx().findIndex(e => e.type === 'text'); if (t >= 0) timeline.removeEffect(g, t); timeline.addLayer(g, 'shape'); C.under = fx().findIndex(e => e.type === 'shape'); timeline.setParams(g, C.under, { width: 1920, height: 1080 }, 30); timeline.setString(g, C.under, 'color', '#00ff00'); timeline.addLayer(g, 'shape'); const col = (e) => ((e.strings || []).find(s => s.key === 'color') || {}).value; C.under = fx().findIndex(e => e.type === 'shape' && col(e) === '#00ff00'); C.hole = fx().findIndex(e => e.type === 'shape' && col(e) !== '#00ff00'); timeline.setString(g, C.hole, 'shape', 'Ellipse'); timeline.setParams(g, C.hole, { width: 500, height: 500 }, 30); timeline.setString(g, C.hole, 'color', '#ff0000'); ScopeSource.watch(true); program.seek(31); program.seek(30); true" },
+ { "wait": 800 },
+ { "eval": "const C = Ui.transitionClipboard; C.green = (c) => c.g > 0.8 && c.r < 0.3 && c.b < 0.3; C.red = (c) => c.r > 0.8 && c.g < 0.3 && c.b < 0.3; const m = ScopeSource.colorAt(0.5, 0.5), k = ScopeSource.colorAt(0.05, 0.05); [m.r, m.g, m.b, k.r, k.g, k.b].map(v => v.toFixed(2)).join(' ')" },
+ { "check": "Ui.transitionClipboard.red(ScopeSource.colorAt(0.5, 0.5)) && Ui.transitionClipboard.green(ScopeSource.colorAt(0.05, 0.05))", "note": "unmasked: a red ellipse on a green field" },
+ { "check": "(() => { const C = Ui.transitionClipboard; const c = timeline.clip(C.g); const rows = effectControlsPanel.rowsFor(Object.assign({ index: C.hole }, c.effects[C.hole]), c.effects); return rows.some(r => r.kind === 'check' && r.param.key === 'maskWithShape') && rows.some(r => r.kind === 'check' && r.param.key === 'maskInvert') })()", "note": "a shape layer lists Mask with Shape and Invert Mask" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.setParam(C.g, C.hole, 'maskWithShape', 1, 30); program.seek(31); program.seek(30); true" },
+ { "wait": 800 },
+ { "check": "(() => { const C = Ui.transitionClipboard; const m = ScopeSource.colorAt(0.5, 0.5); return !C.red(m) && !C.green(m) && C.green(ScopeSource.colorAt(0.05, 0.05)) })()", "note": "Mask with Shape cuts the ellipse out of the green field: the video shows through" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.setParam(C.g, C.hole, 'maskInvert', 1, 30); program.seek(31); program.seek(30); true" },
+ { "wait": 800 },
+ { "check": "(() => { const C = Ui.transitionClipboard; return C.green(ScopeSource.colorAt(0.5, 0.5)) && !C.green(ScopeSource.colorAt(0.05, 0.05)) })()", "note": "inverted, only the ellipse of the green field stays" },
+ { "quit": 0 }
+]

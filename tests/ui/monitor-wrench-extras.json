@@ -7,7 +7,7 @@
  {"check": "Ui.transitionClipboard.find('programTimecode').shown === timeline.timecode(12)", "note": "and back to timecode"},
  {"eval": "prefs.set('programSnapGuides', false); const id = timeline.addTitle(12, 'Snap me', 60); timeline.selectIds([id]); Ui.transitionClipboard.id = id; true"},
  {"wait": 400},
- {"eval": "const C = Ui.transitionClipboard; const ov = C.find('transformOverlay'); C.ov = ov; C.x0 = ov.bounds.x; const p = ov.mapToItem(null, ov.width / 2 + 60, ov.height / 2 + 40); C.from = [p.x, p.y]; C.step = 3 * ov.sx; JSON.stringify([C.x0, ov.sx])"},
+ {"eval": "const C = Ui.transitionClipboard; const ov = C.find('transformOverlay'); C.ov = ov; C.x0 = ov.bounds.x; const p = ov.mapToItem(null, ov.width / 2 + Math.min(60, ov.width / 4), ov.height / 2 + Math.min(40, ov.height / 4)); C.from = [p.x, p.y]; C.step = 3 * ov.sx; JSON.stringify([C.x0, ov.sx])"},
  {"press": "Ui.transitionClipboard.from"},
  {"move": "[Ui.transitionClipboard.from[0] + 20, Ui.transitionClipboard.from[1]]"},
  {"move": "[Ui.transitionClipboard.from[0] + Ui.transitionClipboard.step, Ui.transitionClipboard.from[1]]", "wait": 60},

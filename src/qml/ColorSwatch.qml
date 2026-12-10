@@ -3,15 +3,18 @@ import QtQuick.Layouts
 import A1Edit
 
 // A color value: swatch plus a popup with presets and a hex field. With a
-// `dropperPurpose` it also gets Premiere's eyedropper: armed, the next click
-// on the Program monitor picks that pixel (Ctrl-click a 5x5 average), Esc
-// or right-click cancels.
+// `dropperPurpose` it also gets an eyedropper that reads a pixel anywhere on
+// screen (ScreenColor: the desktop portal, hyprpicker or a grab of the
+// screens). Where none of those work it arms the Program monitor instead:
+// the next click there picks that pixel (Ctrl-click a 5x5 average). Esc or
+// right-click cancels and leaves the value as it was.
 Item {
     id: swatch
     property string value: "#ffffff"
     // Unique to what the swatch edits ("swatch:..."); empty, no eyedropper.
     property string dropperPurpose: ""
-    readonly property bool dropperArmed: dropperPurpose !== "" && ScopeSource.picking && ScopeSource.pickPurpose === dropperPurpose
+    readonly property bool dropperArmed: dropperPurpose !== "" && ((ScopeSource.picking && ScopeSource.pickPurpose === dropperPurpose)
+                                                                     || (ScreenColor.busy && ScreenColor.purpose === dropperPurpose))
     signal edited(string value)
     implicitWidth: dropperPurpose !== "" ? 38 + 4 + 20 : 38
     implicitHeight: 18
@@ -58,17 +61,30 @@ Item {
         icon: "eyedropper"
         iconSize: 13
         checked: swatch.dropperArmed
-        tip: qsTr("Eyedropper: click the Program Monitor to pick a color (Ctrl-click averages 5x5 pixels)")
+        tip: ScreenColor.screenWide ? qsTr("Eyedropper: click anywhere on screen to pick a color (Esc cancels)")
+                                    : qsTr("Eyedropper: click the Program Monitor to pick a color (Ctrl-click averages 5x5 pixels)")
         onClicked: swatch.armDropper(!swatch.dropperArmed)
     }
     function armDropper(on) {
-        if (on)
-            ScopeSource.startPick(dropperPurpose)
-        else if (dropperArmed)
+        if (on) {
+            ScreenColor.pick(dropperPurpose)
+        } else if (dropperArmed) {
+            if (ScreenColor.busy)
+                ScreenColor.cancel()
             ScopeSource.cancelPick()
+        }
     }
+    // The color comes back from either: ScreenColor, or the Program monitor
+    // when ScreenColor handed the pick over to it.
     Connections {
         target: swatch.dropperPurpose !== "" ? ScopeSource : null
+        function onPicked(purpose, color) {
+            if (purpose === swatch.dropperPurpose && color.valid)
+                swatch.edited(color.toString())
+        }
+    }
+    Connections {
+        target: swatch.dropperPurpose !== "" ? ScreenColor : null
         function onPicked(purpose, color) {
             if (purpose === swatch.dropperPurpose && color.valid)
                 swatch.edited(color.toString())

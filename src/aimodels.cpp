@@ -12,12 +12,15 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QProcess>
+#include <QLibrary>
 #include <QSet>
+#include <QStandardPaths>
 #include <QSysInfo>
 #include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 
+#include <atomic>
 #include <chrono>
 #include <map>
 
@@ -85,6 +88,120 @@ Model makeRuntime()
     return m;
 }
 
+// The GPU pack: ONNX Runtime 1.22.0's CUDA 12 build and, from NVIDIA's
+// Python wheels (zip archives), the CUDA 12.8 and cuDNN 9.10 libraries it
+// links against (libonnxruntime_providers_cuda names cudart, cublas,
+// cublasLt, cufft, curand, nvrtc and cudnn).
+Model makeGpu()
+{
+    Model m{"gpu", tr("GPU Acceleration (NVIDIA CUDA)"), {}, tr("MIT and NVIDIA software"), {}};
+    if (QSysInfo::currentCpuArchitecture() != "x86_64")
+        return m;
+    const QString pypi = QStringLiteral("https://files.pythonhosted.org/packages/");
+#if defined(Q_OS_WIN)
+    m.files = {
+        {"onnxruntime-win-x64-gpu-1.22.0.zip", kOrtBase + "onnxruntime-win-x64-gpu-1.22.0.zip",
+         "5b5241716b2628c1ab5e79ee620be767531021149ee68f30fc46c16263fb94dd", 312740706},
+        {"nvidia_cuda_runtime_cu12-12.8.90-py3-none-win_amd64.whl",
+         pypi + "30/a5/a515b7600ad361ea14bfa13fb4d6687abf500adc270f19e89849c0590492/nvidia_cuda_runtime_cu12-12.8.90-py3-none-win_amd64.whl",
+         "c0c6027f01505bfed6c3b21ec546f69c687689aad5f1a377554bc6ca4aa993a8", 944318},
+        {"nvidia_cublas_cu12-12.8.4.1-py3-none-win_amd64.whl",
+         pypi + "70/61/7d7b3c70186fb651d0fbd35b01dbfc8e755f69fd58f817f3d0f642df20c3/nvidia_cublas_cu12-12.8.4.1-py3-none-win_amd64.whl",
+         "47e9b82132fa8d2b4944e708049229601448aaad7e6f296f630f2d1a32de35af", 567544208},
+        {"nvidia_cufft_cu12-11.3.3.83-py3-none-win_amd64.whl",
+         pypi + "7d/ec/ce1629f1e478bb5ccd208986b5f9e0316a78538dd6ab1d0484f012f8e2a1/nvidia_cufft_cu12-11.3.3.83-py3-none-win_amd64.whl",
+         "7a64a98ef2a7c47f905aaf8931b69a3a43f27c55530c698bb2ed7c75c0b42cb7", 192216559},
+        {"nvidia_curand_cu12-10.3.9.90-py3-none-win_amd64.whl",
+         pypi + "b9/75/70c05b2f3ed5be3bb30b7102b6eb78e100da4bbf6944fd6725c012831cab/nvidia_curand_cu12-10.3.9.90-py3-none-win_amd64.whl",
+         "f149a8ca457277da854f89cf282d6ef43176861926c7ac85b2a0fbd237c587ec", 62765309},
+        {"nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-win_amd64.whl",
+         pypi + "45/51/52a3d84baa2136cc8df15500ad731d74d3a1114d4c123e043cb608d4a32b/nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-win_amd64.whl",
+         "7a4b6b2904850fe78e0bd179c4b655c404d4bb799ef03ddc60804247099ae909", 73586838},
+        {"nvidia_cudnn_cu12-9.10.2.21-py3-none-win_amd64.whl",
+         pypi + "3d/90/0bd6e586701b3a890fd38aa71c387dab4883d619d6e5ad912ccbd05bfd67/nvidia_cudnn_cu12-9.10.2.21-py3-none-win_amd64.whl",
+         "c6288de7d63e6cf62988f0923f96dc339cea362decb1bf5b3141883392a7d65e", 692992268},
+    };
+#elif defined(Q_OS_LINUX)
+    m.files = {
+        {"onnxruntime-linux-x64-gpu-1.22.0.tgz", kOrtBase + "onnxruntime-linux-x64-gpu-1.22.0.tgz",
+         "2a19dbfa403672ec27378c3d40a68f793ac7a6327712cd0e8240a86be2b10c55", 227317516},
+        {"nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+         pypi + "0d/9b/a997b638fcd068ad6e4d53b8551a7d30fe8b404d6f1804abf1df69838932/"
+                "nvidia_cuda_runtime_cu12-12.8.90-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+         "adade8dcbd0edf427b7204d480d6066d33902cab2a4707dcfc48a2d0fd44ab90", 954765},
+        {"nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl",
+         pypi + "dc/61/e24b560ab2e2eaeb3c839129175fb330dfcfc29e5203196e5541a4c44682/nvidia_cublas_cu12-12.8.4.1-py3-none-manylinux_2_27_x86_64.whl",
+         "8ac4e771d5a348c551b2a426eda6193c19aa630236b418086020df5ba9667142", 594346921},
+        {"nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+         pypi + "1f/13/ee4e00f30e676b66ae65b4f08cb5bcbb8392c03f54f2d5413ea99a5d1c80/"
+                "nvidia_cufft_cu12-11.3.3.83-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+         "4d2dd21ec0b88cf61b62e6b43564355e5222e4a3fb394cac0db101f2dd0d4f74", 193118695},
+        {"nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl",
+         pypi + "fb/aa/6584b56dc84ebe9cf93226a5cde4d99080c8e90ab40f0c27bda7a0f29aa1/nvidia_curand_cu12-10.3.9.90-py3-none-manylinux_2_27_x86_64.whl",
+         "b32331d4f4df5d6eefa0554c565b626c7216f87a06a4f56fab27c3b68a830ec9", 63619976},
+        {"nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+         pypi + "05/6b/32f747947df2da6994e999492ab306a903659555dddc0fbdeb9d71f75e52/"
+                "nvidia_cuda_nvrtc_cu12-12.8.93-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+         "a7756528852ef889772a84c6cd89d41dfa74667e24cca16bb31f8f061e3e9994", 88040029},
+        {"nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl",
+         pypi + "ba/51/e123d997aa098c61d029f76663dedbfb9bc8dcf8c60cbd6adbe42f76d049/nvidia_cudnn_cu12-9.10.2.21-py3-none-manylinux_2_27_x86_64.whl",
+         "949452be657fa16687d0930933f032835951ef0892b37d2d53824d1a84dc97a8", 706758467},
+    };
+#endif
+    return m;
+}
+
+// The files of an unpacked GPU pack archive worth keeping (the rest of a
+// wheel is Python packaging, headers and libraries the provider doesn't
+// use), under the name they're kept as; empty to leave it.
+QString gpuKeep(const QString &name)
+{
+    if (name.contains(".alt."))
+        return {};
+#if defined(Q_OS_WIN)
+    if (!name.endsWith(".dll"))
+        return {};
+    if (name == "onnxruntime.dll" || name == "onnxruntime_providers_shared.dll" || name == "onnxruntime_providers_cuda.dll")
+        return name;
+    for (const char *prefix : {"cudart64_", "cublas64_", "cublasLt64_", "cufft64_", "curand64_", "nvrtc64_", "nvrtc-builtins64_", "cudnn"})
+        if (name.startsWith(QLatin1String(prefix)))
+            return name;
+#else
+    if (name.startsWith("libonnxruntime.so.1.") || name == "libonnxruntime.so.1")
+        return QStringLiteral("libonnxruntime.so.1");
+    if (name == "libonnxruntime_providers_shared.so" || name == "libonnxruntime_providers_cuda.so")
+        return name;
+    for (const char *prefix : {"libcudart.so.", "libcublas.so.", "libcublasLt.so.", "libcufft.so.", "libcurand.so.", "libnvrtc.so.",
+                               "libnvrtc-builtins.so.", "libcudnn"})
+        if (name.startsWith(QLatin1String(prefix)) && name.contains(".so"))
+            return name;
+#endif
+    return {};
+}
+
+// What unpacks an archive: tar for a .tgz (and for anything on Windows,
+// whose tar is bsdtar); a .whl is a zip, which GNU tar can't read, so
+// bsdtar, unzip or Python's zipfile, the first one there that works.
+QList<QStringList> unpackers(const QString &archive, const QString &into)
+{
+#if !defined(Q_OS_WIN)
+    if (archive.endsWith(".whl") || archive.endsWith(".zip")) {
+        QList<QStringList> list;
+        if (!QStandardPaths::findExecutable("bsdtar").isEmpty())
+            list.append({"bsdtar", "-xf", archive, "-C", into});
+        if (!QStandardPaths::findExecutable("unzip").isEmpty())
+            list.append({"unzip", "-q", "-o", archive, "-d", into});
+        for (const char *python : {"python3", "python"})
+            if (!QStandardPaths::findExecutable(python).isEmpty()) {
+                list.append({python, "-I", "-m", "zipfile", "-e", archive, into});
+                break;
+            }
+        return list;
+    }
+#endif
+    return {{"tar", "-xf", archive, "-C", into}};
+}
+
 // ---- Sessions ---------------------------------------------------------------------
 
 struct Loaded {
@@ -144,6 +261,79 @@ QString folder()
 }
 
 QString runtimeFolder() { return folder() + "/runtime"; }
+QString gpuFolder() { return folder() + "/runtime-gpu"; }
+
+namespace {
+// Written last into gpuFolder(), and per archive once it is unpacked.
+const QString kGpuDone = QStringLiteral("installed");
+QString gpuMarker(const QString &archive) { return QDir(gpuFolder()).filePath(archive + ".unpacked"); }
+
+std::atomic<bool> g_useGpu{true};
+}
+
+const Model *gpuDownload()
+{
+    static const Model gpu = makeGpu();
+    return gpu.files.isEmpty() ? nullptr : &gpu;
+}
+
+bool gpuPresent()
+{
+    const QByteArray env = qgetenv("A1EDIT_CUDA");
+    if (env == "0" || env == "1")
+        return env == "1";
+    static const bool present = [] {
+#if defined(Q_OS_LINUX)
+        if (QFileInfo::exists("/proc/driver/nvidia/version"))
+            return true;
+        return QLibrary(QStringLiteral("libcuda.so.1")).load();
+#elif defined(Q_OS_WIN)
+        return QLibrary(QStringLiteral("nvcuda")).load();
+#else
+        return false;
+#endif
+    }();
+    return present;
+}
+
+QString gpuName()
+{
+    static const QString name = [] {
+#if defined(Q_OS_LINUX)
+        // The driver's own note, without starting CUDA.
+        QDirIterator it("/proc/driver/nvidia/gpus", {"information"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile file(it.next());
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            for (const QByteArray &line : file.readAll().split('\n'))
+                if (line.startsWith("Model:"))
+                    return QString::fromUtf8(line.mid(6)).trimmed();
+        }
+        QLibrary driver(QStringLiteral("libcuda.so.1"));
+#elif defined(Q_OS_WIN)
+        QLibrary driver(QStringLiteral("nvcuda"));
+#else
+        QLibrary driver;
+#endif
+        using Init = int (*)(unsigned);
+        using Get = int (*)(int *, int);
+        using Name = int (*)(char *, int, int);
+        const auto init = reinterpret_cast<Init>(driver.resolve("cuInit"));
+        const auto get = reinterpret_cast<Get>(driver.resolve("cuDeviceGet"));
+        const auto name = reinterpret_cast<Name>(driver.resolve("cuDeviceGetName"));
+        char text[256] = {};
+        int device = 0;
+        if (init && get && name && init(0) == 0 && get(&device, 0) == 0 && name(text, sizeof text - 1, device) == 0)
+            return QString::fromUtf8(text);
+        return tr("NVIDIA GPU");
+    }();
+    return name;
+}
+
+bool useGpu() { return g_useGpu.load(); }
+
+bool gpuWanted() { return useGpu() && gpuDownload() && gpuPresent() && installed("gpu"); }
 
 const QVector<Model> &catalog()
 {
@@ -175,6 +365,8 @@ QString filePath(const QString &id, int file)
 
 bool installed(const QString &id)
 {
+    if (id == "gpu")
+        return QFileInfo::exists(QDir(gpuFolder()).filePath(kGpuDone));
     const Model *m = find(id);
     if (!m)
         return false;
@@ -189,7 +381,10 @@ int backgroundThreads() { return std::clamp(QThread::idealThreadCount() / 2, 1, 
 
 std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads, QString *error)
 {
-    const QString key = QString("%1#%2#%3").arg(id).arg(file).arg(threads);
+    // A GPU session is its own (a CUDA one that fell back to the processor
+    // stays under its key, so the GPU isn't tried again on every call).
+    const onnx::Provider provider = gpuWanted() ? onnx::Provider::Cuda : onnx::Provider::Cpu;
+    const QString key = QString("%1#%2#%3#%4").arg(id).arg(file).arg(threads).arg(provider == onnx::Provider::Cuda ? "cuda" : "cpu");
     {
         QMutexLocker lock(&sessions().mutex);
         auto it = sessions().loaded.find(key);
@@ -206,7 +401,7 @@ std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads,
     // Opened outside the lock (a large model takes seconds); a second
     // caller racing here opens its own and the first one kept wins.
     // BiRefNet's run peaks at gigabytes: given back after each run.
-    std::shared_ptr<onnx::Session> opened = onnx::Session::open(filePath(id, file), threads, id != "birefnet", error);
+    std::shared_ptr<onnx::Session> opened = onnx::Session::open(filePath(id, file), threads, id != "birefnet", error, provider);
     if (!opened)
         return {};
     {
@@ -250,12 +445,42 @@ QString sizeString(qint64 bytes)
         return QString::number(bytes / 1e9, 'f', 1) + " GB";
     return QString::number(std::max<qint64>(1, std::llround(bytes / 1e6))) + " MB";
 }
+
+// Every loaded session let go (its holders keep theirs until they're done).
+void dropSessions()
+{
+    std::map<QString, Loaded> gone;
+    QMutexLocker lock(&sessions().mutex);
+    gone.swap(sessions().loaded);
+    lock.unlock();
+}
+}
+
+void setUseGpu(bool on)
+{
+    if (g_useGpu.exchange(on) == on)
+        return;
+    dropSessions();
+    onnx::clearGpuProblem();
+    if (g_instance) {
+        QMetaObject::invokeMethod(g_instance, [] {
+            if (g_instance) {
+                g_instance->warmGpu();
+                emit g_instance->changed();
+            }
+        }, Qt::QueuedConnection);
+    }
 }
 
 AiModels::AiModels(QObject *parent) : QObject(parent)
 {
     g_instance = this;
     m_lastTick.start();
+    // A GPU problem found on any thread shows in "Runs on".
+    onnx::setGpuProblemListener([] {
+        if (AiModels *self = g_instance)
+            QMetaObject::invokeMethod(self, [self] { emit self->changed(); }, Qt::QueuedConnection);
+    });
     // With a model here, the runtime's library is loaded now on a worker
     // (tens of ms), not on the interface thread when a tool first asks.
     for (const Model &m : catalog())
@@ -263,10 +488,18 @@ AiModels::AiModels(QObject *parent) : QObject(parent)
             QThreadPool::globalInstance()->start([] { onnx::available(); });
             break;
         }
+    warmGpu();
+}
+
+void AiModels::warmGpu()
+{
+    if (gpuWanted())
+        QThreadPool::globalInstance()->start([] { onnx::gpuAvailable(); });
 }
 
 AiModels::~AiModels()
 {
+    onnx::setGpuProblemListener({});
     for (auto &job : std::as_const(m_jobs))
         if (job->reply)
             job->reply->abort();
@@ -293,6 +526,17 @@ QVariantList AiModels::models() const
                                 {"size", sizeString(m.size())},
                                 {"installed", aimodels::installed(m.id)},
                                 {"downloading", m_jobs.contains(m.id)}});
+    // The GPU pack, only where there's one for this computer and its GPU.
+    if (const Model *gpu = gpuDownload(); gpu && gpuPresent())
+        list.append(QVariantMap{{"id", gpu->id},
+                                {"name", gpu->name},
+                                {"purpose", tr("Runs the models on this computer's %1 instead of the processor: ONNX Runtime's CUDA build "
+                                               "with NVIDIA's CUDA 12 and cuDNN 9 libraries. Needs about %2 of disk once unpacked.")
+                                                .arg(gpuName(), sizeString(2'800'000'000))},
+                                {"license", gpu->license},
+                                {"size", sizeString(gpu->size())},
+                                {"installed", aimodels::installed(gpu->id)},
+                                {"downloading", m_jobs.contains(gpu->id)}});
     return list;
 }
 
@@ -301,11 +545,19 @@ bool AiModels::runtimeReady() const { return onnx::available(); }
 QString AiModels::runtimeStatus() const
 {
     QString why;
-    if (onnx::available(&why))
-        return tr("ONNX Runtime %1").arg(onnx::version());
-    if (m_jobs.contains("runtime"))
-        return tr("Downloading ONNX Runtime…");
-    return why;
+    if (!onnx::available(&why)) {
+        if (m_jobs.contains("runtime"))
+            return tr("Downloading ONNX Runtime…");
+        return why;
+    }
+    const QString version = onnx::version();
+    if (gpuWanted()) {
+        const QString problem = onnx::gpuProblem();
+        if (problem.isEmpty())
+            return tr("GPU (CUDA): %1, ONNX Runtime %2").arg(gpuName(), version);
+        return tr("Processor (GPU unavailable: %1), ONNX Runtime %2").arg(problem, version);
+    }
+    return tr("Processor, ONNX Runtime %1").arg(version);
 }
 
 QVariantMap AiModels::progressMap() const
@@ -333,10 +585,13 @@ QString AiModels::sizeText(const QString &id) const
 
 bool AiModels::install(const QString &id)
 {
-    const Model *m = id == "runtime" ? runtimeDownload() : find(id);
+    const bool pack = id == "runtime" || id == "gpu"; // archives, unpacked
+    const Model *m = id == "runtime" ? runtimeDownload() : id == "gpu" ? gpuDownload() : find(id);
     if (!m || m_jobs.contains(id))
         return false;
-    if (id != "runtime" && aimodels::installed(id) && onnx::available())
+    if (id == "gpu" && aimodels::installed(id))
+        return true;
+    if (!pack && aimodels::installed(id) && onnx::available())
         return true;
     if (!m_net) {
         m_net = new QNetworkAccessManager(this);
@@ -348,8 +603,9 @@ bool AiModels::install(const QString &id)
     job->files = m->files;
     for (const File &f : m->files)
         job->total += f.size;
-    // The runtime first, when this computer has none.
-    if (id != "runtime" && !onnx::available()) {
+    // The runtime first, when this computer has none (the GPU pack brings
+    // its own).
+    if (!pack && !onnx::available()) {
         if (!runtimeDownload()) {
             emit failed(id, tr("There is no ONNX Runtime download for this computer; install ONNX Runtime and set A1EDIT_ONNXRUNTIME."));
             return false;
@@ -372,10 +628,30 @@ void AiModels::next(const QString &id)
     const std::shared_ptr<Job> job = m_jobs.value(id);
     if (!job)
         return;
-    // Files already there (a model downloaded half way) are skipped.
-    while (job->index < job->files.size() && id != "runtime" && QFileInfo(filePath(id, job->index)).size() == job->files[job->index].size)
+    // Files already there (a model downloaded half way, the GPU pack's
+    // archives already unpacked) are skipped.
+    auto there = [&](int i) {
+        if (id == "gpu")
+            return QFileInfo::exists(gpuMarker(job->files[i].name));
+        return id != "runtime" && QFileInfo(filePath(id, i)).size() == job->files[i].size;
+    };
+    while (job->index < job->files.size() && there(job->index))
         job->done += job->files[job->index++].size;
     if (job->index >= job->files.size()) {
+        if (id == "gpu") {
+            // All of it: the pack counts as installed from here.
+            QFile done(QDir(gpuFolder()).filePath(kGpuDone));
+            if (!done.open(QIODevice::WriteOnly)) {
+                fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(done.fileName())));
+                return;
+            }
+            done.write(kOrtVersion.toUtf8() + "\n");
+            done.close();
+            onnx::reset();
+            onnx::clearGpuProblem();
+            dropSessions();
+            warmGpu();
+        }
         m_jobs.remove(id);
         emit changed();
         emit progressChanged();
@@ -383,7 +659,7 @@ void AiModels::next(const QString &id)
         return;
     }
     const File &file = job->files[job->index];
-    const QString target = id == "runtime" ? QDir(folder()).filePath(file.name) : filePath(id, job->index);
+    const QString target = id == "runtime" || id == "gpu" ? QDir(folder()).filePath(file.name) : filePath(id, job->index);
     job->out = std::make_unique<QFile>(target + ".part");
     if (!job->out->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(job->out->fileName())));
@@ -462,7 +738,90 @@ void AiModels::finishFile(const QString &id)
         unpackRuntime(target);
         return;
     }
+    if (id == "gpu") {
+        unpackGpu(target);
+        return;
+    }
     next(id);
+}
+
+// One archive of the GPU pack: unpacked into a scratch folder, its
+// libraries kept in gpuFolder() (a wheel holds much else), the archive and
+// scratch deleted, then the next archive.
+void AiModels::unpackGpu(const QString &archive)
+{
+    const QString scratch = QDir(folder()).filePath("runtime-gpu-unpack");
+    QDir(scratch).removeRecursively();
+    QDir().mkpath(scratch);
+    auto tools = std::make_shared<QList<QStringList>>(unpackers(archive, scratch));
+    auto attempt = std::make_shared<std::function<void()>>();
+    std::weak_ptr<std::function<void()>> weak = attempt; // (no cycle through its own capture)
+    *attempt = [this, tools, weak, scratch, archive] {
+        const auto attempt = weak.lock();
+        if (tools->isEmpty()) {
+            QDir(scratch).removeRecursively();
+            fail("gpu", tr("Couldn't unpack %1: install bsdtar (libarchive), unzip or Python 3.").arg(QFileInfo(archive).fileName()));
+            return;
+        }
+        const QStringList command = tools->takeFirst();
+        auto *process = new QProcess(this);
+        process->setProgram(command.first());
+        process->setArguments(command.mid(1));
+        process->setProcessChannelMode(QProcess::MergedChannels);
+        auto done = [this, process, attempt, scratch, archive, command](bool ok) {
+            process->deleteLater();
+            if (!m_jobs.contains("gpu")) { // cancelled meanwhile
+                QDir(scratch).removeRecursively();
+                return;
+            }
+            if (!ok) {
+                qWarning("AI models: %s couldn't unpack %s: %s", qPrintable(command.first()), qPrintable(archive),
+                         qPrintable(QString::fromLocal8Bit(process->readAll()).trimmed().left(300)));
+                QDir(scratch).removeRecursively();
+                QDir().mkpath(scratch);
+                (*attempt)(); // the next tool
+                return;
+            }
+            QDir().mkpath(gpuFolder());
+            int kept = 0;
+            QSet<QString> seen;
+            QDirIterator it(scratch, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QFileInfo info(it.next());
+                const QString to = gpuKeep(info.fileName());
+                if (to.isEmpty() || seen.contains(to))
+                    continue;
+                seen.insert(to);
+                const QString target = QDir(gpuFolder()).filePath(to);
+                QFile::remove(target);
+                if (!QFile::rename(info.canonicalFilePath(), target) && !QFile::copy(info.canonicalFilePath(), target)) {
+                    QDir(scratch).removeRecursively();
+                    fail("gpu", tr("Can't save %1 (is the disk full?).").arg(QDir::toNativeSeparators(target)));
+                    return;
+                }
+                ++kept;
+            }
+            QDir(scratch).removeRecursively();
+            QFile::remove(archive);
+            if (!kept) {
+                fail("gpu", tr("%1 had none of the libraries the GPU needs.").arg(QFileInfo(archive).fileName()));
+                return;
+            }
+            QFile marker(gpuMarker(QFileInfo(archive).fileName()));
+            if (marker.open(QIODevice::WriteOnly))
+                marker.write(QStringList(seen.values()).join('\n').toUtf8());
+            next("gpu");
+        };
+        connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+            done(status == QProcess::NormalExit && code == 0);
+        });
+        connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                done(false);
+        });
+        process->start();
+    };
+    (*attempt)();
 }
 
 // The archive's library files into the runtime folder, by the system's
@@ -567,6 +926,17 @@ void AiModels::cancel(const QString &id)
 
 bool AiModels::remove(const QString &id)
 {
+    if (id == "gpu") {
+        cancel(id);
+        // The libraries stay loaded while the app runs (a loaded one can't
+        // be let go of); new sessions open on the processor.
+        dropSessions();
+        const bool ok = QDir(gpuFolder()).removeRecursively();
+        onnx::reset();
+        onnx::clearGpuProblem();
+        emit changed();
+        return ok;
+    }
     const Model *m = find(id);
     if (!m)
         return false;

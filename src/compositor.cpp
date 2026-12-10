@@ -1144,6 +1144,53 @@ void addLayerText(QPainterPath &path, double x, double baseline, const QFont &fo
 QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes,
                           QVector<textpath::Part> *parts, bool *split);
 
+// Paragraph text: each line broken at spaces to fit `maxWidth`, a word wider
+// than that broken between characters. Word widths are summed, so a line
+// costs one measure per word.
+static QStringList wrapLines(const QStringList &lines, const QFontMetricsF &metrics, double maxWidth)
+{
+    QStringList out;
+    const double space = metrics.horizontalAdvance(QChar(' '));
+    for (const QString &line : lines) {
+        if (metrics.horizontalAdvance(line) <= maxWidth) {
+            out.append(line);
+            continue;
+        }
+        QString current;
+        double currentWidth = 0;
+        bool started = false;
+        for (const QString &word : line.split(' ')) {
+            const double w = metrics.horizontalAdvance(word);
+            if (started && currentWidth + space + w <= maxWidth) {
+                current += ' ' + word;
+                currentWidth += space + w;
+                continue;
+            }
+            if (started)
+                out.append(current);
+            QString piece = word;
+            while (piece.size() > 1 && metrics.horizontalAdvance(piece) > maxWidth) {
+                // The most characters that fit, by halving.
+                int lo = 1, hi = piece.size() - 1;
+                while (lo < hi) {
+                    const int mid = (lo + hi + 1) / 2;
+                    if (metrics.horizontalAdvance(piece.left(mid)) <= maxWidth)
+                        lo = mid;
+                    else
+                        hi = mid - 1;
+                }
+                out.append(piece.left(lo));
+                piece = piece.mid(lo);
+            }
+            current = piece;
+            currentWidth = metrics.horizontalAdvance(piece);
+            started = true;
+        }
+        out.append(current);
+    }
+    return out;
+}
+
 QPainterPath layerPath(const Effect &e, double time, QRectF *background, QVector<QRectF> *lineBoxes = nullptr,
                        QVector<textpath::Part> *parts = nullptr)
 {
@@ -1257,29 +1304,17 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
         }
         line = out;
     }
-    // Paragraph text: each line wraps at the box's width, at spaces (a word
-    // longer than the box keeps its own line), as a text box in Premiere.
+    // Paragraph text: each line wraps at the box's width, at spaces, as a
+    // text box in Premiere; a word wider than the box breaks between
+    // characters. Lines past the box's height (when it has one) stay hidden.
     const double boxWidth = e.param("boxWidth", time);
     const bool paragraph = boxWidth > 0 && e.strings.value("orientation").toString() != "Vertical";
-    if (paragraph) {
-        QStringList wrapped;
-        for (const QString &line : std::as_const(lines)) {
-            const QStringList words = line.split(' ');
-            QString current;
-            for (const QString &word : words) {
-                const QString candidate = current.isEmpty() ? word : current + ' ' + word;
-                if (!current.isEmpty() && metrics.horizontalAdvance(candidate) > boxWidth) {
-                    wrapped.append(current);
-                    current = word;
-                } else {
-                    current = candidate;
-                }
-            }
-            wrapped.append(current);
-        }
-        lines = wrapped;
-    }
+    const double boxHeight = paragraph ? e.param("boxHeight", time) : 0;
+    if (paragraph)
+        lines = wrapLines(lines, metrics, boxWidth);
     const double lineHeight = fullMetrics.lineSpacing() + e.param("leading", time);
+    if (boxHeight > 0)
+        lines = lines.mid(0, qMax(0, int(std::floor((boxHeight + 1e-6) / qMax(1.0, lineHeight)))));
     const QString align = e.strings.value("align", "Center").toString();
     const bool vertical = e.strings.value("orientation").toString() == "Vertical";
     // Text on a path: the built-in guide, or the Shape layer's outline that
@@ -1369,7 +1404,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
         // A text box aligns its lines across the box, not the longest line.
         if (paragraph)
             width = qMax(width, boxWidth);
-        height = lineHeight * lines.size();
+        height = boxHeight > 0 ? boxHeight : lineHeight * lines.size();
         const bool justify = align.startsWith("Justify");
         for (int i = 0; i < lines.size(); ++i) {
             const QString &line = lines[i];

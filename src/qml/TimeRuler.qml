@@ -202,16 +202,20 @@ Item {
         onPressed: (event) => {
             Ui.activePanel = "timeline"
             Ui.activeMonitor = "program"
-            Ui.pickedMarkers = []
             // Right-click: Premiere's ruler menu (marks, markers); over a
-            // range marker's bar, that marker's Edit and Clear too.
+            // range marker's bar, that marker's Edit and Clear too. A
+            // right-click on a picked range keeps the picks, so the menu's
+            // Marker Color and Clear reach them all.
             if (event.button === Qt.RightButton) {
                 const at = (event.x + ruler.offset) / ruler.ppf
                 const range = ruler.markers.find(m => m.duration > 0 && at >= m.frame && at <= m.frame + m.duration)
                 ruler.menuMarker = range ? range.frame : -1
+                if (!range || Ui.pickedMarkers.indexOf(range.frame) < 0)
+                    Ui.pickedMarkers = []
                 rulerMenu.popup()
                 return
             }
+            Ui.pickedMarkers = []
             ruler.scrubShift = (event.modifiers & Qt.ShiftModifier) !== 0
             scrubTo(event.x)
         }

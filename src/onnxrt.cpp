@@ -10,7 +10,13 @@
 
 #include "third_party/onnxruntime_c_api.h"
 
+#include <algorithm>
+#include <iterator>
 #include <numeric>
+
+#if defined(Q_OS_WIN)
+#include <qt_windows.h>
+#endif
 
 namespace onnx {
 
@@ -20,6 +26,8 @@ namespace {
 // table only grows), older ones answer null and are passed over.
 constexpr uint32_t kApiVersion = 16;
 
+QString tr(const char *text) { return QCoreApplication::translate("AiModels", text); }
+
 struct Runtime {
     QMutex mutex;
     bool tried = false;
@@ -28,10 +36,55 @@ struct Runtime {
     OrtEnv *env = nullptr;
     QString path, version, problem;
 };
+// The processor build (or whatever the candidates find).
 Runtime &runtime()
 {
     static Runtime r;
     return r;
+}
+// The GPU pack's CUDA build.
+Runtime &gpuRuntime()
+{
+    static Runtime r;
+    return r;
+}
+
+// The CUDA and cuDNN libraries of the GPU pack, loaded once.
+struct Cuda {
+    QMutex mutex;
+    bool tried = false, ok = false;
+    QString problem;
+};
+Cuda &cuda()
+{
+    static Cuda c;
+    return c;
+}
+
+struct GpuState {
+    QMutex mutex;
+    QString problem;
+    std::function<void()> listener;
+};
+GpuState &gpuState()
+{
+    static GpuState g;
+    return g;
+}
+
+void noteGpuProblem(const QString &why)
+{
+    std::function<void()> listener;
+    {
+        QMutexLocker lock(&gpuState().mutex);
+        if (gpuState().problem == why)
+            return;
+        gpuState().problem = why;
+        listener = gpuState().listener;
+    }
+    qWarning("AI models: the GPU isn't used, running on the processor: %s", qPrintable(why));
+    if (listener)
+        listener();
 }
 
 QString message(const OrtApi *api, OrtStatus *status)
@@ -44,10 +97,12 @@ QString message(const OrtApi *api, OrtStatus *status)
 }
 
 // Tries one library; fills the runtime when it answers at our version.
-bool tryLoad(Runtime &r, const QString &file)
+bool tryLoad(Runtime &r, const QString &file, QString *loadError = nullptr)
 {
     auto *library = new QLibrary(file);
     if (!library->load()) {
+        if (loadError)
+            *loadError = library->errorString();
         delete library;
         return false;
     }
@@ -56,7 +111,7 @@ bool tryLoad(Runtime &r, const QString &file)
     const OrtApiBase *base = getBase ? getBase() : nullptr;
     const OrtApi *api = base ? base->GetApi(kApiVersion) : nullptr;
     if (!api) {
-        r.problem = QCoreApplication::translate("AiModels", "%1 is too old (ONNX Runtime 1.16 or later is needed).").arg(file);
+        r.problem = tr("%1 is too old (ONNX Runtime 1.16 or later is needed).").arg(file);
         library->unload();
         delete library;
         return false;
@@ -91,8 +146,57 @@ bool load(Runtime &r)
             return true;
     }
     if (r.problem.isEmpty())
-        r.problem = QCoreApplication::translate("AiModels", "ONNX Runtime isn't installed (AI Models in Preferences downloads it).");
+        r.problem = tr("ONNX Runtime isn't installed (AI Models in Preferences downloads it).");
     return false;
+}
+
+QString gpuLibrary() { return QDir(aimodels::gpuFolder()).filePath(libraryNames().constFirst()); }
+
+#if defined(Q_OS_WIN)
+// From the pack's folder, with that folder searched for what it needs.
+bool loadWindowsLibrary(const QString &file, QString *why)
+{
+    static bool added = false;
+    if (!added) {
+        AddDllDirectory(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(QFileInfo(file).absolutePath()).utf16()));
+        added = true;
+    }
+    const HMODULE module = LoadLibraryExW(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(file).utf16()), nullptr,
+                                          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!module && why)
+        *why = tr("%1 didn't load (error %2)").arg(QFileInfo(file).fileName()).arg(GetLastError());
+    return module != nullptr;
+}
+#endif
+
+bool loadGpu(Runtime &r)
+{
+    if (r.api)
+        return true;
+    if (r.tried)
+        return false;
+    r.tried = true;
+    const QString file = gpuLibrary();
+    if (!aimodels::installed("gpu") || !QFileInfo::exists(file)) {
+        r.problem = tr("the GPU pack isn't installed");
+        return false;
+    }
+#if defined(Q_OS_WIN)
+    QString loadWhy;
+    if (!loadWindowsLibrary(file, &loadWhy)) {
+        r.problem = loadWhy;
+        return false;
+    }
+#endif
+    QString why;
+    if (!tryLoad(r, file, &why)) {
+        if (!why.isEmpty())
+            r.problem = why;
+        else if (r.problem.isEmpty())
+            r.problem = tr("ONNX Runtime's GPU build didn't load");
+        return false;
+    }
+    return true;
 }
 
 const OrtApi *api()
@@ -102,7 +206,139 @@ const OrtApi *api()
     return load(r) ? r.api : nullptr;
 }
 
+const OrtApi *gpuApi()
+{
+    Runtime &r = gpuRuntime();
+    QMutexLocker lock(&r.mutex);
+    return loadGpu(r) ? r.api : nullptr;
 }
+
+// The libraries the CUDA provider needs, in the order they depend on each
+// other (an unknown one last), by the start of their file names.
+const QStringList &cudaOrder()
+{
+#if defined(Q_OS_WIN)
+    static const QStringList order{"cudart64", "cublasLt64", "cublas64", "cufft64", "curand64", "nvrtc-builtins64", "nvrtc64",
+                                   "cudnn_graph64", "cudnn_engines_precompiled64", "cudnn_engines_runtime_compiled64",
+                                   "cudnn_heuristic64", "cudnn_ops64", "cudnn_cnn64", "cudnn_adv64", "cudnn64"};
+#else
+    static const QStringList order{"libcudart.so", "libcublasLt.so", "libcublas.so", "libcufft.so", "libcurand.so",
+                                   "libnvrtc-builtins.so", "libnvrtc.so", "libcudnn_graph.so", "libcudnn_engines_precompiled.so",
+                                   "libcudnn_engines_runtime_compiled.so", "libcudnn_heuristic.so", "libcudnn_ops.so",
+                                   "libcudnn_cnn.so", "libcudnn_adv.so", "libcudnn.so"};
+#endif
+    return order;
+}
+
+// The ones without which the provider can't load.
+const QStringList &cudaRequired()
+{
+#if defined(Q_OS_WIN)
+    static const QStringList required{"cudart64", "cublasLt64", "cublas64", "cufft64", "curand64", "nvrtc64", "cudnn64"};
+#else
+    static const QStringList required{"libcudart.so", "libcublasLt.so", "libcublas.so", "libcufft.so", "libcurand.so",
+                                      "libnvrtc.so", "libcudnn.so"};
+#endif
+    return required;
+}
+
+int orderOf(const QString &name)
+{
+    const QStringList &order = cudaOrder();
+    for (int i = 0; i < order.size(); ++i)
+        if (name.startsWith(order[i]))
+            return i;
+    return int(order.size());
+}
+
+// The driver, then every CUDA library of the pack by its full path and
+// with its symbols global, so the provider (which names them, not where
+// they are) finds them loaded: no LD_LIBRARY_PATH or PATH needed.
+bool loadCuda(QString *why)
+{
+#if defined(Q_OS_WIN)
+    if (!LoadLibraryW(L"nvcuda.dll")) {
+        *why = tr("the NVIDIA driver (nvcuda.dll) isn't installed");
+        return false;
+    }
+    const QStringList filter{"*.dll"};
+#else
+    {
+        QLibrary driver(QStringLiteral("libcuda.so.1"));
+        driver.setLoadHints(QLibrary::ExportExternalSymbolsHint);
+        if (!driver.load()) {
+            *why = tr("the NVIDIA driver (libcuda.so.1) didn't load: %1").arg(driver.errorString());
+            return false;
+        }
+    }
+    const QStringList filter{"*.so*"};
+#endif
+    const QDir dir(aimodels::gpuFolder());
+    QStringList pending;
+    for (const QString &name : dir.entryList(filter, QDir::Files))
+        if (!name.contains("onnxruntime"))
+            pending << name;
+    for (const QString &need : cudaRequired())
+        if (std::none_of(pending.cbegin(), pending.cend(), [&](const QString &n) { return n.startsWith(need); })) {
+            *why = tr("%1 is missing from the GPU pack").arg(need);
+            return false;
+        }
+    std::stable_sort(pending.begin(), pending.end(), [](const QString &a, const QString &b) { return orderOf(a) < orderOf(b); });
+    // In that order; one that fails is tried again after the rest (an
+    // order this list doesn't know).
+    QString last;
+    for (bool progress = true; progress && !pending.isEmpty();) {
+        progress = false;
+        for (auto it = pending.begin(); it != pending.end();) {
+            const QString file = dir.filePath(*it);
+#if defined(Q_OS_WIN)
+            const bool ok = loadWindowsLibrary(file, &last);
+#else
+            QLibrary library(file);
+            library.setLoadHints(QLibrary::ExportExternalSymbolsHint | QLibrary::ResolveAllSymbolsHint);
+            const bool ok = library.load(); // never unloaded
+            if (!ok)
+                last = library.errorString();
+#endif
+            if (ok) {
+                it = pending.erase(it);
+                progress = true;
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (!pending.isEmpty()) {
+        *why = tr("%1 didn't load: %2").arg(pending.constFirst(), last);
+        return false;
+    }
+    return true;
+}
+
+bool cudaReady(QString *why)
+{
+    Cuda &c = cuda();
+    QMutexLocker lock(&c.mutex);
+    if (!c.tried) {
+        c.tried = true;
+        c.ok = loadCuda(&c.problem);
+    }
+    if (!c.ok && why)
+        *why = c.problem;
+    return c.ok;
+}
+
+// A CUDA problem (rather than one of the model or its inputs, which the
+// processor would have too).
+bool gpuError(const QString &text)
+{
+    for (const char *word : {"cuda", "cudnn", "cublas", "cufft", "out of memory", "failed to allocate", "bfcarena", "gpu"})
+        if (text.contains(QLatin1String(word), Qt::CaseInsensitive))
+            return true;
+    return false;
+}
+
+} // namespace
 
 int64_t Tensor::count() const
 {
@@ -152,36 +388,86 @@ QStringList candidates()
     return list;
 }
 
+// The processor build, else the GPU build alone (it runs on the processor
+// too).
 bool available(QString *why)
 {
-    Runtime &r = runtime();
-    QMutexLocker lock(&r.mutex);
-    const bool ok = load(r);
-    if (!ok && why)
-        *why = r.problem;
-    return ok;
+    {
+        Runtime &r = runtime();
+        QMutexLocker lock(&r.mutex);
+        if (load(r))
+            return true;
+        if (why)
+            *why = r.problem;
+    }
+    if (!aimodels::installed("gpu"))
+        return false;
+    return gpuApi() != nullptr;
 }
 
 void reset()
 {
-    Runtime &r = runtime();
-    QMutexLocker lock(&r.mutex);
-    if (!r.api)
-        r.tried = false;
+    for (Runtime *r : {&runtime(), &gpuRuntime()}) {
+        QMutexLocker lock(&r->mutex);
+        if (!r->api)
+            r->tried = false;
+    }
+    QMutexLocker lock(&cuda().mutex);
+    if (!cuda().ok)
+        cuda().tried = false;
 }
 
 QString version()
 {
-    Runtime &r = runtime();
-    QMutexLocker lock(&r.mutex);
-    return r.version;
+    for (Runtime *r : {&runtime(), &gpuRuntime()}) {
+        QMutexLocker lock(&r->mutex);
+        if (!r->version.isEmpty())
+            return r->version;
+    }
+    return {};
 }
 
 QString libraryPath()
 {
-    Runtime &r = runtime();
-    QMutexLocker lock(&r.mutex);
-    return r.path;
+    for (Runtime *r : {&runtime(), &gpuRuntime()}) {
+        QMutexLocker lock(&r->mutex);
+        if (!r->path.isEmpty())
+            return r->path;
+    }
+    return {};
+}
+
+bool gpuAvailable(QString *why)
+{
+    QString problem;
+    if (!gpuApi()) {
+        QMutexLocker lock(&gpuRuntime().mutex);
+        problem = gpuRuntime().problem;
+    } else if (cudaReady(&problem)) {
+        return true;
+    }
+    noteGpuProblem(problem);
+    if (why)
+        *why = problem;
+    return false;
+}
+
+QString gpuProblem()
+{
+    QMutexLocker lock(&gpuState().mutex);
+    return gpuState().problem;
+}
+
+void clearGpuProblem()
+{
+    QMutexLocker lock(&gpuState().mutex);
+    gpuState().problem.clear();
+}
+
+void setGpuProblemListener(std::function<void()> listener)
+{
+    QMutexLocker lock(&gpuState().mutex);
+    gpuState().listener = std::move(listener);
 }
 
 // Through its own pointer to the API: a session let go at exit may outlive
@@ -192,62 +478,143 @@ Session::~Session()
         static_cast<const OrtApi *>(m_api)->ReleaseSession(static_cast<OrtSession *>(m_session));
 }
 
-std::shared_ptr<Session> Session::open(const QString &path, int threads, bool arena, QString *error)
+std::shared_ptr<Session> Session::open(const QString &path, int threads, bool arena, QString *error, Provider provider)
 {
-    QString why;
+    // Which build: the GPU one for a CUDA session, else the processor one
+    // (the GPU one when it is all there is).
+    auto create = [&](const OrtApi *a, Runtime &r, bool onGpu, QString *why) -> std::shared_ptr<Session> {
+        OrtEnv *env = nullptr;
+        {
+            QMutexLocker lock(&r.mutex);
+            env = r.env;
+        }
+        OrtSessionOptions *options = nullptr;
+        auto fail = [&](OrtStatus *status) {
+            *why = message(a, status);
+            if (options)
+                a->ReleaseSessionOptions(options);
+            return std::shared_ptr<Session>();
+        };
+        if (OrtStatus *s = a->CreateSessionOptions(&options))
+            return fail(s);
+        // On the GPU the processor's threads only feed it and run the odd
+        // small operator: a few, and not spinning while the GPU works.
+        const int intra = onGpu ? (threads > 0 ? std::min(threads, 4) : 4) : threads;
+        if (intra > 0)
+            if (OrtStatus *s = a->SetIntraOpNumThreads(options, intra))
+                return fail(s);
+        if (OrtStatus *s = a->SetInterOpNumThreads(options, 1))
+            return fail(s);
+        if (onGpu)
+            if (OrtStatus *s = a->AddSessionConfigEntry(options, "session.intra_op.allow_spinning", "0"))
+                return fail(s);
+        if (OrtStatus *s = a->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL))
+            return fail(s);
+        // No arena for a large model: it keeps a run's peak (12 GB for
+        // BiRefNet at 1024, against 6.8 GB without) as long as the session lives.
+        if (!arena)
+            if (OrtStatus *s = a->DisableCpuMemArena(options))
+                return fail(s);
+        if (onGpu) {
+            OrtCUDAProviderOptionsV2 *cudaOptions = nullptr;
+            if (OrtStatus *s = a->CreateCUDAProviderOptions(&cudaOptions))
+                return fail(s);
+            // Heuristic convolution choices: the exhaustive search takes
+            // seconds on each new input size. Copies on the default stream
+            // keep results in step with the runs. The GPU arena grows by
+            // what a run asks for, not by doubling.
+            const char *keys[] = {"device_id", "cudnn_conv_algo_search", "do_copy_in_default_stream", "arena_extend_strategy"};
+            const char *values[] = {"0", "HEURISTIC", "1", "kSameAsRequested"};
+            OrtStatus *s = a->UpdateCUDAProviderOptions(cudaOptions, keys, values, std::size(keys));
+            if (!s)
+                s = a->SessionOptionsAppendExecutionProvider_CUDA_V2(options, cudaOptions);
+            a->ReleaseCUDAProviderOptions(cudaOptions);
+            if (s)
+                return fail(s);
+        }
+        OrtSession *session = nullptr;
+#if defined(_WIN32)
+        const std::wstring file = QDir::toNativeSeparators(path).toStdWString();
+#else
+        const QByteArray file = QFile::encodeName(path);
+#endif
+        if (OrtStatus *s = a->CreateSession(env, file.data(), options, &session))
+            return fail(s);
+        a->ReleaseSessionOptions(options);
+        std::shared_ptr<Session> out(new Session);
+        out->m_session = session;
+        out->m_api = a;
+        out->m_path = path;
+        out->m_threads = threads;
+        out->m_arena = arena;
+        out->m_cuda = onGpu;
+        return out;
+    };
+
+    if (provider == Provider::Cuda) {
+        QString why;
+        if (gpuAvailable(&why)) {
+            if (auto session = create(gpuApi(), gpuRuntime(), true, &why))
+                return session;
+            noteGpuProblem(tr("%1 didn't open on the GPU: %2").arg(QFileInfo(path).fileName(), why));
+        }
+    }
+    Runtime *r = nullptr;
     const OrtApi *a = api();
-    if (!a) {
+    if (a) {
+        r = &runtime();
+    } else if (aimodels::installed("gpu") && (a = gpuApi())) {
+        r = &gpuRuntime();
+    } else {
+        QString why;
         available(&why);
         if (error)
             *error = why;
         return {};
     }
-    OrtEnv *env = nullptr;
-    {
-        QMutexLocker lock(&runtime().mutex);
-        env = runtime().env;
-    }
-    OrtSessionOptions *options = nullptr;
-    auto fail = [&](OrtStatus *status) {
-        const QString text = message(a, status);
-        if (error)
-            *error = text;
-        if (options)
-            a->ReleaseSessionOptions(options);
-        return std::shared_ptr<Session>();
-    };
-    if (OrtStatus *s = a->CreateSessionOptions(&options))
-        return fail(s);
-    if (threads > 0)
-        if (OrtStatus *s = a->SetIntraOpNumThreads(options, threads))
-            return fail(s);
-    if (OrtStatus *s = a->SetInterOpNumThreads(options, 1))
-        return fail(s);
-    if (OrtStatus *s = a->SetSessionGraphOptimizationLevel(options, ORT_ENABLE_ALL))
-        return fail(s);
-    // No arena for a large model: it keeps a run's peak (12 GB for
-    // BiRefNet at 1024, against 6.8 GB without) as long as the session lives.
-    if (!arena)
-        if (OrtStatus *s = a->DisableCpuMemArena(options))
-            return fail(s);
-    OrtSession *session = nullptr;
-#if defined(_WIN32)
-    const std::wstring file = QDir::toNativeSeparators(path).toStdWString();
-#else
-    const QByteArray file = QFile::encodeName(path);
-#endif
-    if (OrtStatus *s = a->CreateSession(env, file.data(), options, &session))
-        return fail(s);
-    a->ReleaseSessionOptions(options);
-    std::shared_ptr<Session> out(new Session);
-    out->m_session = session;
-    out->m_api = a;
-    out->m_path = path;
-    return out;
+    QString why;
+    auto session = create(a, *r, false, &why);
+    if (!session && error)
+        *error = why;
+    return session;
 }
 
 bool Session::run(const std::vector<std::pair<const char *, const Tensor *>> &inputs, const std::vector<const char *> &outputs,
                   std::vector<Tensor> *results, QString *error) const
+{
+    if (m_fellBack.load())
+        return m_fallback->run(inputs, outputs, results, error);
+    QString problem;
+    if (runHere(inputs, outputs, results, &problem))
+        return true;
+    if (!m_cuda || !gpuError(problem)) {
+        if (error)
+            *error = problem;
+        return false;
+    }
+    // Failed on the GPU (out of its memory, most likely): this run and the
+    // ones after it on the processor.
+    std::shared_ptr<Session> cpu;
+    {
+        std::lock_guard lock(m_fallbackMutex);
+        if (!m_fallback) {
+            QString why;
+            m_fallback = open(m_path, m_threads, m_arena, &why, Provider::Cpu);
+            if (!m_fallback) {
+                if (error)
+                    *error = problem;
+                return false;
+            }
+            m_fellBack = true;
+            noteGpuProblem(tr("%1 failed on the GPU: %2").arg(QFileInfo(m_path).fileName(), problem));
+        }
+        cpu = m_fallback;
+    }
+    return cpu->run(inputs, outputs, results, error);
+}
+
+bool Session::runHere(const std::vector<std::pair<const char *, const Tensor *>> &inputs, const std::vector<const char *> &outputs,
+                      std::vector<Tensor> *results, QString *error) const
 {
     const OrtApi *a = static_cast<const OrtApi *>(m_api);
     if (!a || !m_session)

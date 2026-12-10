@@ -2,6 +2,7 @@
 #include "asyncimageresponse.h"
 
 #include "audiodecoder.h"
+#include "colorlut.h"
 #include "compositor.h"
 #include "mediainfo.h"
 #include "timeline.h"
@@ -208,6 +209,48 @@ QImage ThumbnailProvider::render(const QString &path, qint64 us, QSize size, boo
 QQuickImageResponse *ThumbnailProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
     return new ThumbnailResponse(id, requestedSize);
+}
+
+QImage LookPreviewProvider::render(const QString &path, qint64 us, const QString &look, QSize size)
+{
+    QImage frame = ThumbnailProvider::render(path, us, size.isValid() ? size : QSize(320, 180));
+    if (frame.isNull() || look.isEmpty())
+        return frame;
+    const std::shared_ptr<const ColorLut> lut = lumetri::loadCube(look); // cached by path
+    if (!lut || lut->isNull())
+        return frame;
+    frame = frame.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < frame.height(); ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(frame.scanLine(y));
+        for (int x = 0; x < frame.width(); ++x) {
+            float r = qRed(line[x]) / 255.f, g = qGreen(line[x]) / 255.f, b = qBlue(line[x]) / 255.f;
+            lut->apply(r, g, b);
+            line[x] = qRgb(qBound(0, int(r * 255.f + 0.5f), 255), qBound(0, int(g * 255.f + 0.5f), 255),
+                           qBound(0, int(b * 255.f + 0.5f), 255));
+        }
+    }
+    return frame;
+}
+
+namespace {
+class LookPreviewResponse : public AsyncImageResponse {
+public:
+    LookPreviewResponse(const QString &id, QSize size)
+    {
+        const qint64 us = id.section('/', 0, 0).toLongLong();
+        const QString path = QString::fromUtf8(QByteArray::fromHex(id.section('/', 1, 1).toLatin1()));
+        const QString look = QString::fromUtf8(QByteArray::fromHex(id.section('/', 2, 2).toLatin1()));
+        start(thumbnailPool(), [path, us, look, size] {
+            becomeBackgroundThread();
+            return LookPreviewProvider::render(path, us, look, size);
+        }, thumbnailOrder.fetch_add(1));
+    }
+};
+}
+
+QQuickImageResponse *LookPreviewProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
+{
+    return new LookPreviewResponse(id, requestedSize);
 }
 
 namespace {
@@ -662,8 +705,6 @@ WaveformItem::WaveformItem(QQuickItem *parent)
     : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
-    // Told the visible part as the timeline scrolls (clipRect()).
-    setFlag(ItemObservesViewport);
     connect(this, &WaveformItem::changed, this, [this] { redraw(); });
 }
 
@@ -678,6 +719,24 @@ void WaveformItem::peaksReady(const QString &path)
         return;
     m_peaks = WaveformStore::instance()->peaks(path, m_channel);
     redraw();
+}
+
+// The part of the item inside the nearest viewport (the timeline's
+// Flickable), what clipRect() gives with ItemObservesViewport. Worked out
+// here instead of setting that flag: with it, every move or resize of any
+// item above a waveform (a splitter drag, the panel resizing) walked the
+// whole timeline item tree to tell each item its transform changed.
+QRectF WaveformItem::viewportPart() const
+{
+    const QRectF own(0, 0, width(), height());
+    QQuickItem *viewport = parentItem();
+    while (viewport && !viewport->flags().testFlag(ItemIsViewport))
+        viewport = viewport->parentItem();
+    if (!viewport)
+        viewport = window() ? window()->contentItem() : nullptr;
+    if (!viewport)
+        return own;
+    return mapRectFromItem(viewport, viewport->clipRect()).intersected(own);
 }
 
 void WaveformItem::redraw()
@@ -806,7 +865,7 @@ QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     // The visible part plus half a view either side, so scrolling a little
     // reuses what's there (the GUI thread waits while this runs).
     const int w = int(width()), h = int(height());
-    const QRectF visible = clipRect();
+    const QRectF visible = viewportPart();
     const int from = qBound(0, int(std::floor(visible.left() - visible.width() / 2)), qMax(0, w));
     const int to = qBound(0, int(std::ceil(visible.right() + visible.width() / 2)), qMax(0, w));
     const bool fresh = m_dirty || from < m_columnsFrom || to > m_columnsTo;

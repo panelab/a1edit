@@ -1,0 +1,20 @@
+[
+ {"wait": 800},
+ {"eval": "Ui.transitionClipboard = { any: function (root, n) { let hit = null; const seen = new Set(); (function f(o, d) { if (!o || hit || seen.has(o) || d > 40) return; seen.add(o); if (o.objectName === n) { hit = o; return } for (const c of Array.from(o.data || []).concat(Array.from(o.children || []), Array.from(o.contentData || []), Array.from(o.flickableData || []), Array.from(o.resources || []), o.subMenu ? [o.subMenu] : [])) f(c, d + 1) })(root, 0); return hit }, all: function (menu, n) { const out = []; (function f(m) { if (!m) return; for (let i = 0; i < m.count; ++i) { const it = m.itemAt(i); if (!it) continue; if (it.objectName === n) out.push(it); if (it.subMenu) f(it.subMenu) } })(menu); return out } }; program.seek(45); true"},
+ {"eval": "prefs.set('monitorAudioUnits_program', true); true"},
+ {"wait": 200},
+ {"check": "/^\\d\\d:\\d\\d:\\d\\d:\\d{5}$/.test(Ui.transitionClipboard.any(programPanel, 'programTimecode').shown)", "note": "Show Audio Time Units shows seconds and samples"},
+ {"eval": "const f = Ui.transitionClipboard.any(programPanel, 'programTimecode'); f.forceActiveFocus(); f.text = '00:00:01:24000'; f.accepted(); true"},
+ {"wait": 200},
+ {"check": "Math.abs(program.position - Math.round(1.5 * timeline.fps)) <= 1", "note": "a time typed in samples goes there (1 s and 24000 of 48000 samples)"},
+ {"eval": "prefs.set('monitorAudioUnits_program', false); const f = Ui.transitionClipboard.any(programPanel, 'programTimecode'); f.forceActiveFocus(); f.text = '00:00:00:20'; f.accepted(); true"},
+ {"wait": 200},
+ {"check": "program.position === 20", "note": "with audio units off, the same four fields are frames"},
+ {"eval": "Ui.transitionClipboard.a = timeline.addCaptionTrack('English'); Ui.transitionClipboard.b = timeline.addCaptionTrack('French'); const l = Ui.transitionClipboard.any(programPanel, 'monitorMenuLoader'); l.active = true; Ui.transitionClipboard.menu = l.item.menu; true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.all(Ui.transitionClipboard.menu, 'captionsDisplayTrack').length === timeline.captionTracks.length && timeline.captionTracks.length >= 2", "note": "Closed Captions Display lists the caption tracks"},
+ {"eval": "const items = Ui.transitionClipboard.all(Ui.transitionClipboard.menu, 'captionsDisplayTrack'); items.find(i => i.text === 'French').triggered(); true"},
+ {"wait": 100},
+ {"check": "timeline.activeCaptionTrack === Ui.transitionClipboard.b && Ui.transitionClipboard.all(Ui.transitionClipboard.menu, 'captionsDisplayTrack').find(i => i.text === 'French').checked", "note": "picking one shows that track's captions, checked"},
+ {"quit": 0}
+]

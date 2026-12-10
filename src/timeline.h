@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QTransform>
 #include <QUndoStack>
 #include <atomic>
 #include <functional>
@@ -1158,6 +1159,10 @@ public:
     Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item = {});
     Q_INVOKABLE bool addLayer(int id, const QString &type);
     Q_INVOKABLE qint64 nextKey(int id, qint64 frame, bool forward) const;
+    // Lumetri's Look preview: the image://lookpreview id for the source
+    // frame clip `id` shows at `frame` (held at its ends) through `look`,
+    // "" for clips without media (titles, adjustment layers).
+    Q_INVOKABLE QString lookPreviewId(int id, qint64 frame, const QString &look) const;
     // `fromFrame`/`toFrame` are sequence frames (keys sit on source time).
     Q_INVOKABLE bool moveKey(int id, int index, const QString &key, double fromFrame, double toFrame, double value);
     // Shifts every listed keyframe ({clipId, index, key, frame}) by delta
@@ -1345,7 +1350,9 @@ public:
     BandTarget bandTarget(const Clip &clip) const;
     // Show Clip Keyframes on one clip, as Premiere's fx badge menu: the
     // band shows effect `index`'s parameter `key` (empty: back to the
-    // track's choice, Opacity, Volume or Time Remapping).
+    // track's choice, Opacity, Volume or Time Remapping). Index
+    // BandTimeRemap with key "speed" shows Time Remapping's speed.
+    static constexpr int BandTimeRemap = -2;
     Q_INVOKABLE bool setClipBand(int id, int index, const QString &key);
     // Every keyframable number on the clip, by effect, for that menu:
     // [{index, name, params: [{key, label}]}], and the one shown.
@@ -1505,7 +1512,10 @@ public:
     // center, size and rotation, for the monitor's transform handles.
     // `effect`: a Transform effect's index to give its box instead of
     // Motion's (its own position, scale, rotation and anchor; `rotationBase`
-    // the turn Motion adds), -1 for Motion's.
+    // the turn Motion adds), -1 for Motion's. A graphic's box is what it
+    // draws, not its whole frame: `bx`, `by` (its center's offset from the
+    // clip's center, Motion's scale applied but not its turn) and `bw`, `bh`
+    // (its size); `w`, `h` stay the frame's, the space effect points use.
     Q_INVOKABLE QVariantMap clipBounds(int id, qint64 frame, bool fitToFrame, int effect = -1) const;
     // The type of clip `id`'s effect `index` ("" when none): cheap, without
     // handing over the whole clip.
@@ -1623,6 +1633,11 @@ private:
     // trackMask()'s AI Shape method (masktrack::kShape): MobileSAM finds
     // the object again on each frame, prompted by the last frame's mask.
     bool trackShape(int id, int index, int mask, qint64 frame, const QVector<qint64> &back, const QVector<qint64> &forward);
+    // AI Shape tracking's results: (key time, objectMaskValues) per frame.
+    using TrackedShapes = QVector<QPair<double, QVariantMap>>;
+    bool applyTrackedShapes(int id, int index, int mask, double startTime, const TrackedShapes &found, int sequence,
+                            const QString &effectType, const QString &mergeKey);
+    int m_trackSerial = 0;
     const Clip *holdTarget(qint64 frame) const;
     // The Object Mask's outline of what is under (fx, fy) in clip `id` at
     // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty
@@ -1638,6 +1653,10 @@ private:
     QList<int> expand(const QList<int> &ids) const;
     void fixTargets();
     double keyTime(const Clip &clip, qint64 frame) const;
+    // A graphic's own frame into the sequence frame at `frame`: Motion's
+    // position, scale (Scale Width too), rotation about the anchor, and a
+    // credit roll's offset, as the compositor draws it.
+    QTransform graphicMotion(const Clip &clip, qint64 frame) const;
     int entryIndex(int id) const;
     // An entry's state, the live one for the active sequence (read loops
     // over m_sequences with this instead of copying library()).

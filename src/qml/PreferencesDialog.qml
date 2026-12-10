@@ -1069,6 +1069,7 @@ PDialog {
                         // runtime to ask held startup for 120 ms.
                         Value { objectName: "aiRuntimeStatus"; text: dialog.visible ? aiModels.runtimeStatus : ""; Layout.fillWidth: true; elide: Text.ElideRight }
                     }
+                    Row2 { label: ""; Check { objectName: "aiUseGpu"; key: "aiUseGpu"; text: qsTr("Use the GPU for AI models") } }
                     Repeater {
                         model: aiModels.models
                         delegate: Row2 {

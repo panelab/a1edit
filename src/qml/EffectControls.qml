@@ -2503,6 +2503,9 @@ Item {
                                 laneWidth: controls.laneWidth
                                 clipStart: controls.viewFirst
                                 clipLength: controls.viewFrames
+                                keyFirst: controls.clipStart
+                                keyLast: controls.clipStart + controls.clipLength - 1
+                                snapFrame: (frame, force) => controls.snapKeyFrame(frame, force)
                                 locked: propertyRow.locked
                             }
                         }
