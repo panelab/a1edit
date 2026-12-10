@@ -19,16 +19,17 @@ C++ and Qt Quick, and runs on Windows, macOS and Linux.
 
 ## Install
 
-Get the latest build from [a1edit.app](https://a1edit.app) or the
+The current version is **0.0.1-beta**, the first public beta
+([versioning](RELEASING.md)). Get it from [a1edit.app](https://a1edit.app) or the
 [Releases page](https://github.com/panelab/a1edit/releases/latest).
 
 | Platform | File | Notes |
 |---|---|---|
-| Windows 10/11 (x64) | `A1Edit-…-windows-x64-setup.exe` | Installer. `A1Edit-windows-x64.zip` is the portable version. |
-| macOS, Apple Silicon | `A1Edit-arm64.dmg` | M1 and newer. |
-| macOS, Intel | `A1Edit-x86_64.dmg` | |
-| Linux x86_64 | `A1Edit-x86_64.AppImage` or `a1edit_…_amd64.deb` | |
-| Linux ARM64 | `A1Edit-aarch64.AppImage` or `a1edit_…_arm64.deb` | |
+| Windows 10/11 (x64) | `A1Edit-<version>-windows-x64-setup.exe` | Installer. `A1Edit-<version>-windows-x64.zip` is the portable version. |
+| macOS, Apple Silicon | `A1Edit-<version>-arm64.dmg` | M1 and newer. |
+| macOS, Intel | `A1Edit-<version>-x86_64.dmg` | |
+| Linux x86_64 | `A1Edit-<version>-x86_64.AppImage` or `a1edit_<version>_amd64.deb` | |
+| Linux ARM64 | `A1Edit-<version>-aarch64.AppImage` or `a1edit_<version>_arm64.deb` | |
 
 - **Windows:** the installer isn't code-signed yet (a signing application is
   with the SignPath Foundation), so SmartScreen may warn you. Choose
@@ -36,6 +37,8 @@ Get the latest build from [a1edit.app](https://a1edit.app) or the
 - **macOS:** drag A1Edit to Applications. The app isn't notarized yet, so
   the first time, right-click it and choose *Open*, or run
   `xattr -dr com.apple.quarantine /Applications/A1Edit.app`.
+- **AI tools:** every package includes ONNX Runtime; each tool's model
+  downloads the first time you use it.
 - **Linux AppImage:** `chmod +x A1Edit-*.AppImage`, then run it.
 - **Debian and Ubuntu:** `sudo apt install ./a1edit_*.deb`.
 - **Arch Linux:** `bin/install` builds and installs it from `pkgbuild/PKGBUILD`.

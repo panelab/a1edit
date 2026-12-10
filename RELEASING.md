@@ -1,0 +1,51 @@
+# Releasing A1Edit
+
+Versions follow [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`,
+with a pre-release label while the app is in testing.
+
+| Version        | Means                                              |
+| -------------- | -------------------------------------------------- |
+| `0.0.1-beta`   | first public beta                                  |
+| `0.0.2-beta`   | the next beta: fixes and features                  |
+| `0.1.0-beta.1` | a beta of a bigger step                            |
+| `0.1.0-rc.1`   | release candidate: no new features, only fixes     |
+| `0.1.0`        | release                                            |
+| `0.1.1`        | fixes only                                         |
+
+Before 1.0.0, a MINOR step may change project files or settings in ways
+older versions can't read; say so under **Breaking** in the changelog.
+
+## Where the version lives
+
+`VERSION` at the repository root, one line, no `v`. CMake, qmake, the app
+(`A1Edit --version`, About, logs), and every package read it:
+
+- macOS: `A1Edit-<version>-<arch>.dmg`
+- Windows: `A1Edit-<version>-windows-x64-setup.exe` and `.zip`
+- Linux: `A1Edit-<version>-<arch>.AppImage` and `a1edit_<version>_<arch>.deb`
+  (the package itself is `0.0.1~beta`, which Debian orders before `0.0.1`)
+
+`pkgbuild/PKGBUILD` drops the hyphen (`0.0.1beta`); change it by hand.
+
+## Making a release
+
+1. Move the entries under `## [Unreleased]` in `CHANGELOG.md` to a new
+   `## [<version>] - <date>` section, and update the links at the bottom.
+2. Set `VERSION` (and `pkgbuild/PKGBUILD`'s `pkgver`).
+3. Merge to `master`, then tag that commit and push the tag:
+
+   ```sh
+   git tag -a v0.0.2-beta -m "A1Edit v0.0.2-beta"
+   git push origin v0.0.2-beta
+   ```
+
+The `build` workflow builds and tests every platform, checks that the tag
+matches `VERSION`, and publishes a GitHub release titled `A1Edit v<version>`
+with every package, `SHA256SUMS.txt`, and notes taken from the changelog
+section followed by the merged pull requests. Betas, release candidates and
+releases become the latest release (the website and README download links
+follow it); `-alpha`, `-nightly` and `-dev` versions are marked pre-releases.
+
+The packages bundle ONNX Runtime 1.22.0 (`bin/fetch-onnxruntime`, and the
+Windows script), checked against the same SHA-256 sums as the app's own
+download in `src/aimodels.cpp`; change both together.
