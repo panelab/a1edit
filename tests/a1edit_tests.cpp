@@ -14029,6 +14029,20 @@ private slots:
         QCOMPARE(Settings::gpuMemoryMb(drm.path(), false), qint64(16384));
         QTemporaryDir none;
         QCOMPARE(Settings::gpuMemoryMb(none.path(), false), qint64(-1)); // integrated or virtual: unknown, no issue
+        // An AMD APU (Ryzen 7 5700G): 512 MB of VRAM, the rest shared
+        // through GTT, which counts; a discrete card's GTT doesn't.
+        QTemporaryDir apu;
+        QDir(apu.path()).mkpath("card0/device");
+        const auto putIn = [](const QTemporaryDir &dir, const QString &file, const QByteArray &text) {
+            QFile f(dir.filePath(file));
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        QVERIFY(putIn(apu, "card0/device/mem_info_vram_total", "536870912\n"));
+        QVERIFY(putIn(apu, "card0/device/mem_info_gtt_total", "17179869184\n"));
+        QCOMPARE(Settings::gpuMemoryMb(apu.path(), false), qint64(512 + 16384));
+        QVERIFY(Settings::gpuMemoryIssue(512 + 16384).isEmpty());
+        QVERIFY(put("card0/device/mem_info_gtt_total", "17179869184\n"));
+        QCOMPARE(Settings::gpuMemoryMb(drm.path(), false), qint64(16384)); // 4 GB card: its GTT doesn't count
 #endif
         QVERIFY(Settings::gpuMemoryIssue(-1).isEmpty());
         QVERIFY(Settings::gpuMemoryIssue(8192).isEmpty());
