@@ -317,6 +317,57 @@ bool loadCuda(QString *why)
     return true;
 }
 
+// The CUDA device to run models on, and its memory in MB: the NVIDIA card
+// that draws the interface when it is one, so the models and the renderer
+// share the card that is awake; otherwise the CUDA device with the most
+// memory. CUDA numbers its devices fastest first, not in the adapter list's
+// order, so they are matched by name through the driver. Device 0 and an
+// unknown size when the driver doesn't say.
+int cudaDevice(qint64 *memoryMb)
+{
+    *memoryMb = -1;
+    using Init = int (*)(unsigned);
+    using Count = int (*)(int *);
+    using Get = int (*)(int *, int);
+    using Name = int (*)(char *, int, int);
+    using Total = int (*)(size_t *, int);
+#if defined(Q_OS_WIN)
+    QLibrary driver(QStringLiteral("nvcuda"));
+#else
+    QLibrary driver(QStringLiteral("libcuda.so.1"));
+#endif
+    const auto init = reinterpret_cast<Init>(driver.resolve("cuInit"));
+    const auto count = reinterpret_cast<Count>(driver.resolve("cuDeviceGetCount"));
+    const auto get = reinterpret_cast<Get>(driver.resolve("cuDeviceGet"));
+    const auto name = reinterpret_cast<Name>(driver.resolve("cuDeviceGetName"));
+    const auto total = reinterpret_cast<Total>(driver.resolve("cuDeviceTotalMem_v2"));
+    int devices = 0;
+    if (!init || !count || !get || !name || !total || init(0) != 0 || count(&devices) != 0 || devices <= 0)
+        return 0;
+    const gpuinfo::Adapter drawing = gpuinfo::drawing();
+    const bool drawsOnNvidia = drawing.vendorId == gpuinfo::kNvidia;
+    int best = 0;
+    qint64 bestMb = -1;
+    for (int i = 0; i < devices; ++i) {
+        int device = 0;
+        char text[256] = {};
+        size_t bytes = 0;
+        if (get(&device, i) != 0 || name(text, int(sizeof text) - 1, device) != 0 || total(&bytes, device) != 0)
+            continue;
+        const qint64 mb = qint64(bytes >> 20);
+        if (drawsOnNvidia && QString::fromUtf8(text).trimmed().compare(drawing.name.trimmed(), Qt::CaseInsensitive) == 0) {
+            *memoryMb = mb;
+            return i;
+        }
+        if (mb > bestMb) {
+            best = i;
+            bestMb = mb;
+        }
+    }
+    *memoryMb = bestMb;
+    return best;
+}
+
 bool cudaReady(QString *why)
 {
     Cuda &c = cuda();
@@ -534,15 +585,18 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
             // memory: the models get 60% of what the NVIDIA card has, at
             // least 1 GB. Cards past 8 GB are left without a limit.
             QByteArray limit = "18446744073709551615";
-            for (const gpuinfo::Adapter &adapter : gpuinfo::adapters()) {
-                if (adapter.vendorId != gpuinfo::kNvidia || adapter.dedicatedMb <= 0)
-                    continue;
-                if (adapter.dedicatedMb <= 8192)
-                    limit = QByteArray::number(qMax<qint64>(1024, adapter.dedicatedMb * 6 / 10) * 1024 * 1024);
-                break;
-            }
+            qint64 cardMb = -1;
+            const QByteArray device = QByteArray::number(cudaDevice(&cardMb));
+            if (cardMb <= 0) // the driver didn't say: the first NVIDIA adapter's
+                for (const gpuinfo::Adapter &adapter : gpuinfo::adapters())
+                    if (adapter.vendorId == gpuinfo::kNvidia && adapter.dedicatedMb > 0) {
+                        cardMb = adapter.dedicatedMb;
+                        break;
+                    }
+            if (cardMb > 0 && cardMb <= 8192)
+                limit = QByteArray::number(qMax<qint64>(1024, cardMb * 6 / 10) * 1024 * 1024);
             const char *keys[] = {"device_id", "cudnn_conv_algo_search", "do_copy_in_default_stream", "arena_extend_strategy", "gpu_mem_limit"};
-            const char *values[] = {"0", "HEURISTIC", "1", "kSameAsRequested", limit.constData()};
+            const char *values[] = {device.constData(), "HEURISTIC", "1", "kSameAsRequested", limit.constData()};
             OrtStatus *s = a->UpdateCUDAProviderOptions(cudaOptions, keys, values, std::size(keys));
             if (!s)
                 s = a->SessionOptionsAppendExecutionProvider_CUDA_V2(options, cudaOptions);
