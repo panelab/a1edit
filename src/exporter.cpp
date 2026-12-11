@@ -1753,12 +1753,22 @@ public:
     bool render(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray *rgba, bool deep, const QColor &clear,
                 const std::function<bool()> &keepWaiting)
     {
+        return submit(frame, size, viewport, std::move(*rgba), deep, clear) && collect(rgba, keepWaiting);
+    }
+
+    // render() in two halves: submit() queues the frame on the worker and
+    // returns at once, so the export can decode the next frame while the
+    // GPU draws this one; collect() waits for it. One frame at a time:
+    // collect() before the next submit(). `buffer` is reused for the result.
+    bool submit(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray buffer, bool deep, const QColor &clear)
+    {
+        m_pending = {};
         if (!m_device || !m_worker || m_worker->abandoned())
             return false;
         // The task owns everything it touches: after a timeout it may still
         // be running when this frame has long gone to the CPU.
-        auto out = std::make_shared<QByteArray>(std::move(*rgba));
-        auto ok = std::make_shared<bool>(false);
+        m_pending.out = std::make_shared<QByteArray>(std::move(buffer));
+        m_pending.ok = std::make_shared<bool>(false);
         std::shared_ptr<GpuDevice> device = m_device;
         // A1EDIT_GPU_FIRST_FRAME_SECONDS gives a slow driver (a software
         // rasterizer forced on, compiling every pipeline) longer to start.
@@ -1768,24 +1778,30 @@ public:
         // A frame's allowance grows with its size: 20 s suits 4K, and an
         // 8K frame on an integrated GPU takes four times the work.
         const double scaleUp = std::max(1.0, double(size.width()) * size.height() / (3840.0 * 2160.0));
-        const int budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
-        if (!m_worker->call([device, frame, size, viewport, out, ok, deep, clear] {
-                *ok = device->render(frame, size, viewport, out.get(), deep, clear);
-            }, budget, keepWaiting)) {
-            stalled(keepWaiting, QStringLiteral("the GPU took over %1 s for a frame").arg(budget / 1000));
-            m_worker->post([device = std::move(device), mine = std::move(m_device)]() mutable {
-                device.reset();
-                mine.reset();
-            });
+        m_pending.budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
+        m_pending.ticket = m_worker->submit([device, frame, size, viewport, out = m_pending.out, ok = m_pending.ok, deep, clear] {
+            *ok = device->render(frame, size, viewport, out.get(), deep, clear);
+        });
+        return true;
+    }
+
+    bool collect(QByteArray *rgba, const std::function<bool()> &keepWaiting)
+    {
+        Pending pending = std::exchange(m_pending, {});
+        if (!pending.ticket || !m_worker)
+            return false;
+        if (!m_worker->wait(pending.ticket, pending.budget, keepWaiting)) {
+            stalled(keepWaiting, QStringLiteral("the GPU took over %1 s for a frame").arg(pending.budget / 1000));
+            m_worker->post([mine = std::move(m_device)]() mutable { mine.reset(); });
             return false;
         }
         if (m_firstFrame) {
             m_firstFrame = false;
             endGuard();
         }
-        if (!*ok)
+        if (!*pending.ok)
             return false;
-        *rgba = std::move(*out);
+        *rgba = std::move(*pending.out);
         ++m_rendered;
         return true;
     }
@@ -1849,6 +1865,14 @@ private:
     }
 
     std::unique_ptr<gpuguard::Worker> m_worker;
+    // The frame submit() queued and collect() hasn't taken yet.
+    struct Pending {
+        quint64 ticket = 0;
+        int budget = 0;
+        std::shared_ptr<QByteArray> out;
+        std::shared_ptr<bool> ok;
+    };
+    Pending m_pending;
     std::shared_ptr<GpuDevice> m_device;
 #ifdef A1EDIT_GLES_FALLBACK
     std::unique_ptr<QOffscreenSurface> m_surface;
@@ -3527,18 +3551,36 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             Compositor compositor(renderOptions);
             QByteArray rgba;
             const int bytesPerPixel = deep ? 8 : 4;
+            // The sequence frame on screen at an output frame's time.
+            const auto frameAt = [&](qint64 index) {
+                return qMin(to - 1, from + qint64(std::floor(index / renderRate * tempo * sequenceRate + 1e-6)));
+            };
+            const auto layersAt = [&](qint64 index) {
+                FrameLayers made = compositor.layers(scene, frameAt(index), std::max(rx, ry));
+                made.output = outputTransfer;
+                if (alpha)
+                    made.transparent = true;
+                return made;
+            };
+            // The next frame's layers, made while the GPU draws this one:
+            // decoding and drawing overlap instead of taking turns (#107).
+            // Still one frame at a time through the compositor, in order.
+            std::optional<FrameLayers> ahead;
             for (qint64 index = 0; index < renderFrames; ++index) {
                 reported = p0 + (p1 - p0) * double(index) / renderFrames;
                 if (!progress(reported))
                     return abort(tr("Export canceled."));
-                // The sequence frame on screen at this output frame's time.
-                const qint64 frame = qMin(to - 1, from + qint64(std::floor(index / renderRate * tempo * sequenceRate + 1e-6)));
-                FrameLayers layers = compositor.layers(scene, frame, std::max(rx, ry));
-                layers.output = outputTransfer;
-                if (alpha)
-                    layers.transparent = true;
+                const qint64 frame = frameAt(index);
+                FrameLayers layers = ahead ? std::move(*ahead) : layersAt(index);
+                ahead.reset();
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
-                if (!gpu || !gpu->render(layers, rendered, viewport, &rgba, deep, clear, keepWaiting)) {
+                bool drawn = false;
+                if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear)) {
+                    if (index + 1 < renderFrames)
+                        ahead = layersAt(index + 1);
+                    drawn = gpu->collect(&rgba, keepWaiting);
+                }
+                if (!drawn) {
                     if (gpu && !keepWaiting()) // the GPU wait ended in a cancel
                         return abort(tr("Export canceled."));
                     gpu.reset();
