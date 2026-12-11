@@ -1,4 +1,5 @@
 #include "settings.h"
+#include <algorithm>
 #include "apppaths.h"
 #include "parallel.h"
 #include "compositor.h"
@@ -1189,6 +1190,10 @@ qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
     return found;
 }
 
+// Dedicated memory at or below this marks integrated graphics, which share
+// system memory.
+static constexpr qint64 kIntegratedMaxMb = 1024;
+
 qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
 {
     qint64 best = -1;
@@ -1197,11 +1202,16 @@ qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
     for (const QString &card : drm.entryList({"card*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (card.contains('-'))
             continue; // a connector (card0-HDMI-A-1), not a GPU
-        for (const char *name : {"mem_info_vram_total", "lmem_total_bytes"}) {
+        const auto readMb = [&](const char *name) -> qint64 {
             QFile f(drm.filePath(card + "/device/" + name));
-            if (f.open(QIODevice::ReadOnly))
-                best = std::max(best, f.readAll().trimmed().toLongLong() / (1024 * 1024));
-        }
+            return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().toLongLong() / (1024 * 1024) : -1;
+        };
+        qint64 vram = readMb("mem_info_vram_total");
+        // An AMD APU (Ryzen G) reserves only a little VRAM (often 512 MB)
+        // and draws from system memory through GTT: count that too.
+        if (vram >= 0 && vram <= kIntegratedMaxMb)
+            vram += std::max<qint64>(0, readMb("mem_info_gtt_total"));
+        best = std::max({best, vram, readMb("lmem_total_bytes")});
     }
     if (best < 0 && askNvidia && !findProgram({"nvidia-smi"}).isEmpty()) {
         QProcess smi;
@@ -1219,8 +1229,16 @@ qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
         IDXGIAdapter1 *adapter = nullptr;
         for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
             DXGI_ADAPTER_DESC1 desc;
-            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > 0)
-                best = std::max(best, qint64(desc.DedicatedVideoMemory / (1024 * 1024)));
+            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > 0) {
+                qint64 mb = qint64(desc.DedicatedVideoMemory / (1024 * 1024));
+                // AMD and Intel integrated graphics (Ryzen G's Radeon Vega,
+                // Intel UHD/Iris) reserve a small slice, 512 MB on a 5700G,
+                // and use system memory beyond it: count what they share.
+                constexpr UINT amd = 0x1002, intel = 0x8086;
+                if ((desc.VendorId == amd || desc.VendorId == intel) && mb <= kIntegratedMaxMb)
+                    mb += qint64(desc.SharedSystemMemory / (1024 * 1024));
+                best = std::max(best, mb);
+            }
             adapter->Release();
         }
         factory->Release();
