@@ -117,15 +117,27 @@ const QSet<QString> &workingHardwareEncoders()
 {
     static const QSet<QString> working = [] {
         QSet<QString> found;
-        const QStringList candidates{"h264_nvenc", "hevc_nvenc", "av1_nvenc"};
+        // NVIDIA NVENC, AMD AMF, Intel Quick Sync and Apple VideoToolbox:
+        // whichever this machine's GPU and driver run. VideoToolbox's
+        // constant quality (-q:v) is Apple Silicon only, so it is tried on
+        // its own ("<encoder>#quality").
+        const QStringList candidates{"h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_amf", "hevc_amf", "av1_amf",
+                                     "h264_qsv", "hevc_qsv", "av1_qsv", "h264_videotoolbox", "hevc_videotoolbox",
+                                     "h264_videotoolbox#quality", "hevc_videotoolbox#quality"};
         std::vector<std::unique_ptr<QProcess>> runs;
-        for (const QString &encoder : candidates) {
+        for (const QString &candidate : candidates) {
+            const QString encoder = candidate.section('#', 0, 0);
             if (!encoderCache().contains(encoder))
                 continue;
             auto process = std::make_unique<QProcess>();
-            process->setObjectName(encoder);
-            process->start("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
-                                      "-c:v", encoder, "-f", "null", "-"});
+            process->setObjectName(candidate);
+            QStringList args{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
+                             "-c:v", encoder, "-pix_fmt", "nv12"};
+            if (candidate.endsWith("#quality"))
+                args += QStringList{"-q:v", "60"};
+            if (encoder.endsWith("_videotoolbox"))
+                args += QStringList{"-allow_sw", "0"}; // the hardware, not Apple's software fallback
+            process->start("ffmpeg", args + QStringList{"-f", "null", "-"});
             runs.push_back(std::move(process));
         }
         for (auto &process : runs) {
@@ -183,6 +195,14 @@ QList<Exporter::Preset> buildAllPresets()
         {"h264_nvenc", Exporter::tr("H.264 · NVIDIA GPU (MP4)"), "mp4", "h264_nvenc", true, "video", video},
         {"hevc_nvenc", Exporter::tr("H.265 · NVIDIA GPU (MP4)"), "mp4", "hevc_nvenc", true, "video", video},
         {"av1_nvenc", Exporter::tr("AV1 · NVIDIA GPU (MP4)"), "mp4", "av1_nvenc", true, "video", video},
+        {"h264_amf", Exporter::tr("H.264 · AMD GPU (MP4)"), "mp4", "h264_amf", true, "video", video},
+        {"hevc_amf", Exporter::tr("H.265 · AMD GPU (MP4)"), "mp4", "hevc_amf", true, "video", video},
+        {"av1_amf", Exporter::tr("AV1 · AMD GPU (MP4)"), "mp4", "av1_amf", true, "video", video},
+        {"h264_videotoolbox", Exporter::tr("H.264 · Apple Hardware (MP4)"), "mp4", "h264_videotoolbox", true, "video", video},
+        {"hevc_videotoolbox", Exporter::tr("H.265 · Apple Hardware (MP4)"), "mp4", "hevc_videotoolbox", true, "video", video},
+        {"h264_qsv", Exporter::tr("H.264 · Intel GPU (MP4)"), "mp4", "h264_qsv", true, "video", video},
+        {"hevc_qsv", Exporter::tr("H.265 · Intel GPU (MP4)"), "mp4", "hevc_qsv", true, "video", video},
+        {"av1_qsv", Exporter::tr("AV1 · Intel GPU (MP4)"), "mp4", "av1_qsv", true, "video", video},
         {"h264", Exporter::tr("H.264 (MP4)"), "mp4", "libx264", false, "video", video},
         {"hevc", Exporter::tr("H.265 (MP4)"), "mp4", "libx265", false, "video", video},
         {"av1", Exporter::tr("AV1 (MP4)"), "mp4", "libsvtav1", false, "video", video},
@@ -232,10 +252,17 @@ bool isX264(const QString &id) { return id == "h264" || id == "h264_bluray"; }
 // AVC-Intra 100: 10-bit 4:2:2, every frame a key frame.
 bool isAvcIntra(const QString &id) { return id == "p2" || id == "mxf_avcintra"; }
 bool isNvenc(const QString &id) { return id.endsWith("_nvenc"); }
+bool isAmf(const QString &id) { return id.endsWith("_amf"); }
+bool isQsv(const QString &id) { return id.endsWith("_qsv"); }
+bool isVideoToolbox(const QString &id) { return id == "h264_videotoolbox" || id == "hevc_videotoolbox"; }
+// A GPU encoder (NVIDIA, AMD, Intel or Apple), and the codec it makes:
+// "h264", "hevc" or "av1"; empty for the others.
+bool isGpuEncoder(const QString &id) { return isNvenc(id) || isAmf(id) || isQsv(id) || isVideoToolbox(id); }
+QString gpuCodec(const QString &id) { return isGpuEncoder(id) ? id.section('_', 0, 0) : QString(); }
 // Long-GOP codecs: key frame distance and bitrate control apply.
 bool isLongGop(const QString &id)
 {
-    return isX264(id) || isNvenc(id) || id == "hevc" || id == "av1" || id == "vp9" || isMpeg2(id) || id == "mpeg4" || id == "wmv";
+    return isX264(id) || isGpuEncoder(id) || id == "hevc" || id == "av1" || id == "vp9" || isMpeg2(id) || id == "mpeg4" || id == "wmv";
 }
 bool takesInterlace(const QString &id)
 {
@@ -243,17 +270,17 @@ bool takesInterlace(const QString &id)
 }
 bool takesHdr(const QString &id)
 {
-    return id == "hevc" || id == "hevc_nvenc" || id == "av1" || id == "av1_nvenc" || id == "vp9" || isProres(id) || isDnx(id)
+    return id == "hevc" || gpuCodec(id) == "hevc" || id == "av1" || gpuCodec(id) == "av1" || id == "vp9" || isProres(id) || isDnx(id)
            || id == "mxf_jpeg2000" || id == "cineform";
 }
 
 QString defaultProfile(const QString &id)
 {
-    if (isX264(id) || id == "h264_nvenc")
+    if (isX264(id) || gpuCodec(id) == "h264")
         return "high";
-    if (id == "hevc" || id == "hevc_nvenc")
+    if (id == "hevc" || gpuCodec(id) == "hevc")
         return "main";
-    if (id == "av1" || id == "av1_nvenc")
+    if (id == "av1" || gpuCodec(id) == "av1")
         return "main8";
     if (id == "vp9")
         return "0";
@@ -494,6 +521,12 @@ QString Exporter::pixelFormat(const Preset &preset, const Settings &s, bool enco
         return profile == "high10" ? "yuv420p10le" : profile == "high422" ? "yuv422p" : "yuv420p";
     if (id == "h264_nvenc")
         return "yuv420p";
+    // AMD, Intel and Apple take NV12, and P010 for 10-bit.
+    if (isAmf(id) || isQsv(id) || isVideoToolbox(id)) {
+        const bool tenBit = gpuCodec(id) == "hevc" ? profile == "main10" || hdrSpace(s)
+                          : gpuCodec(id) == "av1" ? profile == "main10" || deep : false;
+        return tenBit ? "p010le" : "nv12";
+    }
     if (id == "hevc")
         return profile == "main422-10" ? "yuv422p10le" : profile == "main10" || hdrSpace(s) ? "yuv420p10le" : "yuv420p";
     if (id == "hevc_nvenc")
@@ -645,6 +678,55 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
             a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
         if (!s.level.isEmpty() && id != "av1_nvenc")
             a += QStringList{"-level", s.level};
+    } else if (isAmf(id)) {
+        // AMD AMF. Constant QP for quality (AV1's scale runs to 255).
+        const QString codec = gpuCodec(id);
+        const int qp264[] = {30, 26, 22, 18}, qpAv1[] = {150, 120, 96, 72};
+        const QString qp = QString::number(codec == "av1" ? qpAv1[q] : qp264[q]);
+        a += QStringList{"-c:v", preset.encoder, "-usage", "transcoding", "-quality", q >= 2 ? "quality" : q == 0 ? "speed" : "balanced"};
+        if (mode == "quality")
+            a += QStringList{"-rc", "cqp", "-qp_i", qp, "-qp_p", qp};
+        else
+            a += QStringList{"-rc", mode == "cbr" ? "cbr" : "vbr_peak", "-b:v", kbps, "-maxrate", maxrate, "-bufsize", buffer};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", profile == "baseline" ? "constrained_baseline" : profile};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
+    } else if (isQsv(id)) {
+        // Intel Quick Sync. ICQ (global_quality) for quality.
+        const QString codec = gpuCodec(id);
+        const int icq[] = {30, 26, 22, 18};
+        a += QStringList{"-c:v", preset.encoder, "-preset", q >= 2 ? "slow" : q == 0 ? "veryfast" : "medium"};
+        if (mode == "quality")
+            a += QStringList{"-global_quality", QString::number(icq[q])};
+        else
+            a += QStringList{"-b:v", kbps, "-maxrate", maxrate, "-bufsize", buffer};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", profile};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
+    } else if (isVideoToolbox(id)) {
+        // Apple VideoToolbox. Constant quality on Apple Silicon; an Intel
+        // Mac's encoder has none, so quality there is a bitrate by size.
+        const QString codec = gpuCodec(id);
+        a += QStringList{"-c:v", preset.encoder, "-allow_sw", "0", "-realtime", "0"};
+        if (mode == "quality" && workingHardwareEncoders().contains(id + "#quality")) {
+            const int vq[] = {45, 55, 65, 75};
+            a += QStringList{"-q:v", QString::number(vq[q])};
+        } else if (mode == "quality") {
+            // Megabits for 1080p30 at each step, scaled by pixels and frame rate.
+            const double mbps[] = {6, 10, 16, 24};
+            const double pixels = s.width > 0 && s.height > 0 ? double(s.width) * s.height : 1920.0 * 1080;
+            const double fps = s.fpsNum > 0 && s.fpsDen > 0 ? double(s.fpsNum) / s.fpsDen : 30;
+            const double scale = (pixels / (1920.0 * 1080)) * std::clamp(fps / 30, 0.5, 2.0) * (codec == "hevc" ? 0.7 : 1.0);
+            a += QStringList{"-b:v", QString::number(qRound(mbps[q] * 1000 * scale)) + "k"};
+        } else {
+            a += QStringList{"-b:v", kbps, "-maxrate", maxrate, "-bufsize", buffer};
+        }
+        if (codec == "h264")
+            a += QStringList{"-profile:v", profile};
+        else
+            a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
     } else if (isX264(id)) {
         const int crf[] = {28, 23, 18, 15};
         a += QStringList{"-c:v", "libx264", "-preset", q == 3 ? "slow" : q == 0 ? "veryfast" : "medium"};
@@ -910,13 +992,13 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
     if (isX264(id))
         profiles = options({{"baseline", tr("Baseline")}, {"main", tr("Main")}, {"high", tr("High")}, {"high10", tr("High 10")},
                             {"high422", tr("High 4:2:2")}});
-    else if (id == "h264_nvenc")
+    else if (gpuCodec(id) == "h264")
         profiles = options({{"baseline", tr("Baseline")}, {"main", tr("Main")}, {"high", tr("High")}});
     else if (id == "hevc")
         profiles = options({{"main", tr("Main")}, {"main10", tr("Main10")}, {"main422-10", tr("Main 4:2:2 10")}});
-    else if (id == "hevc_nvenc")
+    else if (gpuCodec(id) == "hevc")
         profiles = options({{"main", tr("Main")}, {"main10", tr("Main10")}});
-    else if (id == "av1" || id == "av1_nvenc")
+    else if (id == "av1" || gpuCodec(id) == "av1")
         profiles = options({{"main8", tr("Main (8-bit)")}, {"main10", tr("Main (10-bit)")}});
     else if (id == "vp9")
         profiles = options({{"0", tr("Profile 0 (8-bit)")}, {"2", tr("Profile 2 (10-bit)")}});
@@ -940,6 +1022,10 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
     QStringList modes;
     if (isNvenc(id) || isX264(id) || id == "hevc" || id == "vp9" || id == "mpeg2" || id == "mpeg4")
         modes = {"quality", "cbr", "vbr1", "vbr2"};
+    else if (isAmf(id) || isQsv(id))
+        modes = {"quality", "cbr", "vbr1"};
+    else if (isVideoToolbox(id))
+        modes = {"quality", "vbr1"};
     else if (id == "av1" || id == "wmv" || id == "mpeg2_dvd" || id == "mpeg2_bluray")
         modes = {"quality", "vbr1"};
 
@@ -969,7 +1055,7 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
     audio.erase(std::remove_if(audio.begin(), audio.end(), [&](const QString &c) { return !encoders.contains(c); }), audio.end());
 
     QStringList muxers;
-    if (id == "h264" || id == "hevc" || isNvenc(id) || id == "av1" || id == "mpeg4")
+    if (id == "h264" || id == "hevc" || isGpuEncoder(id) || id == "av1" || id == "mpeg4")
         muxers = {"mp4", "ts", "none"};
     else if (id == "mpeg2")
         muxers = {"mpeg", "ts", "none"};
@@ -2801,7 +2887,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
 
     QTemporaryDir passDir;
     const QString passLog = passDir.filePath("pass");
-    const bool twoPass = !audioOnly && modeOf(settings) == "vbr2" && !isNvenc(presetId)
+    const bool twoPass = !audioOnly && modeOf(settings) == "vbr2" && !isGpuEncoder(presetId)
                          && Exporter::capabilitiesOf(presetId).value("bitrateModes").toStringList().contains("vbr2")
                          && presetId != "av1";
     QList<QStringList> passes;

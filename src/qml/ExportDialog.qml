@@ -488,14 +488,20 @@ PDialog {
             Label { visible: performance.visible; text: qsTr("Performance"); dim: true }
             PComboBox {
                 id: performance
-                readonly property string base: dialog.presetId.replace("_nvenc", "")
-                readonly property bool hardware: exporter.presets.some(p => p.id === base + "_nvenc")
-                visible: (base === "h264" || base === "hevc") && hardware
+                readonly property string base: dialog.presetId.replace(/_(nvenc|amf|qsv|videotoolbox)$/, "")
+                // The machine's GPU encoder for this codec: NVIDIA, AMD, Intel or Apple.
+                readonly property string gpuId: {
+                    for (const suffix of ["_nvenc", "_amf", "_qsv", "_videotoolbox"])
+                        if (exporter.presets.some(p => p.id === base + suffix))
+                            return base + suffix
+                    return ""
+                }
+                visible: (base === "h264" || base === "hevc") && gpuId !== ""
                 Layout.fillWidth: true
                 boxed: true
                 model: [qsTr("Hardware Encoding"), qsTr("Software Encoding")]
-                currentIndex: dialog.presetId.endsWith("_nvenc") ? 0 : 1
-                onActivated: (index) => dialog.presetId = index === 0 ? base + "_nvenc" : base
+                currentIndex: dialog.presetId !== base ? 0 : 1
+                onActivated: (index) => dialog.presetId = index === 0 ? gpuId : base
             }
 
             Heading { text: qsTr("Queue") }
