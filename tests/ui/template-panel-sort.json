@@ -2,7 +2,7 @@
  {"wait": 800},
  {"eval": "Ui.showPanel('templates'); const id = timeline.addTitle(10, 'Zebra Strap', 60); library.saveTemplate('Zebra Strap', id); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, panel: null }; true"},
  {"wait": 400},
- {"eval": "Ui.transitionClipboard.panel = templatesPanel; true"},
+ {"eval": "Ui.transitionClipboard.panel = Ui.ensurePanel('templates'); true"},
  {"check": "Ui.transitionClipboard.panel.shown.length > 1 && Ui.transitionClipboard.panel.shown[Ui.transitionClipboard.panel.shown.length - 1].name === 'Zebra Strap'", "note": "by name, the Z template comes last"},
  {"eval": "Ui.transitionClipboard.panel.sortBy = 1; true"},
  {"check": "Ui.transitionClipboard.panel.shown[0].name === 'Zebra Strap'", "note": "by date, the newest comes first"},

@@ -775,6 +775,20 @@ QtObject {
         }
         return id
     }
+    // Panels made the first time a frame shows them, not at startup (id ->
+    // Component, from Main): rarely opened ones whose Items nothing else
+    // reads. Each took its share of the 37 panels built in engine.load().
+    property var panelFactories: ({})
+    // The panel's Item, made now when it is a lazy one not made yet; null
+    // for an id with neither.
+    function ensurePanel(id) {
+        if (!panelItems[id] && panelFactories[id] && panelPool) {
+            const next = Object.assign({}, panelItems)
+            next[id] = panelFactories[id].createObject(panelPool)
+            panelItems = next
+        }
+        return panelItems[id] || null
+    }
     // Bins opened in a tab or window of their own (Preferences > General >
     // Bins): a Project panel for that bin, made by Main on request.
     property var binPanelFactory: null
@@ -1059,7 +1073,7 @@ QtObject {
         if (typeof prefs === "undefined" || prefs.generalFocusPanelSearch === false)
             return
         Qt.callLater(() => {
-            const panel = panelItems[id]
+            const panel = ensurePanel(id)
             const find = (o) => {
                 if (!o || o.visible === false)
                     return null

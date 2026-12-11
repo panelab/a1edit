@@ -35,7 +35,7 @@
   "wait": 300
  },
  {
-  "check": "Ui.frameOf('reference') === 'B' && referencePanel.visible",
+  "check": "Ui.frameOf('reference') === 'B' && Ui.ensurePanel('reference').visible",
   "note": "the Reference Monitor opens beside the Program Monitor"
  },
  {
