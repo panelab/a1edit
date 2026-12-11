@@ -50,7 +50,7 @@ System Report` writes the file to attach.
 122, 124.
 
 **6. Tests that fail on master too**, so not from this work, but broken:
-- Unit: `srtStreamSettingsAndLoopback`. Passes on 2026-12-11 alone and in the full suite on the KVM VM (595 passed, 0 failed), and in CI on master; it failed only on the RTX desktop, so look there for a firewall or an ffmpeg without libsrt.
+- Unit: `srtStreamSettingsAndLoopback`. Fixed 2026-12-11: a real bug with FFmpeg 7 and later (BtbN's 8.1 in CI reproduced it every time). One thread wrote the picture and sound pipes in turn; FFmpeg 7+ stops reading one input while its muxer waits for the other, so the writer sat on a full picture pipe and the stream froze after half a second. Now one thread per pipe, and the sound's wall-clock stamps are rebased to 0 (`asetpts`, `aresample`), without which the receiver got no sound. The RTX desktop likely had an FFmpeg 7+; the Windows CI skip for SRT loopback may be the same bug.
 - UI: fixed 2026-12-11. `audio-device-class`, `clip-menu`, `keyframe-graphs` and
   `stock-loading` found real bugs (a duplicate command id, a dropped stock
   search, focus kept by a search field) or test bugs (an exponential tree
