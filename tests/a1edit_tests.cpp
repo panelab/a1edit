@@ -14714,11 +14714,11 @@ private slots:
         QCOMPARE(run({{"saturation", 0}, {"chromaOn", 0}}, 1, 0, 0)[3], 0.0f);
 
         // Detail: Sharpness and Texture go through the renderer's sharpening.
-        if (m_colors.isEmpty())
-            QSKIP("ffmpeg isn't installed");
-        const MediaInfo info = MediaInfo::probe(m_colors);
+        // On color bars, which have edges to sharpen: colors.mp4 is flat
+        // red there, which sharpening rightly leaves alone (it differed on
+        // x64 only through the decoder's dithering).
         TimelineState state = TimelineState::makeDefault();
-        const int id = state.place(info, -1, -1, 0, 0, 3, false).first();
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30, {}).first();
         QVERIFY(state.addEffect(id, "colorMode"));
         Compositor compositor(RenderOptions{false});
         const QImage plain = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48));

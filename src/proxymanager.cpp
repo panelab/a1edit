@@ -220,7 +220,19 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
         Compositor::fileChanged(target);
         auto swap = [](const QString &partial, const QString &target) {
             QFile::remove(target);
-            return QFile::rename(partial, target);
+            QFile file(partial);
+            if (file.rename(target))
+                return true;
+            // Windows refuses to rename a file another process holds open
+            // without delete sharing (a virus scanner reading the new
+            // proxy); a copy only needs it readable.
+            const QString why = file.errorString();
+            if (QFile::copy(partial, target)) {
+                QFile::remove(partial); // best effort: left over, it's only a stray .partial
+                return true;
+            }
+            qInfo().noquote() << "Couldn't move" << partial << "into place:" << why;
+            return false;
         };
         if (swap(m_partial, target)) {
             Compositor::fileChanged(target);
