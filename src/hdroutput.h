@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QWindow>
 #include <atomic>
+#include <functional>
 #include <memory>
 
 class GpuRenderer;
@@ -88,6 +89,10 @@ private:
     std::unique_ptr<QRhiRenderPassDescriptor> m_pass;
     std::unique_ptr<GpuRenderer> m_renderer;
     bool m_tried = false, m_hasSwapChain = false, m_hdrSwapChain = false;
+    int m_lost = 0;          // device losses in a row (render thread)
+    bool m_abandoned = false; // the render thread hung and was left behind
+    // Runs `task` on the render thread and waits for it, up to the timeout.
+    bool onWorker(std::function<void()> task, int timeoutMs = 3000);
     // GUI thread copies, posted by the render thread.
     bool m_hdr = false;
     QString m_reason;
@@ -114,6 +119,8 @@ public:
     bool isOpen() const { return m_window != nullptr; }
     static bool supported();
     static QString unsupportedReason();
+    // Why the crash guard keeps the window off; empty when it does not.
+    static QString guardReason();
     bool hdr() const { return m_window && m_window->hdr(); }
     QString reason() const { return m_window ? m_window->reason() : QString(); }
 

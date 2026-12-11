@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QWaitCondition>
 
+#include <atomic>
 #include <deque>
 
 #if defined(Q_OS_WIN)
@@ -86,7 +87,10 @@ bool processAlive(qint64 pid)
 // is still starting looks the same whichever one is in use.
 int crashesToBlock(const QString &step)
 {
-    return step.startsWith(QLatin1String("ui")) ? 2 : 1;
+    // Hardware decoding gets a second try too: the guard is open from the
+    // first device to the first frame, and A1Edit can be killed in that
+    // window for reasons that have nothing to do with the decoder.
+    return step.startsWith(QLatin1String("ui")) || step == QLatin1String("decode") ? 2 : 1;
 }
 
 QJsonObject readState()
@@ -108,11 +112,24 @@ void writeState(const QJsonObject &state)
     }
 }
 
-// Whether `entry` blocks its step for this version of A1Edit.
+QString &driverSignature()
+{
+    static QString signature;
+    return signature;
+}
+
+std::atomic<int> g_busy{0};
+
+// Whether `entry` blocks its step for this version of A1Edit and these
+// drivers. A block from before signatures were stored (no "driver") holds
+// for the version, as it always did.
 bool entryBlocks(const QJsonObject &entry, QString *why)
 {
     const QString reason = entry.value("blocked").toString();
     if (reason.isEmpty() || entry.value("version").toString() != QCoreApplication::applicationVersion())
+        return false;
+    const QString driver = entry.value("driver").toString();
+    if (!driver.isEmpty() && !driverSignature().isEmpty() && driver != driverSignature())
         return false;
     if (why)
         *why = reason;
@@ -139,9 +156,103 @@ Mode mode()
 bool isSoftwareDevice(const QString &deviceName, bool cpuType)
 {
     static const QRegularExpression software(
-        QStringLiteral("llvmpipe|softpipe|lavapipe|swiftshader|basic render driver|microsoft basic|\\bwarp\\b|software rasterizer"),
+        QStringLiteral("llvmpipe|softpipe|lavapipe|swrast|swiftshader|basic render driver|microsoft basic|\\bwarp\\b|software rasterizer"),
         QRegularExpression::CaseInsensitiveOption);
     return cpuType || software.match(deviceName).hasMatch();
+}
+
+bool isVirtualDevice(const QString &deviceName)
+{
+    static const QRegularExpression virtualGpu(
+        QStringLiteral("svga3d|vmware|virtualbox|vboxsvga|vboxvga|virgl|venus|parallels|paravirtual|hyper-v|qxl|bochs"),
+        QRegularExpression::CaseInsensitiveOption);
+    return virtualGpu.match(deviceName).hasMatch();
+}
+
+bool isUnfitDevice(const QString &deviceName, bool cpuType)
+{
+    return isSoftwareDevice(deviceName, cpuType) || isVirtualDevice(deviceName);
+}
+
+void setDriverSignature(const QString &signature)
+{
+    QMutexLocker locker(&lock());
+    driverSignature() = signature;
+}
+
+void clearBlocks()
+{
+    QMutexLocker locker(&lock());
+    QJsonObject state = readState();
+    for (auto it = state.begin(); it != state.end(); ++it) {
+        QJsonObject entry = it.value().toObject();
+        entry.remove("blocked");
+        entry.remove("version");
+        entry.remove("driver");
+        entry.remove("crashes");
+        entry.remove("timeouts");
+        *it = entry;
+    }
+    writeState(state);
+    for (StepState &known : steps())
+        known.blocked = false;
+}
+
+QStringList blockedSteps()
+{
+    if (mode() == Mode::On)
+        return {};
+    QMutexLocker locker(&lock());
+    QStringList list;
+    const QJsonObject state = readState();
+    for (auto it = state.begin(); it != state.end(); ++it) {
+        QString why;
+        if (entryBlocks(it.value().toObject(), &why))
+            list << it.key() + QStringLiteral(": ") + why;
+    }
+    return list;
+}
+
+qint64 hangLimitMs(int threads)
+{
+    // Shader compiles on a first start can hold the GUI thread for seconds
+    // (14.5 s once on NVIDIA, before the pipeline cache); a 2-core machine
+    // with a hard disk takes several times that for the same work.
+    return threads > 0 && threads <= 2 ? 90'000 : threads > 0 && threads <= 4 ? 60'000 : 25'000;
+}
+
+bool hangIsGpu(const HangFacts &facts)
+{
+    // With no pipeline cache yet, the monitor's first real frame compiles
+    // every shader inside one frame: 10 s on a fast machine by itself, far
+    // more on a loaded or slow one. That is work, not a stuck driver.
+    const qint64 limit = hangLimitMs(facts.threads) * (facts.compiling && facts.firstFrameShown ? 4 : 1);
+    if (facts.silentMs < limit)
+        return false;
+    // A frame begun and still not on screen: the render thread is stuck in
+    // the driver, with the GUI thread waiting on it.
+    if (facts.frameOutstandingMs >= limit / 2)
+        return true;
+    // Before any frame there is no render thread to ask (the device itself
+    // may be what hangs); only a project being opened excuses the silence.
+    if (!facts.firstFrameShown)
+        return !facts.loading;
+    return false;
+}
+
+Busy::Busy()
+{
+    ++g_busy;
+}
+
+Busy::~Busy()
+{
+    --g_busy;
+}
+
+bool Busy::any()
+{
+    return g_busy.load() > 0;
 }
 
 QString stateFile()
@@ -181,6 +292,7 @@ bool begin(const QString &step, QString *why)
             if (crashes >= crashesToBlock(step)) {
                 entry["blocked"] = QStringLiteral("A1Edit stopped unexpectedly while starting the GPU");
                 entry["version"] = QCoreApplication::applicationVersion();
+                entry["driver"] = driverSignature();
             }
         }
         if (entryBlocks(entry, &known.why) && mode() != Mode::On) {
@@ -227,9 +339,42 @@ void block(const QString &step, const QString &why)
     QJsonObject entry = state.value(step).toObject();
     entry["blocked"] = why;
     entry["version"] = QCoreApplication::applicationVersion();
+    entry["driver"] = driverSignature();
     state[step] = entry;
     writeState(state);
     qWarning("GPU %s turned off for this version of A1Edit: %s", qPrintable(step), qPrintable(why));
+}
+
+bool strike(const QString &step, const QString &why, int limit)
+{
+    int strikes = 0;
+    {
+        QMutexLocker locker(&lock());
+        QJsonObject state = readState();
+        QJsonObject entry = state.value(step).toObject();
+        strikes = entry.value("timeouts").toInt() + 1;
+        entry["timeouts"] = strikes;
+        state[step] = entry;
+        writeState(state);
+    }
+    if (strikes < limit) {
+        qWarning("GPU %s: %s (%d of %d before it is turned off)", qPrintable(step), qPrintable(why), strikes, limit);
+        return false;
+    }
+    block(step, why);
+    return true;
+}
+
+void clearStrikes(const QString &step)
+{
+    QMutexLocker locker(&lock());
+    QJsonObject state = readState();
+    QJsonObject entry = state.value(step).toObject();
+    if (!entry.contains("timeouts"))
+        return;
+    entry.remove("timeouts");
+    state[step] = entry;
+    writeState(state);
 }
 
 bool blocked(const QString &step, QString *why)

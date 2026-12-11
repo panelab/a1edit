@@ -33,7 +33,7 @@ public:
     Q_INVOKABLE void cancelAll();
     // The file a transcode of `path` with `preset` writes, in `folder`.
     static QString targetFor(const QString &path, const QString &folder, const QString &mode, const QString &preset);
-    static QStringList ffmpegArguments(const QString &input, const QString &output, const QString &preset);
+    static QStringList ffmpegArguments(const QString &input, const QString &output, const QString &preset, bool hardware = false);
 
 signals:
     void changed();
@@ -50,6 +50,7 @@ private:
 
     QList<Job> m_queue;
     Job m_job;
+    bool m_hardware = false; // the running transcode uses the GPU
     QString m_current;
     QString m_partial;
     double m_progress = 0;

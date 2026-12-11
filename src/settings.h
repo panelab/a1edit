@@ -12,6 +12,9 @@
 // ~/.config/a1edit/preferences.json, a moment after the last change.
 class Settings : public QQmlPropertyMap {
     Q_OBJECT
+    // True from a first start (no pipeline cache yet) until a monitor has
+    // drawn: the interface says the GPU is being prepared meanwhile.
+    Q_PROPERTY(bool gpuPreparing READ gpuPreparing NOTIFY gpuPreparingChanged)
     Q_PROPERTY(QString cacheDirectory READ cacheDirectory NOTIFY cacheDirectoryChanged)
     Q_PROPERTY(qint64 cacheBytes READ cacheBytes NOTIFY cacheBytesChanged)
     // Home's recent projects as statted on a worker: path -> fileDetails
@@ -138,6 +141,54 @@ public:
     // The issue for `mb` of GPU memory, or an empty map when it's enough
     // (or unknown): under 2 GB is below the minimum, under 4 GB short for 4K.
     static QVariantMap gpuMemoryIssue(qint64 mb);
+    // The same for the adapter the interface draws with: integrated
+    // graphics are judged by the system's RAM, not their own small slice.
+    static QVariantMap gpuMemoryIssue(qint64 mb, bool integrated, double ramGb);
+    // Facts other parts report for the summary and the system report:
+    // "interface" (Direct3D 11, Vulkan, Software), "decode", "export".
+    static void setSystemFact(const QString &key, const QString &value);
+    static QVariantMap systemFacts();
+    // The machine as plain text, for Copy in the report and for issues.
+    Q_INVOKABLE static QString systemReport();
+    // Preferences > Graphics > Try the GPU Again: forgets what the crash
+    // guard blocked; the next start tries every backend afresh.
+    Q_INVOKABLE static void retryGpu();
+    Q_INVOKABLE static QStringList gpuBlockedSteps();
+    // "low", "mid" or "high": what the CPU threads, the RAM and (once the
+    // first frame is up) the drawing GPU amount to. Low is four threads or
+    // fewer, under 7 GB, or a GPU with under 2 GB of its own; high is 12
+    // threads, 15 GB and a GPU with 6 GB of its own. From the hardware's
+    // figures, not a timed benchmark.
+    Q_INVOKABLE static QString machineClass();
+    static QString machineClassFor(int threads, double ramGb, qint64 gpuMb, bool gpuIntegrated);
+    // Preferences > Graphics > Low-End Settings (and the compatibility
+    // report's button): quarter-resolution playback, waveforms on demand,
+    // the long audio buffer, fewer decoders and frames kept, proxies
+    // offered. Returns what changed, one line each, for the interface.
+    Q_INVOKABLE QStringList applyLowEndSettings();
+    // Help > Save System Report: the report, the crash guard's state, the
+    // encoder trials and this run's and the last run's log in one text
+    // file to attach to an issue.
+    Q_INVOKABLE bool saveSystemReport(const QString &path) const;
+    // Preferences > Graphics > GPU: [{id, label}], "" for Automatic first.
+    Q_INVOKABLE QVariantList gpuChoices() const;
+    // A laptop running on its battery.
+    Q_INVOKABLE static bool onBattery();
+    // What a cache may hold out of `most`, its size on a machine with 12 GB
+    // free for A1Edit: less in proportion on smaller ones (a quarter at
+    // least), half of that under memory pressure. main() keeps the state.
+    static qint64 memoryBudget(qint64 most);
+    static void setMemoryState(double availableGb, bool pressure);
+    // Whether the disk holding `path` is a spinning one (remembered by
+    // volume; false when it can't be told). A1EDIT_ROTATIONAL=0/1 overrides.
+    static bool isRotational(const QString &path);
+    // Called with imported media: the first file found on a hard disk
+    // drops the I/O pool to two threads and returns true, once. After it
+    // rotationalMedia() holds for the session.
+    static bool noteMediaDisk(const QString &path);
+    static bool rotationalMedia();
+    // Memory > RAM reserved for other applications, by default.
+    static double defaultReservedGb(double installedGb);
     // The issue when the OS is older than A1Edit supports, else empty:
     // Windows 10 1809 (build 17763), macOS 12, Linux kernel 5.4.
     static QVariantMap osIssue(const QString &os, int major, int minor, int build);
@@ -155,7 +206,17 @@ public:
     // `path`. False if it couldn't start.
     Q_INVOKABLE static bool openInNewWindow(const QString &path);
 
+    bool gpuPreparing() const { return m_gpuPreparing; }
+    void setGpuPreparing(bool preparing)
+    {
+        if (m_gpuPreparing == preparing)
+            return;
+        m_gpuPreparing = preparing;
+        emit gpuPreparingChanged();
+    }
+
 signals:
+    void gpuPreparingChanged();
     void changed(const QString &key);
     void compatibilityChecked(const QVariantList &issues, bool always, const QVariantMap &summary);
     void cacheDirectoryChanged();
@@ -169,6 +230,7 @@ protected:
     QVariant updateValue(const QString &key, const QVariant &input) override;
 
 private:
+    bool m_gpuPreparing = false;
     void load();
     void save();
 

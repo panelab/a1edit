@@ -1,4 +1,5 @@
 #include "mediaviews.h"
+#include "settings.h"
 #include "asyncimageresponse.h"
 
 #include "audiodecoder.h"
@@ -93,7 +94,9 @@ QThreadPool *thumbnailPool()
             p->moveToThread(app->thread());
             QMetaObject::invokeMethod(app, [p, app] { p->setParent(app); }, Qt::QueuedConnection);
         }
-        p->setMaxThreadCount(qBound(2, QThread::idealThreadCount() / 3, 6));
+        // One thread on a 2 or 4 thread machine (two took a whole Celeron).
+        p->setMaxThreadCount(qBound(1, QThread::idealThreadCount() / 3, 6));
+        p->setThreadPriority(QThread::LowPriority);
         p->setExpiryTimeout(30000);
         return p;
     }();
@@ -115,6 +118,7 @@ public:
         const QString path = QUrl::fromPercentEncoding(id.section('/', 1).toUtf8());
         start(thumbnailPool(), [path, us, size, keyframe] {
             becomeBackgroundThread();
+            yieldToPlayback();
             const QImage image = ThumbnailProvider::render(path, us, size, keyframe);
             return image;
         }, thumbnailOrder.fetch_add(1));
@@ -560,7 +564,8 @@ void WaveformStore::touch(const QString &path)
 // Under m_mutex.
 void WaveformStore::trim()
 {
-    constexpr qint64 kBudgetFloats = 48ll << 20; // 192 MB across the three lists
+    // 192 MB across the three lists where there is memory for it.
+    const qint64 kBudgetFloats = Settings::memoryBudget(48ll << 20);
     qint64 total = 0;
     for (auto it = m_peaks.cbegin(); it != m_peaks.cend(); ++it)
         total += it->size() * 3;
@@ -671,6 +676,7 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
         // media's folder), from the options as they are now.
         m_pool->start([this, path, nextToMedia = m_nextToMedia, cacheFolder = m_cacheFolder] {
             becomeBackgroundThread();
+            yieldToPlayback();
             const QString file = peakFileFor(path, nextToMedia, cacheFolder);
             // From the media cache when the file is unchanged since.
             const QFileInfo media(path);

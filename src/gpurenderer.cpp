@@ -1,4 +1,11 @@
 #include "gpurenderer.h"
+#include <atomic>
+#include <chrono>
+#include <QtGui/qtguiglobal.h>
+#if QT_CONFIG(opengl)
+#include <QOpenGLContext>
+#endif
+#include "gpuinfo.h"
 
 #include <QElapsedTimer>
 
@@ -41,13 +48,53 @@ void put(float *target, float a, float b = 0, float c = 0, float d = 0)
     target[3] = d;
 }
 
+// The device's texture size limit for the renderer at work on this thread
+// (set by render()): 4096 on Intel Gen4-6, VMware and VirtualBox, where an
+// 8192 texture just fails to create.
+thread_local int t_textureLimit = 8192;
+
 QSize boundedSize(QSizeF wanted, QSizeF limit)
 {
     if (limit.width() > 0 && limit.height() > 0 && (wanted.width() > limit.width() || wanted.height() > limit.height()))
         wanted.scale(limit, Qt::KeepAspectRatio);
-    return QSize(qBound(1, int(std::ceil(wanted.width())), 8192), qBound(1, int(std::ceil(wanted.height())), 8192));
+    return QSize(qBound(1, int(std::ceil(wanted.width())), t_textureLimit), qBound(1, int(std::ceil(wanted.height())), t_textureLimit));
 }
 
+}
+
+static std::atomic<int> g_pipelinesCompiling{0};
+static std::atomic<qint64> g_compiledAt{0};
+
+static qint64 steadyMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+GpuRenderer::Compiling::Compiling()
+{
+    ++g_pipelinesCompiling;
+}
+
+GpuRenderer::Compiling::~Compiling()
+{
+    g_compiledAt = steadyMs();
+    --g_pipelinesCompiling;
+}
+
+bool GpuRenderer::compiling()
+{
+    // Still true for 5 s after the last one: the frame it held up has yet
+    // to reach the screen, and the GUI thread to answer again.
+    if (g_pipelinesCompiling.load(std::memory_order_relaxed) > 0)
+        return true;
+    const qint64 at = g_compiledAt.load(std::memory_order_relaxed);
+    return at > 0 && steadyMs() - at < 5000;
+}
+
+bool GpuRenderer::failSwitch(const char *name)
+{
+    static const QList<QByteArray> switches = qgetenv("A1EDIT_GPU_FAIL").split(',');
+    return switches.contains(QByteArray(name));
 }
 
 GpuRenderer::GpuRenderer(QRhi *rhi)
@@ -64,6 +111,19 @@ GpuRenderer::GpuRenderer(QRhi *rhi)
         m_error = "the shaders are missing from this build";
         return;
     }
+#if QT_CONFIG(opengl)
+    // OpenGL 2 and OpenGL ES 2 contexts get the 120 and 100 es shaders,
+    // which the larger effects don't fit in: said here and drawn by the
+    // CPU compositor, rather than a pipeline the driver refuses mid-frame.
+    if (m_rhi->backend() == QRhi::OpenGLES2) {
+        const auto *handles = static_cast<const QRhiGles2NativeHandles *>(m_rhi->nativeHandles());
+        if (handles && handles->context && (handles->context->format().majorVersion() < 3 || failSwitch("gl2"))) {
+            m_error = QStringLiteral("OpenGL %1.%2 is older than the monitors need (OpenGL 3 or OpenGL ES 3)")
+                          .arg(handles->context->format().majorVersion()).arg(handles->context->format().minorVersion());
+            return;
+        }
+    }
+#endif
     m_valid = true;
 }
 
@@ -132,6 +192,28 @@ bool GpuRenderer::ensureBase(QRhiResourceUpdateBatch *updates)
                            QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage, m_dummy, m_sampler)});
     m_layout->create();
     m_deepTextures = m_rhi->isTextureFormatSupported(QRhiTexture::R16) && m_rhi->isTextureFormatSupported(QRhiTexture::RG16);
+    m_rgTextures = m_rhi->isTextureFormatSupported(QRhiTexture::R8) && m_rhi->isTextureFormatSupported(QRhiTexture::RG8)
+                && !failSwitch("rg");
+    m_maxTextureSize = qBound(1024, m_rhi->resourceLimit(QRhi::TextureSizeMax), 8192);
+    if (failSwitch("size"))
+        m_maxTextureSize = qMin(m_maxTextureSize, 4096);
+    // isTextureFormatSupported(RGBA16F) only says it can be sampled. On
+    // OpenGL ES 3.0 without EXT_color_buffer_half_float, or GL 2.1, a
+    // half-float target fails to create and HDR, linear colour, blend
+    // modes and motion blur rendered black: make one once to find out.
+    m_halfFloatTargets = false;
+    if (m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) && !failSwitch("half-float")) {
+        std::unique_ptr<QRhiTexture> probe(m_rhi->newTexture(QRhiTexture::RGBA16F, QSize(16, 16), 1, QRhiTexture::RenderTarget));
+        if (probe->create()) {
+            std::unique_ptr<QRhiTextureRenderTarget> target(m_rhi->newTextureRenderTarget({QRhiColorAttachment(probe.get())}));
+            std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+            target->setRenderPassDescriptor(pass.get());
+            m_halfFloatTargets = target->create();
+        }
+    }
+    if (!m_halfFloatTargets || !m_rgTextures || m_maxTextureSize < 8192)
+        qInfo("GPU renderer on %s: half-float targets %s, R8/RG8 %s, textures up to %d", m_rhi->backendName(),
+              m_halfFloatTargets ? "yes" : "no", m_rgTextures ? "yes" : "no", m_maxTextureSize);
     updates->uploadStaticBuffer(m_quad, quad);
     QImage black(1, 1, QImage::Format_RGBA8888);
     black.fill(Qt::transparent);
@@ -150,6 +232,12 @@ GpuRenderer::Texture *GpuRenderer::acquire(QSize size, QRhiTexture::Format forma
             texture->lastUsed = m_frameSerial;
             return texture;
         }
+    // Past the device's limit (a 12k photo, a zoomed 4K transition on a
+    // 4096 device) the create would fail anyway; said here, once.
+    if (size.width() > m_maxTextureSize || size.height() > m_maxTextureSize || size.isEmpty()) {
+        m_failed = true;
+        return nullptr;
+    }
     auto *texture = new Texture;
     texture->size = size;
     texture->format = format;
@@ -160,13 +248,23 @@ GpuRenderer::Texture *GpuRenderer::acquire(QSize size, QRhiTexture::Format forma
     if (!texture->texture->create()) {
         delete texture->texture;
         delete texture;
+        m_failed = true;
         return nullptr;
     }
     if (renderTarget) {
         texture->target = m_rhi->newTextureRenderTarget({QRhiColorAttachment(texture->texture)});
         texture->pass = texture->target->newCompatibleRenderPassDescriptor();
         texture->target->setRenderPassDescriptor(texture->pass);
-        texture->target->create();
+        // A target that doesn't create draws nothing, silently: the layer
+        // or the whole blend came out black.
+        if (!texture->target->create() || failSwitch("target")) {
+            delete texture->target;
+            delete texture->pass;
+            delete texture->texture;
+            delete texture;
+            m_failed = true;
+            return nullptr;
+        }
     }
     texture->used = true;
     texture->lastUsed = m_frameSerial;
@@ -246,8 +344,39 @@ GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, 
 GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, const QImage &image,
                                               QRhiTexture::Format format, std::weak_ptr<const void> owner)
 {
+    if (image.width() > m_maxTextureSize || image.height() > m_maxTextureSize) {
+        // A photo larger than the device's textures (12k on a 4096 device)
+        // is scaled down here; uploaded as it was, it vanished.
+        const QImage fitted = image.scaled(QSize(m_maxTextureSize, m_maxTextureSize), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return keepUpload(updates, key, fitted.size(), format, QRhiTextureUploadDescription({0, 0, QRhiTextureSubresourceUploadDescription(fitted)}),
+                          fitted.sizeInBytes(), std::move(owner));
+    }
     return keepUpload(updates, key, image.size(), format, QRhiTextureUploadDescription({0, 0, QRhiTextureSubresourceUploadDescription(image)}),
                       image.sizeInBytes(), std::move(owner));
+}
+
+// What a renderer may keep, out of `most` (the figure for a 4 GB card). Up
+// to four monitors, the HDR window and the export device each keep their
+// own uploads and idle targets: at 192 + 256 MB apiece that was more than
+// a 1 GB card or a virtual machine's 128-256 MB has. A renderer's share is
+// a ninth of the drawing adapter's memory, split 3 to 4 as the two budgets
+// are, and never under a sixth of `most`.
+qint64 GpuRenderer::budget(qint64 most)
+{
+    static std::atomic<qint64> vramMb{0}; // 0 not asked yet, -1 unknown
+    qint64 mb = vramMb.load(std::memory_order_relaxed);
+    if (mb == 0) {
+        if (!gpuinfo::drawingKnown())
+            return most; // before the first frame: nothing to go by yet
+        mb = gpuinfo::drawing().usableMb();
+        if (mb <= 0)
+            mb = -1;
+        vramMb.store(mb, std::memory_order_relaxed);
+    }
+    if (mb < 0)
+        return most;
+    const qint64 share = mb * (1LL << 20) / 9 * most / ((192LL + 256LL) << 20);
+    return std::clamp(share, most / 6, most);
 }
 
 QRhiTexture *GpuRenderer::maskTexture(QRhiResourceUpdateBatch *updates, const QImage &red, const QImage &green)
@@ -299,14 +428,15 @@ void GpuRenderer::trimPool()
             ++it;
         }
     }
-    if (m_uploadBytesKept > kUploadBudget) {
+    const qint64 uploadBudget = budget(kUploadBudget);
+    if (m_uploadBytesKept > uploadBudget) {
         std::vector<std::pair<quint64, UploadKey>> order;
         for (auto it = m_uploads.cbegin(); it != m_uploads.cend(); ++it)
             if (it->texture->lastUsed != m_frameSerial)
                 order.push_back({it->texture->lastUsed, it.key()});
         std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
         for (const auto &entry : order) {
-            if (m_uploadBytesKept <= kUploadBudget)
+            if (m_uploadBytesKept <= uploadBudget)
                 break;
             auto it = m_uploads.find(entry.second);
             it->texture->pinned = false;
@@ -318,7 +448,7 @@ void GpuRenderer::trimPool()
     // alternate between frames, a transition's or a nest's, stay), and the
     // oldest first while the idle ones pass their own budget (a window
     // being resized leaves a size behind at every step).
-    static constexpr qint64 kIdleBudget = 256LL << 20;
+    const qint64 kIdleBudget = budget(256LL << 20);
     qint64 idleBytes = 0;
     std::vector<Texture *> idle;
     for (auto it = m_textures.begin(); it != m_textures.end();) {
@@ -391,6 +521,7 @@ QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int 
         return existing;
     }
 
+    const Compiling compilingNow;
     QRhiGraphicsPipeline *ps = m_rhi->newGraphicsPipeline();
     QRhiGraphicsPipeline::TargetBlend b;
     b.enable = blend != kBlendReplace;
@@ -429,6 +560,7 @@ QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int 
     ps->setRenderPassDescriptor(pass);
     if (!ps->create()) {
         delete ps;
+        m_failed = true;
         return nullptr;
     }
     m_pipelines.insert(key, ps);
@@ -493,9 +625,14 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     float transfer = 0, sampleScale = 1;
     bool turned = false;
 
-    if (layer.kind == Layer::Frame && layer.frame && layer.frame->deep() && !m_deepTextures) {
-        // No 16-bit textures here (OpenGL ES 2, say): the frame comes up as
-        // 8-bit RGBA, converted and tone-mapped on the CPU like the
+    const bool planesMissing = layer.kind == Layer::Frame && layer.frame
+        && ((layer.frame->deep() && !m_deepTextures) || (!m_rgTextures && layer.frame->format != VideoFrame::RGBA)
+            || layer.frame->width > m_maxTextureSize || layer.frame->height > m_maxTextureSize);
+    if (planesMissing) {
+        // No 16-bit textures here (OpenGL ES 2, say), no R8/RG8 ones for
+        // the planes (GL 2.1 without ARB_texture_rg: old Intel GMA,
+        // VirtualBox), or a frame past the texture limit: the frame comes
+        // up as 8-bit RGBA, converted and tone-mapped on the CPU like the
         // software renderer does it.
         const VideoFrame &frame = *layer.frame;
         turned = frame.rotation == 90 || frame.rotation == 270;
@@ -829,7 +966,19 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
     QVector<Texture *> blurred(frame.layers.size(), nullptr); // motion blur's averages, by layer
     QVector<std::array<Texture *, 3>> sides(frame.layers.size(), {nullptr, nullptr, nullptr});
     prepared.reserve(frame.layers.size());
-    const QSize viewportSize = viewport.size().toSize().expandedTo(QSize(1, 1));
+    // Transition sides and mattes are looked up by position (0 to 1 across
+    // the viewport), so they need the viewport's shape and not its size.
+    // Zoomed in, the viewport is many times the frame: a 4K sequence at
+    // 400% on a HiDPI screen asked for 15360x8640 half-float targets, about
+    // 1 GB each and past most texture limits. The sequence's own size (or
+    // the target's, when that is larger) holds all the detail there is.
+    QSize viewportSize = viewport.size().toSize().expandedTo(QSize(1, 1));
+    {
+        const QSize most = QSize(frame.width, frame.height).expandedTo(targetSize).expandedTo(QSize(16, 16))
+                               .boundedTo(QSize(m_maxTextureSize, m_maxTextureSize));
+        if (viewportSize.width() > most.width() || viewportSize.height() > most.height())
+            viewportSize = viewportSize.scaled(most, Qt::KeepAspectRatio).expandedTo(QSize(1, 1));
+    }
     for (const Layer &layer : frame.layers) {
         if (layer.kind == Layer::Transition) {
             // Both sides of a transition, drawn alone the size of the frame.
@@ -844,7 +993,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             blurred[prepared.size() - 1] = motionBlur(cb, layer, prepared.last(), viewport, scale, targetSize, frame.linear);
         // A Track Matte Key's matte, drawn the size of this frame's viewport
         // so the composite can look it up by position.
-        mattes.append(layer.matte ? renderNested(cb, *layer.matte, viewport.size().toSize().expandedTo(QSize(1, 1))) : nullptr);
+        mattes.append(layer.matte ? renderNested(cb, *layer.matte, viewportSize) : nullptr);
     }
     const QColor frameColor = frame.transparent ? QColor(Qt::transparent) : QColor(Qt::black);
     // Composite in Linear Color: SDR through gamma 2.2; an HDR sequence as
@@ -989,13 +1138,23 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
 
     // Blend modes need the backdrop: accumulate into a texture; each
     // blended layer renders alone, then a shader pass mixes it in.
-    const QRhiTexture::Format accumulation = (linear || m_working) && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F)
+    const QRhiTexture::Format accumulation = (linear || m_working) && m_halfFloatTargets
                                                  ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
     Texture *accumulate = acquire(targetSize, accumulation, true);
     Texture *spare = acquire(targetSize, accumulation, true);
     Texture *single = acquire(targetSize, accumulation, true);
-    if (!accumulate || !spare || !single)
+    if (!accumulate || !spare || !single) {
+        // Returning without a pass left the last frame's pixels on the
+        // monitor and handed an export the previous frame as this one.
+        // Cleared and marked failed: the caller composites on the CPU.
+        m_failed = true;
+        for (Texture *texture : {accumulate, spare, single})
+            if (texture)
+                texture->used = false;
+        cb->beginPass(target, background, {1.0f, 0});
+        cb->endPass();
         return;
+    }
     QVector<Pending> run;
     QRhiResourceUpdateBatch *runUpdates = m_rhi->nextResourceUpdateBatch();
     bool first = true;
@@ -1093,17 +1252,36 @@ QRhiTexture *GpuRenderer::scopeCopy(QRhiCommandBuffer *cb, QRhiTexture *source, 
     return copy->texture;
 }
 
-void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame,
+void GpuRenderer::trim()
+{
+    for (auto it = m_uploads.begin(); it != m_uploads.end(); ++it)
+        it->texture->pinned = false;
+    m_uploads.clear();
+    m_uploadBytesKept = 0;
+    for (auto it = m_textures.begin(); it != m_textures.end();) {
+        if (!(*it)->used) {
+            destroy(*it);
+            it = m_textures.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+bool GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame,
                          const QRectF &viewport, const QColor &background, const QVector<Overlay> &overlays)
 {
     if (!m_valid || !cb || !target)
-        return;
+        return false;
     QRhiResourceUpdateBatch *base = m_rhi->nextResourceUpdateBatch();
     if (!ensureBase(base)) {
         base->release();
-        return;
+        ++m_failedRenders;
+        return false;
     }
     cb->resourceUpdate(base);
+    m_failed = false;
+    t_textureLimit = m_maxTextureSize;
 
     m_drawIndex = 0;
     ++m_frameSerial;
@@ -1115,7 +1293,7 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
 
     // HDR timelines need half-float targets; without them the sequence
     // composites in SDR as before.
-    m_working = frame.working > 0 && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? frame.working : 0;
+    m_working = frame.working > 0 && m_halfFloatTargets ? frame.working : 0;
     m_outputConversion = m_working && frame.output != m_working ? frame.output + 1 : 0;
     m_outputMap = frame.toneMap;
     m_finalTarget = target;
@@ -1126,16 +1304,27 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     // the first time playback reached a transition: the picture held while
     // the driver compiled it. Made on the second frame drawn instead,
     // before anything plays through one.
-    if (!m_transitionWarm && m_frameSerial >= 2) {
-        m_transitionWarm = true;
+    // Only when a sequence has a transition (most first starts don't, and
+    // the compile is 14.5 s on NVIDIA's Vulkan driver, 2.3 s on Metal), and
+    // again in the working format once an HDR sequence draws: its nests
+    // render to half-float targets, another pass format to the driver.
+    const int warmWanted = !g_transitionsExpected.load(std::memory_order_relaxed) ? 0 : targetFormat() == QRhiTexture::RGBA8 ? 1 : 3;
+    if ((m_transitionWarm & warmWanted) != warmWanted && m_frameSerial >= 2) {
+        const int missing = warmWanted & ~m_transitionWarm;
+        m_transitionWarm |= warmWanted;
         QElapsedTimer timer;
         timer.start();
-        pipeline(target->renderPassDescriptor(), kBlendTransition);
-        if (Texture *side = acquire(QSize(16, 16), QRhiTexture::RGBA8, true)) {
-            pipeline(side->pass, kBlendReplace);
-            pipeline(side->pass, 0);
-            pipeline(side->pass, kBlendTransition); // a transition inside a nest
-            side->used = false;
+        if (missing & 1)
+            pipeline(target->renderPassDescriptor(), kBlendTransition);
+        for (const QRhiTexture::Format format : {QRhiTexture::RGBA8, QRhiTexture::RGBA16F}) {
+            if (!(missing & (format == QRhiTexture::RGBA8 ? 1 : 2)))
+                continue;
+            if (Texture *side = acquire(QSize(16, 16), format, true)) {
+                pipeline(side->pass, kBlendReplace);
+                pipeline(side->pass, 0);
+                pipeline(side->pass, kBlendTransition); // a transition inside a nest
+                side->used = false;
+            }
         }
         // Worth a line when the driver had to compile (about 2.3 s on Metal
         // the first time after an install; its own cache serves it after).
@@ -1149,4 +1338,6 @@ void GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     // Textures left over from bigger frames or more layers are freed once
     // they have sat unused for a while; the rest are reused next frame.
     trimPool();
+    m_failedRenders = m_failed ? m_failedRenders + 1 : 0;
+    return !m_failed;
 }

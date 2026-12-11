@@ -52,6 +52,10 @@ PreviewCache::~PreviewCache()
     shutdown();
 }
 
+// The preview encoder that last produced a file, for this run of the app.
+static QMutex g_workedLock;
+static QString g_worked;
+
 void PreviewCache::shutdown()
 {
     m_cancel = true;
@@ -401,16 +405,16 @@ void PreviewCache::revalidate()
     // the whole mix per preview on every drag step too).
     AudioPreviews::instance()->setScene(m_scene);
     QVector<Segment> valid;
-    QHash<QString, qint64> mtimes;
-    // Each preview file checked once per pass; one gone from disk leaves the
-    // index for good (the list only grew, and every file was statted again
-    // on every edit).
-    const qsizetype before = m_all.size();
-    m_all.removeIf([](const Segment &segment) { return !QFileInfo::exists(segment.path); });
-    if (m_all.size() != before)
-        saveIndex();
+    // The media's modification times are kept two seconds between passes:
+    // a drag revalidates every 150 ms, and each pass statted every file
+    // under every preview again, on this thread.
+    if (!m_mtimesClock.isValid() || m_mtimesClock.elapsed() > 2000) {
+        m_mtimes.clear();
+        m_mtimesClock.restart();
+    }
+    sweepMissing();
     for (const Segment &segment : std::as_const(m_all))
-        if (signature(m_scene, segment.from, segment.to, &mtimes) == segment.signature)
+        if (signature(m_scene, segment.from, segment.to, &m_mtimes) == segment.signature)
             valid.append(segment);
     {
         QMutexLocker lock(&m_mutex);
@@ -423,6 +427,47 @@ void PreviewCache::revalidate()
     // a long drag's bar still follows it, a few times a second.
     if (!m_barTimer->isActive())
         m_barTimer->start();
+}
+
+void PreviewCache::sweepMissing()
+{
+    // Preview files gone from disk leave the index for good. Looked for on
+    // an I/O thread, every five seconds at most: the stat of each one ran
+    // here on every edit.
+    if (m_sweeping || m_all.isEmpty() || (m_sweepClock.isValid() && m_sweepClock.elapsed() < 5000))
+        return;
+    m_sweeping = true;
+    m_sweepClock.restart();
+    QStringList paths;
+    paths.reserve(m_all.size());
+    for (const Segment &segment : std::as_const(m_all))
+        paths.append(segment.path);
+    QPointer<PreviewCache> self(this);
+    ioPool()->start([self, paths] {
+        QSet<QString> gone;
+        for (const QString &path : paths)
+            if (!QFileInfo::exists(path))
+                gone.insert(path);
+        QMetaObject::invokeMethod(qApp, [self, gone] {
+            if (!self)
+                return;
+            self->m_sweeping = false;
+            if (gone.isEmpty())
+                return;
+            const qsizetype before = self->m_all.size();
+            self->m_all.removeIf([&](const Segment &segment) { return gone.contains(segment.path); });
+            if (self->m_all.size() == before)
+                return;
+            self->saveIndex();
+            {
+                QMutexLocker lock(&self->m_mutex);
+                self->m_valid.removeIf([&](const Segment &segment) { return gone.contains(segment.path); });
+            }
+            self->m_barDirty = true;
+            if (!self->m_barTimer->isActive())
+                self->m_barTimer->start();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void PreviewCache::updateBar(bool announce)
@@ -627,7 +672,7 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
     QStringList presets;
     const QString wanted = look.previewFormat == "prores" ? "prores" : look.previewFormat == "dnxhr" ? "dnxhr" : QString();
     for (const Exporter::Preset &p : Exporter::availablePresets())
-        if (wanted.isEmpty() ? (p.id == "h264_nvenc" || p.id == "h264_amf" || p.id == "h264_qsv" || p.id == "h264_videotoolbox" || p.id == "h264") : p.id == wanted)
+        if (wanted.isEmpty() ? (p.id == "h264_nvenc" || p.id == "h264_amf" || p.id == "h264_qsv" || p.id == "h264_videotoolbox" || p.id == "h264_vaapi" || p.id == "h264_mf" || p.id == "h264") : p.id == wanted)
             presets.append(p.id);
     if (presets.isEmpty() && !wanted.isEmpty())
         for (const Exporter::Preset &p : Exporter::availablePresets())
@@ -635,7 +680,8 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                 presets.append(p.id);
     // NVIDIA, AMD, Intel, Apple, then x264.
     const auto rank = [](const QString &id) {
-        return id == "h264_nvenc" ? 0 : id == "h264_amf" ? 1 : id == "h264_qsv" ? 2 : id == "h264_videotoolbox" ? 3 : 4;
+        return id == "h264_nvenc" ? 0 : id == "h264_amf" ? 1 : id == "h264_qsv" ? 2 : id == "h264_videotoolbox" ? 3 : id == "h264_vaapi" ? 4
+               : id == "h264_mf" ? 5 : 6;
     };
     std::stable_sort(presets.begin(), presets.end(), [&](const QString &a, const QString &b) { return rank(a) < rank(b); });
     if (presets.isEmpty()) {
@@ -682,11 +728,24 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                 return !m_cancel.load();
             };
             bool ok = QFileInfo::exists(path);
-            for (const QString &preset : presets) {
+            // From the encoder that made the last preview: a GPU encoder
+            // that refuses (no sessions left, a size it lacks) refused every
+            // segment again before x264 got its turn.
+            QStringList order = presets;
+            {
+                QMutexLocker lock(&g_workedLock);
+                if (const qsizetype at = order.indexOf(g_worked); at > 0)
+                    order.move(at, 0);
+            }
+            for (const QString &preset : std::as_const(order)) {
                 if (ok || m_cancel)
                     break;
                 error.clear();
                 ok = Exporter::run(scene, run.from, run.to, path, preset, report, &error, true, {}, nullptr, settings);
+                if (ok) {
+                    QMutexLocker lock(&g_workedLock);
+                    g_worked = Exporter::lastRunFellBack() && presets.contains("h264") ? QStringLiteral("h264") : preset;
+                }
             }
             if (!ok)
                 break;

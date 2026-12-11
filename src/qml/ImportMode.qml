@@ -25,7 +25,7 @@ Rectangle {
         const bin = newBin && binName.trim() !== "" ? mediaPool.newBin(binName.trim(), Ui.projectBin) : Ui.projectBin
         const projects = paths.filter(p => project.isProjectFile(p))
         for (const p of projects)
-            project.importProject(p, bin, prefs.mediaProjectFolder === true, prefs.mediaAllowDuplicates === true, prefs.mediaHideDependent === true)
+            project.importProjectLater(p, bin, prefs.mediaProjectFolder === true, prefs.mediaAllowDuplicates === true, prefs.mediaHideDependent === true)
         const media = paths.filter(p => !project.isProjectFile(p))
         if (media.length) {
             mediaPool.importFiles(media, bin)

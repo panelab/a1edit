@@ -1,4 +1,5 @@
 #include "project.h"
+#include "gpuguard.h"
 #include "apppaths.h"
 #include "imageseq.h"
 #include "parallel.h"
@@ -17,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
+#include <QMutex>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QSaveFile>
@@ -650,6 +652,41 @@ bool Project::open(const QString &path)
     return applyOpened(path, doc, nullptr);
 }
 
+void Project::setOpenProgress(int done, int total)
+{
+    if (m_openDone == done && m_openTotal == total)
+        return;
+    m_openDone = done;
+    m_openTotal = total;
+    emit openProgressChanged();
+}
+
+// Probes `paths` on the calling (worker) thread like MediaPool::probeAll,
+// telling `self` how far it is a few times a second.
+static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const QStringList &paths)
+{
+    auto done = std::make_shared<std::atomic<int>>(0);
+    const int total = int(paths.size());
+    const auto report = [self, done, total] {
+        QMetaObject::invokeMethod(qApp, [self, done, total] {
+            if (self && self->opening())
+                self->setOpenProgress(done->load(), total);
+        }, Qt::QueuedConnection);
+    };
+    report();
+    QElapsedTimer sinceReport;
+    sinceReport.start();
+    QMutex reportMutex;
+    return MediaPool::probeAll(paths, [&] {
+        ++*done;
+        QMutexLocker locker(&reportMutex);
+        if (sinceReport.elapsed() >= 150) {
+            sinceReport.restart();
+            report();
+        }
+    });
+}
+
 bool Project::openLater(const QString &path)
 {
     if (m_opening)
@@ -664,11 +701,12 @@ bool Project::openLater(const QString &path)
         auto doc = std::make_shared<Document>();
         QString error;
         const bool ok = readFile(path, doc.get(), &error);
-        const QList<MediaInfo> infos = ok ? MediaPool::probeAll(doc->media) : QList<MediaInfo>();
+        const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
         QMetaObject::invokeMethod(qApp, [self, path, doc, ok, error, infos] {
             if (!self)
                 return;
             self->m_opening = false;
+            self->setOpenProgress(0, 0);
             emit self->openingChanged();
             if (!ok) {
                 emit self->message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error));
@@ -685,6 +723,9 @@ bool Project::openLater(const QString &path)
 
 bool Project::applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed)
 {
+    // Putting a big project in place holds the GUI thread for a while on a
+    // slow machine; the startup watchdog mustn't take that for a GPU hang.
+    const gpuguard::Busy busy;
     const QStringList media = doc.media;
     if (m_searchCancel)
         *m_searchCancel = true;
@@ -742,14 +783,53 @@ bool Project::restoreRecovery()
 {
     if (m_recoveryFile.isEmpty())
         return false;
+    const gpuguard::Busy busy;
     const QString file = m_recoveryFile;
     Document doc;
     QString error;
     const bool ok = readFile(file, &doc, &error);
+    return applyRecovered(file, ok, doc, error, nullptr);
+}
+
+bool Project::restoreRecoveryLater()
+{
+    if (m_recoveryFile.isEmpty() || m_opening)
+        return false;
+    m_opening = true;
+    emit openingChanged();
+    // As openLater: the autosave read and its media probed on a worker. On
+    // the GUI thread a slow disk held the window long enough for the
+    // startup watchdog to end A1Edit, which left the autosave in place, so
+    // the next start offered Recover and stalled again.
+    const QString file = m_recoveryFile;
+    QPointer<Project> self(this);
+    ioPool()->start([self, file] {
+        auto doc = std::make_shared<Document>();
+        QString error;
+        const bool ok = readFile(file, doc.get(), &error);
+        const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
+        QMetaObject::invokeMethod(qApp, [self, file, doc, ok, error, infos] {
+            if (!self)
+                return;
+            self->m_opening = false;
+            self->setOpenProgress(0, 0);
+            emit self->openingChanged();
+            const bool applied = self->applyRecovered(file, ok, *doc, error, &infos);
+            emit self->openFinished(applied, QString());
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, const QString &error, const QList<MediaInfo> *probed)
+{
+    const gpuguard::Busy busy;
     if (ok) {
         m_history = doc.history;
-        m_pool->load(doc.media, doc.marks);
-        m_pool->setOrganization(doc.organization);
+        m_pool->beginBatch();
+        m_pool->load(doc.media, doc.marks, probed);
+        m_pool->setOrganization(doc.organization, probed != nullptr);
+        m_pool->endBatch();
         m_timeline->reset(doc.sequences, doc.active, doc.open);
         m_path.clear();
         applySettings(doc.settings);
@@ -787,16 +867,35 @@ void Project::discardRecovery()
 void Project::openOrImport(const QVariantList &pathsOrUrls)
 {
     QVariantList media;
+    QString projectFile;
     for (const QVariant &value : pathsOrUrls) {
         const QUrl url = value.toUrl();
         const QString path = url.isLocalFile() ? url.toLocalFile() : value.toString();
         if (isProjectFile(path))
-            open(path);
+            projectFile = path; // the last one named is the one left open, as before
         else
             media.append(path);
     }
-    if (!media.isEmpty())
-        m_pool->importFiles(media);
+    if (projectFile.isEmpty()) {
+        if (!media.isEmpty())
+            m_pool->importFiles(media);
+        return;
+    }
+    // On a worker, like File > Open: from the command line this ran before
+    // the event loop, inside the startup watchdog's window, and a project
+    // on a slow disk froze the window on every double-click of a file.
+    if (!openLater(projectFile)) {
+        emit message(tr("A project is still opening."));
+        return;
+    }
+    if (!media.isEmpty()) {
+        // The media goes into the project once it is in place.
+        auto once = std::make_shared<QMetaObject::Connection>();
+        *once = connect(this, &Project::openFinished, this, [this, once, media](bool, const QString &) {
+            disconnect(*once);
+            m_pool->importFiles(media);
+        });
+    }
 }
 
 int Project::importProject(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent)
@@ -807,6 +906,42 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
         emit message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error));
         return -1;
     }
+    return importDocument(path, doc, bin, folder, duplicates, hideDependent, nullptr);
+}
+
+bool Project::importProjectLater(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent)
+{
+    // The file read and its media probed on a worker; the bins, clips and
+    // sequences are added on the GUI thread after, then projectImported.
+    QPointer<Project> self(this);
+    ioPool()->start([self, path, bin, folder, duplicates, hideDependent] {
+        auto doc = std::make_shared<Document>();
+        QString error;
+        const bool ok = readFile(path, doc.get(), &error);
+        auto probed = std::make_shared<QHash<QString, MediaInfo>>();
+        if (ok) {
+            const QList<MediaInfo> infos = MediaPool::probeAll(doc->media);
+            for (int i = 0; i < infos.size(); ++i)
+                probed->insert(doc->media[i], infos[i]);
+        }
+        QMetaObject::invokeMethod(qApp, [self, path, bin, folder, duplicates, hideDependent, doc, ok, error, probed] {
+            if (!self)
+                return;
+            if (!ok) {
+                emit self->message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error));
+                emit self->projectImported(-1, path);
+                return;
+            }
+            emit self->projectImported(self->importDocument(path, *doc, bin, folder, duplicates, hideDependent, probed.get()), path);
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+int Project::importDocument(const QString &path, const Document &doc, int bin, bool folder, bool duplicates, bool hideDependent,
+                            const QHash<QString, MediaInfo> *alreadyProbed)
+{
+    const gpuguard::Busy busy;
     int count = 0;
     const int root = folder ? m_pool->newBin(QFileInfo(path).completeBaseName(), bin) : bin;
     // The project's bins, rebuilt under the root (parents before children).
@@ -843,10 +978,14 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
     for (const QString &file : doc.media)
         if (!m_pool->info(file))
             fresh.append(file);
-    const QList<MediaInfo> probedList = QtConcurrent::blockingMapped<QList<MediaInfo>>(fresh, &MediaInfo::probe);
     QHash<QString, MediaInfo> probed;
-    for (int i = 0; i < fresh.size(); ++i)
-        probed.insert(fresh[i], probedList[i]);
+    if (alreadyProbed) {
+        probed = *alreadyProbed;
+    } else {
+        const QList<MediaInfo> probedList = QtConcurrent::blockingMapped<QList<MediaInfo>>(fresh, &MediaInfo::probe);
+        for (int i = 0; i < fresh.size(); ++i)
+            probed.insert(fresh[i], probedList[i]);
+    }
     for (const QString &file : doc.media) {
         if (m_pool->info(file)) {
             if (duplicates) {

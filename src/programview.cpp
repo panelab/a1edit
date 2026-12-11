@@ -20,6 +20,10 @@
 namespace {
 
 class MonitorRenderer : public QQuickRhiItemRenderer {
+    quint64 m_trimSeen = ProgramView::trimSerial();
+    bool m_reportedFailure = false;
+    int m_hold = 2; // frames left blank on a first start
+    int m_coldFrames = 0; // real frames drawn while it was one
 public:
     void initialize(QRhiCommandBuffer *) override
     {
@@ -63,22 +67,69 @@ public:
         }
     }
 
+    // How often the picture is read back for the scopes. Vulkan, Metal and
+    // D3D12 hand the copy over when the frame is done; OpenGL and D3D11
+    // wait for it inside the frame, a stall the monitor shows as a dropped
+    // frame, so they get four a second instead of ten.
+    int scopeInterval()
+    {
+        if (m_scopeInterval == 0) {
+            const QRhi::Implementation backend = rhi() ? rhi()->backend() : QRhi::Null;
+            m_scopeInterval = backend == QRhi::OpenGLES2 || backend == QRhi::D3D11 ? 250 : 100;
+        }
+        return m_scopeInterval;
+    }
+
     void render(QRhiCommandBuffer *cb) override
     {
-        const bool scopesDue = m_feedScopes && (!m_scopeClock.isValid() || m_scopeClock.elapsed() >= 100) && colorTexture();
+        if (m_hold > 0 && ProgramView::coldStart()) {
+            // A first start: blank for two frames, so the window is on
+            // screen before the driver compiles this monitor's pipelines.
+            --m_hold;
+            cb->beginPass(renderTarget(), QColor("#0b0b0b"), {1.0f, 0});
+            cb->endPass();
+            QPointer<ProgramView> view = m_view;
+            if (view)
+                QMetaObject::invokeMethod(view, [view] { if (view) view->update(); }, Qt::QueuedConnection);
+            return;
+        }
+        const bool scopesDue = m_feedScopes && (!m_scopeClock.isValid() || m_scopeClock.elapsed() >= scopeInterval()) && colorTexture();
         if (m_renderer && m_renderer->isValid()) {
+            if (const quint64 serial = ProgramView::trimSerial(); serial != m_trimSeen) {
+                m_trimSeen = serial;
+                m_renderer->trim();
+            }
             // An HDR sequence's scopes read its signal, not the SDR the
             // monitor shows (A1 144).
             m_renderer->setKeepWorking(scopesDue && m_frame.working > 0);
             m_renderer->render(cb, renderTarget(), m_frame, m_viewport, QColor("#0b0b0b"), m_overlays);
+            // A first start is over after the second frame: the renderer
+            // makes a transition's pipelines there, the longest compile.
+            if (!ProgramView::coldStart() || ++m_coldFrames >= 2) {
+                ProgramView::reportDrawn();
+            } else {
+                QPointer<ProgramView> view = m_view;
+                QMetaObject::invokeMethod(qApp, [view] { if (view) view->update(); }, Qt::QueuedConnection);
+            }
+        }
+        // A renderer that can't be made, or keeps failing, drew nothing (or
+        // a picture with layers missing): this monitor goes to the CPU
+        // compositor, which only ran when the whole window was in software.
+        if (!m_reportedFailure && (!m_renderer || !m_renderer->isValid() || m_renderer->failedRenders() >= 3)) {
+            m_reportedFailure = true;
+            const QString why = !m_renderer ? QStringLiteral("no renderer") : !m_renderer->isValid() ? m_renderer->error()
+                                            : QStringLiteral("frames kept failing to draw");
+            QPointer<ProgramView> view = m_view;
+            if (view)
+                QMetaObject::invokeMethod(view, [view, why] { if (view) view->gpuRendererFailed(why); }, Qt::QueuedConnection);
         }
         // A frame drawn inside the 100 ms is not read back. When it is the
         // last one (the end of a drag), nothing would draw again and the
         // scopes would keep the picture before it: ask for one more draw
         // once the 100 ms are up, so they end on what the monitor shows.
-        if (m_feedScopes && m_scopeClock.isValid() && m_scopeClock.elapsed() < 100 && colorTexture()) {
+        if (m_feedScopes && m_scopeClock.isValid() && m_scopeClock.elapsed() < scopeInterval() && colorTexture()) {
             if (!m_owed.exchange(true)) {
-                const int wait = int(100 - m_scopeClock.elapsed()) + 1;
+                const int wait = int(scopeInterval() - m_scopeClock.elapsed()) + 1;
                 QPointer<ProgramView> view = m_view;
                 if (view)
                     QMetaObject::invokeMethod(view, [view, wait] {
@@ -86,7 +137,7 @@ public:
                     }, Qt::QueuedConnection);
             }
         }
-        if (m_feedScopes && (!m_scopeClock.isValid() || m_scopeClock.elapsed() >= 100) && colorTexture()) {
+        if (m_feedScopes && (!m_scopeClock.isValid() || m_scopeClock.elapsed() >= scopeInterval()) && colorTexture()) {
             m_owed = false;
             // Read the picture back for the scopes, at most ten times a
             // second; the copy completes when the GPU has finished the frame.
@@ -166,6 +217,7 @@ private:
     bool m_feedScopes = false;
     float m_displayGamma = 1.0f;
     QElapsedTimer m_scopeClock;
+    int m_scopeInterval = 0; // ms; 0 until the backend is known
     QPointer<ProgramView> m_view; // set in synchronize(), used from render() only to post to the GUI thread
     std::atomic<bool> m_owed{false}; // a draw is asked for, to read back a skipped frame
 };
@@ -427,8 +479,62 @@ ProgramView::~ProgramView()
 
 bool ProgramView::software() const
 {
+    if (m_gpuFailed.load())
+        return true;
     QQuickWindow *w = window();
     return w && w->rendererInterface() && w->rendererInterface()->graphicsApi() == QSGRendererInterface::Software;
+}
+
+namespace {
+std::atomic<quint64> g_trimSerial{0};
+}
+
+namespace {
+std::atomic<bool> g_coldStart{false}, g_drawnReported{false};
+std::function<void()> g_coldReady;
+}
+
+void ProgramView::setColdStart(bool cold, std::function<void()> ready)
+{
+    g_coldReady = std::move(ready);
+    g_drawnReported = !cold;
+    g_coldStart = cold;
+}
+
+bool ProgramView::coldStart()
+{
+    return g_coldStart.load(std::memory_order_relaxed);
+}
+
+void ProgramView::reportDrawn()
+{
+    if (g_drawnReported.exchange(true))
+        return;
+    g_coldStart = false;
+    if (qApp)
+        QMetaObject::invokeMethod(qApp, [] {
+            if (g_coldReady)
+                g_coldReady();
+        }, Qt::QueuedConnection);
+}
+
+void ProgramView::trimGpuMemory()
+{
+    ++g_trimSerial;
+}
+
+quint64 ProgramView::trimSerial()
+{
+    return g_trimSerial.load();
+}
+
+void ProgramView::gpuRendererFailed(const QString &why)
+{
+    if (m_gpuFailed.exchange(true))
+        return;
+    qWarning().noquote() << "A monitor's GPU renderer can't draw (" + why + "); it draws on the CPU from now on";
+    flattenLater();
+    refresh();
 }
 
 void ProgramView::flattenLater()

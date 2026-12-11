@@ -72,6 +72,8 @@
 #include "mediajobs.h"
 #include "gpurenderer.h"
 #include "gpuguard.h"
+#include "gpuinfo.h"
+#include "ingest.h"
 #include "interchange.h"
 #include "maskshape.h"
 #include "objectmask.h"
@@ -2900,6 +2902,150 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         gpuguard::block("export", "hung");
         QVERIFY(!gpuguard::begin("export", &why));
         QCOMPARE(why, QString("hung"));
+        // A block is stored with the drivers it happened on: a driver
+        // update (another signature) gets a fresh try, the same one doesn't.
+        gpuguard::setDriverSignature("10de:1f06:nvidia 550.54");
+        gpuguard::setStateFile(file);
+        gpuguard::block("ui-vulkan", "hung");
+        gpuguard::setStateFile(file);
+        QVERIFY(gpuguard::blocked("ui-vulkan"));
+        QVERIFY(gpuguard::blockedSteps().join(' ').contains("ui-vulkan"));
+        gpuguard::setDriverSignature("10de:1f06:nvidia 560.35");
+        gpuguard::setStateFile(file);
+        QVERIFY(!gpuguard::blocked("ui-vulkan"));
+        QVERIFY(gpuguard::begin("ui-vulkan"));
+        gpuguard::end("ui-vulkan");
+        // Try the GPU Again forgets every block.
+        gpuguard::setDriverSignature({});
+        gpuguard::setStateFile(file);
+        QVERIFY(gpuguard::blocked("export"));
+        gpuguard::clearBlocks();
+        gpuguard::setStateFile(file);
+        QVERIFY(!gpuguard::blocked("export"));
+        QVERIFY(gpuguard::blockedSteps().isEmpty());
+    }
+
+    void machineClassAndBudgets()
+    {
+        // Low: four threads or fewer, under 7 GB, or a small graphics card.
+        QCOMPARE(Settings::machineClassFor(4, 16, -1, false), QStringLiteral("low"));
+        QCOMPARE(Settings::machineClassFor(8, 6, 8192, false), QStringLiteral("low"));
+        QCOMPARE(Settings::machineClassFor(8, 16, 1024, false), QStringLiteral("low"));
+        // An iGPU's small figure is shared memory, not a small card.
+        QCOMPARE(Settings::machineClassFor(8, 16, 512, true), QStringLiteral("mid"));
+        QCOMPARE(Settings::machineClassFor(8, 16, -1, false), QStringLiteral("mid"));
+        QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("high"));
+        QCOMPARE(Settings::machineClassFor(16, 32, 8192, true), QStringLiteral("mid"));
+
+        // Caches: full size with 12 GB for A1Edit, a quarter at least, half
+        // under memory pressure.
+        const qint64 most = 256ll << 20;
+        Settings::setMemoryState(12, false);
+        QCOMPARE(Settings::memoryBudget(most), most);
+        Settings::setMemoryState(6, false);
+        QCOMPARE(Settings::memoryBudget(most), most / 2);
+        Settings::setMemoryState(1, false);
+        QCOMPARE(Settings::memoryBudget(most), most / 4);
+        Settings::setMemoryState(12, true);
+        QCOMPARE(Settings::memoryBudget(most), most / 2);
+        Settings::setMemoryState(-1, false); // back to the machine's own figure
+
+        // Hardware decoders by GPU memory: one per 300 MB, three on small
+        // cards and shared memory, eight when nothing is known.
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(-1, false), 8);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(512, false), 2);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(2048, false), 3);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(16000, true), 3);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(4096, false), 13);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(24000, false), 16);
+
+        // The disk under a path: the override, as a test or a disk that
+        // lies needs it.
+        qputenv("A1EDIT_ROTATIONAL", "1");
+        QVERIFY(Settings::isRotational(m_media.path()));
+        qputenv("A1EDIT_ROTATIONAL", "0");
+        QVERIFY(!Settings::isRotational(m_media.path()));
+        qunsetenv("A1EDIT_ROTATIONAL");
+        Settings::isRotational(m_media.path()); // whatever it is, asked without a crash
+
+        // Ingest in software: x264 at a preset a small machine gets
+        // through, and no hardware decode unless asked.
+        const QStringList soft = Ingest::ffmpegArguments("/in.mov", "/out.mp4", "h264", false);
+        QVERIFY(soft.contains("libx264") && soft.contains("veryfast") && !soft.contains("-hwaccel"));
+        QVERIFY(!Ingest::ffmpegArguments("/in.mov", "/out.mov", "prores", true).contains("libx264"));
+    }
+
+    void hardwareDeviceThatHangsIsGivenUp()
+    {
+        // A driver that never returns from making its decode device (old
+        // i965, a dGPU that won't wake): given up after the deadline, not
+        // waited for behind the mutex every decoder shares.
+        qputenv("A1EDIT_GPU_FAIL", "hw-hang");
+        auto restore = qScopeGuard([] { qunsetenv("A1EDIT_GPU_FAIL"); });
+        QElapsedTimer clock;
+        clock.start();
+        AVBufferRef *device = ff::sharedHardwareDevice(AV_HWDEVICE_TYPE_DRM);
+        QVERIFY(!device);
+        QVERIFY2(clock.elapsed() < 9000, qPrintable(QString("gave up after %1 ms").arg(clock.elapsed())));
+        // And not asked again right away.
+        clock.restart();
+        QVERIFY(!ff::sharedHardwareDevice(AV_HWDEVICE_TYPE_DRM));
+        QVERIFY(clock.elapsed() < 500);
+    }
+
+    void gpuGuardHangJudgement()
+    {
+        // The startup watchdog: a silent GUI thread is the GPU's doing only
+        // when a frame is under way, or before the first frame with
+        // nothing else going on.
+        {
+            // A first start compiling the monitor's shaders gets four times as long.
+            gpuguard::HangFacts cold;
+            cold.threads = 16;
+            cold.firstFrameShown = true;
+            cold.compiling = true;
+            cold.silentMs = cold.frameOutstandingMs = 60'000;
+            QVERIFY(!gpuguard::hangIsGpu(cold));
+            cold.silentMs = cold.frameOutstandingMs = 101'000;
+            QVERIFY(gpuguard::hangIsGpu(cold));
+            cold.compiling = false;
+            cold.silentMs = cold.frameOutstandingMs = 26'000;
+            QVERIFY(gpuguard::hangIsGpu(cold));
+        }
+        QCOMPARE(gpuguard::hangLimitMs(16), qint64(25'000));
+        QCOMPARE(gpuguard::hangLimitMs(4), qint64(60'000));
+        QCOMPARE(gpuguard::hangLimitMs(2), qint64(90'000));
+        gpuguard::HangFacts facts;
+        facts.threads = 8;
+        facts.silentMs = 10'000;
+        QVERIFY(!gpuguard::hangIsGpu(facts)); // not long enough yet
+        facts.silentMs = 30'000;
+        QVERIFY(gpuguard::hangIsGpu(facts)); // no frame ever, nothing loading: the device
+        facts.loading = true;
+        QVERIFY(!gpuguard::hangIsGpu(facts)); // a project opening on a slow disk
+        facts.firstFrameShown = true;
+        facts.loading = false;
+        QVERIFY(!gpuguard::hangIsGpu(facts)); // frames were drawn and none is under way: not the GPU
+        facts.frameOutstandingMs = 29'000;
+        QVERIFY(gpuguard::hangIsGpu(facts)); // the render thread never finished its frame
+        facts.loading = true;
+        QVERIFY(gpuguard::hangIsGpu(facts));
+        facts.threads = 4; // a slow machine gets longer
+        QVERIFY(!gpuguard::hangIsGpu(facts));
+        {
+            QVERIFY(!gpuguard::Busy::any());
+            const gpuguard::Busy busy;
+            QVERIFY(gpuguard::Busy::any());
+        }
+        QVERIFY(!gpuguard::Busy::any());
+        // Virtual machines' GPUs are kept off in auto mode like CPU rasterizers.
+        QVERIFY(gpuguard::isVirtualDevice("SVGA3D; build: RELEASE; LLVM;"));
+        QVERIFY(gpuguard::isVirtualDevice("Apple Paravirtual device"));
+        QVERIFY(gpuguard::isVirtualDevice("virgl (AMD Radeon RX 6600)"));
+        QVERIFY(!gpuguard::isVirtualDevice("AMD Radeon RX 6600"));
+        QVERIFY(gpuguard::isUnfitDevice("VMware SVGA 3D", false));
+        QVERIFY(gpuguard::isUnfitDevice("swrast", false));
+        QVERIFY(!gpuguard::isUnfitDevice("Intel(R) UHD Graphics 620", false));
     }
 
 #ifdef Q_OS_UNIX
@@ -14043,7 +14189,30 @@ private slots:
         QVERIFY(Settings::gpuMemoryIssue(512 + 16384).isEmpty());
         QVERIFY(put("card0/device/mem_info_gtt_total", "17179869184\n"));
         QCOMPARE(Settings::gpuMemoryMb(drm.path(), false), qint64(16384)); // 4 GB card: its GTT doesn't count
+        // Intel integrated graphics have no memory file: half the RAM, as
+        // the driver allows, marked as shared.
+        QTemporaryDir intel;
+        QDir(intel.path()).mkpath("card0/device");
+        QVERIFY(putIn(intel, "card0/device/vendor", "0x8086\n"));
+        QVERIFY(putIn(intel, "card0/device/device", "0x3ea0\n"));
+        const QList<gpuinfo::Adapter> igpu = gpuinfo::readDrm(intel.path(), false, 8.0);
+        QCOMPARE(igpu.size(), 1);
+        QVERIFY(igpu[0].integrated);
+        QCOMPARE(igpu[0].usableMb(), qint64(4096));
+        QCOMPARE(igpu[0].vendorName(), QString("Intel"));
 #endif
+        // Integrated graphics are judged by the RAM behind them: no "0.5 GB,
+        // below the minimum" for a Ryzen G with 16 GB.
+        QVERIFY(Settings::gpuMemoryIssue(512, true, 16.0).isEmpty());
+        QVERIFY(Settings::gpuMemoryIssue(512, true, 8.0).value("title").toString().contains("Integrated"));
+        QVERIFY(Settings::gpuMemoryIssue(512, true, 4.0).isEmpty()); // "Low memory" already says it
+        QVERIFY(Settings::gpuMemoryIssue(512, false, 16.0).value("title").toString().contains("below the minimum"));
+        QCOMPARE(Settings::gpuMemoryIssue(1024).value("id").toString(), QString("gpu-memory-minimum"));
+        // Memory reserved for other applications scales with the RAM.
+        QCOMPARE(Settings::defaultReservedGb(4.0), 1.5);
+        QCOMPARE(Settings::defaultReservedGb(8.0), 3.0);
+        QCOMPARE(Settings::defaultReservedGb(16.0), 4.0);
+        QCOMPARE(Settings::defaultReservedGb(64.0), 4.0);
         QVERIFY(Settings::gpuMemoryIssue(-1).isEmpty());
         QVERIFY(Settings::gpuMemoryIssue(8192).isEmpty());
         QVERIFY(Settings::gpuMemoryIssue(1024).value("title").toString().contains("below the minimum"));

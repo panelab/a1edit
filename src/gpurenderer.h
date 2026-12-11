@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include "compositor.h"
 
 #include <QColor>
@@ -26,6 +28,9 @@
 // mixes them.
 class GpuRenderer {
 public:
+    // Whether any open sequence has a transition (the GUI thread says):
+    // their pipelines are compiled ahead only then.
+    static void setTransitionsExpected(bool expected) { g_transitionsExpected.store(expected, std::memory_order_relaxed); }
     explicit GpuRenderer(QRhi *rhi);
     ~GpuRenderer();
 
@@ -43,8 +48,35 @@ public:
     // Records into `cb` the passes that draw `frame` fitted into `viewport`
     // (target pixels, top-left origin). The rest of the target is cleared to
     // `background`. Must be called outside any pass.
-    void render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame, const QRectF &viewport,
+    // False when something couldn't be drawn (a texture or render target
+    // that wasn't created, a pipeline the driver refused): the picture in
+    // `target` is then missing layers, and the caller should use the CPU
+    // compositor for this frame instead of showing or exporting it.
+    bool render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const FrameLayers &frame, const QRectF &viewport,
                 const QColor &background, const QVector<Overlay> &overlays = {});
+    // Renders in a row that failed; a monitor switches to the CPU after a few.
+    int failedRenders() const { return m_failedRenders; }
+    // Frees every pooled texture and kept upload not in use right now
+    // (memory pressure). Call on the renderer's thread, outside a frame.
+    void trim();
+    // Test switches (A1EDIT_GPU_FAIL, a comma list): "half-float" (no
+    // RGBA16F targets), "rg" (no R8/RG8), "size" (a 4096 texture limit),
+    // "target" (render targets fail to create), "gl2" (an OpenGL 2
+    // context), so the fallbacks have regression tests on CI's software
+    // renderers. The same variable reaches hardware decoding (ffmpeg.cpp,
+    // videodecoder.cpp): "hw-create" (no device), "hw-hang" (making it
+    // never returns), "hw-decode" (every hardware frame is refused).
+    static bool failSwitch(const char *name);
+    // Lives around the making of a pipeline, where the driver compiles and
+    // links its shaders: seconds each on a first start. compiling() tells
+    // the hang watchdog, so a long compile isn't taken for a stuck driver.
+    struct Compiling {
+        Compiling();
+        ~Compiling();
+        Compiling(const Compiling &) = delete;
+        Compiling &operator=(const Compiling &) = delete;
+    };
+    static bool compiling();
     // HDR scopes (A1 144): with this on, the next render of an HDR
     // sequence also copies its composite in the working space (PQ or HLG
     // code values, before any conversion for the screen) into an 8-bit
@@ -219,6 +251,11 @@ private:
     // A transition's outgoing and incoming pictures and its gradient (or null).
     std::array<Texture *, 3> prepareTransition(QRhiCommandBuffer *cb, const Layer &layer, QSize size);
     bool m_deepTextures = false; // R16 and RG16 sample on this backend
+    bool m_halfFloatTargets = false; // RGBA16F can be rendered to, not only sampled
+    bool m_rgTextures = true;    // R8 and RG8 exist (not on GL 2.1 without ARB_texture_rg)
+    int m_maxTextureSize = 8192; // the device's limit, 8192 at most
+    bool m_failed = false;       // this render() couldn't draw something
+    int m_failedRenders = 0;
     // HDR timelines: the frame's working space (0 when SDR or when this
     // backend has no half-float targets), the final pass's conversion
     // (fx.frag's wipe.z) and tone map, and the target that pass draws to.
@@ -230,7 +267,7 @@ private:
     QRhiTexture *m_workingCopy = nullptr;
     // What layers, nests and effects render into: half floats in an HDR
     // sequence, so PQ's steps don't band.
-    QRhiTexture::Format targetFormat() const { return m_working ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
+    QRhiTexture::Format targetFormat() const { return m_working && m_halfFloatTargets ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiRenderPassDescriptor *pass,
                    const FrameLayers &frame, const QRectF &viewport, const QColor &background, bool clearAll,
                    const QVector<Overlay> &overlays, QSize targetSize);
@@ -258,7 +295,9 @@ private:
     QRhiBuffer *m_layoutBuffer = nullptr;
     QRhiShaderResourceBindings *m_layout = nullptr;
     QHash<QByteArray, QRhiGraphicsPipeline *> m_pipelines;
-    bool m_transitionWarm = false; // the transition pipelines were made ahead of their first use
+    int m_transitionWarm = 0; // transition pipelines made ahead of their first use: 1 for RGBA8 targets, 2 half-float
+    static inline std::atomic<bool> g_transitionsExpected{false};
+    static qint64 budget(qint64 most);
     std::vector<Texture *> m_textures;
     // A deque, so pointers handed out by nextDraw() stay valid while a
     // frame keeps adding draws (a vector would move them on growth).

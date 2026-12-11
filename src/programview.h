@@ -5,6 +5,7 @@
 
 #include <QPointer>
 #include <QQuickRhiItem>
+#include <atomic>
 #include <QTimer>
 #include <condition_variable>
 #include <functional>
@@ -111,6 +112,28 @@ private:
     // The software path: whether Qt Quick draws without a GPU, and asking
     // the flattening thread for the current frame as an image.
     bool software() const;
+    // This view's GPU renderer can't draw (an old driver rejecting the
+    // shaders, textures that won't create): it draws through the CPU
+    // compositor from then on, like the whole window does in software.
+    std::atomic<bool> m_gpuFailed{false};
+public:
+    void gpuRendererFailed(const QString &why); // from the render thread's renderer, queued
+
+    // Memory pressure: every monitor's renderer frees its pooled textures
+    // and kept uploads at its next frame.
+    static void trimGpuMemory();
+    static quint64 trimSerial();
+    // A first start after an install or a driver update: the driver has
+    // every pipeline to compile, 8 s for the monitor's shader on NVIDIA's
+    // OpenGL, and it did so inside the window's first frame, so nothing
+    // showed until it was done. Told so, each monitor leaves its first two
+    // frames blank: the window is up (with the interface's note) before
+    // the compile starts. `ready` runs on the GUI thread when the first
+    // monitor has drawn.
+    static void setColdStart(bool cold, std::function<void()> ready = {});
+    static bool coldStart();
+    static void reportDrawn(); // by the render thread, after a monitor's frame
+private:
     void flattenLater();
     void flattenLoop();
     QQuickItem *m_picture = nullptr; // shows m_flat

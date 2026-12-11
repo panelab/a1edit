@@ -1,4 +1,5 @@
 #include "audiofeed.h"
+#include "parallel.h"
 #include "audiorack.h"
 #include "audiodsp.h"
 #include "audiotap.h"
@@ -387,6 +388,8 @@ void AudioFeed::resample(std::vector<float> &chunk, int mixRate)
 void AudioFeed::produce()
 {
     tl_realtimeAudio = true;
+    // Late here is a dropout: ahead of the thumbnail and decode threads.
+    raiseThreadPriority();
     // Flush-to-zero for the thread's life, so each effect slot's own scope
     // finds it set and writes nothing.
     const dsp::ScopedFlushDenormals flush;

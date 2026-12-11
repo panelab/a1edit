@@ -53,11 +53,18 @@
 #include <qt_windows.h>
 #endif
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <QCryptographicHash>
+#include <QDeadlineTimer>
+#include <rhi/qrhi.h>
 #include <chrono>
 #include <thread>
 #include "sampleview.h"
 #include "spectrogram.h"
 #include "interfacebackend.h"
+#include "gpuinfo.h"
+#include "gpurenderer.h"
 #include "parallel.h"
 #include "perfprobe.h"
 #include "textviewportsweep.h"
@@ -131,6 +138,8 @@
 #if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
 #define A1EDIT_VULKAN_PROBE 1
 #include <QVulkanInstance>
+#include <QVulkanFunctions>
+#include <QVarLengthArray>
 #endif
 #include <QDateTime>
 #include <QSysInfo>
@@ -147,6 +156,16 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#endif
+
+#ifdef Q_OS_WIN
+// Hybrid laptops (NVIDIA Optimus, AMD switchable graphics) run a program on
+// the integrated GPU unless its executable exports these: the interface,
+// exports, the HDR window and D3D11VA decoding all landed on the weak chip.
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
 #endif
 
 namespace {
@@ -233,6 +252,9 @@ static void startLog()
     g_previousHandler = qInstallMessageHandler(logToFile);
 }
 
+// Set at the first frame: the font list may be asked for from then on.
+static bool g_fontsReady = false;
+
 int main(int argc, char *argv[])
 {
     // Startup time to the first frame, for the log.
@@ -266,6 +288,15 @@ int main(int argc, char *argv[])
         && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
 #endif
+
+    // Qt Multimedia only plays and records audio here, yet its FFmpeg
+    // backend opens every hardware video API when first used (VDPAU, CUDA,
+    // VA-API, QSV, Vulkan), and VA-API can hang on NVIDIA's Linux driver.
+    // A list with no names in it turns that off (an empty value would
+    // unset the variable on Windows).
+    for (const char *name : {"QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES"})
+        if (!qEnvironmentVariableIsSet(name))
+            qputenv(name, ",");
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("a1edit");
@@ -309,56 +340,148 @@ int main(int argc, char *argv[])
     // monitors composite on the CPU.
     QString uiGpuProblem;
     const bool gpuOff = gpuguard::mode() == gpuguard::Mode::Off;
+    // A block holds for these GPUs and drivers only: a driver update or a
+    // new card gets a fresh try (gpuguard.h).
+    gpuguard::setDriverSignature(gpuinfo::signature());
+    // --after-gpu-restart=STEP:N: the watchdog further down started this
+    // process after STEP's backend hung, for the Nth time in a row.
+    QString restartedFrom;
+    int gpuRestarts = 0;
+    for (int i = 1; i < argc; ++i) {
+        const QString arg = QString::fromLocal8Bit(argv[i]);
+        if (arg.startsWith(QLatin1String("--after-gpu-restart="))) {
+            const QString value = arg.section('=', 1);
+            restartedFrom = value.section(':', 0, 0);
+            gpuRestarts = value.section(':', 1, 1).toInt();
+        }
+    }
     // Which guard step the interface draws under, so the handlers further
     // down clear or block the backend actually in use.
     QString uiStep = QStringLiteral("ui");
-    bool softwareUi = gpuOff || !gpuguard::begin(uiStep, &uiGpuProblem);
+    bool softwareUi = true;
     // That verdict belongs to one graphics API, though, not to the card: the
     // Direct3D 11 backend Qt Quick picks by default on Windows can stall on a
     // driver that runs Vulkan perfectly. On an AMD Vega iGPU the render thread
     // starts its first frame and never finishes it -- no scene graph error, no
     // crash, just a window that never paints until it is killed, which is what
-    // the guard counts. Giving Vulkan its own step keeps the GPU for the
-    // interface instead of dropping the whole machine to the CPU, and if
-    // Vulkan hangs the same way twice that step blocks too and the software
-    // renderer takes over exactly as before. A backend asked for by hand wins
-    // over all of this (interfacebackend.h).
-    // Only where Qt has Vulkan and its headers were found (macOS has
-    // neither); elsewhere the software renderer takes over as before.
-#ifdef A1EDIT_VULKAN_PROBE
-    if (softwareUi && !gpuOff && qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")
-        && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) {
-        QString vulkanProblem;
-        if (gpuguard::begin("ui-vulkan", &vulkanProblem)) {
-            // Qt Quick makes its own instance; this only asks whether the
-            // loader and a device are there at all.
-            if (QVulkanInstance vulkan; vulkan.create()) {
-                vulkan.destroy();
-                qWarning("Drawing with Vulkan rather than the CPU: %s", qPrintable(uiGpuProblem));
-                QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
-                uiStep = QStringLiteral("ui-vulkan");
-                softwareUi = false;
-            } else {
-                gpuguard::end("ui-vulkan");
-            }
-        }
-    }
+    // the guard counts. So each API has its own step, tried in turn: on
+    // Windows Direct3D 11, Direct3D 12, Vulkan, then OpenGL (Intel HD
+    // 2000-4600 has no Vulkan driver there, and the CPU renderer is the
+    // slowest choice on those machines); on Linux OpenGL, then Vulkan. Only
+    // when every one is blocked does the software renderer take over. A
+    // backend asked for by hand wins over all of this (interfacebackend.h).
+    struct UiStep {
+        QString id;
+        QSGRendererInterface::GraphicsApi api; // Unknown: Qt Quick's default
+        QString name;
+    };
+    QList<UiStep> chain;
+#if defined(Q_OS_WIN)
+    chain = {{QStringLiteral("ui"), QSGRendererInterface::Unknown, QStringLiteral("Direct3D 11")},
+             {QStringLiteral("ui-d3d12"), QSGRendererInterface::Direct3D12, QStringLiteral("Direct3D 12")},
+             {QStringLiteral("ui-vulkan"), QSGRendererInterface::Vulkan, QStringLiteral("Vulkan")},
+#if QT_CONFIG(opengl)
+             {QStringLiteral("ui-opengl"), QSGRendererInterface::OpenGL, QStringLiteral("OpenGL")},
 #endif
+    };
+    // The Radeon Vega chips in Ryzen 2000G-5000G hang on Direct3D 11 and run
+    // Vulkan: start them there rather than finding out by hanging twice.
+    if (const gpuinfo::Adapter first = gpuinfo::adapters().value(0);
+        first.vendorId == gpuinfo::kAmd && first.integrated
+        && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(first.deviceId))
+        chain.move(2, 0);
+#elif defined(Q_OS_MACOS)
+    chain = {{QStringLiteral("ui"), QSGRendererInterface::Unknown, QStringLiteral("Metal")}};
+#else
+    chain = {{QStringLiteral("ui"), QSGRendererInterface::Unknown, QStringLiteral("OpenGL")},
+             {QStringLiteral("ui-vulkan"), QSGRendererInterface::Vulkan, QStringLiteral("Vulkan")}};
+#endif
+    const bool backendByHand = !qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND") || !qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND");
+    if (backendByHand)
+        chain.resize(1);
+    QString uiApiName = QStringLiteral("Software");
+    for (const UiStep &step : std::as_const(chain)) {
+        if (gpuOff)
+            break;
+        QString why;
+        if (!gpuguard::begin(step.id, &why)) {
+            if (uiGpuProblem.isEmpty())
+                uiGpuProblem = why;
+            continue;
+        }
+        if (step.api == QSGRendererInterface::Vulkan) {
+#ifdef A1EDIT_VULKAN_PROBE
+            // Qt Quick makes its own instance; this asks whether the loader
+            // has a real device. With none, or only lavapipe, the instance
+            // is still created, and the window then failed twice more.
+            bool real = false;
+            if (QVulkanInstance vulkan; vulkan.create()) {
+                QVulkanFunctions *f = vulkan.functions();
+                uint32_t count = 0;
+                f->vkEnumeratePhysicalDevices(vulkan.vkInstance(), &count, nullptr);
+                QVarLengthArray<VkPhysicalDevice, 4> devices(count);
+                if (count > 0 && f->vkEnumeratePhysicalDevices(vulkan.vkInstance(), &count, devices.data()) >= 0) {
+                    for (uint32_t i = 0; i < count; ++i) {
+                        VkPhysicalDeviceProperties properties;
+                        f->vkGetPhysicalDeviceProperties(devices[i], &properties);
+                        if (gpuguard::mode() == gpuguard::Mode::On
+                            || !gpuguard::isUnfitDevice(QString::fromUtf8(properties.deviceName),
+                                                        properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU))
+                            real = true;
+                    }
+                }
+                vulkan.destroy();
+            }
+            if (!real) {
+                gpuguard::end(step.id);
+                continue;
+            }
+#else
+            gpuguard::end(step.id);
+            continue;
+#endif
+        }
+        if (step.api != QSGRendererInterface::Unknown) {
+            qWarning().noquote() << "Drawing with" << step.name << "rather than the default:" << uiGpuProblem;
+            QQuickWindow::setGraphicsApi(step.api);
+        }
+        uiStep = step.id;
+        uiApiName = step.name;
+        softwareUi = false;
+        break;
+    }
     if (softwareUi) {
         if (!uiGpuProblem.isEmpty())
             qWarning("Drawing without the GPU: %s", qPrintable(uiGpuProblem));
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
+    // What the last start's backend was called, for the notice.
+    QString restartNote;
+    if (!restartedFrom.isEmpty()) {
+        QString hung = restartedFrom;
+        for (const UiStep &step : std::as_const(chain))
+            if (step.id == restartedFrom)
+                hung = step.name;
+        restartNote = softwareUi ? QObject::tr("Drawing without the GPU because %1 stopped responding.").arg(hung)
+                                 : QObject::tr("Drawing with %1 because %2 stopped responding.").arg(uiApiName, hung);
     }
 
     // The GPU's pipelines kept on disk between runs: the transition shader's
     // pipeline took 14.5 s to compile on every launch on NVIDIA's Vulkan
     // driver, the window frozen meanwhile ("not responding"). With the
     // cache, only the first launch after an install or a driver update pays.
+    // One file per backend and set of drivers: a shared one was overwritten
+    // by every switch of backend or GPU, and the next start paid again.
+    bool coldGpuStart = false;
     if (!softwareUi && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_SAVE")
         && qEnvironmentVariableIsEmpty("QSG_RHI_PIPELINE_CACHE_LOAD")) {
         const QString folder = apppaths::writable(QStandardPaths::CacheLocation);
         QDir().mkpath(folder);
-        const QByteArray file = QFile::encodeName(folder + "/pipelines.qtcache");
+        QFile::remove(folder + "/pipelines.qtcache"); // the shared file of earlier versions
+        const QByteArray machine = QCryptographicHash::hash(gpuinfo::signature().toUtf8(), QCryptographicHash::Sha1).toHex().left(8);
+        const QByteArray file = QFile::encodeName(folder + "/pipelines-" + uiStep + "-" + QString::fromLatin1(machine) + ".qtcache");
+        // No file yet: the driver compiles everything this start.
+        coldGpuStart = !QFileInfo::exists(QFile::decodeName(file));
         qputenv("QSG_RHI_PIPELINE_CACHE_SAVE", file);
         qputenv("QSG_RHI_PIPELINE_CACHE_LOAD", file);
     }
@@ -411,9 +534,46 @@ int main(int argc, char *argv[])
     // "GPU" is a CPU rasterizer (interfacebackend.h), or where the crash
     // guard above already ruled the GPU out; probing that GPU again could
     // take A1Edit down with it.
-    interfacebackend::choose(softwareUi ? QStringLiteral("software") : prefs.get("graphicsInterfaceRenderer").toString());
-    qInfo().noquote() << "Interface renderer:" << (interfacebackend::software() ? "software" : "GPU")
+    // Preferences > Graphics > GPU, on a machine with two: before any
+    // device is made, the interface's and the export's alike.
+    if (const QString wanted = prefs.get("graphicsAdapter").toString(); !wanted.isEmpty() && !softwareUi) {
+        const QString name = gpuinfo::prefer(wanted);
+        if (name.isEmpty()) {
+            qWarning().noquote() << "The GPU chosen in Preferences (" + wanted + ") isn't in this computer; the system picks";
+        } else {
+            qInfo().noquote() << "GPU chosen in Preferences:" << name;
+#ifdef A1EDIT_VULKAN_PROBE
+            // Vulkan's index for it, should the window or the export draw
+            // with Vulkan.
+            if (qEnvironmentVariableIsEmpty("QT_VK_PHYSICAL_DEVICE_INDEX") && uiStep == QLatin1String("ui-vulkan")) {
+                if (QVulkanInstance vulkan; vulkan.create()) {
+                    QVulkanFunctions *f = vulkan.functions();
+                    uint32_t count = 0;
+                    f->vkEnumeratePhysicalDevices(vulkan.vkInstance(), &count, nullptr);
+                    QVarLengthArray<VkPhysicalDevice, 4> devices(count);
+                    if (count > 0 && f->vkEnumeratePhysicalDevices(vulkan.vkInstance(), &count, devices.data()) >= 0) {
+                        for (uint32_t i = 0; i < count; ++i) {
+                            VkPhysicalDeviceProperties properties;
+                            f->vkGetPhysicalDeviceProperties(devices[i], &properties);
+                            if (QStringLiteral("%1:%2").arg(properties.vendorID, 4, 16, QLatin1Char('0')).arg(properties.deviceID, 4, 16, QLatin1Char('0')) == wanted) {
+                                qputenv("QT_VK_PHYSICAL_DEVICE_INDEX", QByteArray::number(int(i)));
+                                break;
+                            }
+                        }
+                    }
+                    vulkan.destroy();
+                }
+            }
+#endif
+        }
+    }
+    interfacebackend::choose(softwareUi ? QStringLiteral("software") : prefs.get("graphicsInterfaceRenderer").toString(),
+                             uiStep == QLatin1String("ui-vulkan"));
+    qInfo().noquote() << "Interface renderer:" << (interfacebackend::software() ? QStringLiteral("software") : uiApiName)
                       << "(crash guard:" << (softwareUi ? "GPU ruled out)" : "GPU allowed)");
+    Settings::setSystemFact("interface", interfacebackend::software() ? QStringLiteral("Software") : uiApiName);
+    if (const QStringList blocked = gpuguard::blockedSteps(); !blocked.isEmpty())
+        qInfo().noquote() << "GPU steps turned off:" << blocked.join(QStringLiteral("; "));
     // Preferences > General > Language picks the catalog over Omarchy's.
     translator.setLanguageOverride(prefs.get("generalLanguage").toString());
     QObject::connect(&prefs, &Settings::changed, &translator, [&](const QString &key) {
@@ -485,7 +645,9 @@ int main(int argc, char *argv[])
         audio.deviceClass = prefs.get("audioClass").toString();
         audio.deviceId = prefs.get("audioDevice").toByteArray();
         audio.bufferMs = prefs.get("audioBufferMs").toInt();
-        audio.extendBuffer = prefs.get("audioExtendBuffer").toBool();
+        // A hard disk under the media makes every read late by a seek: the
+        // longer buffer there whatever the preference says.
+        audio.extendBuffer = prefs.get("audioExtendBuffer").toBool() || Settings::rotationalMedia();
         audio.sampleRate = prefs.get("audioSampleRate").toInt();
         // Attempt to force hardware to document sample rate: the active
         // sequence's audio rate rather than the one picked above.
@@ -523,6 +685,10 @@ int main(int argc, char *argv[])
         // programs bounds the decoders kept open (about 0.4 GB each at 4K).
         const double ramGb = prefs.availableRamGb();
         options.maxDecoders = qBound(2, prefs.get("memoryMaxDecoders").toInt(), lean ? 4 : qMax(2, int(ramGb / 0.4)));
+        // The scrub caches take an eighth of that RAM between them (a fixed
+        // 1 GB before, on a 4 GB laptop too), half as much under pressure.
+        Settings::setMemoryState(prefs.availableRamGb(), memoryPressure);
+        VideoDecoder::setScrubBudget(qint64(ramGb * (memoryPressure ? 0.0625 : 0.125) * 1024.0) << 20);
         options.useProxies = program.useProxies();
         RenderOptions programOptions = options;
         programOptions.usePreviews = true;
@@ -637,7 +803,11 @@ int main(int argc, char *argv[])
         // ("Noto Sans", the default, isn't on a stock Mac), the platform's
         // own: the Font list showed the first family it had instead.
         graphics.defaultFont = prefs.get("graphicsDefaultFont").toString();
-        if (!QFontDatabase::hasFamily(graphics.defaultFont)) {
+        // Asked once the window is up: the question makes Qt list every
+        // installed font, seconds with a cold font cache or a hard disk
+        // full of fonts, and nothing needs the answer before the first
+        // text layer is made.
+        if (g_fontsReady && !QFontDatabase::hasFamily(graphics.defaultFont)) {
 #if defined(Q_OS_MACOS)
             graphics.defaultFont = QStringLiteral("Helvetica Neue");
 #elif defined(Q_OS_WIN)
@@ -784,8 +954,20 @@ int main(int argc, char *argv[])
 
     // Playback: queued exports wait while the monitors play.
     auto pauseQueue = [&] {
+        // Thumbnails and peaks hold off too, on machines with few cores.
+        setPlaybackActive(program.playing() || source.playing());
         exporter.setQueuePaused(prefs.get("playbackPauseQueue").toBool() && (program.playing() || source.playing()));
     };
+    // Auto resolution found decoding, not drawing, to be what's slow: said
+    // once, with what helps.
+    for (Player *player : {&program, &source})
+        QObject::connect(player, &Player::decodingTooSlow, &project, [&project] {
+            static bool said = false;
+            if (said)
+                return;
+            said = true;
+            emit project.message(QObject::tr("This computer can't decode this media fast enough to play it smoothly. Clip > Create Proxies makes light copies to edit with."));
+        });
     QObject::connect(&program, &Player::playingChanged, &app, pauseQueue);
     QObject::connect(&source, &Player::playingChanged, &app, pauseQueue);
 
@@ -810,7 +992,9 @@ int main(int argc, char *argv[])
     // Media Cache management runs at start, when its settings change and
     // every hour after.
     auto pruneCache = [&] { prefs.pruneCacheLater(); };
-    QTimer::singleShot(5000, &app, pruneCache);
+    // A minute in, not five seconds: the prune walks the whole cache folder
+    // while thumbnails and probes are still filling the window.
+    QTimer::singleShot(60'000, &app, pruneCache);
     QTimer cacheTimer;
     cacheTimer.setInterval(3'600'000);
     QObject::connect(&cacheTimer, &QTimer::timeout, &app, pruneCache);
@@ -834,12 +1018,22 @@ int main(int argc, char *argv[])
         timeline.updateSourceLength(path, durationUs);
         session.sourceGrew(path, prefs.get("mediaGrowingResume").toBool());
     });
+    // An opened project's media counts the same as an import's.
+    QObject::connect(&project, &Project::openFinished, &app, [&] {
+        const QStringList paths = pool.paths();
+        if (!paths.isEmpty() && Settings::noteMediaDisk(paths.first()))
+            applyAudio();
+    });
     QObject::connect(&pool, &MediaPool::imported, &proxies, [&](const QStringList &paths) {
+        if (!paths.isEmpty() && Settings::noteMediaDisk(paths.first()))
+            applyAudio();
         if (prefs.get("mediaCreateProxies").toBool())
             proxies.create(paths);
         // Generate waveforms automatically during import: start each file's
         // peaks now rather than when a clip of it first shows.
-        if (prefs.get("audioWaveformsOnImport").toBool())
+        // Not from a hard disk: a folder import kept its heads busy for
+        // minutes; there each file's peaks wait for a clip of it to show.
+        if (prefs.get("audioWaveformsOnImport").toBool() && !(paths.isEmpty() ? false : Settings::isRotational(paths.first())))
             for (const QString &path : paths)
                 if (const MediaInfo *info = pool.info(path); info && info->hasAudio)
                     WaveformStore::instance()->peaks(path);
@@ -847,6 +1041,16 @@ int main(int argc, char *argv[])
 
     auto syncSequence = [&] {
         const SequenceSet scene = timeline.scene();
+        // The monitors compile the transition pipelines ahead of playback
+        // only once a sequence has a transition to play.
+        bool transitions = false;
+        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && !transitions; ++it)
+            for (const Clip &clip : it->clips)
+                if (clip.transIn > 0 || clip.transOut > 0) {
+                    transitions = true;
+                    break;
+                }
+        GpuRenderer::setTransitionsExpected(transitions);
         program.setScene(scene);
         exporter.setScene(scene);
         PreviewCache::instance()->setScene(scene);
@@ -1014,9 +1218,22 @@ int main(int argc, char *argv[])
     processPool()->start([] { ff::warmCapabilities(); });
     // The GPU's memory (nvidia-smi on Linux) for About and the compatibility
     // report, read once here rather than on the GUI thread when they ask.
-    processPool()->start([] { Settings::gpuMemoryMb(); });
+    // Every adapter goes in the log: without it a user's a1edit.log can't
+    // say why their machine fails.
+    processPool()->start([] {
+        const QList<gpuinfo::Adapter> adapters = gpuinfo::adapters();
+        if (adapters.isEmpty())
+            qInfo("GPU adapters: none reported");
+        for (const gpuinfo::Adapter &adapter : adapters)
+            qInfo().noquote() << "GPU adapter:" << adapter.describe();
+    });
     // Preview folders left by instances that crashed (each has its own).
-    ioPool()->start([] { Exporter::sweepStalePreviewFolders(); });
+    QTimer::singleShot(60'000, &app, [] {
+        backgroundPool()->start([] {
+            becomeBackgroundThread();
+            Exporter::sweepStalePreviewFolders();
+        });
+    });
     engine.addImageProvider("templthumb", new TemplateThumbProvider);
     engine.addImageProvider("stylethumb", new StyleThumbProvider);
     engine.addImageProvider("imageedit", new imageedit::PreviewProvider);
@@ -1101,7 +1318,31 @@ int main(int argc, char *argv[])
     context->setContextProperty("interfaceRasterizer", interfacebackend::rasterizer());
     // Why the interface fell back to drawing without the GPU (the crash
     // guard caught it failing), for the notice at startup; empty otherwise.
-    context->setContextProperty("gpuFallbackReason", softwareUi && !gpuOff ? uiGpuProblem : QString());
+    context->setContextProperty("gpuFallbackReason", softwareUi && !gpuOff && restartNote.isEmpty() ? uiGpuProblem : QString());
+    // After the watchdog restarted A1Edit on another backend: what happened,
+    // in one line (the window just vanished and came back otherwise).
+    context->setContextProperty("gpuRestartNote", restartNote);
+    // A first start: the window comes up with a note while the driver
+    // compiles the monitors' pipelines; off when one has drawn, and after
+    // 30 s whatever happened (no monitor in the workspace).
+    if (coldGpuStart && !interfacebackend::software()) {
+        prefs.setGpuPreparing(true);
+        ProgramView::setColdStart(true, [&prefs] { prefs.setGpuPreparing(false); });
+        auto *giveUp = new QTimer(&prefs);
+        giveUp->setInterval(30'000);
+        QObject::connect(giveUp, &QTimer::timeout, &prefs, [&prefs, giveUp] {
+            if (GpuRenderer::compiling()) {
+                giveUp->setInterval(1000); // still at it: look again shortly
+                return;
+            }
+            giveUp->stop();
+            giveUp->deleteLater();
+            prefs.setGpuPreparing(false);
+            ProgramView::setColdStart(false);
+        });
+        giveUp->start();
+    }
+    context->setContextProperty("gpuBlockedSteps", gpuguard::blockedSteps());
     context->setContextProperty("qtVersion", QString::fromLatin1(qVersion()));
     // A scripted run (UI tests) skips the startup dialogs a person would answer.
     context->setContextProperty("scripted", !qEnvironmentVariableIsEmpty("A1EDIT_SCRIPT"));
@@ -1189,8 +1430,15 @@ int main(int argc, char *argv[])
         // What the log needs to tell a window that never appears from one
         // that appears somewhere out of sight.
         auto shown = std::make_shared<QMetaObject::Connection>();
-        *shown = QObject::connect(window, &QQuickWindow::frameSwapped, &app, [shown, window, sinceStart] {
+        *shown = QObject::connect(window, &QQuickWindow::frameSwapped, &app, [shown, window, sinceStart, &applyEditPrefs] {
+            // Queued from the render thread: a second swap can be on its
+            // way before this disconnects.
+            if (!*shown)
+                return;
             QObject::disconnect(*shown);
+            *shown = QMetaObject::Connection();
+            g_fontsReady = true;
+            QTimer::singleShot(0, qApp, [&applyEditPrefs] { applyEditPrefs(); });
             // The GUI thread's own CPU time tells startup work apart from a
             // busy machine's waiting.
             const qint64 cpuMs = threadCpuMs();
@@ -1198,6 +1446,27 @@ int main(int argc, char *argv[])
                               << window->geometry() << "graphics API" << int(window->rendererInterface()->graphicsApi())
                               << QString("after %1 ms (GUI thread CPU %2 ms)").arg(sinceStart.elapsed())
                                      .arg(cpuMs);
+            // The adapter that draws, which on a laptop with two isn't
+            // always the bigger one: the report and the VRAM budgets go by it.
+            if (QRhi *rhi = window->rhi()) {
+                const QRhiDriverInfo info = rhi->driverInfo();
+                const QString name = QString::fromUtf8(info.deviceName);
+                gpuinfo::setDrawing(quint32(info.vendorId), quint32(info.deviceId), name);
+                qInfo().noquote() << "Drawing on" << name << QString("[%1:%2]").arg(info.vendorId, 4, 16, QLatin1Char('0')).arg(info.deviceId, 4, 16, QLatin1Char('0'))
+                                  << "through" << rhi->backendName();
+                Settings::setSystemFact("interface", QString::fromLatin1(rhi->backendName()));
+                // Small graphics memory: the monitor renders at 1080p at
+                // most. Asking the adapter list can take a moment, so not here.
+                QThreadPool::globalInstance()->start([] {
+                    const gpuinfo::Adapter gpu = gpuinfo::drawing();
+                    const qint64 mb = gpu.usableMb();
+                    const bool weakShared = gpu.integrated && gpu.vendorId != gpuinfo::kApple && Settings::installedRamGb() < 12;
+                    if ((mb > 0 && mb <= 2048) || weakShared) {
+                        Player::setPreviewLimit(1920);
+                        qInfo().noquote() << "Monitor capped at 1080p outside High Quality:" << gpu.describe();
+                    }
+                });
+            }
         }, Qt::QueuedConnection);
         QObject::connect(window, &QQuickWindow::sceneGraphError, &app, [](QQuickWindow::SceneGraphError, const QString &message) {
             qCritical().noquote() << "Scene graph error:" << message;
@@ -1233,12 +1502,18 @@ int main(int argc, char *argv[])
         // starts again, on Vulkan or else the software renderer (the
         // guard steps above), so each machine falls back at most twice.
         // Later stalls aren't blamed on the GPU. A1EDIT_GPU=on turns it off.
-        if (gpuguard::mode() != gpuguard::Mode::On) {
+        // A freeze only counts when the GPU had work in hand
+        // (gpuguard::hangIsGpu): a Celeron with a hard disk opening a
+        // project passed the limit easily, was restarted, opened the same
+        // project again, and after two rounds sat on the software renderer.
+        if (gpuguard::mode() != gpuguard::Mode::On && gpuRestarts < 4) {
             using Clock = std::chrono::steady_clock;
             const auto msNow = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()); };
             struct Watch {
                 std::atomic<qint64> beat{0};
                 std::atomic<qint64> until{0}; // 0: no first frame yet
+                std::atomic<qint64> frameBegan{0}; // a frame under way since; 0 none
+                std::atomic<bool> shown{false};
                 std::atomic<bool> stop{false};
             };
             auto watch = std::make_shared<Watch>();
@@ -1247,7 +1522,9 @@ int main(int argc, char *argv[])
             beat->setInterval(250);
             QObject::connect(beat, &QTimer::timeout, &app, [watch, msNow, beat] {
                 watch->beat = msNow();
-                if (watch->until > 0 && msNow() > watch->until)
+                // (A first start keeps the watch two minutes longer: the
+                // monitor's shaders compile after the first frame.)
+                if (watch->until > 0 && msNow() > watch->until + (ProgramView::coldStart() || GpuRenderer::compiling() ? 120'000 : 0))
                     beat->stop(); // idle stays idle once the watch is over
             });
             beat->start();
@@ -1256,24 +1533,40 @@ int main(int argc, char *argv[])
                 QObject::disconnect(*watchFramed);
                 watch->until = msNow() + 60'000;
             }, Qt::QueuedConnection);
+            // On the render thread: when a frame starts drawing and when it
+            // is on screen. One that starts and never gets there is the
+            // driver's doing.
+            QObject::connect(window, &QQuickWindow::beforeRendering, window, [watch, msNow] { watch->frameBegan = msNow(); }, Qt::DirectConnection);
+            QObject::connect(window, &QQuickWindow::frameSwapped, window, [watch] {
+                watch->frameBegan = 0;
+                watch->shown = true;
+            }, Qt::DirectConnection);
             QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [watch] { watch->stop = true; });
             const QString appImage = qEnvironmentVariable("APPIMAGE");
             const QString program = !appImage.isEmpty() && QFileInfo::exists(appImage) ? appImage : QCoreApplication::applicationFilePath();
-            const QStringList arguments = app.arguments().mid(1);
-            // Shader compiles on a first start can hold the GUI thread for
-            // seconds (14.5 s once on NVIDIA, before the pipeline cache):
-            // well past that.
-            constexpr qint64 hangMs = 25'000;
-            std::thread([watch, msNow, uiStep, program, arguments] {
+            QStringList arguments = app.arguments().mid(1);
+            arguments.removeIf([](const QString &arg) { return arg.startsWith(QLatin1String("--after-gpu-restart=")); });
+            arguments.append(QStringLiteral("--after-gpu-restart=%1:%2").arg(uiStep).arg(gpuRestarts + 1));
+            const int threads = QThread::idealThreadCount();
+            std::thread([watch, msNow, uiStep, program, arguments, threads] {
                 while (!watch->stop) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(500));
                     const qint64 now = msNow(), until = watch->until;
-                    if (until > 0 && now > until)
+                    if (until > 0 && now > until + (ProgramView::coldStart() || GpuRenderer::compiling() ? 120'000 : 0))
                         return;
-                    if (now - watch->beat < hangMs)
+                    gpuguard::HangFacts facts;
+                    facts.silentMs = now - watch->beat;
+                    facts.firstFrameShown = watch->shown;
+                    const qint64 began = watch->frameBegan;
+                    facts.frameOutstandingMs = began > 0 ? now - began : -1;
+                    facts.loading = gpuguard::Busy::any();
+                    facts.threads = threads;
+                    facts.compiling = ProgramView::coldStart() || GpuRenderer::compiling();
+                    if (!gpuguard::hangIsGpu(facts))
                         continue;
-                    qCritical().noquote() << "The interface stopped responding for" << (now - watch->beat) / 1000
-                                          << "s while starting on the GPU (" + uiStep + "); starting again without that renderer";
+                    qCritical().noquote() << "The interface stopped responding for" << facts.silentMs / 1000
+                                          << "s while starting on the GPU (" + uiStep + "), frame under way for"
+                                          << facts.frameOutstandingMs << "ms; starting again without that renderer";
                     gpuguard::block(uiStep, QStringLiteral("The interface stopped responding while drawing on the GPU"));
                     gpuguard::end(uiStep);
                     QProcess::startDetached(program, arguments);
@@ -1348,6 +1641,8 @@ int main(int argc, char *argv[])
             reset = qMax(reset, 1);
             continue;
         }
+        if (arg.startsWith(QLatin1String("--after-gpu-restart=")))
+            continue;
         files.append(QFileInfo(arg).absoluteFilePath());
     }
     if (!files.isEmpty()) {
@@ -1375,7 +1670,34 @@ int main(int argc, char *argv[])
         }
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         auto *driver = new ScriptDriver(window, &engine, steps.array(), &app);
-        driver->start();
+        // On a first start the steps wait for the monitor's pipelines (up
+        // to two minutes): the interface doesn't answer while the driver
+        // compiles them, and a timed step would run into that.
+        const auto startSteps = [driver] {
+            auto *ready = new QTimer(driver);
+            auto waited = std::make_shared<QElapsedTimer>();
+            waited->start();
+            ready->setInterval(100);
+            QObject::connect(ready, &QTimer::timeout, driver, [driver, ready, waited] {
+                if ((ProgramView::coldStart() || GpuRenderer::compiling()) && waited->elapsed() < 120'000)
+                    return;
+                ready->stop();
+                ready->deleteLater();
+                driver->start();
+            });
+            ready->start();
+        };
+        // A project named on the command line opens on a worker now: the
+        // steps start once it is in place.
+        if (project.opening()) {
+            auto once = std::make_shared<QMetaObject::Connection>();
+            *once = QObject::connect(&project, &Project::openFinished, driver, [once, startSteps] {
+                QObject::disconnect(*once);
+                startSteps();
+            });
+        } else {
+            startSteps();
+        }
     }
 
     // A1EDIT_SCREENSHOT=out.png saves the window once it has settled and
@@ -1402,8 +1724,14 @@ int main(int argc, char *argv[])
         if (!memoryPressure && over) {
             memoryPressure = true;
             applyPrefs();
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0)))
+            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
                 window->releaseResources();
+                // releaseResources() never reaches the monitors' own pools
+                // (up to 448 MB of textures each): they free them at their
+                // next frame.
+                ProgramView::trimGpuMemory();
+                window->update();
+            }
             engine.collectGarbage();
             emit project.message(QObject::tr("A1Edit is using %1 GB of the %2 GB it may use; it's keeping fewer frames and pictures in memory.")
                                      .arg(used, 0, 'f', 1).arg(allowed, 0, 'f', 1));
@@ -1429,8 +1757,18 @@ int main(int argc, char *argv[])
     PreviewCache::instance()->shutdown();
     // The player goes before an analysis that's still running would call it.
     reframe::onAnalyzed({});
-    // A quit in the first second finds Qt Multimedia still loading.
-    mediaWarmup.waitForFinished();
+    // A session that never decoded a hardware frame didn't crash in one.
+    ff::endHardwareGuard();
+    // A quit in the first second finds Qt Multimedia still loading. It gets
+    // a few seconds: a backend stuck in a driver would keep A1Edit in the
+    // task list forever, and Qt can't be torn down under it.
     Exporter::removePreviewFolder();
+    for (QDeadlineTimer deadline(5000); !mediaWarmup.isFinished() && !deadline.hasExpired();)
+        QThread::msleep(20);
+    if (!mediaWarmup.isFinished()) {
+        qWarning("Qt Multimedia was still loading at quit; leaving without waiting for it");
+        std::fflush(nullptr);
+        std::_Exit(code);
+    }
     return code;
 }
