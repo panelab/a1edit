@@ -321,6 +321,9 @@ public:
     void resetPerf();
 
 signals:
+    // Playback stepped the resolution down and it didn't help: decoding
+    // is what can't keep up.
+    void decodingTooSlow();
     void frameSaved(bool ok, const QString &path);
     void positionChanged();
     void playingChanged();
@@ -353,6 +356,16 @@ private:
     void stopAudio();
     void setAudioError(const QString &error);
     double previewScale() const;
+
+public:
+    // The longest side the monitor's frame renders at outside High Quality
+    // (0 = no cap). main() sets 1920 on a GPU with 2 GB or less, or weak
+    // integrated graphics: a 4K timeline's full-size targets alone take a
+    // third of that memory.
+    static void setPreviewLimit(int longestSide);
+    static int previewLimit();
+
+private:
     qint64 lastFrame() const;
     bool m_returnToStart = true;
     double m_audioOffset = 0;

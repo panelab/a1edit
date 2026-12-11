@@ -156,11 +156,35 @@ public:
 
     static AVPixelFormat pickFormat(AVCodecContext *context, const AVPixelFormat *formats);
 
+    // How much the scrub caches may hold: all decoders together, and one of
+    // them (three eighths of that). Set from the RAM allowed and halved
+    // under memory pressure (main.cpp); 1 GB and 384 MB until then.
+    static void setScrubBudget(qint64 allBytes);
+    static qint64 scrubBudget();
+    // Whether hardware decoding is worth it for a stream: every frame is
+    // copied back from the GPU and uploaded again, so for H.264 up to
+    // 1080p on four cores or more, software is quicker. `cores` 0 asks the
+    // machine.
+    // How many hardware decoders may be open at once on a GPU with this
+    // much memory: one per 300 MB, three at most on 2 GB or shared memory.
+    static int hardwareDecoderLimit(qint64 vramMb, bool integrated);
+    // Playback that can't keep up (Player's Auto resolution gave up):
+    // software decoders skip the in-loop deblocking filter while it's on.
+    static void setFastDecode(bool on);
+    static bool fastDecode();
+    static bool hardwarePays(int codecId, int width, int height, int cores = 0);
+    // Files whose hardware decode failed: later decoders (preroll, the
+    // source monitor, export) open them in software at once.
+    static bool hardwareFailedFor(const QString &path);
+    static void forgetHardwareFailures();
+
 private:
     bool openCodec(bool hardware);
     void closeCodec();
     void seek(qint64 us);
     bool decodeInto(AVFrame *frame, qint64 *us);
+    // Reopens on the CPU and goes back to `us` (the frame being asked
+    // for, not the last seek, which may be minutes behind).
     void fallBackToSoftware();
     QImage convert(const AVFrame *frame, qint64 us, QSize maxSize);
     bool position(qint64 us);
@@ -227,6 +251,12 @@ private:
     qint64 m_seekUs = 0;
     qint64 m_lastUs = 0;
     int m_failures = 0;
+    int m_hwType = 0;         // the AVHWDeviceType in use while m_hardware
+    bool m_hwReported = false; // its first good frame was reported (ffmpeg.h)
+    bool m_hwErrored = false;  // the fallback under way is for decode errors
+    qint64 m_wantUs = -1;     // what position() is working towards
+    bool m_countedHardware = false; // counted among the open hardware decoders
+    bool m_countedThreads = false; // this decoder's share of the thread budget is taken
 
     QImage m_image;
     qint64 m_imageUs = -1;

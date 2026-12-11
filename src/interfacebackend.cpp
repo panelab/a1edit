@@ -1,4 +1,5 @@
 #include "interfacebackend.h"
+#include "gpuguard.h"
 
 #include <QGuiApplication>
 #include <QOffscreenSurface>
@@ -13,17 +14,11 @@ namespace {
 bool g_software = false;
 QString g_rasterizer;
 
+// A CPU rasterizer, or a virtual machine's GPU, which draws the interface
+// no better (gpuguard keeps the one list of both).
 bool looksLikeCpu(const QRhiDriverInfo &info)
 {
-    if (info.deviceType == QRhiDriverInfo::CpuDevice)
-        return true;
-    // Not every backend sets the type; these are the CPU rasterizers by name.
-    const QString name = QString::fromUtf8(info.deviceName).toLower();
-    for (const char *cpu : {"llvmpipe", "softpipe", "lavapipe", "swrast", "software rasterizer", "swiftshader",
-                            "microsoft basic render"})
-        if (name.contains(QLatin1String(cpu)))
-            return true;
-    return false;
+    return gpuguard::isUnfitDevice(QString::fromUtf8(info.deviceName), info.deviceType == QRhiDriverInfo::CpuDevice);
 }
 }
 
@@ -58,7 +53,7 @@ QString cpuRasterizer()
     return looksLikeCpu(info) ? QString::fromUtf8(info.deviceName) : QString();
 }
 
-void choose(const QString &preference)
+void choose(const QString &preference, bool vulkan)
 {
     // Set by hand: that's what the person wants (or a test needs).
     if (!qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND") || !qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")) {
@@ -67,7 +62,10 @@ void choose(const QString &preference)
     }
     bool software = preference == QLatin1String("software") || qEnvironmentVariable("A1EDIT_GPU") == QLatin1String("off");
     QString cpu;
-    if (!software && preference != QLatin1String("gpu")) {
+    // Not when the window moved to Vulkan: the Direct3D 11 or OpenGL device
+    // made here is the one that crashed or hung, and its answer says
+    // nothing about the device that will draw.
+    if (!software && preference != QLatin1String("gpu") && !vulkan) {
         cpu = cpuRasterizer();
         software = !cpu.isEmpty();
     }

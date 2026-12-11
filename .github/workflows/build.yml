@@ -161,6 +161,15 @@ jobs:
           Get-Content gpu-check.txt | Select-Object -Last 30
           "exit code: $($p.ExitCode)"
 
+      # Start to first frame on a small machine: two CPUs and 4 GB, a fresh
+      # profile (no caches), the software renderer these runners have. The
+      # limit is generous; it catches a start that got seconds slower.
+      - name: Startup time (Linux x86_64)
+        if: matrix.os == 'ubuntu-24.04'
+        env:
+          A1EDIT_BIN: build-cmake/a1edit
+        run: bin/startup-bench 20000
+
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -182,6 +191,28 @@ jobs:
           bin/package-macos.sh
           mkdir -p dist
           cp build-macos/A1Edit-*.dmg dist/
+
+      # The app targets macOS 12, and it starts there only when every
+      # bundled library does too. Homebrew's bottles are built for the
+      # runner's macOS, so this lists what asks for more. A warning until
+      # FFmpeg is built with the deployment target set; then make it fail.
+      - name: Minimum macOS of bundled libraries
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          target="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+          bad=0
+          while IFS= read -r file; do
+            file -b "$file" | grep -q "Mach-O" || continue
+            minos="$(otool -l "$file" | awk '/LC_BUILD_VERSION/ {b=1} b && /minos/ {print $2; exit}')"
+            [ -n "$minos" ] || continue
+            if [ "$(printf '%s\n%s\n' "$target" "$minos" | sort -V | tail -n 1)" != "$target" ]; then
+              echo "::warning::${file#build-macos/} needs macOS $minos (target $target)"
+              bad=$((bad + 1))
+            fi
+          done < <(find build-macos/A1Edit.app -type f)
+          echo "$bad file(s) need a newer macOS than $target"
+          [ "$bad" -eq 0 ]
 
       - name: Upload
         uses: actions/upload-artifact@v7

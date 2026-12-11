@@ -9,6 +9,11 @@ PDialog {
     property string otherText: ""
     property var onAccept: null
     property var onOther: null
+    // A third button that leaves the dialog open (Copy Report), and a
+    // dialog that only informs: no Cancel beside its OK.
+    property string extraText: ""
+    property var onExtra: null
+    property bool informOnly: false
     // A question that deletes, replaces or clears: Enter (the default
     // button) is Cancel, so a stray Enter right after it shows changes
     // nothing; the action needs a click or Tab to it.
@@ -21,6 +26,9 @@ PDialog {
         onAccept = accept
         otherText = otherLabel || ""
         onOther = other || null
+        extraText = ""
+        onExtra = null
+        informOnly = false
         open()
     }
     Text {
@@ -32,7 +40,8 @@ PDialog {
         renderType: Text.NativeRendering
     }
     buttons: [
-        PButton { text: qsTr("Cancel"); primary: dialog.destructive; onClicked: dialog.close() },
+        PButton { visible: dialog.extraText !== ""; text: dialog.extraText; onClicked: if (dialog.onExtra) dialog.onExtra() },
+        PButton { visible: !dialog.informOnly; text: qsTr("Cancel"); primary: dialog.destructive; onClicked: dialog.close() },
         PButton { visible: dialog.otherText !== ""; text: dialog.otherText; onClicked: { dialog.close(); if (dialog.onOther) dialog.onOther() } },
         PButton { text: dialog.acceptText; primary: !dialog.destructive; onClicked: { dialog.close(); if (dialog.onAccept) dialog.onAccept() } }
     ]

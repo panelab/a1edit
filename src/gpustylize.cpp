@@ -73,6 +73,7 @@ GpuRenderer::Texture *GpuRenderer::stylize(QRhiCommandBuffer *cb, Texture *layer
             ps = m_stylePipelines.value(key);
         }
         if (!ps) {
+            const Compiling compilingNow;
             ps = m_rhi->newGraphicsPipeline();
             QRhiGraphicsPipeline::TargetBlend blend;
             blend.enable = false;

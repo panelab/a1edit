@@ -1,4 +1,5 @@
 #include "proxymanager.h"
+#include "exporter.h"
 #include <memory>
 #include <functional>
 #include <QTimer>
@@ -18,6 +19,7 @@ ProxyManager::ProxyManager(QObject *parent)
     : QObject(parent)
 {
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
+    ff::lowerPriority(&m_process);
     connect(&m_process, &QProcess::finished, this, &ProxyManager::finished);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
@@ -140,24 +142,38 @@ void ProxyManager::next()
     const QString target = Compositor::proxyPathFor(m_current);
     QDir().mkpath(QFileInfo(target).absolutePath());
     m_partial = target + ".partial.mp4";
-    QStringList picture{"-i", m_current, "-map", "0:v:0", "-map", "0:a?", "-vf", QString("scale=-2:%1").arg(m_height)};
+    // The GPU decodes and encodes where it can: 4K H.265 10-bit phone clips
+    // through libx264 took hours on a 2-4 core laptop. A job that fails
+    // that way is made again in software (finished()).
+    const bool hardware = !m_softwareNext;
+    m_softwareNext = false;
+    const QStringList gpuEncoder = hardware && m_codec != "prores" ? Exporter::gpuH264Arguments(23, 12) : QStringList();
+    const QStringList decode = hardware ? ff::hwaccelArguments() : QStringList();
+    m_usedHardware = !gpuEncoder.isEmpty() || !decode.isEmpty();
+    QStringList picture = decode + QStringList{"-i", m_current, "-map", "0:v:0", "-map", "0:a?", "-vf", QString("scale=-2:%1").arg(m_height)};
     if (m_watermark) {
         // The mark is a PNG made here (no font setup needed in ffmpeg),
         // laid in the bottom-right corner of every frame.
         const QString mark = QDir(Compositor::cacheDirectoryPath()).filePath(QString("proxy-watermark-%1.png").arg(m_height));
         QDir().mkpath(QFileInfo(mark).absolutePath());
         if (QFileInfo::exists(mark) || watermarkImage(m_height).save(mark))
-            picture = {"-i", m_current, "-i", mark, "-filter_complex",
+            picture = decode + QStringList{"-i", m_current, "-i", mark, "-filter_complex",
                        QString("[0:v:0]scale=-2:%1[v];[v][1:v]overlay=W-w-%2:H-h-%2[p]").arg(m_height).arg(m_height / 30),
                        "-map", "[p]", "-map", "0:a?"};
     }
+    const QStringList h264 = gpuEncoder.isEmpty()
+                                 ? QStringList{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "12", "-pix_fmt", "yuv420p"}
+                                 : gpuEncoder;
     m_process.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1", "-nostats"}
                               + picture
                               + (m_codec == "prores"
                                      ? ff::proresArguments("proxy", "yuv422p10le") + QStringList{"-c:a", "pcm_s16le", "-f", "mov", m_partial}
-                                     : QStringList{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "12",
-                                                   "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-                                                   "-movflags", "+faststart", m_partial}));
+                                     : h264
+                                           // Half the cores: with all of them at normal priority a
+                                           // proxy job starved playback on a 2-4 core laptop.
+                                           + ff::backgroundThreads()
+                                           + QStringList{"-c:a", "aac", "-b:a", "128k",
+                                                         "-movflags", "+faststart", m_partial}));
     ++m_revision;
     emit changed();
 }
@@ -229,6 +245,14 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
             };
             QTimer::singleShot(1000, this, [retry] { (*retry)(30); });
         }
+    } else if (!m_current.isEmpty() && m_usedHardware && status == QProcess::NormalExit) {
+        // The GPU refused (a codec it doesn't decode, no encoder session
+        // left, a driver fault): the same file again, all in software.
+        qInfo().noquote() << "Proxy for" << QFileInfo(m_current).fileName() << "failed on the GPU; making it in software:"
+                          << QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200);
+        QFile::remove(m_partial);
+        m_queue.prepend(m_current);
+        m_softwareNext = true;
     } else if (!m_current.isEmpty()) {
         QFile::remove(m_partial);
         if (status == QProcess::NormalExit)

@@ -1,5 +1,7 @@
 #include "onnxrt.h"
 
+#include "gpuinfo.h"
+
 #include "aimodels.h"
 
 #include <QCoreApplication>
@@ -482,6 +484,11 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
 {
     // Which build: the GPU one for a CUDA session, else the processor one
     // (the GPU one when it is all there is).
+    // A1EDIT_AI_PROVIDER=coreml (macOS) or dml (Windows) puts a processor
+    // session on the system's own accelerator when the runtime was built
+    // with it. Off unless asked for: I have run neither, and the Windows
+    // package ships the plain runtime, which has no DirectML.
+    QByteArray accelerator = qgetenv("A1EDIT_AI_PROVIDER").toLower();
     auto create = [&](const OrtApi *a, Runtime &r, bool onGpu, QString *why) -> std::shared_ptr<Session> {
         OrtEnv *env = nullptr;
         {
@@ -523,14 +530,52 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
             // seconds on each new input size. Copies on the default stream
             // keep results in step with the runs. The GPU arena grows by
             // what a run asks for, not by doubling.
-            const char *keys[] = {"device_id", "cudnn_conv_algo_search", "do_copy_in_default_stream", "arena_extend_strategy"};
-            const char *values[] = {"0", "HEURISTIC", "1", "kSameAsRequested"};
+            // On a small card the arena and the renderer want the same
+            // memory: the models get 60% of what the NVIDIA card has, at
+            // least 1 GB. Cards past 8 GB are left without a limit.
+            QByteArray limit = "18446744073709551615";
+            for (const gpuinfo::Adapter &adapter : gpuinfo::adapters()) {
+                if (adapter.vendorId != gpuinfo::kNvidia || adapter.dedicatedMb <= 0)
+                    continue;
+                if (adapter.dedicatedMb <= 8192)
+                    limit = QByteArray::number(qMax<qint64>(1024, adapter.dedicatedMb * 6 / 10) * 1024 * 1024);
+                break;
+            }
+            const char *keys[] = {"device_id", "cudnn_conv_algo_search", "do_copy_in_default_stream", "arena_extend_strategy", "gpu_mem_limit"};
+            const char *values[] = {"0", "HEURISTIC", "1", "kSameAsRequested", limit.constData()};
             OrtStatus *s = a->UpdateCUDAProviderOptions(cudaOptions, keys, values, std::size(keys));
             if (!s)
                 s = a->SessionOptionsAppendExecutionProvider_CUDA_V2(options, cudaOptions);
             a->ReleaseCUDAProviderOptions(cudaOptions);
             if (s)
                 return fail(s);
+        }
+        if (!onGpu && (accelerator == "coreml" || accelerator == "dml")) {
+            const QByteArray wanted = accelerator == "coreml" ? "CoreMLExecutionProvider" : "DmlExecutionProvider";
+            char **names = nullptr;
+            int count = 0;
+            bool there = false;
+            if (OrtStatus *s = a->GetAvailableProviders(&names, &count)) {
+                a->ReleaseStatus(s);
+            } else {
+                for (int i = 0; i < count; ++i)
+                    there = there || wanted == names[i];
+                if (OrtStatus *released = a->ReleaseAvailableProviders(names, count))
+                    a->ReleaseStatus(released);
+            }
+            OrtStatus *s = nullptr;
+            if (there && accelerator == "dml") {
+                // DirectML wants no memory pattern and one run at a time.
+                s = a->DisableMemPattern(options);
+                if (!s)
+                    s = a->SetSessionExecutionMode(options, ORT_SEQUENTIAL);
+            }
+            if (there && !s)
+                s = a->SessionOptionsAppendExecutionProvider(options, accelerator == "coreml" ? "CoreML" : "DML", nullptr, nullptr, 0);
+            if (s)
+                return fail(s);
+            if (!there)
+                accelerator.clear();
         }
         OrtSession *session = nullptr;
 #if defined(_WIN32)
@@ -574,6 +619,13 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
     }
     QString why;
     auto session = create(a, *r, false, &why);
+    if (!session && !accelerator.isEmpty()) {
+        qWarning().noquote() << "AI:" << QFileInfo(path).fileName() << "didn't open on" << accelerator << "-" << why;
+        accelerator.clear();
+        session = create(a, *r, false, &why);
+    } else if (session && !accelerator.isEmpty()) {
+        qInfo().noquote() << "AI:" << QFileInfo(path).fileName() << "on" << accelerator;
+    }
     if (!session && error)
         *error = why;
     return session;

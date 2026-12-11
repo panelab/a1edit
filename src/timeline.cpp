@@ -1,4 +1,5 @@
 #include "timeline.h"
+#include "settings.h"
 #include <QCoreApplication>
 #include <QScopeGuard>
 #include "audiosync.h"
@@ -981,7 +982,7 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
         for (const SequenceEntry &entry : m_sequences)
             largest = std::max<qint64>(largest, entry.state.clips.size());
         const qint64 perStep = largest * qint64(sizeof(Clip) + 256);
-        m_undo.setUndoLimit(int(std::clamp<qint64>((256ll << 20) / perStep, 50, 500)));
+        m_undo.setUndoLimit(int(std::clamp<qint64>(Settings::memoryBudget(256ll << 20) / perStep, 50, 500)));
     }
     m_selections.clear();
     // Another project: copied nests would name its sequences of the same

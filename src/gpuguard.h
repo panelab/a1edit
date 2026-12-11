@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -35,6 +36,52 @@ bool isProcessAlive(qint64 pid);
 // lavapipe, or SwiftShader. `cpuType` is QRhiDriverInfo's CpuDevice.
 bool isSoftwareDevice(const QString &deviceName, bool cpuType);
 
+// Whether `deviceName` is a virtual machine's GPU: VMware SVGA3D,
+// VirtualBox, virgl and Venus, Parallels, Apple's paravirtual device,
+// Hyper-V. They pass as real GPUs, compile the big effect shaders slowly
+// and crash often.
+bool isVirtualDevice(const QString &deviceName);
+// A device auto mode keeps off: a software rasterizer or a virtual GPU.
+// A1EDIT_GPU=on uses them anyway (callers check mode()).
+bool isUnfitDevice(const QString &deviceName, bool cpuType);
+
+// What the machine's GPUs and drivers are (gpuinfo::signature()), told
+// once at startup. A block is stored with it and stops counting when it
+// changes: a driver update or another card gets a fresh try. Empty (the
+// default) keeps blocks until A1Edit's version changes, as before.
+void setDriverSignature(const QString &signature);
+// Forgets every block and crash count ("Try the GPU again").
+void clearBlocks();
+// The steps blocked right now, with their reasons, for the log and the report.
+QStringList blockedSteps();
+
+// The startup watchdog's judgement. A GUI thread that stops answering is
+// only the GPU's doing when the GPU had work in hand: a frame begun and not
+// finished, or (before the first frame) nothing else going on. A slow
+// machine opening a project freezes the same way and must not lose its GPU
+// for it.
+struct HangFacts {
+    qint64 silentMs = 0;         // since the GUI thread's last beat
+    bool firstFrameShown = false;
+    qint64 frameOutstandingMs = -1; // a frame under way for this long; -1 none
+    bool loading = false;        // a project is opening (Busy below)
+    int threads = 0;             // the machine's CPU threads
+    bool compiling = false;      // a first start: the monitor's shaders are compiling
+};
+// How long a freeze has to last before it counts: longer on 2-4 threads.
+qint64 hangLimitMs(int threads);
+bool hangIsGpu(const HangFacts &facts);
+// Marks the GUI thread as busy with work of its own (opening a project,
+// restoring a recovery file) for as long as one lives.
+class Busy {
+public:
+    Busy();
+    ~Busy();
+    Busy(const Busy &) = delete;
+    Busy &operator=(const Busy &) = delete;
+    static bool any();
+};
+
 // Steps: "export" (an offscreen device and its first frame) and "ui"
 // (Qt Quick's device and the window's first frame).
 //
@@ -47,6 +94,12 @@ void end(const QString &step);
 // Blocks `step` for this version, e.g. after its device hung.
 void block(const QString &step, const QString &why);
 bool blocked(const QString &step, QString *why = nullptr);
+// A failure that may be the machine's and not the GPU's (a frame that timed
+// out while the laptop slept, a cold shader compile, antivirus): counted,
+// and `step` is blocked at the `limit`th in a row. True when it blocked.
+bool strike(const QString &step, const QString &why, int limit);
+// `step` worked: its strikes are forgotten.
+void clearStrikes(const QString &step);
 
 // The state file (in the state folder, named after the application, so the
 // test binary keeps its own). Tests point it elsewhere.

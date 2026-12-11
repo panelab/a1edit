@@ -94,10 +94,21 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
                 lutTexture = uploaded->texture;
         }
         if (ownMasks) {
-            if (Texture *uploaded = acquire(size, QRhiTexture::RGBA8, false)) {
-                updates->uploadTexture(uploaded->texture, layerfx::channelCoverage(pass, size));
+            // Kept while the masks stand still: the channels were merged on
+            // the CPU and a frame-sized RGBA8 texture went up every frame.
+            // Each channel's coverage comes from maskCoverage()'s cache, so
+            // its cache key names it.
+            quint64 keys[4] = {0, 0, 0, 0};
+            for (int k = 0; k < std::min<int>(4, pass.channels.size()); ++k)
+                if (pass.channels[k].shape > 0)
+                    keys[k] = quint64(layerfx::maskCoverage(pass.channels[k], size).cacheKey());
+            const auto turned = [](quint64 v) { return (v << 21) | (v >> 43); };
+            const UploadKey key{8, keys[0] ^ turned(keys[1]) ^ (quint64(size.width()) << 48), keys[2] ^ turned(keys[3]) ^ quint64(size.height())};
+            Texture *uploaded = keptUpload(key);
+            if (!uploaded)
+                uploaded = keepUpload(updates, key, layerfx::channelCoverage(pass, size));
+            if (uploaded)
                 maskTexture = uploaded->texture;
-            }
         } else if (pass.mask.shape > 0 && !pass.intermediate) {
             // The coverage (cached while the mask stands still) stays on the
             // GPU as one byte a pixel; the shader reads red.
@@ -133,6 +144,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             pipeline = m_fxPipelines.value(key);
         }
         if (!pipeline) {
+            const Compiling compilingNow;
             pipeline = m_rhi->newGraphicsPipeline();
             QRhiGraphicsPipeline::TargetBlend blend;
             blend.enable = false;
@@ -176,11 +188,26 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         std::memcpy(u.p, pass.p, sizeof(u.p));
         Draw *draw = nextDraw();
         updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(FxUniforms), &u);
+        const bool wideIndices = m_rhi->isFeatureSupported(QRhi::ElementIndexUint);
+        std::vector<quint16> narrow;
         if (warp) {
             // The draw's own mesh buffers, host-visible and kept between
             // frames: each frame writes its pose in, nothing is created.
             const quint32 vertexBytes = quint32(warp->vertices.size() * sizeof(float));
-            const quint32 indexBytes = quint32(warp->indices.size() * sizeof(quint32));
+            // ES2-class GL has 16-bit indices only. A puppet mesh is a few
+            // thousand vertices, so its indices fit; one that doesn't is
+            // left undrawn there rather than drawn wrong.
+            if (!wideIndices) {
+                quint32 most = 0;
+                for (quint32 i : warp->indices)
+                    most = std::max(most, i);
+                if (most > 0xFFFF) {
+                    updates->release();
+                    continue;
+                }
+                narrow.assign(warp->indices.begin(), warp->indices.end());
+            }
+            const quint32 indexBytes = quint32(warp->indices.size() * (wideIndices ? sizeof(quint32) : sizeof(quint16)));
             auto fit = [&](QRhiBuffer *&buffer, QRhiBuffer::UsageFlags usage, quint32 bytes) {
                 if (buffer && quint32(buffer->size()) >= bytes)
                     return true;
@@ -198,7 +225,10 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
                 continue;
             }
             updates->updateDynamicBuffer(draw->meshVertices, 0, vertexBytes, warp->vertices.data());
-            updates->updateDynamicBuffer(draw->meshIndices, 0, indexBytes, warp->indices.data());
+            if (wideIndices)
+                updates->updateDynamicBuffer(draw->meshIndices, 0, indexBytes, warp->indices.data());
+            else
+                updates->updateDynamicBuffer(draw->meshIndices, 0, indexBytes, narrow.data());
         }
         bind(draw, current->texture, picture, maskTexture, lutTexture, pass.original && previous ? previous->texture : nullptr);
 
@@ -208,7 +238,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         cb->setShaderResources(draw->bindings);
         if (warp) {
             const QRhiCommandBuffer::VertexInput vertices(draw->meshVertices, 0);
-            cb->setVertexInput(0, 1, &vertices, draw->meshIndices, 0, QRhiCommandBuffer::IndexUInt32);
+            cb->setVertexInput(0, 1, &vertices, draw->meshIndices, 0, wideIndices ? QRhiCommandBuffer::IndexUInt32 : QRhiCommandBuffer::IndexUInt16);
             cb->drawIndexed(quint32(warp->indices.size()));
         } else {
             const QRhiCommandBuffer::VertexInput vertices(m_quad, 0);

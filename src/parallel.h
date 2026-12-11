@@ -9,6 +9,10 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
+#elif defined(Q_OS_MACOS)
+#include <pthread/qos.h>
 #endif
 #include <atomic>
 #include <mutex>
@@ -106,11 +110,49 @@ inline void becomeBackgroundThread()
     t_backgroundThread = true;
 #if defined(Q_OS_LINUX)
     setpriority(PRIO_PROCESS, pid_t(syscall(SYS_gettid)), 10);
+#elif defined(Q_OS_WIN)
+    // Below normal, not THREAD_MODE_BACKGROUND_BEGIN: that one also drops
+    // the thread's I/O to the lowest class, and a job holding a lock the
+    // interface wants would then hang it on a busy hard disk.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(Q_OS_MACOS)
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #endif
 }
 inline bool isBackgroundThread()
 {
     return t_backgroundThread;
+}
+
+// Whether a monitor is playing, kept by main() from the players. On a
+// machine with four threads or fewer, playback needs all of them: jobs
+// nobody is waiting on (thumbnails, waveform peaks, spectrograms) call
+// yieldToPlayback() first thing and start when it stops. With more cores
+// the low priority above is enough and nothing waits. A job is held a
+// minute at most, so a sequence left looping still gets its thumbnails.
+inline std::atomic<bool> g_playbackActive{false};
+inline void setPlaybackActive(bool active) { g_playbackActive.store(active, std::memory_order_relaxed); }
+inline bool playbackActive() { return g_playbackActive.load(std::memory_order_relaxed); }
+inline void yieldToPlayback(int mostMs = 60000)
+{
+    if (QThread::idealThreadCount() > 4)
+        return;
+    for (int waited = 0; playbackActive() && waited < mostMs; waited += 50)
+        QThread::msleep(50);
+}
+
+// For the one thread that must not be late (the audio mix): above the
+// interface, below the device's own callback. Linux lets an ordinary user
+// lower a nice value only within RLIMIT_NICE; refused, it stays as it was.
+inline void raiseThreadPriority()
+{
+#if defined(Q_OS_LINUX)
+    setpriority(PRIO_PROCESS, pid_t(syscall(SYS_gettid)), -6);
+#elif defined(Q_OS_WIN)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#elif defined(Q_OS_MACOS)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
 }
 
 // A pool for such work: half the cores at most, so one of two stays for
@@ -130,6 +172,11 @@ inline QThreadPool *backgroundPool()
     return pool;
 }
 
+// Six readers suit an SSD. A hard disk has one set of heads: six probes at
+// once on it take longer than two, and everything else on the disk waits.
+// Settings::noteMediaDisk drops the pool to two when media is on one.
+inline constexpr int kIoThreads = 6, kIoThreadsRotational = 2;
+
 // File and media I/O that may block (probing, walking folders, the media
 // cache): its own few threads, so a probe never queues behind minutes-long
 // jobs in the global pool, and those jobs never wait for a slow disk.
@@ -138,7 +185,7 @@ inline QThreadPool *ioPool()
     static QThreadPool *pool = [] {
         QCoreApplication *app = QCoreApplication::instance();
         auto *created = new QThreadPool(app && app->thread() == QThread::currentThread() ? app : nullptr);
-        created->setMaxThreadCount(6);
+        created->setMaxThreadCount(kIoThreads);
         return created;
     }();
     return pool;

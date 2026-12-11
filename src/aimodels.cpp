@@ -333,7 +333,8 @@ QString gpuName()
 
 bool useGpu() { return g_useGpu.load(); }
 
-bool gpuWanted() { return useGpu() && gpuDownload() && gpuPresent() && installed("gpu"); }
+// The cheap checks first: gpuPresent() loads the CUDA library.
+bool gpuWanted() { return useGpu() && gpuDownload() && installed("gpu") && gpuPresent(); }
 
 const QVector<Model> &catalog()
 {
@@ -483,12 +484,17 @@ AiModels::AiModels(QObject *parent) : QObject(parent)
     });
     // With a model here, the runtime's library is loaded now on a worker
     // (tens of ms), not on the interface thread when a tool first asks.
-    for (const Model &m : catalog())
-        if (aimodels::installed(m.id)) {
-            QThreadPool::globalInstance()->start([] { onnx::available(); });
-            break;
-        }
-    warmGpu();
+    // The look for installed models stats files too, so all of it is on
+    // the worker: nothing here touches the disk on the GUI thread at start.
+    QThreadPool::globalInstance()->start([] {
+        for (const Model &m : catalog())
+            if (aimodels::installed(m.id)) {
+                onnx::available();
+                break;
+            }
+        if (gpuWanted())
+            onnx::gpuAvailable();
+    });
 }
 
 void AiModels::warmGpu()

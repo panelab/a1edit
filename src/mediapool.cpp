@@ -1,4 +1,5 @@
 #include "mediapool.h"
+#include "settings.h"
 #include "parallel.h"
 
 #include <QJSValue>
@@ -239,17 +240,25 @@ void MediaPool::add(const MediaInfo &info)
     bump();
 }
 
-QList<MediaInfo> MediaPool::probeAll(const QStringList &paths)
+QList<MediaInfo> MediaPool::probeAll(const QStringList &paths, const std::function<void()> &probedOne)
 {
     // Side by side on the pool's threads. With Color Manage Auto Detected
     // Log on, each video's log sniff (up to 8 MB read) is done here too,
     // beside its probe, rather than on the render thread before the clip's
     // first picture. Any thread (Project::openLater runs it on a worker).
     const bool sniffLog = colorpipe::options().manageLog.load();
-    return QtConcurrent::blockingMapped<QList<MediaInfo>>(paths, [sniffLog](const QString &path) {
+    // Two at a time from a hard disk: as many probes as cores each seek
+    // for their own file and the whole folder takes longer.
+    QThreadPool slow;
+    slow.setMaxThreadCount(kIoThreadsRotational);
+    const bool rotational = !paths.isEmpty() && Settings::isRotational(paths.first());
+    return QtConcurrent::blockingMapped<QList<MediaInfo>>(rotational ? &slow : QThreadPool::globalInstance(), paths,
+                                                          [sniffLog, &probedOne](const QString &path) {
         const MediaInfo info = MediaInfo::probe(path);
         if (sniffLog && info.valid && info.hasVideo && !info.isStill)
             colorpipe::logTransferFor(path);
+        if (probedOne)
+            probedOne(); // on a pool thread
         return info;
     });
 }
@@ -798,6 +807,15 @@ double MediaPool::seekCost(const QString &path) const
     return found->keyframeGapSec * found->fps() * (double(found->width) * found->height / 1e6);
 }
 
+bool MediaPool::heavyForMachine(const QString &path) const
+{
+    const MediaInfo *found = info(path);
+    if (!found || !found->hasVideo || found->isStill || Settings::machineClass() != QLatin1String("low"))
+        return false;
+    return found->videoCodec == QLatin1String("hevc") || found->videoCodec == QLatin1String("av1") || found->bitDepth > 8
+           || qMin(found->width, found->height) > 1080;
+}
+
 double MediaPool::durationSeconds(const QString &path) const
 {
     const MediaInfo *found = info(path);
@@ -828,7 +846,7 @@ void MediaPool::setGrowingRefresh(bool on, int seconds)
 {
     if (!m_growTimer) {
         m_growTimer = new QTimer(this);
-        connect(m_growTimer, &QTimer::timeout, this, &MediaPool::refreshGrowing);
+        connect(m_growTimer, &QTimer::timeout, this, &MediaPool::refreshGrowingLater);
     }
     // The same settings keep the timer's phase (preferences apply often).
     const int ms = qBound(1, seconds, 3600) * 1000;
@@ -839,6 +857,78 @@ void MediaPool::setGrowingRefresh(bool on, int seconds)
         return;
     m_growTimer->setInterval(ms);
     m_growTimer->start();
+}
+
+void MediaPool::refreshGrowingLater()
+{
+    // The timer's pass: the stats and the probes on an I/O thread. A USB
+    // disk that had spun down held the interface for its whole spin-up
+    // when they ran here.
+    if (m_growBusy)
+        return; // the last pass is still waiting on the disk
+    const bool everyFile = m_growTick++ % 10 == 0;
+    struct Seen {
+        QString path;
+        qint64 before = -1, size = -1, durationUs = 0;
+        bool recent = false;
+        MediaInfo info; // valid when the size changed and the probe worked
+    };
+    QList<Seen> files;
+    for (const Item &item : std::as_const(m_items)) {
+        const QString path = item.info.path;
+        if (item.info.isStill || m_forcedOffline.contains(path))
+            continue;
+        if (!everyFile && !m_growCandidates.contains(path))
+            continue;
+        Seen seen;
+        seen.path = path;
+        seen.before = m_seenSize.value(path, -1);
+        seen.durationUs = item.info.durationUs;
+        files.append(seen);
+    }
+    if (files.isEmpty())
+        return;
+    m_growBusy = true;
+    QPointer<MediaPool> self(this);
+    ioPool()->start([self, files, everyFile]() mutable {
+        const QDateTime recent = QDateTime::currentDateTime().addSecs(-300);
+        for (Seen &seen : files) {
+            const QFileInfo file(seen.path);
+            seen.size = file.size();
+            seen.recent = everyFile && file.lastModified() >= recent;
+            if (seen.before >= 0 && seen.size != seen.before)
+                seen.info = MediaInfo::probe(seen.path);
+        }
+        QMetaObject::invokeMethod(qApp, [self, files, everyFile] {
+            if (!self)
+                return;
+            self->m_growBusy = false;
+            int grew = 0;
+            for (const Seen &seen : files) {
+                const int row = self->rowOf(seen.path);
+                if (row < 0)
+                    continue; // removed while the disk was asked
+                self->m_seenSize.insert(seen.path, seen.size);
+                if (everyFile) {
+                    if (seen.recent)
+                        self->m_growCandidates.insert(seen.path);
+                    else
+                        self->m_growCandidates.remove(seen.path);
+                }
+                if (seen.before < 0 || seen.size == seen.before)
+                    continue;
+                self->m_growCandidates.insert(seen.path);
+                if (!seen.info.valid || seen.info.durationUs == self->m_items[row].info.durationUs)
+                    continue;
+                self->m_items[row].info = seen.info;
+                emit self->dataChanged(self->index(row), self->index(row));
+                emit self->grown(seen.path, seen.info.durationUs);
+                ++grew;
+            }
+            if (grew)
+                self->bump();
+        }, Qt::QueuedConnection);
+    });
 }
 
 int MediaPool::refreshGrowing()

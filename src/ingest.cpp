@@ -1,4 +1,5 @@
 #include "ingest.h"
+#include "exporter.h"
 #include "parallel.h"
 #include <QElapsedTimer>
 
@@ -19,9 +20,19 @@ Ingest::Ingest(QObject *parent)
     : QObject(parent)
 {
     m_process.setProcessChannelMode(QProcess::SeparateChannels);
+    ff::lowerPriority(&m_process);
     connect(&m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         if (m_job.mode != "transcode")
             return;
+        if (code != 0 && status == QProcess::NormalExit && m_hardware) {
+            // The GPU refused this file: once more, all in software.
+            qInfo().noquote() << "Ingest of" << QFileInfo(m_job.path).fileName() << "failed on the GPU; transcoding in software:"
+                              << QString::fromLocal8Bit(m_process.readAllStandardError()).trimmed().right(200);
+            m_hardware = false;
+            QFile::remove(m_partial);
+            m_process.start("ffmpeg", ffmpegArguments(m_job.path, m_partial, m_job.preset, false));
+            return;
+        }
         finish(code == 0 && status == QProcess::NormalExit, QString::fromLocal8Bit(m_process.readAllStandardError()).trimmed());
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -62,13 +73,19 @@ QString Ingest::targetFor(const QString &path, const QString &folder, const QStr
     return QDir(folder).filePath(info.completeBaseName() + "." + suffix);
 }
 
-QStringList Ingest::ffmpegArguments(const QString &input, const QString &output, const QString &preset)
+QStringList Ingest::ffmpegArguments(const QString &input, const QString &output, const QString &preset, bool hardware)
 {
-    QStringList args{"-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1", "-nostats", "-i", input,
-                     "-map", "0:v:0?", "-map", "0:a?", "-map_metadata", "0"};
+    // With `hardware` the GPU decodes, and encodes H.264 when it has an
+    // encoder; x264 otherwise, at a preset a 2-4 core laptop gets through.
+    QStringList args{"-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1", "-nostats"};
+    if (hardware)
+        args += ff::hwaccelArguments();
+    args += QStringList{"-i", input, "-map", "0:v:0?", "-map", "0:a?", "-map_metadata", "0"};
+    const QStringList gpuEncoder = hardware && preset == "h264" ? Exporter::gpuH264Arguments(18) : QStringList();
     if (preset == "h264")
-        args += {"-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k",
-                 "-movflags", "+faststart", "-f", "mp4"};
+        args += (gpuEncoder.isEmpty() ? QStringList{"-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p"} : gpuEncoder)
+              + ff::backgroundThreads()
+              + QStringList{"-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", "-f", "mp4"};
     else if (preset == "dnxhr")
         args += {"-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p", "-c:a", "pcm_s24le", "-f", "mxf"};
     else if (preset == "proresLt")
@@ -144,7 +161,8 @@ void Ingest::next()
 
     if (m_job.mode == "transcode") {
         m_durationUs = MediaInfo::probe(m_job.path).durationUs;
-        m_process.start("ffmpeg", ffmpegArguments(m_job.path, m_partial, m_job.preset));
+        m_hardware = !ff::hwaccelArguments().isEmpty() || (m_job.preset == "h264" && !Exporter::gpuH264Arguments(18).isEmpty());
+        m_process.start("ffmpeg", ffmpegArguments(m_job.path, m_partial, m_job.preset, m_hardware));
         return;
     }
     // Copy in chunks on a thread, reporting progress back here. Each copy
