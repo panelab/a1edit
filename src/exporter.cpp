@@ -301,8 +301,8 @@ bool gpuEncoderTakes(const QString &encoder, QSize size, bool tenBit)
             return *it;
     }
     QStringList args = trialArguments(encoder + (tenBit ? "#10bit" : ""));
-    const QString small = "color=c=black:s=256x144:d=0.1";
-    const qsizetype at = args.indexOf(small);
+    const QString probeInput = "color=c=black:s=256x144:d=0.1";
+    const qsizetype at = args.indexOf(probeInput);
     if (at < 0)
         return true;
     args[at] = QString("color=c=black:s=%1x%2:d=0.1").arg(size.width()).arg(size.height());
@@ -2006,24 +2006,24 @@ void conform(const Exporter::Preset &preset, const TimelineState &state, Exporte
         // or interlaced, as set), or 720p at 50 or 59.94.
         s.pixelAspect = 1;
         const double wanted = s.fpsNum > 0 ? double(s.fpsNum) / s.fpsDen : rate;
-        const bool small = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
+        const bool upTo720 = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
         const bool pal = std::abs(wanted - 25) < 1 || std::abs(wanted - 50) < 1;
-        s.width = small ? 1280 : 1920;
-        s.height = small ? 720 : 1080;
-        s.fpsNum = small ? (pal ? 50 : 60000) : pal ? 25 : wanted < 24.5 ? 24000 : 30000;
+        s.width = upTo720 ? 1280 : 1920;
+        s.height = upTo720 ? 720 : 1080;
+        s.fpsNum = upTo720 ? (pal ? 50 : 60000) : pal ? 25 : wanted < 24.5 ? 24000 : 30000;
         s.fpsDen = s.fpsNum == 25 || s.fpsNum == 50 ? 1 : 1001;
-        if (small)
+        if (upTo720)
             s.fieldOrder = "progressive";
     } else if (preset.id == "p2") {
         // AVC-Intra 100 on P2: 720p at 50 or 59.94, 1080i at 25 or 29.97
         // frames, or 1080p at 23.976.
         s.pixelAspect = 1;
         const double wanted = s.fpsNum > 0 ? double(s.fpsNum) / s.fpsDen : rate;
-        const bool small = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
+        const bool upTo720 = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
         const bool pal = std::abs(wanted - 25) < 1 || std::abs(wanted - 50) < 1;
-        s.width = small ? 1280 : 1920;
-        s.height = small ? 720 : 1080;
-        if (small) {
+        s.width = upTo720 ? 1280 : 1920;
+        s.height = upTo720 ? 720 : 1080;
+        if (upTo720) {
             s.fpsNum = pal ? 50 : 60000;
             s.fpsDen = pal ? 1 : 1001;
             s.fieldOrder = "progressive";

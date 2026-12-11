@@ -379,7 +379,7 @@ public:
     struct Kernel {
         int headLength = 0;
         std::array<std::array<float, kHead>, 2> head{};
-        std::shared_ptr<const PartitionedStage::Spectra> small, large;
+        std::shared_ptr<const PartitionedStage::Spectra> smallSpectra, large;
     };
     // Where a design made on a worker waits for the audio thread. Shared,
     // so a worker that finishes after the node is gone writes into it safely.
@@ -497,7 +497,7 @@ private:
     {
         m_headLength = kernel.headLength;
         m_headTaps = kernel.head;
-        m_small.setSpectra(kernel.small);
+        m_small.setSpectra(kernel.smallSpectra);
         m_large.setSpectra(kernel.large);
     }
     // Builds the stereo impulse (a built-in room, or the file stretched by
@@ -660,7 +660,7 @@ private:
             smallLength[c] = std::min(total, kLarge) - kHead;
             largeLength[c] = total - kLarge;
         }
-        kernel->small = PartitionedStage::build(kSmall, kSmallParts, heads, smallLength, norm);
+        kernel->smallSpectra = PartitionedStage::build(kSmall, kSmallParts, heads, smallLength, norm);
         kernel->large = PartitionedStage::build(kLarge, largeParts(rate), larges, largeLength, norm);
         return kernel;
     }

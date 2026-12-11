@@ -7654,10 +7654,10 @@ private slots:
             // The same sound whatever the block size.
             // (333 is no power of two, so nothing that steps every N samples
             // from a block's start can hide.)
-            const std::vector<float> small = runThrough(QVector<Effect>{e}, noise, 64), odd = runThrough(QVector<Effect>{e}, noise, 333),
+            const std::vector<float> block64 = runThrough(QVector<Effect>{e}, noise, 64), odd = runThrough(QVector<Effect>{e}, noise, 333),
                                      big = runThrough(QVector<Effect>{e}, noise, 4096);
             float worst = 0;
-            for (size_t i = 0; i < small.size(); ++i) worst = std::max({worst, std::abs(small[i] - big[i]), std::abs(odd[i] - big[i])});
+            for (size_t i = 0; i < block64.size(); ++i) worst = std::max({worst, std::abs(block64[i] - big[i]), std::abs(odd[i] - big[i])});
             if (worst > 1e-4f)
                 chunkDiffer << QString("%1 (%2)").arg(def.type).arg(worst);
         }
@@ -17532,7 +17532,7 @@ private slots:
         // changes the picture, and the GPU (modernfx.frag) draws what the
         // CPU does from the same shader source. Effects that work on the
         // layer's edges run after a Rounded Crop, so it has some.
-        struct Case { QString type; QVariantMap params; bool small = false; };
+        struct Case { QString type; QVariantMap params; bool smallCase = false; };
         const QList<Case> cases{
             {"bokehBlur", {{"radius", 6}}},
             {"bokehBlur", {{"radius", 6}, {"iris", 1}, {"rotation", 20}}},
@@ -17587,7 +17587,7 @@ private slots:
         const QSize size(320, 180);
         Compositor compositor(RenderOptions{false});
         auto scene = [&](const Case &c) {
-            if (!c.small)
+            if (!c.smallCase)
                 return nightWith(c.type, c.params);
             TimelineState state = nightWith("roundedCrop", {{"left", 20}, {"right", 20}, {"top", 20}, {"bottom", 20}, {"radius", 20}, {"feather", 12}});
             const int id = state.clips.first().id;
@@ -21022,10 +21022,10 @@ private slots:
             VideoDecoder decoder(path);
             QVERIFY2(decoder.isOpen(), qPrintable(decoder.error()));
             QCOMPARE(decoder.displaySize(), QSize(640, 360));
-            const QImage small = decoder.frameAt(qint64(10 * 1001000.0 / 24 + 100), QSize(160, 90));
-            QCOMPARE(small.size(), QSize(160, 90));
-            QVERIFY2(std::abs(qRed(small.pixel(80, 45)) - 80) <= 2, qPrintable(QString::number(qRed(small.pixel(80, 45)))));
-            QVERIFY(qGreen(small.pixel(159, 45)) > 240 && qGreen(small.pixel(0, 45)) < 10);
+            const QImage scaledDown = decoder.frameAt(qint64(10 * 1001000.0 / 24 + 100), QSize(160, 90));
+            QCOMPARE(scaledDown.size(), QSize(160, 90));
+            QVERIFY2(std::abs(qRed(scaledDown.pixel(80, 45)) - 80) <= 2, qPrintable(QString::number(qRed(scaledDown.pixel(80, 45)))));
+            QVERIFY(qGreen(scaledDown.pixel(159, 45)) > 240 && qGreen(scaledDown.pixel(0, 45)) < 10);
             const VideoFramePtr full = decoder.frame(qint64(3 * 1001000.0 / 24 + 100));
             QVERIFY(full);
             QCOMPARE(full->format, VideoFrame::RGBA);
@@ -22648,9 +22648,9 @@ private slots:
         Effect tsume = text;
         tsume.params["tsume"].value = 100;
         QVERIFY(Compositor::layerBox(tsume, 0).width() < plain.width());
-        Effect small = text;
-        small.strings["caps"] = "Small Caps";
-        QVERIFY(Compositor::layerBox(small, 0).width() != plain.width());
+        Effect smallCaps = text;
+        smallCaps.strings["caps"] = "Small Caps";
+        QVERIFY(Compositor::layerBox(smallCaps, 0).width() != plain.width());
         // Justified lines fill the block; every alignment draws something.
         for (const char *align : {"Left", "Right", "Justify Left", "Justify All", "Justify Center"}) {
             Effect e = text;
@@ -24417,10 +24417,10 @@ private slots:
             QVERIFY(std::abs(20 * std::log10(amplitudeAt(tone, 0, 48000, 1000)) + 20) < 0.2);
         }
         // Its New Item size: a quarter-size pattern sits small in the middle.
-        TimelineState small = TimelineState::makeDefault();
-        small.placeSynthetic("bars", 0, 0, -1, 30, {{"width", small.width / 2}, {"height", small.height / 2}});
+        TimelineState quarter = TimelineState::makeDefault();
+        quarter.placeSynthetic("bars", 0, 0, -1, 30, {{"width", quarter.width / 2}, {"height", quarter.height / 2}});
         Compositor pictures(RenderOptions{false});
-        const QImage frame = Compositor::flatten(pictures.layers(small, 0, 0.25), QSize(small.width / 4, small.height / 4));
+        const QImage frame = Compositor::flatten(pictures.layers(quarter, 0, 0.25), QSize(quarter.width / 4, quarter.height / 4));
         QCOMPARE(QColor(frame.pixel(2, 2)).value(), 0);
         QVERIFY(QColor(frame.pixel(frame.width() / 2, frame.height() / 2)).value() > 100);
     }
@@ -25653,9 +25653,9 @@ private slots:
         head.points = {QPointF((320 + 14) / 640.0, 110 / 360.0)};
         head.radius = 0.16;
         const QImage fixed = matte::cutNext(next, picture, cut, models, {head});
-        const QImage small = fixed.convertToFormat(QImage::Format_Grayscale8);
-        QVERIFY(small.pixelColor(int((320 + 14) / 640.0 * small.width()), int(110 / 360.0 * small.height())).value() < 128);
-        QVERIFY(small.pixelColor(int((320 + 14) / 640.0 * small.width()), int(280 / 360.0 * small.height())).value() > 128);
+        const QImage gray = fixed.convertToFormat(QImage::Format_Grayscale8);
+        QVERIFY(gray.pixelColor(int((320 + 14) / 640.0 * gray.width()), int(110 / 360.0 * gray.height())).value() < 128);
+        QVERIFY(gray.pixelColor(int((320 + 14) / 640.0 * gray.width()), int(280 / 360.0 * gray.height())).value() > 128);
         // Strokes survive the project's JSON.
         const QVector<matte::KeyStrokes> keys{{12, {stroke, head}}};
         const QVector<matte::KeyStrokes> back = matte::strokesFromJson(matte::strokesToJson(keys));

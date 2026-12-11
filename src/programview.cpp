@@ -164,13 +164,13 @@ public:
             // pixel on the CPU).
             if (m_renderer && m_renderer->isValid() && !viewport.isEmpty()) {
                 const QSize full = source->pixelSize();
-                const QSize small = viewport.width() > 512 ? QSize(512, std::max(1, int(std::lround(512.0 * viewport.height() / viewport.width()))))
+                const QSize scaledDown = viewport.width() > 512 ? QSize(512, std::max(1, int(std::lround(512.0 * viewport.height() / viewport.width()))))
                                                            : viewport.size();
                 const QRectF part(double(viewport.x()) / full.width(), double(viewport.y()) / full.height(),
                                   double(viewport.width()) / full.width(), double(viewport.height()) / full.height());
-                if (QRhiTexture *scaled = m_renderer->scopeCopy(cb, source, part, small, gamma)) {
+                if (QRhiTexture *scaled = m_renderer->scopeCopy(cb, source, part, scaledDown, gamma)) {
                     source = scaled;
-                    crop = QRect(QPoint(), small);
+                    crop = QRect(QPoint(), scaledDown);
                     gamma = 1.0f;
                 }
             }

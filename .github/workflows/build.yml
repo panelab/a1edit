@@ -57,6 +57,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # windows.h (through rpcndr.h) defines `small` as `char`, so a variable
+      # named `small` builds everywhere except Windows. Fail fast on Linux.
+      - name: Windows macro names
+        if: matrix.name == 'Linux x86_64'
+        run: |
+          if grep -rnwE '(QSize|QImage|QString|bool|auto|float|double|int|Fft|Spectra>)[&*]? +small|[.>]small\b|\bsmall *[;,=(.)\[{]' src tests --include='*.cpp' --include='*.h' --include='*.mm' \
+              | grep -v -e third_party -e 'src/ofx/' | grep -vE ':[0-9]+: *(//|\*)'; then
+            echo "::error::rename the variables above; windows.h defines small as char"; exit 1
+          fi
+
       - name: Qt
         uses: jurplel/install-qt-action@v4
         with:
