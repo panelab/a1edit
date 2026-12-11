@@ -1,4 +1,5 @@
 [
+ { "check": "commands.duplicateIds.length === 0", "note": "every command id is defined once" },
  { "eval": "timeline.selectIds([timeline.clipAt(0, 200)]); Ui.projectSelection = [mediaPool.paths().find(p => p.endsWith('/a.mp4'))]; Ui.activePanel = 'timeline'; true" },
  { "run": "clip.replaceFromBin" },
  { "check": "timeline.clip(timeline.clipAt(0, 200)).path.endsWith('/a.mp4') && timeline.clip(timeline.clipAt(0, 200)).start === 180", "note": "Replace With Clip > From Bin swaps the media in place" },

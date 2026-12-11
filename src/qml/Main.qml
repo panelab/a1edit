@@ -66,24 +66,6 @@ ApplicationWindow {
         })
         return names.map(n => ({ name: n, items: by[n].sort((a, b) => a.name.localeCompare(b.name)) }))
     }
-    // The two selected audio clips Crossfade Tracks would fade across, the
-    // one starting first as `first`, and how many frames they overlap; null
-    // unless exactly two are picked, on different tracks, overlapping.
-    function crossfadePair() {
-        const audio = Array.from(timeline.selection).filter(id => !timeline.clipIsVideo(id))
-        if (audio.length !== 2)
-            return null
-        let a = timeline.clip(audio[0]), b = timeline.clip(audio[1])
-        if (!a || !b || a.track === b.track)
-            return null
-        let first = audio[0], second = audio[1]
-        if (b.start < a.start) {
-            const c = a; a = b; b = c
-            first = audio[1]; second = audio[0]
-        }
-        const frames = Math.round(Math.min(a.start + a.length, b.start + b.length) - b.start)
-        return frames > 0 ? { first: first, second: second, frames: frames } : null
-    }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
             if (mode === "color" && Ui.workspaceMode !== "color") {
@@ -978,23 +960,6 @@ ApplicationWindow {
               run: () => audioProcessDialog.openFor("process", "loudness") },
             { id: "clip.reverseAudio", label: qsTr("Reverse Audio"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => clipOps.processAudioLater(audioProcessDialog.audioClips(), "reverse", {}, audioProcessDialog.folder(), qsTr("Reverse Audio")) },
-            // Audacity's Crossfade Tracks: two selected audio clips on different
-            // tracks that overlap in time fade across the overlap, the earlier
-            // one out and the later one in, with the default audio transition
-            // (so each fade stays a transition to drag or change).
-            { id: "clip.crossfadeTracks", label: qsTr("Crossfade Tracks"), category: qsTr("Clip"), keys: [],
-              enabled: () => win.crossfadePair() !== null,
-              run: () => {
-                  const pair = win.crossfadePair()
-                  if (!pair) {
-                      Ui.toast(qsTr("Select two audio clips on different tracks that overlap in time."))
-                      return
-                  }
-                  timeline.beginGesture()
-                  timeline.setClipTransition(pair.first, false, pair.frames, prefs.transitionAudioDefault)
-                  timeline.setClipTransition(pair.second, true, pair.frames, prefs.transitionAudioDefault)
-                  timeline.endGesture()
-              } },
             { id: "clip.truncateSilence", label: qsTr("Truncate Silence…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => audioProcessDialog.openFor("process", "truncateSilence") },
             { id: "clip.clipFix", label: qsTr("Clip Fix…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
@@ -1745,7 +1710,9 @@ ApplicationWindow {
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
             { id: "window.voiceEditor", label: qsTr("Voice Editor"), category: qsTr("Window"), keys: [],
               run: () => win.openVoiceSequence() },
-            { id: "clip.mergeClips", label: qsTr("Merge Clips"), category: qsTr("Clip"), keys: [],
+            // Its own id: sharing "clip.mergeClips" made the Clip menu's
+            // Merge Clips… run this instead, merging timeline audio.
+            { id: "audio.mergeRecordings", label: qsTr("Merge Audio Clips"), category: qsTr("Clip"), keys: [],
               enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
               run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
@@ -2002,6 +1969,17 @@ ApplicationWindow {
             for (const c of list)
                 map[c.id] = c
             return map
+        }
+        // Ids defined twice: the later one silently wins (Merge Clips once
+        // ran the Voice Editor's merge). clip-menu checks this stays empty.
+        readonly property var duplicateIds: {
+            const seen = {}, twice = []
+            for (const c of list) {
+                if (seen[c.id])
+                    twice.push(c.id)
+                seen[c.id] = true
+            }
+            return twice
         }
         function label(id) { return byId[id] ? byId[id].label : id }
         function enabled(id) { const c = byId[id]; return !c || !c.enabled || c.enabled() }

@@ -81,6 +81,10 @@ Item {
     onSelectedEffectChanged: {
         // A Transform effect picked gets the Program Monitor's box.
         Ui.pickedEffect = selectedEffect
+        // Picking an effect after Window > Effect Controls focused the
+        // search field: Delete and Backspace go to the effect, not the field.
+        if (selectedEffect && searchField.activeFocus)
+            controls.forceActiveFocus()
         if (!selectedEffect)
             selectedEffects = []
         else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index))
