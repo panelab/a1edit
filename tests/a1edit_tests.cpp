@@ -14321,6 +14321,57 @@ private slots:
         QVERIFY(!Exporter::encodeArguments(x264, rate).contains("-crf"));
     }
 
+    void amdAndIntelGpuEncoderArguments()
+    {
+        // AMD AMF and Intel Quick Sync presets: the arguments each takes,
+        // NV12 or P010 in, and no two-pass (they have no such mode).
+        const auto args = [](const QString &id, const Exporter::Settings &s) {
+            return Exporter::encodeArguments(Exporter::presetById(id), s);
+        };
+        for (const QString id : {"h264_amf", "hevc_amf", "av1_amf", "h264_qsv", "hevc_qsv", "av1_qsv"})
+            QCOMPARE(Exporter::presetById(id).encoder, id);
+        Exporter::Settings quality;
+        const QStringList amf = args("h264_amf", quality);
+        QVERIFY(amf.contains("h264_amf") && amf.contains("cqp") && amf.contains("-qp_i"));
+        QCOMPARE(amf.at(amf.indexOf("-profile:v") + 1), QString("high"));
+        QVERIFY(args("av1_amf", quality).contains("96")); // AV1's 0-255 scale
+        const QStringList qsv = args("hevc_qsv", quality);
+        QVERIFY(qsv.contains("hevc_qsv") && qsv.contains("-global_quality") && qsv.contains("hvc1"));
+        Exporter::Settings cbr;
+        cbr.videoKbps = 8000;
+        cbr.bitrateMode = "cbr";
+        QVERIFY(args("hevc_amf", cbr).contains("cbr") && args("hevc_amf", cbr).contains("8000k"));
+        QVERIFY(!args("h264_qsv", cbr).contains("-global_quality") && args("h264_qsv", cbr).contains("8000k"));
+        Exporter::Settings baseline;
+        baseline.profile = "baseline";
+        const QStringList constrained = args("h264_amf", baseline);
+        QCOMPARE(constrained.at(constrained.indexOf("-profile:v") + 1), QString("constrained_baseline"));
+        QCOMPARE(Exporter::pixelFormat(Exporter::presetById("h264_qsv"), quality), QString("nv12"));
+        Exporter::Settings ten;
+        ten.profile = "main10";
+        QCOMPARE(Exporter::pixelFormat(Exporter::presetById("hevc_amf"), ten), QString("p010le"));
+        QVERIFY(!Exporter::capabilitiesOf("h264_qsv").value("bitrateModes").toStringList().contains("vbr2"));
+        QVERIFY(Exporter::capabilitiesOf("h264_nvenc").value("bitrateModes").toStringList().contains("vbr2"));
+
+        // Apple VideoToolbox: hardware only; without constant quality
+        // (Intel Macs, and this machine) quality is a bitrate by frame size.
+        const QStringList vt = args("hevc_videotoolbox", quality);
+        QVERIFY(vt.contains("hevc_videotoolbox") && vt.contains("-allow_sw") && vt.contains("hvc1"));
+        QVERIFY(vt.contains("-q:v") || vt.contains("-b:v"));
+        Exporter::Settings uhd;
+        uhd.width = 3840;
+        uhd.height = 2160;
+        uhd.fpsNum = 30;
+        uhd.fpsDen = 1;
+        const QStringList big = args("h264_videotoolbox", uhd), hd = args("h264_videotoolbox", quality);
+        if (big.contains("-b:v")) {
+            QCOMPARE(hd.at(hd.indexOf("-b:v") + 1), QString("16000k"));
+            QCOMPARE(big.at(big.indexOf("-b:v") + 1), QString("64000k"));
+        }
+        QCOMPARE(Exporter::pixelFormat(Exporter::presetById("h264_videotoolbox"), quality), QString("nv12"));
+        QCOMPARE(Exporter::capabilitiesOf("h264_videotoolbox").value("bitrateModes").toStringList(), QStringList({"quality", "vbr1"}));
+    }
+
     void keyingAndTransitionsOnBothRenderers()
     {
         if (m_colors.isEmpty())

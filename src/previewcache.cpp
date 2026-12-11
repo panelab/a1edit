@@ -620,20 +620,24 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
     const QString folder = directory();
     const QString audioFolder = audioDirectory();
     QDir().mkpath(audioFolder);
-    // The GPU encoder first; x264 when it isn't there or refuses (NVENC has
-    // a minimum frame size, for one).
+    // A GPU encoder first (NVIDIA, AMD, Intel, Apple); x264 when none is there or
+    // it refuses (NVENC has a minimum frame size, for one).
     // Sequence Settings > Video Previews picks ProRes or DNxHR instead.
     const SequenceSettings look = state->settings;
     QStringList presets;
     const QString wanted = look.previewFormat == "prores" ? "prores" : look.previewFormat == "dnxhr" ? "dnxhr" : QString();
     for (const Exporter::Preset &p : Exporter::availablePresets())
-        if (wanted.isEmpty() ? (p.id == "h264_nvenc" || p.id == "h264") : p.id == wanted)
+        if (wanted.isEmpty() ? (p.id == "h264_nvenc" || p.id == "h264_amf" || p.id == "h264_qsv" || p.id == "h264_videotoolbox" || p.id == "h264") : p.id == wanted)
             presets.append(p.id);
     if (presets.isEmpty() && !wanted.isEmpty())
         for (const Exporter::Preset &p : Exporter::availablePresets())
             if (p.id == "h264")
                 presets.append(p.id);
-    std::sort(presets.begin(), presets.end(), [](const QString &a, const QString &) { return a == "h264_nvenc"; });
+    // NVIDIA, AMD, Intel, Apple, then x264.
+    const auto rank = [](const QString &id) {
+        return id == "h264_nvenc" ? 0 : id == "h264_amf" ? 1 : id == "h264_qsv" ? 2 : id == "h264_videotoolbox" ? 3 : 4;
+    };
+    std::stable_sort(presets.begin(), presets.end(), [&](const QString &a, const QString &b) { return rank(a) < rank(b); });
     if (presets.isEmpty()) {
         emit message(tr("Rendering previews needs an H.264 encoder in ffmpeg."));
         return;
