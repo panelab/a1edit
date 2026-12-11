@@ -4088,6 +4088,9 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QTemporaryDir cache;
         Compositor::setCacheDirectory(cache.path());
         ProxyManager proxies;
+        // What it tells the user (a failed job, a proxy it couldn't move),
+        // in the log, so a failure here says why.
+        connect(&proxies, &ProxyManager::message, this, [](const QString &text) { qInfo().noquote() << "proxies:" << text; });
         // Attach: a file made elsewhere stands in at once.
         QVERIFY(proxies.attach(m_colors, m_colors));
         QCOMPARE(proxies.status(m_colors), QString("ready"));
@@ -14722,7 +14725,10 @@ private slots:
         state.find(id)->effect("colorMode")->params["sharpness"] = Param{1, {}};
         state.find(id)->effect("colorMode")->params["texture"] = Param{1, {}};
         const QImage sharp = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48));
-        QVERIFY(sharp != plain);
+        QVERIFY2(sharp != plain, qPrintable(QString("layers %1, corner %2, centre %3")
+                                               .arg(compositor.layers(state, 5, 1.0).layers.size())
+                                               .arg(plain.pixel(0, 0), 8, 16, QChar('0'))
+                                               .arg(plain.pixel(32, 24), 8, 16, QChar('0'))));
         state.find(id)->effect("colorMode")->params["detailOn"] = Param{0, {}};
         QCOMPARE(Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48)), plain);
     }
