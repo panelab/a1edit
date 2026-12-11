@@ -338,6 +338,29 @@ Item {
     onEditFeedbackChanged: Ui.editFeedback = editFeedback
     property int dragRows: 0
     property bool dragVideo: true
+    // The dragged clips of the other kind (the linked audio of dragged
+    // video): their top and bottom rows, found once per drag.
+    readonly property var dragOtherSpan: {
+        let low = -1, high = -1
+        if (dragMode === "move")
+            for (const id of dragIds) {
+                const c = timeline.clip(id)
+                const row = c && c.track !== undefined && (c.isVideo === true) !== dragVideo ? rowOfTrack[c.track] : undefined
+                if (row === undefined)
+                    continue
+                low = low < 0 ? row : Math.min(low, row)
+                high = Math.max(high, row)
+            }
+        return { low: low, high: high }
+    }
+    // Premiere's linked drag: they go the mirror way (V1 up to V2 takes A1
+    // down to A2), stopping at their last track; as moveClips(..., true).
+    readonly property int dragMirrorRows: {
+        if (dragRows === 0 || dragZone > 0 || dragOtherSpan.high < 0)
+            return 0
+        const first = dragVideo ? videoRows : 0, last = dragVideo ? tracks.length - 1 : videoRows - 1
+        return Math.max(first - dragOtherSpan.low, Math.min(last - dragOtherSpan.high, -dragRows))
+    }
     // Alt-drag copies the clips, Ctrl-drag inserts them (Premiere's
     // modifiers); the originals stay put and an outline shows where.
     property bool dragCopy: false
@@ -373,7 +396,7 @@ Item {
                 continue
             const target = c.video === dragVideo
                 ? (c.video ? Math.max(0, Math.min(videoRows - 1, row + dragRows)) : Math.max(videoRows, Math.min(tracks.length - 1, row + dragRows)))
-                : row
+                : row + dragMirrorRows
             out.push({ x: (c.start + dragFrames) * ppf, y: rowY(target) + 1, w: Math.max(2, c.length * ppf), h: heightOf(target) - 2,
                        path: c.path, inUs: c.inUs, endUs: c.inUs + c.length * c.speed * 1e6 / timeline.fps })
         }
