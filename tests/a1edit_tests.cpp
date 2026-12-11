@@ -18795,11 +18795,14 @@ private slots:
         };
 
         const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+        const bool trace = qEnvironmentVariableIsSet("A1EDIT_TRACE"); // which one, if a transition crashes
         int checked = 0;
         for (const transitions::Info &info : transitions::all()) {
             if (!info.video || !info.listed || info.kind == 0)
                 continue;
             ++checked;
+            if (trace)
+                qInfo().noquote() << "transition" << info.type;
             // The software path starts on the outgoing picture, ends on the
             // incoming one and is somewhere between half way.
             const QImage start = Compositor::flatten(frameFor(info.type, 0.0), size);

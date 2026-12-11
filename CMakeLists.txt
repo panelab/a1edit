@@ -26,6 +26,14 @@ endif()
 
 option(A1EDIT_TESTS "Build the unit tests" ON)
 
+if(MSVC)
+    # Symbols for Release too (a .pdb beside each binary, nothing in the
+    # binary itself): a crash then names its function, not just an address.
+    # /Z7 keeps them in each object, so parallel compiles share no .pdb.
+    add_compile_options(/Z7)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+endif()
+
 set(QT_NO_PRIVATE_MODULE_WARNING ON) # rhi headers are Qt private; I pin Qt in CI
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools Network)
 # Qt 6.10 and later want private modules asked for by name.
