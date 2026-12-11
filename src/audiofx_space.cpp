@@ -344,12 +344,19 @@ private:
             m_fft.forward(m_work.data());
             std::copy(m_work.begin(), m_work.begin() + bins, m_history[c].begin() + size_t(m_newest) * bins);
             std::fill(m_sum.begin(), m_sum.end(), std::complex<float>{});
+            // Multiply-add written out on (re, im) pairs, as in Fft::run:
+            // std::complex's multiply carries a NaN check (__mulsc3) that
+            // GCC 11 at -O3 (the CMake Release build) made 4x slower here.
+            float *sum = reinterpret_cast<float *>(m_sum.data());
             for (int part = 0; part < used; ++part) {
                 const int slot = (m_newest - part + m_maxParts) % m_maxParts;
-                const std::complex<float> *x = m_history[c].data() + size_t(slot) * bins;
-                const std::complex<float> *h = m_spectra->parts[c].data() + size_t(part) * bins;
-                for (int b = 0; b < bins; ++b)
-                    m_sum[size_t(b)] += x[b] * h[b];
+                const float *x = reinterpret_cast<const float *>(m_history[c].data() + size_t(slot) * bins);
+                const float *h = reinterpret_cast<const float *>(m_spectra->parts[c].data() + size_t(part) * bins);
+                for (int b = 0; b < bins; ++b) {
+                    const float xr = x[2 * b], xi = x[2 * b + 1], hr = h[2 * b], hi = h[2 * b + 1];
+                    sum[2 * b] += xr * hr - xi * hi;
+                    sum[2 * b + 1] += xr * hi + xi * hr;
+                }
             }
             for (int b = 0; b < bins; ++b)
                 m_work[size_t(b)] = m_sum[size_t(b)];

@@ -222,7 +222,10 @@ jobs:
         run: |
           & build-cmake\a1edit_tests.exe -o "results.txt,txt" | Out-Null
           "exit code: $LASTEXITCODE"
-          Select-String -Path results.txt -Pattern "FAIL!|Totals|Actual|Expected" -Context 0,2 | Select-Object -First 150
+          # Each failure with what the test logged before it (QINFO, QWARN,
+          # QDEBUG), which says why far more often than the comparison does.
+          Select-String -Path results.txt -Pattern "FAIL!" -Context 25,3 | Out-String -Width 400
+          Select-String -Path results.txt -Pattern "Totals"
 
       # Is the GPU path (Direct3D 11 on Microsoft's software adapter) what
       # stalls exports on these machines? One export test, with the GPU on.
