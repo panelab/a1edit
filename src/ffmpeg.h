@@ -13,6 +13,10 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <QJsonObject>
+#include <QStringList>
+class QProcess;
+#include <QSet>
 #include <QString>
 
 namespace ff {
@@ -35,6 +39,16 @@ int exifRotation(const QString &path);
 // because creating a CUDA context costs far more than opening a file.
 // Returns a new reference or null when the type is unavailable.
 AVBufferRef *sharedHardwareDevice(AVHWDeviceType type);
+// How a hardware decode on `type` went: the first good frame closes the
+// crash guard's "decode" step; several failures in a row drop the shared
+// device so a driver reset doesn't poison every later decoder.
+void hardwareDecodeResult(AVHWDeviceType type, bool ok);
+// At exit: a session that never decoded a hardware frame didn't crash.
+void endHardwareGuard();
+// Whether `type` can decode this codec and pixel format at all (no GPU
+// takes 4:2:2 or 10-bit H.264; only Intel and Apple take 4:2:2 HEVC), so
+// such files open in software at once instead of failing over.
+bool hardwareCanDecode(AVHWDeviceType type, AVCodecID codec, AVPixelFormat format);
 
 // The hardware types worth trying on this machine, best first. VAAPI is left
 // out on NVIDIA, where the VA driver can hang instead of failing.
@@ -48,6 +62,28 @@ void setProresHardware(bool on);
 bool cliHasEncoder(const QString &encoder);
 // Answers cliHasEncoder() and the ProRes hardware check (call on a worker).
 void warmCapabilities();
+// Background transcodes (proxies, ingest) leave room for playback: the
+// child runs at a lower priority, and `backgroundThreads()` is what goes
+// after -threads (half the cores).
+void lowerPriority(QProcess *process);
+QStringList backgroundThreads();
+// The encoders `ffmpeg -encoders` lists, read once (and kept on disk until
+// the ffmpeg program changes). Any thread; the first call may wait for it.
+QSet<QString> cliEncoders();
+// "path|date|size" of the ffmpeg program, the key its probe results are
+// kept under; empty when there is none.
+QString cliStamp();
+// The DRM render node VA-API opens here ("/dev/dri/renderD129"), for the
+// ffmpeg program's -vaapi_device; empty where there is none (or none that
+// isn't NVIDIA's).
+QByteArray vaapiDevice();
+// "-hwaccel <type>" (and its device) for an ffmpeg job that decodes on the
+// GPU and filters in memory; empty when hardware decoding is off. ffmpeg
+// itself goes back to software for a stream the GPU won't take.
+QStringList hwaccelArguments();
+// Small JSON caches in the cache folder, valid while `key` matches.
+QJsonObject readProbeCache(const QString &name, const QString &key);
+void writeProbeCache(const QString &name, const QString &key, QJsonObject values);
 // True when ProRes will be encoded in hardware.
 bool proresHardwareActive();
 // The ProRes encoder arguments for `profile` (proxy, lt, standard, hq,

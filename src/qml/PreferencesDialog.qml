@@ -739,6 +739,55 @@ PDialog {
                               + " " + qsTr("Software only draws the interface and monitors on the CPU, smoother on computers without a graphics card. A change takes effect when A1Edit restarts.")
                     }
                     Row2 {
+                        id: gpuPickRow
+                        // Two GPUs or more: which one draws and exports.
+                        property var choices: prefs.gpuChoices()
+                        visible: choices.length > 2
+                        label: qsTr("GPU:")
+                        Choice { objectName: "gpuChoice"; key: "graphicsAdapter"; values: gpuPickRow.choices.map(c => c.id); labels: gpuPickRow.choices.map(c => c.label) }
+                    }
+                    Note {
+                        visible: gpuPickRow.visible
+                        text: qsTr("Automatic leaves the choice to the system: the faster GPU on most laptops. A change takes effect when A1Edit restarts.")
+                    }
+                    Row2 {
+                        label: qsTr("Slow computer:")
+                        PButton {
+                            objectName: "lowEndButton"
+                            text: qsTr("Apply Low-End Settings")
+                            onClicked: { lowEndNote.changed = prefs.applyLowEndSettings(); lowEndNote.applied = true }
+                        }
+                    }
+                    Note {
+                        id: lowEndNote
+                        objectName: "lowEndNote"
+                        property bool applied: false
+                        property var changed: []
+                        text: !applied ? qsTr("Quarter-resolution playback, waveforms on demand, a longer audio buffer and fewer frames kept in memory. This computer rates as: %1.").arg(prefs.machineClass())
+                              : changed.length > 0 ? qsTr("Changed: %1").arg(changed.join("; "))
+                              : qsTr("These settings were already in use.")
+                    }
+                    Row2 {
+                        id: gpuRetryRow
+                        // What the crash guard turned off after a GPU backend
+                        // crashed or hung; a driver update lifts it by itself.
+                        property var blocked: prefs.gpuBlockedSteps()
+                        visible: blocked.length > 0
+                        label: qsTr("GPU turned off:")
+                        PButton {
+                            objectName: "gpuRetryButton"
+                            text: qsTr("Try the GPU Again")
+                            onClicked: { prefs.retryGpu(); gpuRetryRow.blocked = []; gpuRetryNote.retried = true }
+                        }
+                    }
+                    Note {
+                        id: gpuRetryNote
+                        property bool retried: false
+                        visible: gpuRetryRow.visible || retried
+                        text: retried ? qsTr("A1Edit tries the GPU again the next time it starts.")
+                                      : qsTr("A1Edit stopped using part of the GPU after it failed: %1").arg(gpuRetryRow.blocked.join("; "))
+                    }
+                    Row2 {
                         label: qsTr("Video plug-ins:")
                         PButton { objectName: "videoPluginManagerButton"; text: qsTr("Video Plug-in Manager…"); onClicked: videoPluginManager.open() }
                     }
@@ -1239,6 +1288,7 @@ PDialog {
                     Row2 { label: qsTr("Step forward/back many:"); NumberField { key: "playbackStepLarge"; from: 2; to: 100; suffix: qsTr("frames") } }
                     Row2 { label: qsTr("Default playback resolution:"); Choice { key: "playbackResolution"; values: [0, 1, 2, 4]; labels: [qsTr("Auto"), qsTr("Full"), qsTr("1/2"), qsTr("1/4")] } }
                     Row2 { label: ""; Check { key: "playbackLoop"; text: qsTr("Loop playback") } }
+                    Row2 { label: ""; Check { key: "playbackBatterySaver"; text: qsTr("Play at half resolution on battery") } }
                     Row2 { label: ""; Check { key: "playbackPauseQueue"; text: qsTr("Pause the export queue during playback") } }
                     Row2 { label: ""; PCheckBox { checked: prefs.playbackBackgroundVideo === false; onToggled: prefs.set("playbackBackgroundVideo", !checked); text: qsTr("Disable video output when in the background") } }
                     Heading { text: qsTr("Audio Device") }

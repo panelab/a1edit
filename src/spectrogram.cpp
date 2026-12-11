@@ -259,6 +259,7 @@ SpectrogramStore::Data SpectrogramStore::spectrogram(const QString &path, int ff
         }
         m_pool->start([this, path, key, fftSize] {
             becomeBackgroundThread();
+            yieldToPlayback();
             Data data = compute(path, fftSize);
             {
                 QMutexLocker lock(&m_mutex);

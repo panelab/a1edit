@@ -61,6 +61,11 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 // unrolled into every tap they made the Metal compile take over a minute
 // (the window stays blank until it's done).
 int rolled(int n) { return fx7.y < -1e30 ? 0 : n; }
+// Inside a rolled() loop Direct3D's fxc fails (X3511) on anything that
+// forces an unroll: an implicit-gradient texture() or indexing a vector by
+// the loop counter. So every read here is textureLod(..., 0.0), the same
+// texel since the textures have no mipmaps (gpurenderer.cpp's sampler uses
+// no mip filter), and loops pick vector components with a one-hot dot().
 
 // Keep in step with gradePixel() in compositor.cpp, the software path.
 vec3 gradeSdr(vec3 c)
@@ -103,8 +108,8 @@ vec3 applyLut(vec3 c, float n)
     float next = min(slice + 1.0, n - 1.0);
     float f = c.b - slice;
     vec2 inSlice = vec2((c.r + 0.5) / (n * n), (c.g + 0.5) / n);
-    vec3 a = texture(t3, inSlice + vec2(slice / n, 0.0)).rgb;
-    vec3 b = texture(t3, inSlice + vec2(next / n, 0.0)).rgb;
+    vec3 a = textureLod(t3, inSlice + vec2(slice / n, 0.0), 0.0).rgb;
+    vec3 b = textureLod(t3, inSlice + vec2(next / n, 0.0), 0.0).rgb;
     return mix(a, b, f);
 }
 
@@ -113,7 +118,7 @@ vec3 applyLut(vec3 c, float n)
 // step with ColorLut::applyTetrahedral() in colorlut.cpp.
 vec3 lutAt(vec3 i, float n)
 {
-    return texture(t3, vec2((i.b * n + i.r + 0.5) / (n * n), (i.g + 0.5) / n)).rgb;
+    return textureLod(t3, vec2((i.b * n + i.r + 0.5) / (n * n), (i.g + 0.5) / n), 0.0).rgb;
 }
 vec3 applyLutTetra(vec3 c, float n)
 {
@@ -256,9 +261,16 @@ mat3 gamutToRec709(int t)
 }
 vec3 logToSdr(vec3 e, int t)
 {
-    vec3 l;
-    for (int k = 0; k < rolled(3); ++k)
-        l[k] = logToLinear(e[k], t);
+    // Picks the channel with a one-hot mask instead of l[k] = ...(e[k]):
+    // Direct3D's fxc can't index a vector by a variable, so it must unroll
+    // a loop that does, and it can't unroll a rolled() loop (X3511). Left
+    // as HLSL source, D3DCompile then fails at draw time and the monitors
+    // stay blank.
+    vec3 l = vec3(0.0);
+    for (int k = 0; k < rolled(3); ++k) {
+        vec3 pick = vec3(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0);
+        l += pick * logToLinear(dot(e, pick), t);
+    }
     if (t == 21) {
         float refWhite = clamp(fx9.w > 0.0 ? fx9.w : 203.0, 50.0, 1000.0);
         float y = dot(l, vec3(0.2627, 0.6780, 0.0593)) * 0.26496256;
@@ -432,8 +444,8 @@ vec4 sampleRaw(int mode, vec2 uv)
 {
     int working = int(wipe.x + 0.5);
     if (mode == 1 || mode == 2) {
-        vec3 s = mode == 1 ? vec3(texture(t0, uv).r, texture(t1, uv).r, texture(t2, uv).r)
-                           : vec3(texture(t0, uv).r, texture(t1, uv).rg);
+        vec3 s = mode == 1 ? vec3(textureLod(t0, uv, 0.0).r, textureLod(t1, uv, 0.0).r, textureLod(t2, uv, 0.0).r)
+                           : vec3(textureLod(t0, uv, 0.0).r, textureLod(t1, uv, 0.0).rg);
         if (fx9.y > 0.0)
             s *= fx9.y;
         vec3 rgb = (yuv * vec4(s, 1.0)).rgb;
@@ -451,7 +463,7 @@ vec4 sampleRaw(int mode, vec2 uv)
         }
         return vec4(rgb, 1.0);
     }
-    vec4 c = texture(t0, uv);
+    vec4 c = textureLod(t0, uv, 0.0);
     if (wipe.w > 0.5 && c.a > 0.0)
         c.rgb /= c.a;
     // A picture made in SDR (a title, a still, a graphic) in an HDR
@@ -480,9 +492,12 @@ vec4 sampleSource(int mode, vec2 uv)
         }
     }
     vec4 sum = vec4(0.0);
-    for (int k = 0; k < rolled(3); ++k)
-        if (w[k] != 0.0)
-            sum += w[k] * sampleRaw(mode, uv + dy * float(k - 1));
+    for (int k = 0; k < rolled(3); ++k) {
+        // dot() with a one-hot mask, not w[k]: see logToSdr().
+        float wk = dot(w, vec3(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0));
+        if (wk != 0.0)
+            sum += wk * sampleRaw(mode, uv + dy * float(k - 1));
+    }
     return sum;
 }
 
@@ -571,7 +586,7 @@ void main()
         for (int i = -16; i <= 16; ++i) {
             float x = float(i) * radius / 16.0;
             float w = exp(-0.5 * x * x / (sigma * sigma));
-            sum += texture(t0, uv + blur.xy * x) * w;
+            sum += textureLod(t0, uv + blur.xy * x, 0.0) * w;
             total += w;
         }
         fragColor = sum / total;
@@ -579,8 +594,8 @@ void main()
     }
     if (mode == 6) {
         // Blend a rendered layer (t1) onto the backdrop (t0).
-        vec4 back = texture(t0, uv);
-        vec4 src = texture(t1, uv);
+        vec4 back = textureLod(t0, uv, 0.0);
+        vec4 src = textureLod(t1, uv, 0.0);
         vec3 cb = back.a > 0.0 ? back.rgb / back.a : vec3(0.0);
         vec3 cs = src.a > 0.0 ? src.rgb / src.a : vec3(0.0);
         int m = int(fx4.w + 0.5);
@@ -605,12 +620,12 @@ void main()
     }
     if (mode == 5) {
         vec2 sp = (vPos - seq.xy) / max(seq.zw, vec2(1.0));
-        vec4 c = texture(t0, uv);
+        vec4 c = textureLod(t0, uv, 0.0);
         if (fx8.x > 0.5) {
             // Track Matte Key: the matte track's picture, rendered to a
             // sequence-sized texture, sets how much of this layer shows.
             vec2 mp = vec2(sp.x, misc.y > 0.5 ? 1.0 - sp.y : sp.y);
-            vec4 m = texture(t1, mp);
+            vec4 m = textureLod(t1, mp, 0.0);
             float k = fx8.y > 0.5 ? luma(m.rgb) : m.a;
             if (sp.x < 0.0 || sp.y < 0.0 || sp.x > 1.0 || sp.y > 1.0)
                 k = 0.0;
@@ -731,7 +746,7 @@ void main()
     }
     if (mask1.x > 2.5) {
         // Polygon and path masks come drawn, feathered, as a picture.
-        float inside = texture(t4, lv).r;
+        float inside = textureLod(t4, lv, 0.0).r;
         float shown = abs(mask1.y);
         color.a *= (mask1.y < 0.0 ? 1.0 - inside : inside) * shown;
     } else if (mask1.x > 0.5) {
@@ -800,7 +815,7 @@ void main()
         if (fx4.w != 0.0) {
             // A Lumetri mask: the grade only where it covers (green of the
             // mask picture), by its Mask Opacity (negative inverted).
-            float covered = texture(t4, lv).g;
+            float covered = textureLod(t4, lv, 0.0).g;
             if (fx4.w < 0.0)
                 covered = 1.0 - covered;
             color.rgb = mix(ungraded, color.rgb, covered * abs(fx4.w));

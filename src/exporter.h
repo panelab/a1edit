@@ -314,6 +314,14 @@ public:
     // Synchronous; used by the worker thread and the command line.
     // `progress` gets 0..1 and returns false to cancel.
     // `renderer` gets "GPU" or "CPU" so callers can say which one ran.
+    // "-c:v <encoder> ..." for a quick H.264 file from this machine's GPU
+    // encoder (proxies, ingest transcodes), pixel format included; empty
+    // when there is none, and the caller uses x264. `qp` is x264's CRF
+    // scale; VA-API is left out (its frames need an upload filter).
+    static QStringList gpuH264Arguments(int qp, int gop = 0);
+    // Whether this thread's last run() finished on the software encoder
+    // after its GPU encoder failed.
+    static bool lastRunFellBack();
     static bool run(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const QString &presetId,
                     const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                     const RenderOptions &options, QString *renderer, const Settings &settings);

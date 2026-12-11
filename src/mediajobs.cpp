@@ -1,4 +1,5 @@
 #include "mediajobs.h"
+#include "ffmpeg.h"
 
 #include "compositor.h"
 #include "effects.h"
@@ -261,8 +262,15 @@ QStringList MediaJob::arguments(int step, const QString &target) const
     QStringList common{"-hide_banner", "-loglevel", "error", "-y", "-progress", "pipe:1", "-nostats", "-i", source, "-map", "0:v:0"};
     // A near-lossless intermediate keeps a frame index every 12 frames so
     // scrubbing it stays quick.
-    const QStringList encode{"-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-g", "12",
-                             "-pix_fmt", deep ? "yuv420p10le" : "yuv420p", "-f", "mp4", target};
+    // 10-bit goes out as HEVC Main10 where this ffmpeg has x265: as H.264
+    // High10 no GPU could decode it, so every stabilized or retimed clip
+    // played back on one CPU thread.
+    const bool hevc = deep && ff::cliHasEncoder(QStringLiteral("libx265"));
+    const QStringList encode = hevc
+        ? QStringList{"-an", "-c:v", "libx265", "-preset", "veryfast", "-crf", "10", "-g", "12", "-x265-params", "log-level=error",
+                      "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", "-f", "mp4", target}
+        : QStringList{"-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-g", "12",
+                      "-pix_fmt", deep ? "yuv420p10le" : "yuv420p", "-f", "mp4", target};
     if (kind == MorphCut) {
         // The two pictures either side of the cut, fitted to the frame,
         // then motion-compensated in-betweens: the incoming picture is

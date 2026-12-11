@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#if defined(_M_ARM64)
+#include <intrin.h>
+#endif
 #if defined(__SSE__) || defined(_M_X64) || defined(__x86_64__)
 #include <xmmintrin.h>
 #define A1_DSP_MXCSR 1
@@ -246,6 +249,14 @@ public:
             _mm_setcsr(unsigned(m_saved) | 0x8040); // FTZ (bit 15) and DAZ (bit 6)
             m_changed = true;
         }
+#elif defined(_M_ARM64)
+        // MSVC on ARM64: no inline assembly and no __aarch64__.
+        const uint64_t fpcr = uint64_t(_ReadStatusReg(ARM64_FPCR));
+        m_saved = fpcr;
+        if (!(fpcr & (uint64_t(1) << 24))) {
+            _WriteStatusReg(ARM64_FPCR, __int64(fpcr | (uint64_t(1) << 24)));
+            m_changed = true;
+        }
 #elif defined(__aarch64__)
         uint64_t fpcr;
         __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
@@ -263,6 +274,8 @@ public:
             return;
 #if defined(A1_DSP_MXCSR)
         _mm_setcsr(unsigned(m_saved));
+#elif defined(_M_ARM64)
+        _WriteStatusReg(ARM64_FPCR, __int64(m_saved));
 #elif defined(__aarch64__)
         __asm__ __volatile__("msr fpcr, %0" : : "r"(m_saved));
 #endif

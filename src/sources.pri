@@ -22,10 +22,10 @@ linux:!android {
         DEFINES += A1EDIT_WAYLAND
     }
 }
-win32: LIBS += -luser32 -ldxgi -lole32
+win32: LIBS += -luser32 -ldxgi -lole32 -lpsapi
 macx {
     LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices \
-            -framework CoreMedia -framework Foundation -framework AppKit \
+            -framework CoreMedia -framework Foundation -framework AppKit -framework Metal -framework IOKit \
             -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit
     # Objective-C++ for the macOS-only parts (loopback_mac.mm: ScreenCaptureKit).
     OBJECTIVE_SOURCES += $$files($$PWD/*.mm)
@@ -65,7 +65,10 @@ isEmpty(R3DSDK_DIR): R3DSDK_DIR = $$(R3DSDK_DIR)
 # Qt Shader Tools each time qmake runs, which bin/build does on every build.
 QSB = $$[QT_HOST_LIBEXECS]/qsb
 !exists($$QSB): QSB = $$[QT_INSTALL_BINS]/qsb
-GLSL_TARGETS = "100 es,120,150"
+# 300 es and 330 as well: an ES 3 or GL 3.3 context given only 100 es or
+# 120 source has no textureLod and no loops with computed bounds, and strict
+# drivers (Mali, Adreno, PowerVR, a Raspberry Pi's) refuse the pipeline.
+GLSL_TARGETS = "100 es,120,150,300 es,330"
 SHADER_OUT = $$OUT_PWD/shaders
 mkpath($$SHADER_OUT)
 SHADERS = $$files($$PWD/shaders/*.vert) $$files($$PWD/shaders/*.frag)
@@ -74,7 +77,17 @@ for (shader, SHADERS) {
     QSB_ARGS = --glsl $$shell_quote($$GLSL_TARGETS) --hlsl 50 --msl 12 -o $$shell_quote($$SHADER_OUT/$${name}.qsb) $$shell_quote($$shader)
     # On Windows, Direct3D bytecode from fxc (-c) when the Windows SDK is on
     # the PATH: HLSL source would be compiled when first drawn, for minutes.
-    win32: system($$QSB -c $$QSB_ARGS): next()
+    win32 {
+        system($$QSB -c $$QSB_ARGS): next()
+        # Said once: without fxc the build still works, and every first draw
+        # on Direct3D then waits on the HLSL compiler.
+        isEmpty(QSB_FXC_WARNED) {
+            QSB_FXC_WARNED = 1
+            FXC_REQUIRED = $$(A1EDIT_REQUIRE_FXC)
+            !isEmpty(FXC_REQUIRED): error("qsb -c failed on $$shader and A1EDIT_REQUIRE_FXC is set: run from a Windows SDK prompt so fxc.exe is on the PATH")
+            warning("qsb -c failed (fxc.exe not on the PATH?): shipping HLSL source, compiled at first draw. Set A1EDIT_REQUIRE_FXC=1 to make this an error.")
+        }
+    }
     !system($$QSB $$QSB_ARGS): error("qsb failed on $$shader")
 }
 

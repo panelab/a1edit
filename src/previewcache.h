@@ -87,6 +87,7 @@ private:
     };
     explicit PreviewCache(QObject *parent = nullptr);
     void revalidate();
+    void sweepMissing(); // preview files gone from disk, looked for on an I/O thread
     // Runs a revalidate the last setScene put off, now.
     void flushPending();
     // The render bar from the scene and valid previews; emits changed()
@@ -123,6 +124,9 @@ private:
     // it was 1.2 ms of every drag step at 500 clips. Read early, it's made
     // then.
     bool m_barDirty = false;
+    bool m_sweeping = false;
+    QElapsedTimer m_sweepClock, m_mtimesClock;
+    QHash<QString, qint64> m_mtimes; // media modification times, kept two seconds
     QTimer *m_barTimer = nullptr;
     QThread *m_thread = nullptr;
     std::atomic<bool> m_cancel{false};

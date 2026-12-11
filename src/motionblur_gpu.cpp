@@ -39,7 +39,7 @@ GpuRenderer::Texture *GpuRenderer::motionBlur(QRhiCommandBuffer *cb, const Layer
 {
     if (layer.motionSamples.isEmpty() || (!source && layer.kind != Layer::Solid))
         return nullptr;
-    const QRhiTexture::Format format = m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
+    const QRhiTexture::Format format = m_halfFloatTargets ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
     Texture *target = acquire(targetSize, format, true);
     if (!target)
         return nullptr;

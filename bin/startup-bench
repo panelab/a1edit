@@ -1,0 +1,52 @@
+#!/bin/bash
+# Times A1Edit's start to its first frame on a small machine, and fails when
+# it takes too long:
+#   bin/startup-bench [limit-ms]        default 15000
+# The app runs under Xvfb with a fresh HOME (no caches: a first start), held
+# to 2 CPUs and 4 GB by a systemd scope where systemd-run can make one
+# (STARTUP_BENCH_CGROUP=0 skips that; the number then is this machine's).
+# Three starts; the middle one counts, so one slow disk read doesn't fail CI.
+# A1EDIT_BIN points at another build (default build/a1edit).
+set -u
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+BIN="${A1EDIT_BIN:-$ROOT/build/a1edit}"
+LIMIT="${1:-15000}"
+[ -x "$BIN" ] || { echo "startup-bench: $BIN isn't built" >&2; exit 2; }
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+echo '[{"wait": 300}]' >"$WORK/quit.json"
+
+scope=()
+if [ "${STARTUP_BENCH_CGROUP:-1}" != 0 ] && command -v systemd-run >/dev/null; then
+    for try in "systemd-run --user --scope --quiet" "sudo -n systemd-run --scope --quiet --uid=$(id -u)"; do
+        if $try -p CPUQuota=200% -p MemoryMax=4G true 2>/dev/null; then
+            scope=($try -p CPUQuota=200% -p MemoryMax=4G)
+            break
+        fi
+    done
+fi
+if [ ${#scope[@]} -eq 0 ]; then
+    echo "startup-bench: no cgroup limit here; timing this machine as it is"
+else
+    echo "startup-bench: held to 2 CPUs and 4 GB"
+fi
+
+times=()
+for run in 1 2 3; do
+    home="$WORK/home-$run"
+    mkdir -p "$home"
+    A1EDIT_HOME="$home" HOME="$home" XDG_STATE_HOME="$home/state" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" \
+        QT_QPA_PLATFORM=xcb QT_FORCE_STDERR_LOGGING=1 A1EDIT_PERF=1 A1EDIT_SCRIPT="$WORK/quit.json" \
+        "${scope[@]}" timeout 120 xvfb-run -a -s "-screen 0 1920x1200x24" "$BIN" >"$WORK/out-$run.txt" 2>"$WORK/err-$run.txt"
+    ms="$(grep -ho 'First frame on screen.*after [0-9]* ms' "$WORK/err-$run.txt" "$WORK/out-$run.txt" | grep -o 'after [0-9]*' | grep -o '[0-9]*' | head -1)"
+    if [ -z "$ms" ]; then
+        echo "startup-bench: start $run drew no first frame" >&2
+        tail -20 "$WORK/err-$run.txt" >&2
+        exit 1
+    fi
+    echo "start $run: first frame after $ms ms"
+    times+=("$ms")
+done
+median="$(printf "%s\n" "${times[@]}" | sort -n | sed -n 2p)"
+echo "startup-bench: median $median ms, limit $LIMIT ms"
+[ "$median" -le "$LIMIT" ]

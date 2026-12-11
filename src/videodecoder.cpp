@@ -1,4 +1,5 @@
 #include "videodecoder.h"
+#include "gpuinfo.h"
 #include <array>
 #include <atomic>
 
@@ -10,6 +11,8 @@
 #include "parallel.h"
 #include "rawsdk.h"
 
+#include <QMutex>
+#include <QSet>
 #include <QThread>
 #include <QTransform>
 #include <algorithm>
@@ -132,6 +135,72 @@ VideoDecoder::~VideoDecoder()
         avformat_close_input(&m_format);
 }
 
+namespace {
+QMutex g_failedMutex;
+QSet<QString> g_hardwareFailed;
+// Software decoders open on foreground threads, to share the cores between
+// them: each took min(cores, 8) frame threads, so ten of them on a 4-thread
+// i3 ran dozens of decode threads.
+std::atomic<int> g_softwareDecoders{0};
+std::atomic<bool> g_fastDecode{false};
+// Hardware decoders open in the whole process. Each compositor (program,
+// source, export, preroll) keeps its own, counted by RAM alone, and every
+// 4K H.265 one holds about 300 MB of the card for its surfaces: eight of
+// them ran a 2 GB card out. Past the limit a stream opens in software.
+std::atomic<int> g_hardwareDecoders{0};
+}
+
+bool VideoDecoder::hardwareFailedFor(const QString &path)
+{
+    QMutexLocker lock(&g_failedMutex);
+    return g_hardwareFailed.contains(path);
+}
+
+void VideoDecoder::forgetHardwareFailures()
+{
+    QMutexLocker lock(&g_failedMutex);
+    g_hardwareFailed.clear();
+}
+
+void VideoDecoder::setFastDecode(bool on) { g_fastDecode.store(on, std::memory_order_relaxed); }
+bool VideoDecoder::fastDecode() { return g_fastDecode.load(std::memory_order_relaxed); }
+
+int VideoDecoder::hardwareDecoderLimit(qint64 vramMb, bool integrated)
+{
+    if (vramMb <= 0)
+        return 8; // unknown: what a 4 GB card takes
+    const int byMemory = int(vramMb / 300);
+    // Shared memory is the machine's RAM, wanted for frames too.
+    return qBound(2, integrated || vramMb <= 2048 ? qMin(byMemory, 3) : byMemory, 16);
+}
+
+static int hardwareLimitNow()
+{
+    static std::atomic<int> known{0};
+    if (const int limit = known.load(std::memory_order_relaxed))
+        return limit;
+    if (!gpuinfo::drawingKnown())
+        return 8; // before the first frame
+    const gpuinfo::Adapter adapter = gpuinfo::drawing();
+    const int limit = VideoDecoder::hardwareDecoderLimit(adapter.usableMb(), adapter.integrated);
+    known.store(limit, std::memory_order_relaxed);
+    return limit;
+}
+
+bool VideoDecoder::hardwarePays(int codecId, int width, int height, int cores)
+{
+    // Asked for by hand: always.
+    if (!qEnvironmentVariableIsEmpty("A1EDIT_HWACCEL"))
+        return true;
+    if (cores <= 0)
+        cores = QThread::idealThreadCount();
+    if (cores <= 4)
+        return true;
+    if (codecId != AV_CODEC_ID_H264 && codecId != AV_CODEC_ID_MPEG2VIDEO && codecId != AV_CODEC_ID_MPEG4)
+        return true; // HEVC, AV1, VP9, ProRes: heavy on the CPU
+    return qint64(width) * height > 1920ll * 1088;
+}
+
 AVPixelFormat VideoDecoder::pickFormat(AVCodecContext *context, const AVPixelFormat *formats)
 {
     const auto *self = static_cast<const VideoDecoder *>(context->opaque);
@@ -152,13 +221,72 @@ bool VideoDecoder::openCodec(bool hardware)
 {
     closeCodec();
     const AVStream *stream = m_format->streams[m_stream];
-    const AVCodec *decoder = avcodec_find_decoder(stream->codecpar->codec_id);
+    const AVCodecID codecId = stream->codecpar->codec_id;
+    const AVPixelFormat sourceFormat = AVPixelFormat(stream->codecpar->format);
+    if (hardware && (hardwareFailedFor(m_path) || !hardwarePays(codecId, stream->codecpar->width, stream->codecpar->height)))
+        hardware = false;
+    if (hardware && g_hardwareDecoders.load(std::memory_order_relaxed) >= hardwareLimitNow())
+        hardware = false;
+    // The device type this stream decodes on, when hardware is wanted and
+    // a device of that type opens and takes the codec and pixel format.
+    const auto hardwareFor = [&](const AVCodec *codec, AVPixelFormat *format, AVBufferRef **device) {
+        if (!hardware || !codec)
+            return AV_HWDEVICE_TYPE_NONE;
+        for (const AVHWDeviceType type : ff::preferredHardware()) {
+            if (!ff::hardwareCanDecode(type, codecId, sourceFormat))
+                continue;
+            AVPixelFormat found = AV_PIX_FMT_NONE;
+            for (int i = 0;; ++i) {
+                const AVCodecHWConfig *config = avcodec_get_hw_config(codec, i);
+                if (!config)
+                    break;
+                if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && config->device_type == type) {
+                    found = config->pix_fmt;
+                    break;
+                }
+            }
+            if (found == AV_PIX_FMT_NONE)
+                continue;
+            AVBufferRef *opened = ff::sharedHardwareDevice(type);
+            if (!opened)
+                continue; // the next type, before giving up on hardware
+            *format = found;
+            *device = opened;
+            return type;
+        }
+        return AV_HWDEVICE_TYPE_NONE;
+    };
+    const AVCodec *decoder = avcodec_find_decoder(codecId);
+    AVPixelFormat hardwareFormat = AV_PIX_FMT_NONE;
+    AVBufferRef *hardwareDevice = nullptr;
+    AVHWDeviceType hardwareType = AV_HWDEVICE_TYPE_NONE;
+    if (codecId == AV_CODEC_ID_AV1) {
+        // FFmpeg's own "av1" decoder is the one with hardware support and
+        // has no software path at all; libdav1d (the default when built
+        // in) and libaom decode on the CPU and have no hardware. So: the
+        // native one when the GPU takes it, a software one otherwise, and
+        // never the native one without a device (it failed every frame).
+        const AVCodec *native = avcodec_find_decoder_by_name("av1");
+        const AVCodec *software = avcodec_find_decoder_by_name("libdav1d");
+        if (!software)
+            software = avcodec_find_decoder_by_name("libaom-av1");
+        hardwareType = hardwareFor(native, &hardwareFormat, &hardwareDevice);
+        decoder = hardwareType != AV_HWDEVICE_TYPE_NONE ? native : software;
+        if (!decoder) {
+            m_error = "this FFmpeg has no software AV1 decoder (libdav1d), and the GPU doesn't decode AV1";
+            return false;
+        }
+    } else {
+        hardwareType = hardwareFor(decoder, &hardwareFormat, &hardwareDevice);
+    }
     if (!decoder) {
-        m_error = "no decoder for " + QString::fromUtf8(avcodec_get_name(stream->codecpar->codec_id));
+        av_buffer_unref(&hardwareDevice);
+        m_error = "no decoder for " + QString::fromUtf8(avcodec_get_name(codecId));
         return false;
     }
     m_codec = avcodec_alloc_context3(decoder);
     if (!m_codec || avcodec_parameters_to_context(m_codec, stream->codecpar) < 0) {
+        av_buffer_unref(&hardwareDevice);
         m_error = "can't set up the decoder";
         closeCodec();
         return false;
@@ -166,36 +294,35 @@ bool VideoDecoder::openCodec(bool hardware)
     m_codec->pkt_timebase = stream->time_base;
 
     m_hardware = false;
-    if (hardware) {
-        for (const AVHWDeviceType type : ff::preferredHardware()) {
-            AVPixelFormat format = AV_PIX_FMT_NONE;
-            for (int i = 0;; ++i) {
-                const AVCodecHWConfig *config = avcodec_get_hw_config(decoder, i);
-                if (!config)
-                    break;
-                if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && config->device_type == type) {
-                    format = config->pix_fmt;
-                    break;
-                }
-            }
-            if (format == AV_PIX_FMT_NONE)
-                continue;
-            AVBufferRef *device = ff::sharedHardwareDevice(type);
-            if (!device)
-                continue;
-            m_codec->hw_device_ctx = device;
-            m_codec->get_format = &VideoDecoder::pickFormat;
-            m_codec->opaque = this;
-            m_hwFormat = format;
-            m_hardware = true;
-            break;
-        }
+    if (hardwareType != AV_HWDEVICE_TYPE_NONE) {
+        m_codec->hw_device_ctx = hardwareDevice;
+        m_codec->get_format = &VideoDecoder::pickFormat;
+        m_codec->opaque = this;
+        m_hwFormat = hardwareFormat;
+        m_hwType = int(hardwareType);
+        m_hardware = true;
+        ++g_hardwareDecoders;
+        m_countedHardware = true;
     }
     if (!m_hardware) {
         // As many threads as cores, but one on a background thread
         // (parallel.h): thumbnails and waveforms already run side by side
         // there, and threads of their own would crowd out playback.
-        m_codec->thread_count = isBackgroundThread() ? 1 : qBound(1, QThread::idealThreadCount(), 8);
+        // The cores are shared between the software decoders open: the
+        // first gets them all, the next ones what an even split leaves, and
+        // on four threads or fewer none gets more than half.
+        const int cores = QThread::idealThreadCount();
+        int threads = 1;
+        if (!isBackgroundThread()) {
+            const int open = g_softwareDecoders.fetch_add(1) + 1;
+            m_countedThreads = true;
+            threads = qBound(1, cores / open, 8);
+            if (cores <= 4)
+                threads = qMin(threads, qMax(1, cores / 2));
+            else
+                threads = qMax(threads, 2);
+        }
+        m_codec->thread_count = threads;
         m_codec->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
     }
 
@@ -214,6 +341,14 @@ void VideoDecoder::closeCodec()
 {
     if (m_codec)
         avcodec_free_context(&m_codec);
+    if (m_countedThreads) {
+        --g_softwareDecoders;
+        m_countedThreads = false;
+    }
+    if (m_countedHardware) {
+        --g_hardwareDecoders;
+        m_countedHardware = false;
+    }
     m_hardware = false;
     m_hwFormat = AV_PIX_FMT_NONE;
 }
@@ -222,11 +357,21 @@ void VideoDecoder::fallBackToSoftware()
 {
     if (!m_hardware)
         return;
+    {
+        // The next decoder for this file needn't find out again.
+        QMutexLocker lock(&g_failedMutex);
+        g_hardwareFailed.insert(m_path);
+    }
+    if (m_hwErrored)
+        ff::hardwareDecodeResult(AVHWDeviceType(m_hwType), false);
+    m_hwErrored = false;
     if (!openCodec(false)) {
         m_open = false;
         return;
     }
-    seek(m_seekUs);
+    // Back to the frame being asked for: the last seek may be ten minutes
+    // behind it, and decoding from there froze playback at the failure.
+    seek(m_wantUs >= 0 ? m_wantUs : m_seekUs);
 }
 
 void VideoDecoder::seek(qint64 us)
@@ -248,12 +393,30 @@ bool VideoDecoder::decodeInto(AVFrame *frame, qint64 *us)
     for (int guard = 0; guard < 100'000; ++guard) {
         int result = avcodec_receive_frame(m_codec, frame);
         if (result == 0) {
+            // A1EDIT_GPU_FAIL=hw-decode: every hardware frame counts as the
+            // driver handing back a software one, the fallback's case.
+            static const bool failDecode = qgetenv("A1EDIT_GPU_FAIL").split(',').contains("hw-decode");
+            if (m_hardware && (frame->format != m_hwFormat || failDecode)) {
+                // pickFormat found the hardware can't take this stream (10-bit
+                // 4:2:2 H.264, say) and the codec went on in software, on the
+                // one thread a hardware decoder is opened with, and still
+                // marked as hardware (no frame skipping, a software twin
+                // built beside it). Opened again as a software decoder.
+                av_frame_unref(frame);
+                fallBackToSoftware();
+                return false;
+            }
             if (m_hardware && frame->format == m_hwFormat) {
                 av_frame_unref(m_transfer);
                 if (av_hwframe_transfer_data(m_transfer, frame, 0) < 0) {
                     av_frame_unref(frame);
+                    m_hwErrored = true;
                     fallBackToSoftware();
                     return false;
+                }
+                if (!m_hwReported) {
+                    m_hwReported = true;
+                    ff::hardwareDecodeResult(AVHWDeviceType(m_hwType), true);
                 }
                 av_frame_copy_props(m_transfer, frame);
                 av_frame_unref(frame);
@@ -274,10 +437,14 @@ bool VideoDecoder::decodeInto(AVFrame *frame, qint64 *us)
         if (result != AVERROR(EAGAIN)) {
             // A hardware decoder that errors is retried in software; a
             // software one that keeps erroring is a broken file, so stop.
-            if (m_hardware) {
+            // (One bad packet isn't a broken driver: a few errors pass first.)
+            if (m_hardware && ++m_failures > 3) {
+                m_hwErrored = true;
                 fallBackToSoftware();
                 return false;
             }
+            if (m_hardware)
+                continue;
             if (++m_failures > 64) {
                 m_eof = true;
                 return false;
@@ -293,6 +460,12 @@ bool VideoDecoder::decodeInto(AVFrame *frame, qint64 *us)
             avcodec_send_packet(m_codec, nullptr);
             m_inputDone = true;
             continue;
+        }
+        if (!m_hardware) {
+            // Read by the decoder (and its frame threads) with each packet.
+            const AVDiscard filter = g_fastDecode.load(std::memory_order_relaxed) ? AVDISCARD_ALL : AVDISCARD_DEFAULT;
+            if (m_codec->skip_loop_filter != filter)
+                m_codec->skip_loop_filter = filter;
         }
         if (m_packet->stream_index == m_stream && avcodec_send_packet(m_codec, m_packet) < 0 && m_hardware
             && ++m_failures > 8) {
@@ -331,6 +504,7 @@ bool VideoDecoder::position(qint64 us)
     }
 
     us = qMax<qint64>(0, us);
+    m_wantUs = us;
     const bool before = m_hasCur && us < m_curUs && !(m_promoted && us >= m_seekUs);
     const bool farAhead = m_hasCur && us > m_curUs + kForwardDecodeLimitUs && !(m_eof && !m_hasNext);
     if ((!m_hasCur && !m_hasNext) || before || farAhead) {
@@ -350,7 +524,7 @@ bool VideoDecoder::position(qint64 us)
     // that may be kept there (about what fits in its budget), so a cached
     // frame never stands in for one that was skipped.
     if (m_refill && m_codec->width > 0 && m_codec->height > 0)
-        margin = qMax(margin, m_framePeriodUs * qMin<qint64>(240, (384ll << 20) / (qint64(m_codec->width) * m_codec->height * 3 / 2)));
+        margin = qMax(margin, m_framePeriodUs * qMin<qint64>(240, (scrubBudget() * 3 / 8) / (qint64(m_codec->width) * m_codec->height * 3 / 2)));
     const bool skipAhead = m_skippable && !m_hardware && m_framePeriodUs > 0;
     for (int i = 0; i < kMaxFramesPerRequest && m_open; ++i) {
         if (!m_hasNext) {
@@ -614,7 +788,17 @@ namespace {
 // Every decoder's scrub cache together: one decoder may keep up to 384 MB,
 // all of them up to 1 GB (N clips each filling 384 MB grew without bound).
 std::atomic<qint64> g_scrubBytes{0};
-constexpr qint64 kScrubBudgetAll = 1024ll << 20;
+std::atomic<qint64> g_scrubBudgetAll{1024ll << 20};
+}
+
+void VideoDecoder::setScrubBudget(qint64 allBytes)
+{
+    g_scrubBudgetAll = qBound<qint64>(64ll << 20, allBytes, 4096ll << 20);
+}
+
+qint64 VideoDecoder::scrubBudget()
+{
+    return g_scrubBudgetAll;
 }
 
 void VideoDecoder::dropBehind()
@@ -626,7 +810,7 @@ void VideoDecoder::dropBehind()
 
 void VideoDecoder::keepBehind(qint64 from, qint64 until)
 {
-    constexpr qint64 kBudget = 384ll << 20;
+    const qint64 kScrubBudgetAll = g_scrubBudgetAll, kBudget = kScrubBudgetAll * 3 / 8;
     if (m_back.count(from))
         return;
     VideoFramePtr frame = normalize();
