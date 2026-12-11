@@ -957,6 +957,48 @@ private slots:
         QCOMPARE(state.trackName(state.find(a[0])->track), QString("V3"));
     }
 
+    void linkedDragMirrorsAcrossTheDivider()
+    {
+        // Premiere: dragging linked video from V1 up to V2 takes its audio
+        // from A1 down to A2, so it doesn't overwrite what's on A1.
+        TimelineState state = TimelineState::makeDefault();
+        const QList<int> a = state.place(fakeMedia("a", 1), -1, -1, 0, 0, 3, false);
+        const QList<int> b = state.place(fakeMedia("b", 2), -1, -1, 30, 0, 3, false);
+        QVERIFY(state.move({a[0], a[1]}, 40, -1, true));
+        QCOMPARE(state.trackName(state.find(a[0])->track), QString("V2"));
+        QCOMPARE(state.trackName(state.find(a[1])->track), QString("A2"));
+        // b's audio on A1 is untouched.
+        QCOMPARE(state.find(b[1])->start, 30);
+        QCOMPARE(state.find(b[1])->duration, state.find(b[0])->duration);
+        // Back down: both return to V1 / A1.
+        QVERIFY(state.move({a[0], a[1]}, 0, 1, true));
+        QCOMPARE(state.trackName(state.find(a[0])->track), QString("V1"));
+        QCOMPARE(state.trackName(state.find(a[1])->track), QString("A1"));
+        // Dragging the audio down mirrors the video up.
+        QVERIFY(state.move({a[1], a[0]}, 0, 1, true));
+        QCOMPARE(state.trackName(state.find(a[1])->track), QString("A2"));
+        QCOMPARE(state.trackName(state.find(a[0])->track), QString("V2"));
+        // Past the last audio track the audio stops there; the video goes on.
+        state.move({a[0], a[1]}, 0, -10, true);
+        QCOMPARE(state.trackName(state.find(a[0])->track), QString("V3"));
+        QCOMPARE(state.trackName(state.find(a[1])->track), QString("A3"));
+    }
+
+    void linkedDragMirrorStaysWhenTheMirrorTrackIsLocked()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const QList<int> a = state.place(fakeMedia("a", 1), -1, -1, 0, 0, 3, false);
+        int a2 = -1;
+        for (int t = 0; t < state.tracks.size(); ++t)
+            if (state.trackName(t) == "A2")
+                a2 = t;
+        QVERIFY(a2 >= 0);
+        state.setTrackFlag(a2, "locked", true);
+        QVERIFY(state.move({a[0], a[1]}, 0, -1, true));
+        QCOMPARE(state.trackName(state.find(a[0])->track), QString("V2"));
+        QCOMPARE(state.trackName(state.find(a[1])->track), QString("A1"));
+    }
+
     void lockedTracksRefuseEdits()
     {
         TimelineState state = TimelineState::makeDefault();

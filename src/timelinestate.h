@@ -575,7 +575,9 @@ struct TimelineState {
     bool slide(int id, qint64 delta);
     bool rateStretch(int id, bool head, qint64 delta);
     bool setLevel(const QList<int> &ids, double db, bool relative);
-    bool move(const QList<int> &ids, qint64 frames, int rows);
+    // `mirror`: clips of the other kind than ids.first() (the linked audio
+    // of dragged video) move `rows` the other way, as Premiere's drag does.
+    bool move(const QList<int> &ids, qint64 frames, int rows, bool mirror = false);
     bool trim(int id, bool head, qint64 delta, bool ripple);
     bool roll(int id, bool head, qint64 delta);
     bool slip(const QList<int> &ids, qint64 delta);
