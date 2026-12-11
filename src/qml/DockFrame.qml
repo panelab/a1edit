@@ -49,7 +49,7 @@ Item {
     function claim() {
         if (!visible || !holder)
             return
-        const item = Ui.panelItems[currentId]
+        const item = Ui.ensurePanel(currentId)
         for (let i = holder.children.length - 1; i >= 0; --i) {
             const child = holder.children[i]
             if (child !== item && Ui.panelPool)

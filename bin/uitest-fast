@@ -4,7 +4,8 @@
 #   bin/uitest-fast name ...     just these (file names without .json)
 # Prints one summary line per script; the full output of each is in
 # $UITEST_DIR/w-NAME/out.txt (default /tmp/a1edit-uitest-$USER-<checkout>).
-# Doesn't build; run bin/build first.
+# Doesn't build; run bin/build first. Delete $UITEST_DIR/seed-cache after a
+# Mesa or Qt update to warm the caches again.
 # A1EDIT_BIN points at another build (default build/a1edit).
 set -u
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -20,7 +21,7 @@ if [ $# -eq 0 ]; then set -- $(cd "$ROOT/tests/ui" && ls *.json | sed 's/\.json$
 run() {
     name=$1; W="$BASE/w-$name"; rm -rf "$W"; mkdir -p "$W"
     cp "$BASE/a.mp4" "$BASE/b.mp4" "$W/"
-    "${A1EDIT_BIN:-$ROOT/build/a1edit}" new "$W/ui.a1edit" "$W/a.mp4" "$W/b.mp4" "$W/a.mp4" >/dev/null
+    "${A1EDIT_BIN:-$ROOT/build/a1edit}" new "$W/ui.a1edit" "$W/a.mp4" "$W/b.mp4" "$W/a.mp4" >"$W/new.txt" 2>&1
     python3 - "$W/ui.a1edit" <<'PY'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p)); s = d["sequences"][0]["sequence"]
@@ -28,18 +29,47 @@ v = sorted([c for c in s["clips"] if c["video"]], key=lambda c: c["start"])
 v[0]["transOut"] = 30; v[1]["transIn"] = 30
 json.dump(d, open(p, "w"))
 PY
+    # Shader, pipeline and font caches warmed by an earlier script: six
+    # scripts compiling Mesa's shaders at once from empty caches were slow
+    # enough to trip the app's hang watchdog.
+    if [ -d "$BASE/seed-cache" ]; then cp -R "$BASE/seed-cache" "$W/cache"; fi
+    # A display of its own. xvfb-run -a picks a free number by looking for
+    # lock files, so scripts started in the same second could pick the same
+    # one, and the first to finish took the server from the others. Xvfb's
+    # -displayfd takes the number atomically and reports it.
+    Xvfb -displayfd 3 -screen 0 1920x1200x24 -nolisten tcp 3>"$W/display" 2>"$W/xvfb.txt" &
+    xpid=$!
+    for _ in $(seq 100); do [ -s "$W/display" ] && break; sleep 0.1; done
     start=$(date +%s)
-    A1EDIT_HOME="$W" HOME="$W" XDG_STATE_HOME="$W/state" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" QT_QPA_PLATFORM=xcb \
+    DISPLAY=":$(head -n1 "$W/display")" \
+        A1EDIT_HOME="$W" HOME="$W" XDG_STATE_HOME="$W/state" XDG_CONFIG_HOME="$W/config" XDG_CACHE_HOME="$W/cache" QT_QPA_PLATFORM=xcb \
         QT_FORCE_STDERR_LOGGING=1 A1EDIT_SCRIPT="$ROOT/tests/ui/$name.json" \
-        timeout 150 xvfb-run -a -s "-screen 0 1920x1200x24" "${A1EDIT_BIN:-$ROOT/build/a1edit}" "$W/ui.a1edit" >"$W/out.txt" 2>"$W/err.txt"
+        timeout 150 "${A1EDIT_BIN:-$ROOT/build/a1edit}" "$W/ui.a1edit" >"$W/out.txt" 2>"$W/err.txt"
     rc=$?
+    kill "$xpid" 2>/dev/null; wait "$xpid" 2>/dev/null
+    # The first script to finish leaves its caches for the rest. Only the
+    # compiler caches: thumbnails, waveforms and conformed audio stay per run.
+    if [ ! -d "$BASE/seed-cache" ] && [ -d "$W/cache" ]; then
+        tmp="$BASE/seed-cache.$$"; mkdir -p "$tmp/a1edit"
+        for c in mesa_shader_cache fontconfig qmlcache; do
+            [ -d "$W/cache/$c" ] && cp -R "$W/cache/$c" "$tmp/"
+        done
+        cp "$W"/cache/a1edit/pipelines-*.qtcache "$tmp/a1edit/" 2>/dev/null
+        mv -T "$tmp" "$BASE/seed-cache" 2>/dev/null || rm -rf "$tmp"
+    fi
     {
         echo "== $name rc=$rc $(($(date +%s) - start))s $(grep -c '  pass' "$W/out.txt") pass, $(grep -c FAIL "$W/out.txt") FAIL"
         grep -E "FAIL|error" "$W/out.txt" | head -5
     } >"$W/summary.txt"
 }
 export -f run; export ROOT BASE
-printf "%s\n" "$@" | xargs -P "${UITEST_JOBS:-6}" -I{} bash -c 'run {}'
+# With no warm caches yet, run the first script alone to make them.
+if [ ! -d "$BASE/seed-cache" ] && [ $# -gt 1 ]; then
+    run "$1"
+    printf "%s\n" "${@:2}" | xargs -P "${UITEST_JOBS:-6}" -I{} bash -c 'run {}'
+else
+    printf "%s\n" "$@" | xargs -P "${UITEST_JOBS:-6}" -I{} bash -c 'run {}'
+fi
 status=0
 for n in "$@"; do
     cat "$BASE/w-$n/summary.txt"

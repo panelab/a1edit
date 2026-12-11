@@ -315,8 +315,12 @@ QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, cons
         args << "-c:v" << "libx264" << "-preset" << "veryfast" << "-tune" << "zerolatency" << "-pix_fmt" << "yuv420p" << "-b:v"
          << QString("%1k").arg(kbps) << "-maxrate" << QString("%1k").arg(kbps) << "-bufsize" << QString("%1k").arg(kbps / 2)
          << "-g" << QString::number(std::max(1, int(std::lround(fps)))) << "-fps_mode" << "cfr" << "-r" << rate;
+    // FFmpeg 8 leaves the sound's wall-clock stamps at the epoch while the
+    // pictures start at 0 (the receiver then found no sound), and they step
+    // back now and then (a pipe read in uneven chunks), which its AAC
+    // encoder drops. Start the sound at 0 and make its stamps continuous.
     if (audio)
-        args << "-c:a" << "aac" << "-b:a" << "160k";
+        args << "-af" << "asetpts=PTS-STARTPTS,aresample=async=1" << "-c:a" << "aac" << "-b:a" << "160k";
     args << "-f" << "mpegts" << url(s);
     return args;
 }
@@ -551,7 +555,23 @@ void SrtStream::flattenLoop()
 
 void SrtStream::clockLoop()
 {
+    // Each pipe gets its own thread. FFmpeg 7 and later stop reading one
+    // input while the muxer waits for the other: one thread writing both in
+    // turn sat on a full video pipe while ffmpeg waited for sound, and the
+    // stream froze after half a second (FFmpeg 6 read each input on its
+    // own thread and never pushed back).
+    using Clock = std::chrono::steady_clock;
+    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
+    const auto start = Clock::now();
+    // Waits for the next tick (or a stop); behind (ffmpeg was slow, or
+    // waiting for a receiver), it carries on from now rather than bursting.
+    auto tick = [this, period](Clock::time_point &next) {
+        next = std::max(next + period, Clock::now() - period);
+        std::unique_lock lock(m_tickMutex);
+        m_tick.wait_until(lock, next, [this] { return bool(m_stop); });
+    };
 #ifdef Q_OS_UNIX
+    using Pipe = int;
     // Opened read-write and non-blocking: the open never waits for ffmpeg,
     // and a write never outlasts a stop.
     const int videoFd = m_video ? ::open(QFile::encodeName(m_videoFifo).constData(), O_RDWR | O_NONBLOCK) : -1;
@@ -573,14 +593,24 @@ void SrtStream::clockLoop()
         }, Qt::QueuedConnection);
         return;
     }
-    using Clock = std::chrono::steady_clock;
-    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
-    const auto start = Clock::now();
-    auto next = start;
-    qint64 audioSent = 0;
-    std::vector<float> sound;
-    while (!m_stop && (videoFd >= 0 || audioFd >= 0)) {
-        if (videoFd >= 0) {
+    const bool hasVideo = videoFd >= 0, hasAudio = audioFd >= 0;
+    auto ready = [](Pipe) { return true; };
+    auto done = [](Pipe fd) { ::close(fd); };
+#elif defined(Q_OS_WIN)
+    using Pipe = HANDLE;
+    const HANDLE videoFd = HANDLE(m_videoPipe), audioFd = HANDLE(m_audioPipe);
+    const bool hasVideo = videoFd != nullptr, hasAudio = audioFd != nullptr;
+    // Each pipe is waited for just before its first write.
+    auto ready = [this](Pipe pipe) { return connectPipe(pipe, m_stop); };
+    // Disconnected here so ffmpeg sees the end; stop() closes the handles.
+    auto done = [](Pipe pipe) { DisconnectNamedPipe(pipe); };
+#endif
+#if defined(Q_OS_UNIX) || defined(Q_OS_WIN)
+    auto videoLoop = [&] {
+        if (!ready(videoFd))
+            return done(videoFd);
+        auto next = start;
+        while (!m_stop) {
             QImage picture;
             {
                 std::lock_guard lock(m_mutex);
@@ -589,8 +619,17 @@ void SrtStream::clockLoop()
             if (!writeAll(videoFd, reinterpret_cast<const char *>(picture.constBits()), size_t(picture.sizeInBytes()), m_stop))
                 break;
             ++m_written;
+            tick(next);
         }
-        if (audioFd >= 0) {
+        done(videoFd);
+    };
+    auto audioLoop = [&] {
+        if (!ready(audioFd))
+            return done(audioFd);
+        auto next = start;
+        qint64 audioSent = 0;
+        std::vector<float> sound;
+        while (!m_stop) {
             // The sound up to now: the mix, padded with silence while paused.
             const qint64 due = qint64(std::chrono::duration<double>(Clock::now() - start).count() * kRate);
             const int frames = int(std::clamp<qint64>(due - audioSent, 0, kRate));
@@ -601,62 +640,16 @@ void SrtStream::clockLoop()
                     break;
                 audioSent += frames;
             }
+            tick(next);
         }
-        // Behind (ffmpeg was slow, or waiting for a receiver): carry on from
-        // now rather than bursting to catch up.
-        next = std::max(next + period, Clock::now() - period);
-        std::unique_lock lock(m_tickMutex);
-        m_tick.wait_until(lock, next, [this] { return bool(m_stop); });
-    }
-    if (videoFd >= 0)
-        ::close(videoFd);
-    if (audioFd >= 0)
-        ::close(audioFd);
-#elif defined(Q_OS_WIN)
-    const HANDLE videoPipe = HANDLE(m_videoPipe), audioPipe = HANDLE(m_audioPipe);
-    using Clock = std::chrono::steady_clock;
-    const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / m_fps));
-    const auto start = Clock::now();
-    auto next = start;
-    qint64 audioSent = 0;
-    std::vector<float> sound;
-    // ffmpeg opens the video input first, then the sound: each pipe is
-    // waited for just before its first write.
-    bool videoReady = false, audioReady = false;
-    while (!m_stop && (videoPipe || audioPipe)) {
-        if (videoPipe) {
-            if (!videoReady && !(videoReady = connectPipe(videoPipe, m_stop)))
-                break;
-            QImage picture;
-            {
-                std::lock_guard lock(m_mutex);
-                picture = m_latest;
-            }
-            if (!writeAll(videoPipe, reinterpret_cast<const char *>(picture.constBits()), size_t(picture.sizeInBytes()), m_stop))
-                break;
-            ++m_written;
-        }
-        if (audioPipe) {
-            if (!audioReady && !(audioReady = connectPipe(audioPipe, m_stop)))
-                break;
-            const qint64 due = qint64(std::chrono::duration<double>(Clock::now() - start).count() * kRate);
-            const int frames = int(std::clamp<qint64>(due - audioSent, 0, kRate));
-            if (frames > 0) {
-                sound.resize(size_t(frames) * 2);
-                ring().take(sound.data(), frames);
-                if (!writeAll(audioPipe, reinterpret_cast<const char *>(sound.data()), sound.size() * sizeof(float), m_stop))
-                    break;
-                audioSent += frames;
-            }
-        }
-        next = std::max(next + period, Clock::now() - period);
-        std::unique_lock lock(m_tickMutex);
-        m_tick.wait_until(lock, next, [this] { return bool(m_stop); });
-    }
-    // Disconnected here so ffmpeg sees the end; stop() closes the handles.
-    if (videoPipe)
-        DisconnectNamedPipe(videoPipe);
-    if (audioPipe)
-        DisconnectNamedPipe(audioPipe);
+        done(audioFd);
+    };
+    std::thread audio;
+    if (hasAudio)
+        audio = std::thread(audioLoop);
+    if (hasVideo)
+        videoLoop();
+    if (audio.joinable())
+        audio.join();
 #endif
 }

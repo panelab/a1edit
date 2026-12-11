@@ -425,7 +425,8 @@ void lowerPriority(QProcess *process)
         args->flags |= BELOW_NORMAL_PRIORITY_CLASS;
     });
 #elif defined(Q_OS_UNIX)
-    process->setChildProcessModifier([] { (void)::nice(10); });
+    // Refused (-1) only past RLIMIT_NICE; the job then runs at normal priority.
+    process->setChildProcessModifier([] { if (::nice(10) == -1) {} });
 #else
     Q_UNUSED(process);
 #endif

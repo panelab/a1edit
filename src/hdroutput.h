@@ -88,6 +88,7 @@ private:
     std::unique_ptr<QRhiSwapChain> m_swapChain;
     std::unique_ptr<QRhiRenderPassDescriptor> m_pass;
     std::unique_ptr<GpuRenderer> m_renderer;
+    quint64 m_trimSeen = 0;
     bool m_tried = false, m_hasSwapChain = false, m_hdrSwapChain = false;
     int m_lost = 0;          // device losses in a row (render thread)
     bool m_abandoned = false; // the render thread hung and was left behind

@@ -1,0 +1,58 @@
+#!/bin/sh
+# Remakes src/icon.icns, the macOS app icon, from src/icon.svg. Run it
+# after changing the SVG and commit both. It draws with Qt's own SVG
+# renderer, so it runs on Linux too and the macOS build needs no
+# Homebrew tools (Homebrew stopped building Intel bottles in 2026).
+#
+#   bin/make-icns            (qmake on PATH, or QT_ROOT set)
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ -n "${QT_ROOT:-}" ]; then
+    PATH="$QT_ROOT/bin:$PATH"
+fi
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+
+cat > "$W/render.cpp" <<'EOF'
+#include <QGuiApplication>
+#include <QImage>
+#include <QPainter>
+#include <QSvgRenderer>
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    QSvgRenderer svg(QString::fromLocal8Bit(argv[1]));
+    if (!svg.isValid())
+        return 1;
+    for (int size : {16, 32, 64, 128, 256, 512, 1024}) {
+        QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        svg.render(&painter);
+        painter.end();
+        if (!image.save(QStringLiteral("%1/%2.png").arg(QString::fromLocal8Bit(argv[2])).arg(size)))
+            return 2;
+    }
+    return 0;
+}
+EOF
+printf 'QT += gui svg\nCONFIG += console\nCONFIG -= app_bundle\nSOURCES = render.cpp\nTARGET = render\n' > "$W/render.pro"
+(cd "$W" && qmake render.pro >/dev/null && make -s >/dev/null)
+QT_QPA_PLATFORM=offscreen "$W/render" "$ROOT/src/icon.svg" "$W"
+
+# An .icns file is a header and PNG entries, each a type, its length and
+# the PNG bytes; iconutil writes the same thing.
+python3 - "$W" "$ROOT/src/icon.icns" <<'EOF'
+import struct, sys
+folder, out = sys.argv[1], sys.argv[2]
+types = [("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024),
+         ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512)]
+body = b""
+for kind, size in types:
+    png = open(f"{folder}/{size}.png", "rb").read()
+    body += kind.encode() + struct.pack(">I", len(png) + 8) + png
+open(out, "wb").write(b"icns" + struct.pack(">I", len(body) + 8) + body)
+EOF
+echo "Wrote $ROOT/src/icon.icns"

@@ -22,7 +22,8 @@ if [ -n "${QT_ROOT:-}" ]; then
 fi
 mkdir -p "$BUILD" "$ROOT/dist"
 
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
+cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr \
+    ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"}
 cmake --build "$BUILD" --parallel
 
 # ---- AppImage: Qt, its QML and plugins, FFmpeg and its codecs bundled ----
@@ -69,12 +70,22 @@ fi
 export EXTRA_QT_MODULES="svg"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export LDAI_OUTPUT="$ROOT/dist/A1Edit-$VERSION-$ARCH.AppImage"
+# BtbN's FFmpeg (the CI's) loads VA-API through stubs that abort the whole
+# process when libva is missing, rather than linking it: bundle it, as the
+# AppImage did when it linked Ubuntu's FFmpeg. libdrm, libvulkan and libxcb
+# come with every desktop and stay the system's.
+VA_LIBS=""
+for lib in libva.so.2 libva-drm.so.2 libva-x11.so.2; do
+    path="$(ldconfig -p | awk -v l="$lib" '$1 == l {print $NF; exit}')"
+    [ -n "$path" ] && VA_LIBS="$VA_LIBS --library $path"
+done
 rm -f "$LDAI_OUTPUT"
 (cd "$BUILD" && "linuxdeploy-$ARCH.AppImage" --appdir "$APPDIR" \
     --executable "$APPDIR/usr/bin/a1edit" --executable "$APPDIR/usr/bin/ffmpeg" --executable "$APPDIR/usr/bin/ffprobe" \
     --desktop-file "$APPDIR/usr/share/applications/a1edit.desktop" \
     --icon-file "$APPDIR/usr/share/icons/hicolor/scalable/apps/a1edit.svg" \
     ${WAYLAND_GL:+--deploy-deps-only "$WAYLAND_GL"} \
+    $VA_LIBS \
     --plugin qt --output appimage)
 # The AppImage must carry it, or OpenGL on Wayland is back to failing.
 if [ -n "$WAYLAND_GL" ] && [ ! -e "$APPDIR/usr/plugins/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so" ]; then
@@ -107,7 +118,7 @@ Maintainer: Pane Labs <https://github.com/panelab>
 Section: video
 Priority: optional
 Homepage: https://github.com/panelab/a1edit
-Depends: libc6, libgl1, libegl1, libfontconfig1, libfreetype6, libxkbcommon0, libx11-6, libx11-xcb1, libglib2.0-0t64 | libglib2.0-0, libdbus-1-3
+Depends: libc6, libgl1, libegl1, libfontconfig1, libfreetype6, libxkbcommon0, libx11-6, libx11-xcb1, libglib2.0-0t64 | libglib2.0-0, libdbus-1-3, libva2, libva-drm2, libva-x11-2, libdrm2, libvulkan1, libxcb1, libxcb-shm0, libxcb-shape0, libxcb-xfixes0
 Installed-Size: $(du -sk "$DEB" | cut -f1)
 Description: Video editor with a multitrack timeline
  A1Edit is a GPU-rendered non-linear video editor written in C++ and Qt

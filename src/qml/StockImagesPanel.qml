@@ -29,7 +29,13 @@ Rectangle {
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Stock Media"
         : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit Stock Media"
 
-    function reload() { page = 0; hasNext = false; items = []; message = ""; more() }
+    // A new search goes out even while another is loading (search() cancels
+    // it): waiting for it dropped the typed words, and the panel stayed
+    // empty when the older search's results came back for other words.
+    function reload() {
+        page = 0; hasNext = false; items = []; message = ""
+        openverse.search("images", query, 1, licenseMode, category)
+    }
     function more() { if (!openverse.imagesBusy) openverse.search("images", query, page + 1, licenseMode, category) }
     onVisibleChanged: if (visible && items.length === 0 && !openverse.imagesBusy) reload()
 
@@ -196,11 +202,12 @@ Rectangle {
                     clip: true
                     // A soft pulse where the thumbnail will be, until it's in.
                     Rectangle {
+                        id: pulse
                         anchors.fill: parent
                         visible: thumb.status !== Image.Ready
                         color: Style.raised
                         SequentialAnimation on opacity {
-                            running: parent.visible && thumb.status === Image.Loading
+                            running: pulse.visible && thumb.status === Image.Loading
                             loops: Animation.Infinite
                             NumberAnimation { from: 0.45; to: 1; duration: 650; easing.type: Easing.InOutSine }
                             NumberAnimation { from: 1; to: 0.45; duration: 650; easing.type: Easing.InOutSine }

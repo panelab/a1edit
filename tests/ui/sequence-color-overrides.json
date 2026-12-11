@@ -9,18 +9,18 @@
   "wait": 300
  },
  {
-  "check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite') !== null && Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite').currentIndex === 0",
+  "check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmSeqGraphicsWhite') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmSeqGraphicsWhite').currentIndex === 0",
   "note": "Graphics White starts at Same as Project"
  },
  {
-  "eval": "Ui.transitionClipboard.find(colorManagementPanel, 'cmSeqGraphicsWhite').activated(3); Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareEffects').activated(2)"
+  "eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmSeqGraphicsWhite').activated(3); Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareEffects').activated(2)"
  },
  {
   "check": "timeline.sequenceSettings.graphicsWhite === 300 && timeline.sequenceSettings.awareEffects === 'off'",
   "note": "Graphics White Override and Color Space Aware Effects are the sequence's own"
  },
  {
-  "eval": "colorManagementPanel.setSeq('workingColorSpace', 'rec2100pq'); colorManagementPanel.saveColorPreset('HDR Promo')"
+  "eval": "Ui.ensurePanel('colorManagement').setSeq('workingColorSpace', 'rec2100pq'); Ui.ensurePanel('colorManagement').saveColorPreset('HDR Promo')"
  },
  {
   "check": "prefs.colorSetupPresets.length === 1 && prefs.colorSetupPresets[0].name === 'HDR Promo' && prefs.colorSetupPresets[0].values.graphicsWhite === 300 && prefs.colorSetupPresets[0].values.workingColorSpace === 'rec2100pq'",
@@ -34,7 +34,7 @@
   "note": "undo puts the sequence back"
  },
  {
-  "eval": "Ui.transitionClipboard.find(colorManagementPanel, 'cmPreset').activated(1)"
+  "eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmPreset').activated(1)"
  },
  {
   "check": "timeline.sequenceSettings.graphicsWhite === 300 && timeline.sequenceSettings.workingColorSpace === 'rec2100pq' && timeline.sequenceSettings.awareEffects === 'off'",

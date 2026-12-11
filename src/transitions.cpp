@@ -931,6 +931,15 @@ Packed pack(const Params &p, QSizeF sequence, QSizeF output)
 
 namespace {
 
+// std::min, std::max and std::clamp by value. They return references, and
+// MSVC 14.52 for ARM64 miscompiled one inlined deep in the shader code below:
+// it loaded the float at the address it meant to pick (1.0f, 0x3f800000)
+// and read through it: Earthquake crashed on Windows ARM64. Same results,
+// NaN included: lesser(a, b) is std::min(a, b).
+template <typename T> inline T lesser(T a, T b) { return b < a ? b : a; }
+template <typename T> inline T greater(T a, T b) { return a < b ? b : a; }
+template <typename T> inline T within(T v, T lo, T hi) { return v < lo ? lo : hi < v ? hi : v; }
+
 struct vec2 {
     float x = 0, y = 0;
     vec2() = default;
@@ -980,7 +989,7 @@ inline float length(vec2 a) { return std::sqrt(dot(a, a)); }
 inline vec3 normalize(vec3 a) { return a / std::sqrt(dot(a, a)); }
 inline vec2 normalize(vec2 a) { return a * (1.0f / length(a)); }
 inline vec3 cross(vec3 a, vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-inline float clamp(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
+inline float clamp(float v, float lo, float hi) { return lesser(greater(v, lo), hi); }
 inline vec2 clamp(vec2 v, vec2 lo, vec2 hi) { return {clamp(v.x, lo.x, hi.x), clamp(v.y, lo.y, hi.y)}; }
 inline vec3 clamp(vec3 v, float lo, float hi) { return {clamp(v.x, lo, hi), clamp(v.y, lo, hi), clamp(v.z, lo, hi)}; }
 inline float mix(float a, float b, float t) { return a + (b - a) * t; }
@@ -993,11 +1002,11 @@ inline float mod(float a, float b) { return a - b * std::floor(a / b); }
 inline vec2 floor(vec2 v) { return {std::floor(v.x), std::floor(v.y)}; }
 inline vec2 abs(vec2 v) { return {std::fabs(v.x), std::fabs(v.y)}; }
 inline vec3 abs(vec3 v) { return {std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)}; }
-inline vec2 max(vec2 a, vec2 b) { return {std::max(a.x, b.x), std::max(a.y, b.y)}; }
-inline vec2 min(vec2 a, vec2 b) { return {std::min(a.x, b.x), std::min(a.y, b.y)}; }
-inline vec4 max(vec4 a, vec4 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z), std::max(a.w, b.w)}; }
-inline vec4 min(vec4 a, vec4 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z), std::min(a.w, b.w)}; }
-inline vec3 min(vec3 a, vec3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+inline vec2 max(vec2 a, vec2 b) { return {greater(a.x, b.x), greater(a.y, b.y)}; }
+inline vec2 min(vec2 a, vec2 b) { return {lesser(a.x, b.x), lesser(a.y, b.y)}; }
+inline vec4 max(vec4 a, vec4 b) { return {greater(a.x, b.x), greater(a.y, b.y), greater(a.z, b.z), greater(a.w, b.w)}; }
+inline vec4 min(vec4 a, vec4 b) { return {lesser(a.x, b.x), lesser(a.y, b.y), lesser(a.z, b.z), lesser(a.w, b.w)}; }
+inline vec3 min(vec3 a, vec3 b) { return {lesser(a.x, b.x), lesser(a.y, b.y), lesser(a.z, b.z)}; }
 inline vec3 pow(vec3 a, float e) { return {std::pow(a.x, e), std::pow(a.y, e), std::pow(a.z, e)}; }
 inline float sign(float v) { return v > 0 ? 1.0f : v < 0 ? -1.0f : 0.0f; }
 inline float smoothstep(float e0, float e1, float x)
@@ -1009,8 +1018,8 @@ inline float smoothstep(float e0, float e1, float x)
 // What transition_modern.glsl needs of GLSL on floats, with compound
 // assignment and negation on the vectors.
 inline float abs(float v) { return std::fabs(v); }
-inline float min(float a, float b) { return std::min(a, b); }
-inline float max(float a, float b) { return std::max(a, b); }
+inline float min(float a, float b) { return lesser(a, b); }
+inline float max(float a, float b) { return greater(a, b); }
 inline float floor(float v) { return std::floor(v); }
 inline float sqrt(float v) { return std::sqrt(v); }
 inline float sin(float v) { return std::sin(v); }
@@ -1032,7 +1041,7 @@ inline vec3 &operator+=(vec3 &a, vec3 b) { return a = a + b; }
 inline vec4 &operator+=(vec4 &a, vec4 b) { return a = a + b; }
 inline vec2 &operator*=(vec2 &a, float s) { return a = a * s; }
 inline vec2 mix(vec2 a, vec2 b, float t) { return a + (b - a) * t; }
-inline vec3 max(vec3 a, vec3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+inline vec3 max(vec3 a, vec3 b) { return {greater(a.x, b.x), greater(a.y, b.y), greater(a.z, b.z)}; }
 inline vec3 clamp(vec3 v, vec3 lo, vec3 hi) { return {clamp(v.x, lo.x, hi.x), clamp(v.y, lo.y, hi.y), clamp(v.z, lo.z, hi.z)}; }
 
 constexpr float PI = 3.14159265359f;
@@ -1058,8 +1067,8 @@ struct Picture {
         const float fx = p.x * width - 0.5f, fy = p.y * height - 0.5f;
         const float x0f = std::floor(fx), y0f = std::floor(fy);
         const float ax = fx - x0f, ay = fy - y0f;
-        const int x0 = std::clamp(int(x0f), 0, width - 1), x1 = std::clamp(int(x0f) + 1, 0, width - 1);
-        const int y0 = std::clamp(int(y0f), 0, height - 1), y1 = std::clamp(int(y0f) + 1, 0, height - 1);
+        const int x0 = within(int(x0f), 0, width - 1), x1 = within(int(x0f) + 1, 0, width - 1);
+        const int y0 = within(int(y0f), 0, height - 1), y1 = within(int(y0f) + 1, 0, height - 1);
         return mix(mix(texel(x0, y0), texel(x1, y0), ax), mix(texel(x0, y1), texel(x1, y1), ax), ay);
     }
 };
@@ -1129,7 +1138,7 @@ struct Shader {
     static float boxDistance(vec2 q, vec2 extent)
     {
         const vec2 d = abs(q) - extent;
-        return length(max(d, vec2(0.0f))) + std::min(std::max(d.x, d.y), 0.0f);
+        return length(max(d, vec2(0.0f))) + lesser(greater(d.x, d.y), 0.0f);
     }
 
     static float cellOrder(int kind, float i, float j, float cols, float rows)
@@ -1142,7 +1151,7 @@ struct Shader {
             const float index = j * cols + (mod(j, 2.0f) < 0.5f ? i : cols - 1 - i);
             return (index + 0.5f) / (cols * rows);
         }
-        const float k = std::min(std::min(i, j), std::min(cols - 1 - i, rows - 1 - j));
+        const float k = lesser(lesser(i, j), lesser(cols - 1 - i, rows - 1 - j));
         const float before = cols * rows - (cols - 2 * k) * (rows - 2 * k);
         const float w = cols - 2 * k, h = rows - 2 * k;
         const float x = i - k, y = j - k;
@@ -1169,7 +1178,7 @@ struct Shader {
                          : index == 3 ? vec2(0, -1) : index == 4 ? vec2(r, r) : index == 5 ? vec2(-r, r)
                          : index == 6 ? vec2(r, -r) : vec2(-r, -r);
             const float s0 = 0, s1 = dot(vec2(size.x, 0), u), s2 = dot(vec2(0, size.y), u), s3 = dot(size, u);
-            const float lo = std::min(std::min(s0, s1), std::min(s2, s3)), hi = std::max(std::max(s0, s1), std::max(s2, s3));
+            const float lo = lesser(lesser(s0, s1), lesser(s2, s3)), hi = greater(greater(s0, s1), greater(s2, s3));
             return dot(P, u) - (lo + t * (hi - lo));
         }
         if (kind == 3)
@@ -1177,8 +1186,8 @@ struct Shader {
         if (kind == 4)
             return boxDistance(P - C, reach * t);
         if (kind == 6) {
-            const vec2 arm = reach * std::min(2 * t, 1.0f), thick = reach * (t * t);
-            return std::min(boxDistance(P - C, vec2(arm.x, thick.y)), boxDistance(P - C, vec2(thick.x, arm.y)));
+            const vec2 arm = reach * lesser(2 * t, 1.0f), thick = reach * (t * t);
+            return lesser(boxDistance(P - C, vec2(arm.x, thick.y)), boxDistance(P - C, vec2(thick.x, arm.y)));
         }
         if (kind == 7) {
             const vec2 h = max(reach * (2 * t), vec2(0.001f));
@@ -1194,12 +1203,12 @@ struct Shader {
                 return sign(diff) * arcDistance(r, std::fabs(diff));
             }
             a = a < 0 ? a + 2 * PI : a;
-            const float segment = kind == 14 ? 2 * PI / std::max(shape.x, 1.0f) : 2 * PI;
+            const float segment = kind == 14 ? 2 * PI / greater(shape.x, 1.0f) : 2 * PI;
             const float local = mod(a, segment);
             const float sweep = t * segment;
             if (local <= sweep)
-                return -arcDistance(r, std::min(local, sweep - local));
-            return arcDistance(r, std::min(local - sweep, segment - local));
+                return -arcDistance(r, lesser(local, sweep - local));
+            return arcDistance(r, lesser(local - sweep, segment - local));
         }
 
         const vec2 cs = canonicalSize();
@@ -1208,19 +1217,19 @@ struct Shader {
         if (kind == 2)
             return std::fabs(Q.x - cs.x * 0.5f) - t * cs.x * 0.5f;
         if (kind == 15) {
-            const float diff = std::atan2(Q.y, std::max(Q.x, 0.0001f)) - t * PI * 0.5f;
+            const float diff = std::atan2(Q.y, greater(Q.x, 0.0001f)) - t * PI * 0.5f;
             return sign(diff) * arcDistance(length(Q), std::fabs(diff));
         }
         if (kind == 12) {
             const vec2 q = Q - cs * t;
-            return length(max(q, vec2(0.0f))) + std::min(std::max(q.x, q.y), 0.0f);
+            return length(max(q, vec2(0.0f))) + lesser(greater(q.x, q.y), 0.0f);
         }
         if (kind == 8) {
-            const float band = std::floor(c.y * std::max(shape.x, 1.0f));
+            const float band = std::floor(c.y * greater(shape.x, 1.0f));
             return mod(band, 2.0f) < 0.5f ? Q.x - t * cs.x : (cs.x - Q.x) - t * cs.x;
         }
         if (kind == 19) {
-            const float bandHeight = cs.y / std::max(shape.x, 1.0f);
+            const float bandHeight = cs.y / greater(shape.x, 1.0f);
             return mod(Q.y, bandHeight) - t * (bandHeight + 2) + 1;
         }
         if (kind == 9 || kind == 10) {
@@ -1246,7 +1255,7 @@ struct Shader {
                     if ((di == 0 && dj == 0) || other.x < 0 || other.y < 0 || other.x > grid.x - 1 || other.y > grid.y - 1)
                         continue;
                     if ((cellOrder(kind, other.x, other.y, grid.x, grid.y) < t) != shown)
-                        nearest = std::min(nearest, boxDistance(Q - (other + 0.5f) * cell, cell * 0.5f));
+                        nearest = lesser(nearest, boxDistance(Q - (other + 0.5f) * cell, cell * 0.5f));
                 }
             return shown ? -nearest : nearest;
         }
@@ -1263,7 +1272,7 @@ struct Shader {
                 const float a = std::atan2(v.y, v.x);
                 const float phase = hash(vec2(fk, 3.5f)) * 6.2831853f;
                 const float ragged = 1 + 0.09f * (std::sin(5 * a + phase) + std::sin(9 * a + 2 * phase));
-                best = std::min(best, length(v) - radius * ragged);
+                best = lesser(best, length(v) - radius * ragged);
             }
             return best;
         }
@@ -1285,7 +1294,7 @@ struct Shader {
         const float R = 0.12f;
         const float reach = t * (length(vec2(aspect, 1)) + R + 4 / cs.y);
         const float x = dot(P, n);
-        const float start = x + std::max(-P.x / n.x, -P.y / n.y);
+        const float start = x + greater(-P.x / n.x, -P.y / n.y);
         const float aa = timing.w;
         const float rim = coverAt((x - (reach - R)) * cs.y, aa);
         const float theta = std::asin(clamp((reach - x) / R, 0.0f, 1.0f));
@@ -1318,7 +1327,7 @@ struct Shader {
         if (kind == 31)
             return c.x >= 1 - t ? canonicalB(vec2(c.x - 1 + t, c.y)) : canonicalA(c);
         if (kind == 32) {
-            const bool fromLeft = mod(std::floor(c.y * std::max(shape.x, 1.0f)), 2.0f) > 0.5f;
+            const bool fromLeft = mod(std::floor(c.y * greater(shape.x, 1.0f)), 2.0f) > 0.5f;
             if (fromLeft)
                 return c.x <= t ? canonicalB(vec2(c.x + 1 - t, c.y)) : canonicalA(c);
             return c.x >= 1 - t ? canonicalB(vec2(c.x - 1 + t, c.y)) : canonicalA(c);
@@ -1374,7 +1383,7 @@ struct Shader {
             }
             return color;
         }
-        const float bands = std::max(std::floor(shape.x + 0.5f), 1.0f);
+        const float bands = greater(std::floor(shape.x + 0.5f), 1.0f);
         const float angle = t * PI;
         const bool back = angle > PI * 0.5f;
         const float turn = back ? angle - PI : angle;
@@ -1422,7 +1431,7 @@ struct Shader {
     static vec4 addLight(vec4 base, vec3 light)
     {
         const vec3 rgb = min(base.rgb() + light, vec3(1.0f));
-        return vec4(rgb, std::max(base.w, std::max(rgb.x, std::max(rgb.y, rgb.z))));
+        return vec4(rgb, greater(base.w, greater(rgb.x, greater(rgb.y, rgb.z))));
     }
     vec2 mobius(vec3 d, vec3 middle, float apart, float s, float way) const
     {
@@ -1479,7 +1488,7 @@ struct Shader {
             const vec3 e1 = normalize(cross(up, middle));
             const vec3 e2 = cross(middle, e1);
             const float around = std::atan2(dot(d, e2), dot(d, e1));
-            const float rays = std::pow(std::fabs(std::sin(around * std::max(std::floor(shape.y + 0.5f), 1.0f) * 0.5f)), 6.0f);
+            const float rays = std::pow(std::fabs(std::sin(around * greater(std::floor(shape.y + 0.5f), 1.0f) * 0.5f)), 6.0f);
             const float glow = std::exp(-apart * 1.5f);
             return addLight(base, vec3(1.0f, 0.95f, 0.85f) * ((rays * 0.7f + 0.3f) * glow * swell * 1.5f));
         }
@@ -1508,10 +1517,10 @@ struct Shader {
         if (kind == 41)
             return min(a * wa + b * wb, vec4(1.0f));
         if (kind == 43) {
-            const vec2 aspect(frame.x / std::max(frame.y, 1.0f), 1.0f);
+            const vec2 aspect(frame.x / greater(frame.y, 1.0f), 1.0f);
             const vec2 c(center.x, center.y);
             const float reach = length(max(c, vec2(1.0f, 1.0f) - c) * aspect);
-            float d = clamp(length((p - c) * aspect) / std::max(reach, 1e-4f), 0.0f, 1.0f);
+            float d = clamp(length((p - c) * aspect) / greater(reach, 1e-4f), 0.0f, 1.0f);
             if (timing.z > 0.5f) d = 1 - d;
             return mix(a, b, clamp(t * (1 + shape.x) - d * shape.x, 0.0f, 1.0f));
         }
@@ -1595,7 +1604,7 @@ QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF
             for (int x = 0; x < size.width(); ++x) {
                 vec4 c = shader.main(vec2((x + 0.5f) / w, (y + 0.5f) / h));
                 const float alpha = clamp(c.w, 0.0f, 1.0f);
-                auto channel = [&](float v) { return int(clamp(std::min(v, alpha), 0.0f, 1.0f) * 255 + 0.5f); };
+                auto channel = [&](float v) { return int(clamp(lesser(v, alpha), 0.0f, 1.0f) * 255 + 0.5f); };
                 line[x] = qRgba(channel(c.x), channel(c.y), channel(c.z), int(alpha * 255 + 0.5f));
             }
         }

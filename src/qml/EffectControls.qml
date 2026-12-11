@@ -81,6 +81,10 @@ Item {
     onSelectedEffectChanged: {
         // A Transform effect picked gets the Program Monitor's box.
         Ui.pickedEffect = selectedEffect
+        // Picking an effect after Window > Effect Controls focused the
+        // search field: Delete and Backspace go to the effect, not the field.
+        if (selectedEffect && searchField.activeFocus)
+            controls.forceActiveFocus()
         if (!selectedEffect)
             selectedEffects = []
         else if (!selectedEffects.some(e => e.clipId === selectedEffect.clipId && e.index === selectedEffect.index))
@@ -3485,6 +3489,14 @@ Item {
                 // or Escape is done.
                 Keys.onReturnPressed: (event) => { if (event.modifiers & Qt.ShiftModifier) area.focus = false; else event.accepted = false }
                 Keys.onEscapePressed: focus = false
+                // Typing wins over the app's one-key shortcuts (H, I, ...),
+                // which otherwise ran tools instead of typing letters.
+                Keys.onShortcutOverride: (event) => {
+                    const mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+                    if ((event.text.length > 0 && !mods) || event.key === Qt.Key_Escape || event.key === Qt.Key_Return
+                            || event.key === Qt.Key_Enter || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete)
+                        event.accepted = true
+                }
                 Timer { id: live; interval: 120; onTriggered: area.send() }
             }
         }

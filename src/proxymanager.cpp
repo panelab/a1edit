@@ -109,6 +109,7 @@ void ProxyManager::cancelAll()
     // crash exit, removes the partial file once ffmpeg has let go of it and,
     // with the queue empty, ends the run.
     if (busy()) {
+        m_cancelling = true;
         m_process.kill();
         return;
     }
@@ -220,7 +221,19 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
         Compositor::fileChanged(target);
         auto swap = [](const QString &partial, const QString &target) {
             QFile::remove(target);
-            return QFile::rename(partial, target);
+            QFile file(partial);
+            if (file.rename(target))
+                return true;
+            // Windows refuses to rename a file another process holds open
+            // without delete sharing (a virus scanner reading the new
+            // proxy); a copy only needs it readable.
+            const QString why = file.errorString();
+            if (QFile::copy(partial, target)) {
+                QFile::remove(partial); // best effort: left over, it's only a stray .partial
+                return true;
+            }
+            qInfo().noquote() << "Couldn't move" << partial << "into place:" << why;
+            return false;
         };
         if (swap(m_partial, target)) {
             Compositor::fileChanged(target);
@@ -245,9 +258,11 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
             };
             QTimer::singleShot(1000, this, [retry] { (*retry)(30); });
         }
-    } else if (!m_current.isEmpty() && m_usedHardware && status == QProcess::NormalExit) {
+    } else if (!m_current.isEmpty() && m_usedHardware && !m_cancelling) {
         // The GPU refused (a codec it doesn't decode, no encoder session
-        // left, a driver fault): the same file again, all in software.
+        // left, a driver fault) or ffmpeg crashed in its driver: the same
+        // file again, all in software. A crash used to end the job
+        // silently, without a proxy or a word.
         qInfo().noquote() << "Proxy for" << QFileInfo(m_current).fileName() << "failed on the GPU; making it in software:"
                           << QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200);
         QFile::remove(m_partial);
@@ -255,11 +270,17 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
         m_softwareNext = true;
     } else if (!m_current.isEmpty()) {
         QFile::remove(m_partial);
-        if (status == QProcess::NormalExit)
-            emit message(tr("Proxy for %1 failed: %2").arg(QFileInfo(m_current).fileName(),
-                                                             QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200)));
+        if (!m_cancelling) {
+            // A crash (status CrashExit, e.g. 0xC0000005 on Windows) used to
+            // end the job without a word; its code says what went wrong.
+            QString why = QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200);
+            if (status == QProcess::CrashExit || why.isEmpty())
+                why = (why + QStringLiteral(" (ffmpeg exit 0x%1%2)").arg(uint(code), 0, 16).arg(status == QProcess::CrashExit ? ", crashed" : "")).trimmed();
+            emit message(tr("Proxy for %1 failed: %2").arg(QFileInfo(m_current).fileName(), why));
+        }
     }
     m_partial.clear();
+    m_cancelling = false;
     next();
 }
 

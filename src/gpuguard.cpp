@@ -460,13 +460,22 @@ bool Worker::call(std::function<void()> task, int timeoutMs, const std::function
 {
     if (m_abandoned)
         return false;
-    quint64 id = 0;
-    {
-        QMutexLocker locker(&m_state->mutex);
-        id = ++m_state->posted;
-        m_state->tasks.emplace_back(id, std::move(task));
-        m_state->wake.wakeOne();
-    }
+    return wait(submit(std::move(task)), timeoutMs, keepWaiting);
+}
+
+quint64 Worker::submit(std::function<void()> task)
+{
+    QMutexLocker locker(&m_state->mutex);
+    const quint64 id = ++m_state->posted;
+    m_state->tasks.emplace_back(id, std::move(task));
+    m_state->wake.wakeOne();
+    return id;
+}
+
+bool Worker::wait(quint64 id, int timeoutMs, const std::function<bool()> &keepWaiting)
+{
+    if (m_abandoned)
+        return false;
     QElapsedTimer clock;
     clock.start();
     QMutexLocker locker(&m_state->mutex);

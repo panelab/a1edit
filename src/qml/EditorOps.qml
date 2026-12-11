@@ -37,7 +37,7 @@ QtObject {
     // The same for another panel: Ui.panelItems[panel].command(name) runs it.
     function panelCommand(panel, category, name, label, keys) {
         return { id: "panel." + panel + "." + name, label: label, category: category, keys: keys,
-                 run: () => Ui.panelItems[panel].command(name) }
+                 run: () => Ui.ensurePanel(panel).command(name) }
     }
 
     // ---- Markers ----

@@ -124,6 +124,11 @@ public:
     // before the task did. `task` must only use what it owns: after a
     // timeout it may still run, long after the caller has moved on.
     bool call(std::function<void()> task, int timeoutMs, const std::function<bool()> &keepWaiting = {});
+    // call() in two halves, so the caller can work while the task runs:
+    // submit() queues it and returns its ticket; wait() waits as call()
+    // does (a wait that ends early abandons the worker, as call() does).
+    quint64 submit(std::function<void()> task);
+    bool wait(quint64 ticket, int timeoutMs, const std::function<bool()> &keepWaiting = {});
     // Queues `task` after the others without waiting; used for cleanup that
     // must happen on the worker's thread.
     void post(std::function<void()> task);
