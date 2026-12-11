@@ -2,6 +2,9 @@
 #include <xcb/xcb.h>
 #endif
 #include <QFontDatabase>
+#if __has_include(<QtCore/private/qzipreader_p.h>)
+#include <QtCore/private/qzipreader_p.h>
+#endif
 #include <QXmlStreamReader>
 #include <QDir>
 #include <QFile>
@@ -2923,6 +2926,35 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         gpuguard::setStateFile(file);
         QVERIFY(!gpuguard::blocked("export"));
         QVERIFY(gpuguard::blockedSteps().isEmpty());
+    }
+
+    // Help > Save System Report: a .zip holds one file per part (#128), a
+    // .txt name one text file with every part under a heading.
+    void systemReportBundle()
+    {
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        const QString text = dir.filePath("report.txt");
+        QVERIFY(prefs.saveSystemReport(text));
+        QFile in(text);
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        const QByteArray all = in.readAll();
+        QVERIFY(all.contains("Machine class: ") && all.contains("==== GPU crash guard ====") && all.contains("==== a1edit.log (this run) ===="));
+#if __has_include(<QtCore/private/qzipreader_p.h>)
+        const QString zipped = dir.filePath("report.zip");
+        QVERIFY(prefs.saveSystemReport(zipped));
+        QZipReader zip(zipped);
+        QCOMPARE(zip.status(), QZipReader::NoError);
+        QStringList names;
+        for (const QZipReader::FileInfo &info : zip.fileInfoList())
+            names << info.filePath;
+        QVERIFY2(names.contains("system-report.txt"), qPrintable(names.join(',')));
+        QVERIFY(zip.fileData("system-report.txt").contains("Machine class: "));
+        // The crash guard's state file exists in tests (initTestCase).
+        QVERIFY2(names.contains("gpuguard-state.json") || !QFile::exists(gpuguard::stateFile()), qPrintable(names.join(',')));
+        for (const QString &name : names)
+            QVERIFY2(!zip.fileData(name).isEmpty(), qPrintable(name)); // empty parts are left out
+#endif
     }
 
     void machineClassAndBudgets()

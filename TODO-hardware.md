@@ -50,11 +50,14 @@ System Report` writes the file to attach.
 122, 124.
 
 **6. Tests that fail on master too**, so not from this work, but broken:
-- Unit: `srtStreamSettingsAndLoopback`.
-- UI: `audio-device-class`, `clip-menu`, `keyframe-graphs`,
-  `labels-track`, `playback-performance`, `playback-resolution-auto`,
-  `stock-loading`, `timeline-scale`.
-- `bin/uitest-fast` itself: scripts started in the same second can get
+- Unit: `srtStreamSettingsAndLoopback`. Passes on 2026-12-11 alone and in the full suite on the KVM VM (595 passed, 0 failed), and in CI on master; it failed only on the RTX desktop, so look there for a firewall or an ffmpeg without libsrt.
+- UI: fixed 2026-12-11. `audio-device-class`, `clip-menu`, `keyframe-graphs` and
+  `stock-loading` found real bugs (a duplicate command id, a dropped stock
+  search, focus kept by a search field) or test bugs (an exponential tree
+  walk, a moved Preferences page); `labels-track`, `playback-performance`,
+  `playback-resolution-auto` and `timeline-scale` failed only from the
+  X-server race below.
+- Fixed 2026-12-11: `bin/uitest-fast` itself: scripts started in the same second could get
   the same X server from `xvfb-run -a`, and the first to finish takes it
   from the others. Each run also starts with an empty shader cache, so
   six at once compile slowly enough to trip the hang watchdog on master.
@@ -123,7 +126,7 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 - [x] 33. **Delay cache pruning.** The media cache prune and stale preview sweep run 5 s after start at normal priority, alongside probes and thumbnails. *Where: `src/main.cpp:813,1019`, `src/settings.cpp:778`. Fix: wait for 60 s or the first idle moment, on `backgroundPool()`.*
 - [x] 34. **Cache the nvidia-smi answer.** It runs at every start on Linux with the NVIDIA driver, holding one of processPool's two slots for up to 3 s. *Where: `src/settings.cpp:1216-1219`. Fix: store it keyed by `/proc/driver/nvidia/version`.*
 - [x] 35. **Tell Qt Multimedia not to probe GPU video APIs.** A1Edit uses it only for audio, yet its FFmpeg backend probes VDPAU, CUDA, VA-API, QSV and Vulkan, including the VA-API path that can hang on NVIDIA Linux. Quit then waits on it with no timeout. *Where: `src/main.cpp:295-303,1433`. Fix: set `QT_FFMPEG_DECODING_HW_DEVICE_TYPES` and `QT_FFMPEG_ENCODING_HW_DEVICE_TYPES` to empty before `QGuiApplication`; use a timed wait at quit.*
-- [x] 36. **Measure startup on a slow machine in CI.** *Fix: a job that runs with `A1EDIT_PERF=1` under a 2-core, 4 GB cgroup limit and fails when the first frame takes longer than a set time.* **Left: `bin/startup-bench` and the CI step exist; the step has not run in CI yet.**
+- [x] 36. **Measure startup on a slow machine in CI.** *Fix: a job that runs with `A1EDIT_PERF=1` under a 2-core, 4 GB cgroup limit and fails when the first frame takes longer than a set time.* Ran in CI on 2026-12-11 (master, Linux x86_64): median 1791 ms against the 20 s limit, held to 2 CPUs and 4 GB. On the KVM VM in the matrix: 3331 ms.
 
 ## H4. RAM budgets
 
@@ -258,6 +261,6 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 
 ## H18. Testing across vendors
 
-- [x] 126. **Keep a hardware test matrix.** *Fix: a `docs/hardware-matrix.md` listing each machine tried (CPU, GPU, driver, OS, RAM, disk), the renderer chosen, decode and encode paths, first-frame time, and pass or fail for: start, open a 4K HEVC project, play, scrub, export H.264 GPU, export 10-bit HEVC. Minimum rows: NVIDIA Maxwell and RTX, Radeon RX 500 and RX 6000, Ryzen 5700G, Intel HD 4000, Intel UHD 620, Intel Arc, M1, Intel Mac with Iris, Linux Mesa radeonsi / iris / nouveau, a VirtualBox VM, a 4 GB Celeron with a hard disk.* **Left: one row (my machine); every other machine is still to try.**
+- [x] 126. **Keep a hardware test matrix.** *Fix: a `docs/hardware-matrix.md` listing each machine tried (CPU, GPU, driver, OS, RAM, disk), the renderer chosen, decode and encode paths, first-frame time, and pass or fail for: start, open a 4K HEVC project, play, scrub, export H.264 GPU, export 10-bit HEVC. Minimum rows: NVIDIA Maxwell and RTX, Radeon RX 500 and RX 6000, Ryzen 5700G, Intel HD 4000, Intel UHD 620, Intel Arc, M1, Intel Mac with Iris, Linux Mesa radeonsi / iris / nouveau, a VirtualBox VM, a 4 GB Celeron with a hard disk.* **Left: two rows (the RTX desktop and a KVM VM with no GPU); every other machine is still to try.**
 - [x] 127. **Simulate failures in tests.** *Fix: env switches that make device creation hang, `create()` fail, the texture limit 4096, RG8 unsupported and hardware decode error out, so #17, #59, #81-#87 and #104 have regression tests on CI's software renderers.*
-- [x] 128. **Collect a support bundle.** *Fix: Help > Save System Report writes the adapter list (#6), gpuguard state, the current and previous log, and encoder probe results to one zip that users can attach to an issue.* **Left: one text file, not a zip.**
+- [x] 128. **Collect a support bundle.** *Fix: Help > Save System Report writes the adapter list (#6), gpuguard state, the current and previous log, and encoder probe results to one zip that users can attach to an issue.* A `.zip` name (the default) writes one file per part (`system-report.txt`, `gpuguard-state.json`, the encoder trials, both logs), made with Qt's `QZipWriter`; a `.txt` name keeps the single text file. Unit test `systemReportBundle`.
