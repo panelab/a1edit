@@ -226,7 +226,18 @@ jobs:
           & build-cmake\a1edit_tests.exe -o "results.txt,txt" | Out-Null
           "exit code: $LASTEXITCODE"
           # A crash ends the file early: its last lines are the test and case it died in.
-          if (-not (Select-String -Path results.txt -Pattern "Totals" -Quiet)) { Get-Content results.txt -Tail 12 }
+          if (-not (Select-String -Path results.txt -Pattern "Totals" -Quiet)) {
+            Get-Content results.txt -Tail 12
+            # The crashed test again under the console debugger: the faulting
+            # thread's stack with symbols, its registers and the code at the fault.
+            $test = (Select-String -Path results.txt -Pattern "^(PASS|QINFO|QWARN|QDEBUG|FAIL!|SKIP)\s*: A1EditTests::(\w+)\(" | Select-Object -Last 1).Matches.Groups[2].Value
+            $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+            $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\$arch" -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($test -and $cdb) {
+              "--- $test under cdb ---"
+              & $cdb.FullName -g -G -lines -y "build-cmake" -c "kn 40; r; u @pc-0x40 L24; q" build-cmake\a1edit_tests.exe $test 2>&1 | Select-Object -Last 120
+            } else { "no cdb for $arch ($test)" }
+          }
           # Each failure with what the test logged before it (QINFO, QWARN,
           # QDEBUG), which says why far more often than the comparison does.
           Select-String -Path results.txt -Pattern "FAIL!" -Context 25,3 | Out-String -Width 400
