@@ -102,8 +102,10 @@ Item {
                                       + (panel.dragMode === "slip" && inGroup ? delta * usPerFrame : 0)
     readonly property real shownSpeed: trimming && panel.dragMode === "stretch" ? speed * length / Math.max(1, shownLength) : speed
     readonly property int shownRow: {
-        if (!moving || isVideo !== panel.dragVideo)
+        if (!moving)
             return row
+        if (isVideo !== panel.dragVideo)
+            return row + panel.dragMirrorRows
         const target = row + panel.dragRows
         return isVideo ? Math.max(0, Math.min(panel.videoRows - 1, target))
                        : Math.max(panel.videoRows, Math.min(panel.tracks.length - 1, target))
@@ -1036,7 +1038,7 @@ Item {
                 else if (mode === "move" && copy && (frames !== 0 || rows !== 0))
                     timeline.duplicateClips(ids, frames, rows)
                 else if (mode === "move" && (frames !== 0 || rows !== 0))
-                    timeline.moveClips(ids, frames, rows)
+                    timeline.moveClips(ids, frames, rows, true)
                 else if (mode === "slip" && frames !== 0)
                     timeline.slipClips(ids, frames)
                 else if (mode === "slide" && frames !== 0)

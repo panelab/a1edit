@@ -452,7 +452,9 @@ public:
     Q_INVOKABLE double masterAudioGain(const QString &path) const;
     // The loudest sample in the whole file, in dB (-96 when silent).
     Q_INVOKABLE double mediaPeakDb(const QString &path) const;
-    Q_INVOKABLE bool moveClips(const QVariantList &ids, qint64 frames, int rows);
+    // `mirror` (a drag): the linked other kind moves `rows` the other way,
+    // as in Premiere (video V1 -> V2 takes its audio A1 -> A2).
+    Q_INVOKABLE bool moveClips(const QVariantList &ids, qint64 frames, int rows, bool mirror = false);
     // Alt-drag: copies of the clips, moved by `frames` and `rows`.
     Q_INVOKABLE bool duplicateClips(const QVariantList &ids, qint64 frames, int rows);
     // Ctrl-drag: an insert edit at the drop point, pushing later clips on

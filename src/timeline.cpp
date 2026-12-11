@@ -3824,10 +3824,48 @@ double Timeline::mediaPeakDb(const QString &path) const
     return rangePeakDb(path, 0, -1);
 }
 
-bool Timeline::moveClips(const QVariantList &ids, qint64 frames, int rows)
+namespace {
+// Puts dragged clips on their destination tracks: the `kind` clips `rows`
+// rows over, each within its kind; with `mirror` the other kind's (the
+// linked audio of dragged video) the other way, together, as Premiere's
+// drag does (V1 up to V2 takes A1 down to A2).
+void shiftRows(const TimelineState &state, QVector<Clip> &source, bool kind, int rows, bool mirror)
+{
+    if (rows == 0)
+        return;
+    const QVector<int> order = state.displayOrder();
+    QVector<int> rowOf(state.tracks.size(), -1);
+    int first[2] = {INT_MAX, INT_MAX}, last[2] = {-1, -1};
+    for (int row = 0; row < order.size(); ++row) {
+        rowOf[order[row]] = row;
+        const int side = state.tracks[order[row]].video == kind ? 0 : 1;
+        first[side] = qMin(first[side], row);
+        last[side] = qMax(last[side], row);
+    }
+    const auto rowOfTrack = [&](int track) { return track >= 0 && track < rowOf.size() ? rowOf[track] : -1; };
+    int low = INT_MAX, high = -1;
+    for (const Clip &clip : std::as_const(source))
+        if (clip.video != kind && rowOfTrack(clip.track) >= 0) {
+            low = qMin(low, rowOfTrack(clip.track));
+            high = qMax(high, rowOfTrack(clip.track));
+        }
+    const int other = mirror && high >= 0 ? qBound(first[1] - low, -rows, last[1] - high) : 0;
+    for (Clip &clip : source) {
+        const int row = rowOfTrack(clip.track);
+        if (row < 0)
+            continue;
+        if (clip.video == kind && last[0] >= 0)
+            clip.track = order[qBound(first[0], row + rows, last[0])];
+        else if (clip.video != kind && other)
+            clip.track = order[row + other];
+    }
+}
+}
+
+bool Timeline::moveClips(const QVariantList &ids, qint64 frames, int rows, bool mirror)
 {
     const QList<int> list = idList(ids);
-    return edit(tr("Move"), [&](TimelineState &state) { state.move(list, frames, rows); });
+    return edit(tr("Move"), [&](TimelineState &state) { state.move(list, frames, rows, mirror); });
 }
 
 bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
@@ -3870,7 +3908,7 @@ bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
         }
         state.clips += made;
         // Copies that can't move (a locked row) would sit on the originals.
-        if (!state.move(copies, frames, rows)) {
+        if (!state.move(copies, frames, rows, true)) {
             state = before;
             copies.clear();
         }
@@ -3896,11 +3934,6 @@ bool Timeline::rearrangeClips(const QVariantList &ids, qint64 frames, int rows)
         if (!primary)
             return;
         const bool kind = primary->video;
-        const QVector<int> order = state.displayOrder();
-        QVector<int> kindRows;
-        for (int row = 0; row < order.size(); ++row)
-            if (state.tracks[order[row]].video == kind)
-                kindRows.append(row);
         qint64 earliest = std::numeric_limits<qint64>::max(), latest = 0;
         QVector<Clip> source;
         QSet<int> fromTracks;
@@ -3915,39 +3948,42 @@ bool Timeline::rearrangeClips(const QVariantList &ids, qint64 frames, int rows)
             }
         if (source.isEmpty())
             return;
-        qint64 at = qMax<qint64>(0, earliest + frames);
-        for (Clip &clip : source) {
-            if (clip.video == kind && rows != 0 && !kindRows.isEmpty()) {
-                const int row = order.indexOf(clip.track);
-                const int target = qBound(kindRows.first(), row + rows, kindRows.last());
-                clip.track = order[target];
-            }
+        const qint64 dropAt = qMax<qint64>(0, earliest + frames);
+        for (Clip &clip : source)
             clip.start -= earliest;
-        }
-        // Extract: the clips go and what followed them on their tracks
-        // closes up, unless something else sits in the gap.
-        const QSet<int> moving(list.begin(), list.end());
-        state.clips.removeIf([&](const Clip &clip) { return moving.contains(clip.id); });
-        const qint64 gap = latest - earliest;
-        bool closed = true;
-        for (const int track : fromTracks)
-            for (const Clip &clip : state.clips)
-                if (clip.track == track && clip.start < latest && clip.end() > earliest)
-                    closed = false;
-        if (closed) {
-            for (Clip &clip : state.clips)
-                if (fromTracks.contains(clip.track) && clip.start >= latest)
-                    clip.start -= gap;
-            // A drop past where they were moves up with what closed the gap.
-            if (at >= latest)
-                at -= gap;
-            else if (at > earliest)
-                at = earliest;
-        }
-        placed = state.paste(source, at, true);
-        // A destination that can't take a clip (locked, frozen, or audio of
-        // another layout) would drop it after it was extracted: no edit.
-        if (placed.size() != source.size()) {
+        // The linked clips mirror the drag; when their mirror tracks can't
+        // take them, they stay on their own.
+        for (const bool mirror : {true, false}) {
+            QVector<Clip> moved = source;
+            shiftRows(state, moved, kind, rows, mirror);
+            qint64 at = dropAt;
+            // Extract: the clips go and what followed them on their tracks
+            // closes up, unless something else sits in the gap.
+            const QSet<int> moving(list.begin(), list.end());
+            state.clips.removeIf([&](const Clip &clip) { return moving.contains(clip.id); });
+            const qint64 gap = latest - earliest;
+            bool closed = true;
+            for (const int track : fromTracks)
+                for (const Clip &clip : state.clips)
+                    if (clip.track == track && clip.start < latest && clip.end() > earliest)
+                        closed = false;
+            if (closed) {
+                for (Clip &clip : state.clips)
+                    if (fromTracks.contains(clip.track) && clip.start >= latest)
+                        clip.start -= gap;
+                // A drop past where they were moves up with what closed the gap.
+                if (at >= latest)
+                    at -= gap;
+                else if (at > earliest)
+                    at = earliest;
+            }
+            placed = state.paste(moved, at, true);
+            // A destination that can't take a clip (locked, frozen, or audio of
+            // another layout) would drop it after it was extracted: no edit.
+            if (placed.size() == moved.size()) {
+                refused = false;
+                break;
+            }
             state = before;
             placed.clear();
             refused = true;
@@ -3976,11 +4012,6 @@ bool Timeline::insertMoveClips(const QVariantList &ids, qint64 frames, int rows,
         if (!primary)
             return;
         const bool kind = primary->video;
-        const QVector<int> order = state.displayOrder();
-        QVector<int> kindRows;
-        for (int row = 0; row < order.size(); ++row)
-            if (state.tracks[order[row]].video == kind)
-                kindRows.append(row);
         qint64 earliest = std::numeric_limits<qint64>::max();
         QVector<Clip> source;
         for (const int id : list)
@@ -3994,24 +4025,26 @@ bool Timeline::insertMoveClips(const QVariantList &ids, qint64 frames, int rows,
         if (source.isEmpty())
             return;
         const qint64 at = qMax<qint64>(0, earliest + frames);
-        for (Clip &clip : source) {
-            if (clip.video == kind && rows != 0 && !kindRows.isEmpty()) {
-                const int row = order.indexOf(clip.track);
-                const int target = qBound(kindRows.first(), row + rows, kindRows.last());
-                clip.track = order[target];
-            }
+        for (Clip &clip : source)
             clip.start -= earliest;
-        }
-        // The originals leave a gap where they were (a plain move); the
-        // insert point opens up on the tracks they land on.
-        if (!copy) {
-            const QSet<int> moving(list.begin(), list.end());
-            state.clips.removeIf([&](const Clip &clip) { return moving.contains(clip.id); });
-        }
-        placed = state.paste(source, at, true);
-        // Every clip lands or none moves: a moved clip that a locked or
-        // incompatible track refused would otherwise be gone.
-        if (placed.size() != source.size()) {
+        // The linked clips mirror the drag; when their mirror tracks can't
+        // take them, they stay on their own.
+        for (const bool mirror : {true, false}) {
+            QVector<Clip> moved = source;
+            shiftRows(state, moved, kind, rows, mirror);
+            // The originals leave a gap where they were (a plain move); the
+            // insert point opens up on the tracks they land on.
+            if (!copy) {
+                const QSet<int> moving(list.begin(), list.end());
+                state.clips.removeIf([&](const Clip &clip) { return moving.contains(clip.id); });
+            }
+            placed = state.paste(moved, at, true);
+            // Every clip lands or none moves: a moved clip that a locked or
+            // incompatible track refused would otherwise be gone.
+            if (placed.size() == moved.size()) {
+                refused = false;
+                break;
+            }
             state = before;
             placed.clear();
             refused = true;

@@ -3829,7 +3829,9 @@ Item {
                     anchors { fill: parent; rightMargin: 24 }
                     z: 2 // over the text field, which takes clicks only while editing
                     enabled: !zoomBox.editItem.activeFocus
-                    cursorShape: Qt.SizeHorCursor
+                    // A dropdown's arrow, as Premiere shows; the sideways drag
+                    // still zooms.
+                    cursorShape: Qt.ArrowCursor
                     preventStealing: true
                     property real startX
                     property real startZoom
