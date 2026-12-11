@@ -1937,7 +1937,9 @@ ApplicationWindow {
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
-              run: () => win.chooseFile(true, qsTr("Save System Report"), "a1edit-system-report.txt", qsTr("Text"), ["*.txt"], (path) => {
+              // A zip of the report, crash guard state, encoder trials and both
+              // logs, to attach to an issue; a .txt name gets one text file.
+              run: () => win.chooseFile(true, qsTr("Save System Report"), "a1edit-system-report.zip", qsTr("Zip archive"), ["*.zip", "*.txt"], (path) => {
                   toast.show(prefs.saveSystemReport(path) ? qsTr("Saved the system report to %1").arg(path) : qsTr("Couldn't write %1").arg(path))
               }) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
