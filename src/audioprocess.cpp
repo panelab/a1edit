@@ -432,13 +432,13 @@ void matchEq(Buffer &b, const Buffer &reference, int rate, double amount, double
     std::vector<std::complex<float>> kernel(static_cast<size_t>(size) * 2);
     {
         std::vector<std::complex<float>> h(static_cast<size_t>(size));
-        dsp::Fft small;
-        small.setup(size);
+        dsp::Fft shortFft;
+        shortFft.setup(size);
         for (int k = 0; k < size; ++k) {
             const int bin = k <= size / 2 ? k : size - k;
             h[size_t(k)] = {float(dsp::dbToGain(gainDb[size_t(bin)])), 0.0f};
         }
-        small.inverse(h.data());
+        shortFft.inverse(h.data());
         for (int i = 0; i < size; ++i) {
             const int from = (i + size / 2) % size; // centre the impulse
             const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / size);

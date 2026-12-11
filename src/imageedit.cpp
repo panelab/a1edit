@@ -131,8 +131,8 @@ QImage cutOut(const QImage &picture, const QJsonObject &recipe)
     border.radius = 0.012;
     border.points = {{0.005, 0.005}, {0.995, 0.005}, {0.995, 0.995}, {0.005, 0.995}, {0.005, 0.005}};
     strokes << border;
-    const QImage small = matte::working(picture);
-    QImage cut = matte::cutKey(small, strokes);
+    const QImage scaledDown = matte::working(picture);
+    QImage cut = matte::cutKey(scaledDown, strokes);
     if (cut.isNull())
         return picture;
     // Refined against a guide of at most 1024 pixels, then stretched over

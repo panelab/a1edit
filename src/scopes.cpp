@@ -34,10 +34,10 @@ void ScopeSource::deliver(const QImage &image, const QRectF &covered, int transf
 {
     // Measuring a few hundred pixels across is plenty for a scope and keeps
     // the per-frame work small.
-    QImage small = image.width() > 384 ? image.scaledToWidth(384, Qt::SmoothTransformation) : image;
-    small = small.convertToFormat(QImage::Format_RGBA8888);
-    QMetaObject::invokeMethod(this, [this, small, image, covered, transfer] {
-        m_frame = small;
+    QImage scaledDown = image.width() > 384 ? image.scaledToWidth(384, Qt::SmoothTransformation) : image;
+    scaledDown = scaledDown.convertToFormat(QImage::Format_RGBA8888);
+    QMetaObject::invokeMethod(this, [this, scaledDown, image, covered, transfer] {
+        m_frame = scaledDown;
         m_transfer = transfer;
         m_covered = covered.isValid() ? covered : QRectF(0, 0, 1, 1);
         // The full picture only while an eyedropper waits for a click.
