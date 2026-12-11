@@ -12006,14 +12006,19 @@ private slots:
         for (const EffectDef &def : effects::catalog()) {
             if (def.video || def.category.contains("Obsolete") || !audiorack::make(def.type) || def.type.startsWith("ladspa:"))
                 continue;
-            QVector<Effect> chain{effects::make(def.type)};
-            AudioFx fx;
-            std::vector<float> buffer = input;
-            QElapsedTimer timer;
-            timer.start();
-            for (int at = 0; at < frames; at += 512)
-                fx.process(chain, 0, buffer.data() + size_t(at) * 2, std::min(512, frames - at), rate);
-            const double share = timer.nsecsElapsed() / 1e9 / 4.0 * 100;
+            // The best of three, each from a fresh effect (its setup counted):
+            // one run on a shared CI machine once took 10 % for 2-3 % here.
+            double share = 1e9;
+            for (int run = 0; run < 3; ++run) {
+                QVector<Effect> chain{effects::make(def.type)};
+                AudioFx fx;
+                std::vector<float> buffer = input;
+                QElapsedTimer timer;
+                timer.start();
+                for (int at = 0; at < frames; at += 512)
+                    fx.process(chain, 0, buffer.data() + size_t(at) * 2, std::min(512, frames - at), rate);
+                share = std::min(share, timer.nsecsElapsed() / 1e9 / 4.0 * 100);
+            }
             report << QString("%1 %2%").arg(def.type).arg(share, 0, 'f', 2);
             // Shared CI machines (GitHub's runners) are slower and noisier.
             const double limit = qEnvironmentVariableIsSet("CI") ? 8.0 : 4.0;
