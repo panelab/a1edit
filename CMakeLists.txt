@@ -29,8 +29,9 @@ option(A1EDIT_TESTS "Build the unit tests" ON)
 if(MSVC)
     # Symbols for Release too (a .pdb beside each binary, nothing in the
     # binary itself): a crash then names its function, not just an address.
-    # /Z7 keeps them in each object, so parallel compiles share no .pdb.
-    add_compile_options(/Z7)
+    # /Z7 keeps them in each object, so parallel compiles share no .pdb;
+    # with them timeline.cpp passes the 65 536 sections of a plain .obj.
+    add_compile_options(/Z7 /bigobj)
     add_link_options(/DEBUG /OPT:REF /OPT:ICF)
 endif()
 
