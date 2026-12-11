@@ -75,6 +75,11 @@ lipo "$ORT"/lib/libonnxruntime.1.*.dylib -thin "$(uname -m)" \
 install_name_tool -id @rpath/libonnxruntime.dylib "$APP/Contents/Frameworks/libonnxruntime.dylib"
 cp "$ORT/LICENSE" "$ORT/ThirdPartyNotices.txt" "$APP/Contents/Resources/onnxruntime/"
 
+# A1Edit's own licence and the notices for what it bundles, as the Linux
+# and Windows packages ship them. Before signing: a file added after
+# codesign breaks the seal.
+cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/"
+
 codesign --force --deep --sign - "$APP"
 
 DMG="$BUILD/A1Edit-$VERSION-$(uname -m).dmg"
