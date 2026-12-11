@@ -78,5 +78,12 @@ codesign --force --deep --sign - "$APP"
 
 DMG="$BUILD/A1Edit-$VERSION-$(uname -m).dmg"
 rm -f "$DMG"
-hdiutil create -volname A1Edit -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null
+# hdiutil fails now and then with "Resource busy" on GitHub's Macs (a disk
+# image service still holding the last one): try a few times.
+for try in 1 2 3 4 5; do
+    hdiutil create -volname A1Edit -srcfolder "$APP" -ov -format UDZO "$DMG" >/dev/null && break
+    [ "$try" -lt 5 ] || exit 1
+    echo "hdiutil failed; trying again in $((try * 5)) s" >&2
+    sleep $((try * 5))
+done
 echo "Packaged $APP and $DMG"
