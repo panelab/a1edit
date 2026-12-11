@@ -23,6 +23,7 @@ renderer, decode and export paths) and the log's "First frame on screen" line.
 | Machine | CPU | GPU and driver | OS | RAM | Disk | Renderer | Decode | Encode | First frame (cold) | Start | Open 4K HEVC | Play | Scrub | Export H.264 GPU | Export HEVC 10-bit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Desktop, 2026-12-11 | Ryzen 7 5800X, 16 threads | GeForce RTX 2060 SUPER 8 GB, nvidia 615.78.08 | Linux 7.2.15 (Omarchy), Xvfb | 46 GB | NVMe SSD | OpenGL | not run | NVENC H.264 and H.265 8/10-bit pass the trial encodes; AV1 refused (no AV1 encoder on this card) | 5.2 s | pass | not run | not run | not run | not run | not run |
+| KVM virtual machine (cloud), 2026-12-11 | AMD EPYC 9J14, 14 vCPU (bench held to 2 CPUs) | No GPU: QEMU display adapter [1234:1111], bochs-drm, reported as virtual | Ubuntu 24.04.5, Linux 7.0.0, Xvfb | 62 GB (bench held to 4 GB) | Cloud block volume; the kernel reports it rotational, so the hard-disk settings apply (2 I/O threads, longer audio buffer) | Software | Software (no hardware device) | CPU: libx264, libx265; the GPU presets fall back with "GPU export unavailable, rendering on the CPU" | 3.3 s (median of 3, 2 CPUs, 4 GB) | pass | pass (2 × 20 s 3840x2160 HEVC Main10) | pass: 30.0 of 30 fps, 0 dropped, Auto resolution | pass: 301 seeks in 10 s, longest GUI gap 35 ms | pass on the CPU: 40 s of 4K in 86 s | pass on the CPU: Main10 yuv420p10le, 40 s of 4K in 114 s |
 
 ## Still to try
 
@@ -37,5 +38,5 @@ written about, in rough order of how many people have them:
 - Optimus laptop (Intel + NVIDIA), Windows and Linux
 - Apple Silicon Mac and a 2015-2017 Intel Mac on macOS 12
 - Snapdragon X laptop (Windows on ARM, x64 emulation)
-- A virtual machine: VMware, VirtualBox and Hyper-V adapters, and a remote desktop session
+- A virtual machine with a virtual GPU adapter: VMware, VirtualBox and Hyper-V (the KVM row above has none), and a remote desktop session
 - 4 GB RAM laptop with a hard disk
