@@ -219,9 +219,14 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QPA_FONTDIR: C:\Windows\Fonts
+          # Tests that loop over many cases log each one first, so a crash
+          # mid-loop says which case it was.
+          A1EDIT_TRACE: "1"
         run: |
           & build-cmake\a1edit_tests.exe -o "results.txt,txt" | Out-Null
           "exit code: $LASTEXITCODE"
+          # A crash ends the file early: its last lines are the test and case it died in.
+          if (-not (Select-String -Path results.txt -Pattern "Totals" -Quiet)) { Get-Content results.txt -Tail 12 }
           # Each failure with what the test logged before it (QINFO, QWARN,
           # QDEBUG), which says why far more often than the comparison does.
           Select-String -Path results.txt -Pattern "FAIL!" -Context 25,3 | Out-String -Width 400
