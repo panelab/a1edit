@@ -31,6 +31,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # A hung step (brew once sat 6 hours on macOS Intel) holds the
+    # concurrency group and queues every later master build behind it.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +75,7 @@ jobs:
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
+        timeout-minutes: 30
         run: brew install ffmpeg pkg-config ninja librsvg
 
       - name: Dependencies (Windows)
