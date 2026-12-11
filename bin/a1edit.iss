@@ -1,12 +1,16 @@
 ; Windows installer for A1Edit, made by bin/package-windows.ps1 from the
 ; deployed dist\A1Edit folder:
-;   iscc /DAppVersion=0.0.1-beta /DAppNumericVersion=0.0.1.0 /DSourceDir=dist\A1Edit /DOutputDir=dist bin\a1edit.iss
+;   iscc /DAppVersion=0.0.1-beta /DAppNumericVersion=0.0.1.0 /DSourceDir=dist\A1Edit /DOutputDir=dist /DArch=x64 bin\a1edit.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.1-beta"
 #endif
 #ifndef AppNumericVersion
   #define AppNumericVersion "0.0.1.0"
+#endif
+; x64 or arm64: what the folder was built for.
+#ifndef Arch
+  #define Arch "x64"
 #endif
 
 [Setup]
@@ -21,8 +25,13 @@ AppSupportURL=https://github.com/panelab/a1edit/issues
 DefaultDirName={autopf}\A1Edit
 DefaultGroupName=A1Edit
 UninstallDisplayIcon={app}\a1edit.exe
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 PrivilegesRequiredOverridesAllowed=dialog
 ChangesAssociations=yes
 Compression=lzma2/max
@@ -30,7 +39,7 @@ SolidCompression=yes
 WizardStyle=modern
 LicenseFile={#SourceDir}\LICENSE
 OutputDir={#OutputDir}
-OutputBaseFilename=A1Edit-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=A1Edit-{#AppVersion}-windows-{#Arch}-setup
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -52,7 +61,7 @@ Root: HKA; Subkey: "Software\Classes\A1Edit.Project\shell\open\command"; ValueTy
 
 [Run]
 ; a1edit.exe and the Qt DLLs are built with MSVC, so they need the Visual C++
-; runtime. vc_redist.x64.exe is already shipped in the folder, but copying it
+; runtime. vc_redist.{#Arch}.exe is already shipped in the folder, but copying it
 ; there installs nothing: a machine whose MSVCP140.dll is older than the
 ; toolset A1Edit was built with crashes at startup with 0xc0000005 inside
 ; MSVCP140.dll -- the DLL loads, so there is no missing-dependency message,
@@ -60,5 +69,5 @@ Root: HKA; Subkey: "Software\Classes\A1Edit.Project\shell\open\command"; ValueTy
 ; drawing before dying again. Install it before the first launch below.
 ; Exit codes are not checked by [Run], so the 1638 a newer runtime returns is
 ; harmless.
-Filename: "{app}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated skipifdoesntexist
+Filename: "{app}\vc_redist.{#Arch}.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated skipifdoesntexist
 Filename: "{app}\a1edit.exe"; Description: "{cm:LaunchProgram,A1Edit}"; Flags: nowait postinstall skipifsilent
