@@ -100,6 +100,7 @@ bool GpuRenderer::failSwitch(const char *name)
 GpuRenderer::GpuRenderer(QRhi *rhi)
     : m_rhi(rhi)
 {
+    g_live.fetch_add(1, std::memory_order_relaxed);
     m_vertex = loadShader("quad.vert");
     m_fragment = loadShader("fx.frag");
     m_transitionFragment = loadShader("transition.frag");
@@ -129,6 +130,7 @@ GpuRenderer::GpuRenderer(QRhi *rhi)
 
 GpuRenderer::~GpuRenderer()
 {
+    g_live.fetch_sub(1, std::memory_order_relaxed);
     for (Texture *texture : m_textures) {
         delete texture->target;
         delete texture->pass;
@@ -358,9 +360,19 @@ GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, 
 // What a renderer may keep, out of `most` (the figure for a 4 GB card). Up
 // to four monitors, the HDR window and the export device each keep their
 // own uploads and idle targets: at 192 + 256 MB apiece that was more than
-// a 1 GB card or a virtual machine's 128-256 MB has. A renderer's share is
-// a ninth of the drawing adapter's memory, split 3 to 4 as the two budgets
-// are, and never under a sixth of `most`.
+// a 1 GB card or a virtual machine's 128-256 MB has. So all of them share
+// one budget, a third of the drawing adapter's memory: one monitor open
+// may keep more than when four are, and the export device's share comes
+// out of the monitors'.
+qint64 GpuRenderer::shareOf(qint64 most, qint64 vramMb, int live)
+{
+    if (vramMb <= 0)
+        return most;
+    const qint64 all = (vramMb << 20) / 3;
+    const qint64 share = all / std::max(1, live) * most / ((192LL + 256LL) << 20);
+    return std::clamp(share, most / 6, most);
+}
+
 qint64 GpuRenderer::budget(qint64 most)
 {
     static std::atomic<qint64> vramMb{0}; // 0 not asked yet, -1 unknown
@@ -373,10 +385,7 @@ qint64 GpuRenderer::budget(qint64 most)
             mb = -1;
         vramMb.store(mb, std::memory_order_relaxed);
     }
-    if (mb < 0)
-        return most;
-    const qint64 share = mb * (1LL << 20) / 9 * most / ((192LL + 256LL) << 20);
-    return std::clamp(share, most / 6, most);
+    return shareOf(most, mb, g_live.load(std::memory_order_relaxed));
 }
 
 QRhiTexture *GpuRenderer::maskTexture(QRhiResourceUpdateBatch *updates, const QImage &red, const QImage &green)
