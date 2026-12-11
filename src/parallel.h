@@ -5,15 +5,9 @@
 #include <QThreadPool>
 #include <QtGlobal>
 #include <algorithm>
-#if defined(Q_OS_LINUX)
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#elif defined(Q_OS_WIN)
-#include <qt_windows.h>
-#elif defined(Q_OS_MACOS)
-#include <pthread/qos.h>
-#endif
+// The system headers for thread priorities stay in parallel.cpp: this header
+// is included almost everywhere, and windows.h defines `small`, `near`,
+// `far`, min and max, which broke every file using those as names.
 #include <atomic>
 #include <mutex>
 #include <memory>
@@ -103,21 +97,13 @@ void parallelFor(int count, qint64 work, F &&f)
 // starts, such as a decoder's). Call first thing in each job; it's cheap
 // after the first time on a thread.
 inline thread_local bool t_backgroundThread = false;
+void lowerThisThreadPriority(); // parallel.cpp
 inline void becomeBackgroundThread()
 {
     if (t_backgroundThread)
         return;
     t_backgroundThread = true;
-#if defined(Q_OS_LINUX)
-    setpriority(PRIO_PROCESS, pid_t(syscall(SYS_gettid)), 10);
-#elif defined(Q_OS_WIN)
-    // Below normal, not THREAD_MODE_BACKGROUND_BEGIN: that one also drops
-    // the thread's I/O to the lowest class, and a job holding a lock the
-    // interface wants would then hang it on a busy hard disk.
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#elif defined(Q_OS_MACOS)
-    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-#endif
+    lowerThisThreadPriority();
 }
 inline bool isBackgroundThread()
 {
@@ -144,16 +130,7 @@ inline void yieldToPlayback(int mostMs = 60000)
 // For the one thread that must not be late (the audio mix): above the
 // interface, below the device's own callback. Linux lets an ordinary user
 // lower a nice value only within RLIMIT_NICE; refused, it stays as it was.
-inline void raiseThreadPriority()
-{
-#if defined(Q_OS_LINUX)
-    setpriority(PRIO_PROCESS, pid_t(syscall(SYS_gettid)), -6);
-#elif defined(Q_OS_WIN)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-#elif defined(Q_OS_MACOS)
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-#endif
-}
+void raiseThreadPriority(); // parallel.cpp
 
 // A pool for such work: half the cores at most, so one of two stays for
 // playback. Decoders opened there decode with one thread (VideoDecoder)
