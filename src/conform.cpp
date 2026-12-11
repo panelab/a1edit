@@ -340,6 +340,9 @@ void request(const QString &path, int rate)
     }
     pool()->start([path, rate, out, key] {
         becomeBackgroundThread();
+        // The player decodes the media itself until this file exists, so a
+        // conform can wait for playback to stop on a 2-4 thread machine.
+        yieldToPlayback();
         if (ready(path, rate).isEmpty())
             make(path, rate, out);
         QMutexLocker lock(&mutex);

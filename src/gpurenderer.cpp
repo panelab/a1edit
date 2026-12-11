@@ -1252,6 +1252,20 @@ QRhiTexture *GpuRenderer::scopeCopy(QRhiCommandBuffer *cb, QRhiTexture *source, 
     return copy->texture;
 }
 
+namespace {
+std::atomic<quint64> g_trimSerial{0};
+}
+
+void GpuRenderer::requestTrimAll()
+{
+    g_trimSerial.fetch_add(1, std::memory_order_relaxed);
+}
+
+quint64 GpuRenderer::trimSerial()
+{
+    return g_trimSerial.load(std::memory_order_relaxed);
+}
+
 void GpuRenderer::trim()
 {
     for (auto it = m_uploads.begin(); it != m_uploads.end(); ++it)

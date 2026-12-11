@@ -486,10 +486,6 @@ bool ProgramView::software() const
 }
 
 namespace {
-std::atomic<quint64> g_trimSerial{0};
-}
-
-namespace {
 std::atomic<bool> g_coldStart{false}, g_drawnReported{false};
 std::function<void()> g_coldReady;
 }
@@ -520,12 +516,12 @@ void ProgramView::reportDrawn()
 
 void ProgramView::trimGpuMemory()
 {
-    ++g_trimSerial;
+    GpuRenderer::requestTrimAll();
 }
 
 quint64 ProgramView::trimSerial()
 {
-    return g_trimSerial.load();
+    return GpuRenderer::trimSerial();
 }
 
 void ProgramView::gpuRendererFailed(const QString &why)

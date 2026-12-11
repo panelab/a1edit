@@ -59,6 +59,11 @@ public:
     // Frees every pooled texture and kept upload not in use right now
     // (memory pressure). Call on the renderer's thread, outside a frame.
     void trim();
+    // Asks every renderer in the process (monitors, HDR window, export) to
+    // trim before its next frame; each compares the serial with the last
+    // one it acted on. Any thread.
+    static void requestTrimAll();
+    static quint64 trimSerial();
     // Test switches (A1EDIT_GPU_FAIL, a comma list): "half-float" (no
     // RGBA16F targets), "rg" (no R8/RG8), "size" (a 4096 texture limit),
     // "target" (render targets fail to create), "gl2" (an OpenGL 2

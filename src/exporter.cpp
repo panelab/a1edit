@@ -1585,6 +1585,12 @@ public:
             if (!m_target->create())
                 return false;
         }
+        // Memory pressure (main.cpp): free the pools between frames, as the
+        // monitors do, so a long export doesn't hold them while RAM is short.
+        if (const quint64 serial = GpuRenderer::trimSerial(); serial != m_trimSeen) {
+            m_trimSeen = serial;
+            m_renderer->trim();
+        }
         QRhiCommandBuffer *cb = nullptr;
         if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
             return false;
@@ -1648,6 +1654,7 @@ private:
 #endif
     std::unique_ptr<QRhi> m_rhi;
     std::unique_ptr<GpuRenderer> m_renderer;
+    quint64 m_trimSeen = GpuRenderer::trimSerial();
     QString m_deviceName;
     QString m_pipelineFile;
     QRhiTexture *m_texture = nullptr;
