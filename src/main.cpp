@@ -315,8 +315,15 @@ int main(int argc, char *argv[])
             qputenv("PATH", QDir::toNativeSeparators(here).toLocal8Bit() + QDir::listSeparator().toLatin1() + qgetenv("PATH"));
     }
     ff::quietLogs();
-    if (command)
-        return cli::run(argc, argv);
+    if (command) {
+        const int status = cli::run(argc, argv);
+        // As at the window's quit: a command that never got a hardware frame
+        // back (no GPU decoder here) didn't crash in one. Left open, the next
+        // start counted it as a crash, and a second export turned hardware
+        // decoding off.
+        ff::endHardwareGuard();
+        return status;
+    }
     // Qt Multimedia's FFmpeg backend tries every hardware video API (VDPAU,
     // CUDA, VA-API, QSV, Vulkan) when first used, over a second here. It
     // loads on a pool thread beside the window, instead of on the GUI
