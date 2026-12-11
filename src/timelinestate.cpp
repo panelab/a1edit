@@ -1766,7 +1766,7 @@ bool TimelineState::setLevel(const QList<int> &ids, double db, bool relative)
     return changed;
 }
 
-bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows)
+bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows, bool mirror)
 {
     if (ids.isEmpty())
         return false;
@@ -1781,43 +1781,59 @@ bool TimelineState::move(const QList<int> &ids, qint64 frames, int rows)
     for (int row = 0; row < order.size(); ++row)
         rowOf[order[row]] = row;
     const auto rowOfTrack = [&](int track) { return track >= 0 && track < rowOf.size() ? rowOf[track] : -1; };
-    int firstRow = INT_MAX, lastRow = -1;
-    for (int row = 0; row < order.size(); ++row)
-        if (tracks[order[row]].video == kind) {
-            firstRow = qMin(firstRow, row);
-            lastRow = qMax(lastRow, row);
-        }
+    // [0] the dragged kind's rows, [1] the other kind's.
+    int firstRow[2] = {INT_MAX, INT_MAX}, lastRow[2] = {-1, -1};
+    for (int row = 0; row < order.size(); ++row) {
+        const int side = tracks[order[row]].video == kind ? 0 : 1;
+        firstRow[side] = qMin(firstRow[side], row);
+        lastRow[side] = qMax(lastRow[side], row);
+    }
 
     qint64 earliest = kHuge;
-    int lowRow = INT_MAX, highRow = -1;
+    int lowRow[2] = {INT_MAX, INT_MAX}, highRow[2] = {-1, -1};
     for (const int id : ids) {
         const Clip *clip = find(id);
         if (!clip || !editable(clip->track))
             return false;
         earliest = qMin(earliest, clip->start);
-        if (clip->video == kind) {
-            const int row = rowOfTrack(clip->track);
-            lowRow = qMin(lowRow, row);
-            highRow = qMax(highRow, row);
-        }
+        const int side = clip->video == kind ? 0 : 1;
+        const int row = rowOfTrack(clip->track);
+        lowRow[side] = qMin(lowRow[side], row);
+        highRow[side] = qMax(highRow[side], row);
     }
     frames = qMax(frames, -earliest);
-    if (highRow >= 0)
-        rows = qBound(firstRow - lowRow, rows, lastRow - highRow);
+    if (highRow[0] >= 0)
+        rows = qBound(firstRow[0] - lowRow[0], rows, lastRow[0] - highRow[0]);
+    // Premiere's linked drag: the other kind's clips go the mirror way, away
+    // from (or toward) the divider as the dragged ones do: V1 up to V2 takes
+    // A1 down to A2. They stop at their last track rather than hold the
+    // dragged ones back.
+    int otherRows = 0;
+    if (mirror && rows && highRow[1] >= 0)
+        otherRows = qBound(firstRow[1] - lowRow[1], -rows, lastRow[1] - highRow[1]);
     if (frames == 0 && rows == 0)
         return false;
 
     QHash<int, int> destinations;
-    for (const int id : ids) {
-        const Clip *clip = find(id);
-        const int track = clip->video == kind && rows ? order[rowOfTrack(clip->track) + rows] : clip->track;
-        if (!editable(track))
-            return false;
-        // A track of the wrong type (a stereo clip onto 5.1) doesn't take it.
-        if (track != clip->track && !accepts(track, *clip))
-            return false;
-        destinations.insert(id, track);
-    }
+    const auto place = [&](int shift) {
+        destinations.clear();
+        for (const int id : ids) {
+            const Clip *clip = find(id);
+            const int by = clip->video == kind ? rows : shift;
+            const int track = by ? order[rowOfTrack(clip->track) + by] : clip->track;
+            if (!editable(track))
+                return false;
+            // A track of the wrong type (a stereo clip onto 5.1) doesn't take it.
+            if (track != clip->track && !accepts(track, *clip))
+                return false;
+            destinations.insert(id, track);
+        }
+        return true;
+    };
+    // A mirror track that can't take the linked clips (locked, another
+    // channel layout) leaves them on their own tracks.
+    if (!place(otherRows) && (otherRows == 0 || !place(0)))
+        return false;
 
     const QSet<int> moving(ids.begin(), ids.end());
     for (const int id : ids) {
