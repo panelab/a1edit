@@ -77,7 +77,7 @@
   "note": "Escape stops and throws the line away"
  },
  {
-  "eval": "timeline.clearSelection(); Ui.transitionClipboard.ids.forEach(id => timeline.select(id, true)); Ui.commandEnabled('clip.mergeClips') && (Ui.run('clip.mergeClips'), true)"
+  "eval": "timeline.clearSelection(); Ui.transitionClipboard.ids.forEach(id => timeline.select(id, true)); Ui.commandEnabled('audio.mergeRecordings') && (Ui.run('audio.mergeRecordings'), true)"
  },
  {
   "wait": 2000
