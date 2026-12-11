@@ -100,9 +100,12 @@ jobs:
           # libfuse2 runs linuxdeploy's AppImages (libfuse2t64 from 24.04 on).
           fuse=libfuse2; apt-cache show libfuse2t64 >/dev/null 2>&1 && fuse=libfuse2t64
           sudo apt-get install -y ninja-build pkg-config libgl1-mesa-dev libvulkan-dev libxkbcommon-dev libegl1 \
-            libpulse-dev libxcb-cursor0 libxcb1-dev xvfb $fuse file xz-utils
+            libpulse-dev libxcb-cursor0 libxcb1-dev xvfb $fuse file xz-utils \
+            libva2 libva-drm2 libva-x11-2 libdrm2 libvulkan1 libxcb-shm0 libxcb-shape0 libxcb-xfixes0
           # BtbN's shared GPL build (x264, x265, as on Windows and macOS),
-          # the older of its two release branches; it needs glibc 2.28.
+          # the older of its two release branches; it needs glibc 2.28. It
+          # aborts when libva, libdrm, libvulkan or libxcb are missing
+          # (stubs, not links), hence those above.
           asset=$(gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' \
             | grep -E "^ffmpeg-n[0-9.]+-latest-$FFMPEG_ARCH-gpl-shared-[0-9.]+\.tar\.xz$" | sort -V | head -1)
           echo "FFmpeg: $asset"
