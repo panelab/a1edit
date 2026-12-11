@@ -4580,8 +4580,8 @@ static void processSource(QImage &image, const SourceParams &p, double pixelScal
     if (p.flipH || p.flipV)
         image = image.flipped((p.flipH ? Qt::Horizontal : Qt::Orientations()) | (p.flipV ? Qt::Vertical : Qt::Orientations()));
     if (p.mosaicX > 0 && p.mosaicY > 0) {
-        const QSize small(qMax(1, int(p.mosaicX)), qMax(1, int(p.mosaicY)));
-        image = image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(image.size());
+        const QSize scaledDown(qMax(1, int(p.mosaicX)), qMax(1, int(p.mosaicY)));
+        image = image.scaled(scaledDown, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(image.size());
     }
     if (p.sharpen != 0) {
         const QImage source = image;
@@ -5210,8 +5210,8 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             // Directional Blur: a box downscale along any angle is close
             // enough for the software path.
             const double factor = qMax(1.0, layer.blur * sx / 2);
-            const QSize small = (QSizeF(source.size()) / factor).toSize().expandedTo(QSize(1, 1));
-            source = source.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+            const QSize scaledDown = (QSizeF(source.size()) / factor).toSize().expandedTo(QSize(1, 1));
+            source = source.scaled(scaledDown, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                          .scaled(source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
         if (!layer.fx.isEmpty()) {

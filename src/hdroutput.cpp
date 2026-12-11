@@ -277,6 +277,11 @@ void HdrOutputWindow::render()
         resizeSwapChain();
     if (!m_hasSwapChain)
         return;
+    // Memory pressure: free the pools before the frame, as the monitors do.
+    if (const quint64 serial = GpuRenderer::trimSerial(); serial != m_trimSeen && m_renderer) {
+        m_trimSeen = serial;
+        m_renderer->trim();
+    }
     const QRhi::FrameOpResult begun = m_rhi->beginFrame(m_swapChain.get());
     if (begun == QRhi::FrameOpSwapChainOutOfDate) {
         resizeSwapChain();

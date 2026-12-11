@@ -1,5 +1,9 @@
 #include "settings.h"
+#if __has_include(<QtCore/private/qzipwriter_p.h>)
+#include <QtCore/private/qzipwriter_p.h>
+#endif
 #include <algorithm>
+#include <QBuffer>
 #include <cmath>
 #include "apppaths.h"
 #include "parallel.h"
@@ -1304,15 +1308,6 @@ QStringList Settings::applyLowEndSettings()
 
 bool Settings::saveSystemReport(const QString &path) const
 {
-    QSaveFile out(path);
-    if (!out.open(QIODevice::WriteOnly))
-        return false;
-    const auto section = [&](const QString &title, const QByteArray &body) {
-        out.write("\n==== " + title.toUtf8() + " ====\n");
-        out.write(body.isEmpty() ? QByteArray("(nothing)\n") : body);
-        if (!body.endsWith('\n'))
-            out.write("\n");
-    };
     const auto fileBody = [](const QString &file, qint64 most = 2 * 1024 * 1024) {
         QFile in(file);
         if (!in.open(QIODevice::ReadOnly))
@@ -1322,15 +1317,53 @@ bool Settings::saveSystemReport(const QString &path) const
             in.seek(in.size() - most);
         return in.readAll();
     };
-    out.write(systemReport().toUtf8() + "\n");
-    out.write("Machine class: " + machineClass().toUtf8() + "\n");
-    section(QStringLiteral("GPU crash guard"), fileBody(gpuguard::stateFile()));
     const QString cache = apppaths::writable(QStandardPaths::CacheLocation);
-    section(QStringLiteral("GPU encoder trials"), fileBody(cache + "/gpu-encoders.json"));
-    section(QStringLiteral("ffmpeg encoders"), fileBody(cache + "/ffmpeg-encoders.json"));
     const QString logs = apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit";
-    section(QStringLiteral("a1edit.log (this run)"), fileBody(logs + "/a1edit.log"));
-    section(QStringLiteral("a1edit-previous.log (the run before)"), fileBody(logs + "/a1edit-previous.log"));
+    // Each part: its title in the text report, its name in the zip, its text.
+    struct Part { QString title, name; QByteArray body; };
+    const QList<Part> parts{
+        {QStringLiteral("GPU crash guard"), QStringLiteral("gpuguard-state.json"), fileBody(gpuguard::stateFile())},
+        {QStringLiteral("GPU encoder trials"), QStringLiteral("gpu-encoders.json"), fileBody(cache + "/gpu-encoders.json")},
+        {QStringLiteral("ffmpeg encoders"), QStringLiteral("ffmpeg-encoders.json"), fileBody(cache + "/ffmpeg-encoders.json")},
+        {QStringLiteral("a1edit.log (this run)"), QStringLiteral("a1edit.log"), fileBody(logs + "/a1edit.log")},
+        {QStringLiteral("a1edit-previous.log (the run before)"), QStringLiteral("a1edit-previous.log"), fileBody(logs + "/a1edit-previous.log")},
+    };
+    const QByteArray summary = systemReport().toUtf8() + "\nMachine class: " + machineClass().toUtf8() + "\n";
+
+#if __has_include(<QtCore/private/qzipwriter_p.h>)
+    // A .zip: one file per part, to attach to an issue as it is.
+    if (path.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+        // Made in memory first: QZipWriter::close() closes its device, and
+        // QSaveFile aborts the process on close().
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        {
+            QZipWriter zip(&buffer);
+            zip.setCompressionPolicy(QZipWriter::AutoCompress);
+            zip.addFile(QStringLiteral("system-report.txt"), summary);
+            for (const Part &part : parts)
+                if (!part.body.isEmpty())
+                    zip.addFile(part.name, part.body);
+            zip.close();
+            if (zip.status() != QZipWriter::NoError)
+                return false;
+        }
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly) || out.write(buffer.data()) != buffer.data().size())
+            return false;
+        return out.commit();
+    }
+#endif
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+    out.write(summary);
+    for (const Part &part : parts) {
+        out.write("\n==== " + part.title.toUtf8() + " ====\n");
+        out.write(part.body.isEmpty() ? QByteArray("(nothing)\n") : part.body);
+        if (!part.body.endsWith('\n'))
+            out.write("\n");
+    }
     return out.commit();
 }
 

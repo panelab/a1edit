@@ -77,10 +77,10 @@ QString motionFile(const QString &key)
 
 QVector<float> grey(const QImage &image, int w, int h)
 {
-    const QImage small = image.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
+    const QImage scaledDown = image.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
     QVector<float> out(w * h);
     for (int y = 0; y < h; ++y) {
-        const uchar *line = small.constScanLine(y);
+        const uchar *line = scaledDown.constScanLine(y);
         for (int x = 0; x < w; ++x)
             out[y * w + x] = line[x];
     }

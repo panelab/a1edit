@@ -22,5 +22,5 @@
  { "wait": 400 },
  { "check": "timeline.clip(Ui.transitionClipboard.id).effects.some(e => e.type === 'chorusVoices')", "note": "applying Chorus puts the effect on the clip" },
  { "eval": "timeline.undo(); const a = timeline.clipAt(3, 30); const t = timeline.tracks.filter(t => !t.video)[1].index; Ui.transitionClipboard.a = a; Ui.transitionClipboard.b = timeline.clipAt(3, 200); timeline.moveClips ? 0 : 0; true" },
- { "check": "win.crossfadePair() === null", "note": "Crossfade Tracks needs two audio clips on different tracks" }
+ { "check": "!clipOps.crossfadeTracks([Ui.transitionClipboard.a, Ui.transitionClipboard.b], 'constantPower')", "note": "Crossfade Tracks needs two audio clips on different tracks (these share one)" }
 ]

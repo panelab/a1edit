@@ -26,6 +26,15 @@ endif()
 
 option(A1EDIT_TESTS "Build the unit tests" ON)
 
+if(MSVC)
+    # Symbols for Release too (a .pdb beside each binary, nothing in the
+    # binary itself): a crash then names its function, not just an address.
+    # /Z7 keeps them in each object, so parallel compiles share no .pdb;
+    # with them timeline.cpp passes the 65 536 sections of a plain .obj.
+    add_compile_options(/Z7 /bigobj)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+endif()
+
 set(QT_NO_PRIVATE_MODULE_WARNING ON) # rhi headers are Qt private; I pin Qt in CI
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools Network)
 # Qt 6.10 and later want private modules asked for by name.
@@ -220,7 +229,7 @@ set_target_properties(a1edit PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.a1edit"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-    # bin/package-macos.sh makes a1edit.icns from src/icon.svg.
+    # bin/package-macos.sh copies src/icon.icns (bin/make-icns) here.
     MACOSX_BUNDLE_ICON_FILE a1edit.icns
     # Ours adds the microphone's usage description for voice-overs.
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/assets/Info.plist.in")

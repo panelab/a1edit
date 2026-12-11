@@ -107,9 +107,9 @@ Rectangle {
         }
         BarButton {
             icon: "link"; label: qsTr("Merge Clips")
-            enabled: Ui.commandEnabled("clip.mergeClips")
+            enabled: Ui.commandEnabled("audio.mergeRecordings")
             tip: qsTr("Join the selected audio clips into one")
-            onClicked: Ui.run("clip.mergeClips")
+            onClicked: Ui.run("audio.mergeRecordings")
         }
     }
 }

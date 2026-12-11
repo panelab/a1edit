@@ -2,10 +2,14 @@
 #include <xcb/xcb.h>
 #endif
 #include <QFontDatabase>
+#if __has_include(<QtCore/private/qzipreader_p.h>)
+#include <QtCore/private/qzipreader_p.h>
+#endif
 #include <QXmlStreamReader>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QLibrary>
 #include <QPainter>
 #include <QProcess>
 #include <QAudioDevice>
@@ -2393,6 +2397,14 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         cc.start("cc", {"-shared", "-fPIC", "-O1", "-o", dir.path() + "/a1edit-test.so", dir.path() + "/test.c"});
         QVERIFY(cc.waitForFinished(60000));
         QVERIFY2(cc.exitCode() == 0, cc.readAllStandardError().constData());
+        {
+            // The cc on GitHub's Windows ARM64 runner makes x64 libraries,
+            // which an ARM64 process can't load: nothing to host there.
+            QLibrary probe(dir.path() + "/a1edit-test.so");
+            if (!probe.load())
+                QSKIP(qPrintable("cc's library doesn't load in this process: " + probe.errorString()));
+            probe.unload();
+        }
         Timeline timeline;
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 2);
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 0); // already known
@@ -2923,6 +2935,35 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         gpuguard::setStateFile(file);
         QVERIFY(!gpuguard::blocked("export"));
         QVERIFY(gpuguard::blockedSteps().isEmpty());
+    }
+
+    // Help > Save System Report: a .zip holds one file per part (#128), a
+    // .txt name one text file with every part under a heading.
+    void systemReportBundle()
+    {
+        QTemporaryDir dir;
+        Settings prefs(dir.path() + "/preferences.json");
+        const QString text = dir.filePath("report.txt");
+        QVERIFY(prefs.saveSystemReport(text));
+        QFile in(text);
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        const QByteArray all = in.readAll();
+        QVERIFY(all.contains("Machine class: ") && all.contains("==== GPU crash guard ====") && all.contains("==== a1edit.log (this run) ===="));
+#if __has_include(<QtCore/private/qzipreader_p.h>)
+        const QString zipped = dir.filePath("report.zip");
+        QVERIFY(prefs.saveSystemReport(zipped));
+        QZipReader zip(zipped);
+        QCOMPARE(zip.status(), QZipReader::NoError);
+        QStringList names;
+        for (const QZipReader::FileInfo &info : zip.fileInfoList())
+            names << info.filePath;
+        QVERIFY2(names.contains("system-report.txt"), qPrintable(names.join(',')));
+        QVERIFY(zip.fileData("system-report.txt").contains("Machine class: "));
+        // The crash guard's state file exists in tests (initTestCase).
+        QVERIFY2(names.contains("gpuguard-state.json") || !QFile::exists(gpuguard::stateFile()), qPrintable(names.join(',')));
+        for (const QString &name : names)
+            QVERIFY2(!zip.fileData(name).isEmpty(), qPrintable(name)); // empty parts are left out
+#endif
     }
 
     void machineClassAndBudgets()
@@ -4047,6 +4088,9 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QTemporaryDir cache;
         Compositor::setCacheDirectory(cache.path());
         ProxyManager proxies;
+        // What it tells the user (a failed job, a proxy it couldn't move),
+        // in the log, so a failure here says why.
+        connect(&proxies, &ProxyManager::message, this, [](const QString &text) { qInfo().noquote() << "proxies:" << text; });
         // Attach: a file made elsewhere stands in at once.
         QVERIFY(proxies.attach(m_colors, m_colors));
         QCOMPARE(proxies.status(m_colors), QString("ready"));
@@ -7622,10 +7666,10 @@ private slots:
             // The same sound whatever the block size.
             // (333 is no power of two, so nothing that steps every N samples
             // from a block's start can hide.)
-            const std::vector<float> small = runThrough(QVector<Effect>{e}, noise, 64), odd = runThrough(QVector<Effect>{e}, noise, 333),
+            const std::vector<float> block64 = runThrough(QVector<Effect>{e}, noise, 64), odd = runThrough(QVector<Effect>{e}, noise, 333),
                                      big = runThrough(QVector<Effect>{e}, noise, 4096);
             float worst = 0;
-            for (size_t i = 0; i < small.size(); ++i) worst = std::max({worst, std::abs(small[i] - big[i]), std::abs(odd[i] - big[i])});
+            for (size_t i = 0; i < block64.size(); ++i) worst = std::max({worst, std::abs(block64[i] - big[i]), std::abs(odd[i] - big[i])});
             if (worst > 1e-4f)
                 chunkDiffer << QString("%1 (%2)").arg(def.type).arg(worst);
         }
@@ -11974,14 +12018,19 @@ private slots:
         for (const EffectDef &def : effects::catalog()) {
             if (def.video || def.category.contains("Obsolete") || !audiorack::make(def.type) || def.type.startsWith("ladspa:"))
                 continue;
-            QVector<Effect> chain{effects::make(def.type)};
-            AudioFx fx;
-            std::vector<float> buffer = input;
-            QElapsedTimer timer;
-            timer.start();
-            for (int at = 0; at < frames; at += 512)
-                fx.process(chain, 0, buffer.data() + size_t(at) * 2, std::min(512, frames - at), rate);
-            const double share = timer.nsecsElapsed() / 1e9 / 4.0 * 100;
+            // The best of three, each from a fresh effect (its setup counted):
+            // one run on a shared CI machine once took 10 % for 2-3 % here.
+            double share = 1e9;
+            for (int run = 0; run < 3; ++run) {
+                QVector<Effect> chain{effects::make(def.type)};
+                AudioFx fx;
+                std::vector<float> buffer = input;
+                QElapsedTimer timer;
+                timer.start();
+                for (int at = 0; at < frames; at += 512)
+                    fx.process(chain, 0, buffer.data() + size_t(at) * 2, std::min(512, frames - at), rate);
+                share = std::min(share, timer.nsecsElapsed() / 1e9 / 4.0 * 100);
+            }
             report << QString("%1 %2%").arg(def.type).arg(share, 0, 'f', 2);
             // Shared CI machines (GitHub's runners) are slower and noisier.
             const double limit = qEnvironmentVariableIsSet("CI") ? 8.0 : 4.0;
@@ -14665,18 +14714,21 @@ private slots:
         QCOMPARE(run({{"saturation", 0}, {"chromaOn", 0}}, 1, 0, 0)[3], 0.0f);
 
         // Detail: Sharpness and Texture go through the renderer's sharpening.
-        if (m_colors.isEmpty())
-            QSKIP("ffmpeg isn't installed");
-        const MediaInfo info = MediaInfo::probe(m_colors);
+        // On color bars, which have edges to sharpen: colors.mp4 is flat
+        // red there, which sharpening rightly leaves alone (it differed on
+        // x64 only through the decoder's dithering).
         TimelineState state = TimelineState::makeDefault();
-        const int id = state.place(info, -1, -1, 0, 0, 3, false).first();
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30, {}).first();
         QVERIFY(state.addEffect(id, "colorMode"));
         Compositor compositor(RenderOptions{false});
         const QImage plain = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48));
         state.find(id)->effect("colorMode")->params["sharpness"] = Param{1, {}};
         state.find(id)->effect("colorMode")->params["texture"] = Param{1, {}};
         const QImage sharp = Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48));
-        QVERIFY(sharp != plain);
+        QVERIFY2(sharp != plain, qPrintable(QString("layers %1, corner %2, centre %3")
+                                               .arg(compositor.layers(state, 5, 1.0).layers.size())
+                                               .arg(plain.pixel(0, 0), 8, 16, QChar('0'))
+                                               .arg(plain.pixel(32, 24), 8, 16, QChar('0'))));
         state.find(id)->effect("colorMode")->params["detailOn"] = Param{0, {}};
         QCOMPARE(Compositor::flatten(compositor.layers(state, 5, 1.0), QSize(64, 48)), plain);
     }
@@ -17500,7 +17552,7 @@ private slots:
         // changes the picture, and the GPU (modernfx.frag) draws what the
         // CPU does from the same shader source. Effects that work on the
         // layer's edges run after a Rounded Crop, so it has some.
-        struct Case { QString type; QVariantMap params; bool small = false; };
+        struct Case { QString type; QVariantMap params; bool smallCase = false; };
         const QList<Case> cases{
             {"bokehBlur", {{"radius", 6}}},
             {"bokehBlur", {{"radius", 6}, {"iris", 1}, {"rotation", 20}}},
@@ -17555,7 +17607,7 @@ private slots:
         const QSize size(320, 180);
         Compositor compositor(RenderOptions{false});
         auto scene = [&](const Case &c) {
-            if (!c.small)
+            if (!c.smallCase)
                 return nightWith(c.type, c.params);
             TimelineState state = nightWith("roundedCrop", {{"left", 20}, {"right", 20}, {"top", 20}, {"bottom", 20}, {"radius", 20}, {"feather", 12}});
             const int id = state.clips.first().id;
@@ -18743,11 +18795,14 @@ private slots:
         };
 
         const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+        const bool trace = qEnvironmentVariableIsSet("A1EDIT_TRACE"); // which one, if a transition crashes
         int checked = 0;
         for (const transitions::Info &info : transitions::all()) {
             if (!info.video || !info.listed || info.kind == 0)
                 continue;
             ++checked;
+            if (trace)
+                qInfo().noquote() << "transition" << info.type;
             // The software path starts on the outgoing picture, ends on the
             // incoming one and is somewhere between half way.
             const QImage start = Compositor::flatten(frameFor(info.type, 0.0), size);
@@ -20153,6 +20208,21 @@ private slots:
         Compositor::setCacheDirectory(previous);
     }
 
+    void gpuSharedBudget()
+    {
+        // #94: every live renderer shares a third of the card's memory.
+        const qint64 upload = 192LL << 20, mb = 1LL << 20;
+        QCOMPARE(GpuRenderer::shareOf(upload, 0, 3), upload);      // unknown memory: the 4 GB figure
+        QCOMPARE(GpuRenderer::shareOf(upload, 8192, 1), upload);   // a big card: never more than that
+        // A 1 GB card: one monitor keeps more than each of four, and four
+        // stay within a third of the card together (uploads + idle, 3:4).
+        const qint64 one = GpuRenderer::shareOf(upload, 1024, 1), four = GpuRenderer::shareOf(upload, 1024, 4);
+        QVERIFY(one > four);
+        QVERIFY(4 * (four + GpuRenderer::shareOf(256 * mb, 1024, 4)) <= 1024 * mb / 3 + mb);
+        // A 128 MB VM with six: the floor, a sixth of the 4 GB figure.
+        QCOMPARE(GpuRenderer::shareOf(upload, 128, 6), upload / 6);
+    }
+
     void tenBitAndHdrSources()
     {
         if (m_colors.isEmpty())
@@ -20990,10 +21060,10 @@ private slots:
             VideoDecoder decoder(path);
             QVERIFY2(decoder.isOpen(), qPrintable(decoder.error()));
             QCOMPARE(decoder.displaySize(), QSize(640, 360));
-            const QImage small = decoder.frameAt(qint64(10 * 1001000.0 / 24 + 100), QSize(160, 90));
-            QCOMPARE(small.size(), QSize(160, 90));
-            QVERIFY2(std::abs(qRed(small.pixel(80, 45)) - 80) <= 2, qPrintable(QString::number(qRed(small.pixel(80, 45)))));
-            QVERIFY(qGreen(small.pixel(159, 45)) > 240 && qGreen(small.pixel(0, 45)) < 10);
+            const QImage scaledDown = decoder.frameAt(qint64(10 * 1001000.0 / 24 + 100), QSize(160, 90));
+            QCOMPARE(scaledDown.size(), QSize(160, 90));
+            QVERIFY2(std::abs(qRed(scaledDown.pixel(80, 45)) - 80) <= 2, qPrintable(QString::number(qRed(scaledDown.pixel(80, 45)))));
+            QVERIFY(qGreen(scaledDown.pixel(159, 45)) > 240 && qGreen(scaledDown.pixel(0, 45)) < 10);
             const VideoFramePtr full = decoder.frame(qint64(3 * 1001000.0 / 24 + 100));
             QVERIFY(full);
             QCOMPARE(full->format, VideoFrame::RGBA);
@@ -22616,9 +22686,9 @@ private slots:
         Effect tsume = text;
         tsume.params["tsume"].value = 100;
         QVERIFY(Compositor::layerBox(tsume, 0).width() < plain.width());
-        Effect small = text;
-        small.strings["caps"] = "Small Caps";
-        QVERIFY(Compositor::layerBox(small, 0).width() != plain.width());
+        Effect smallCaps = text;
+        smallCaps.strings["caps"] = "Small Caps";
+        QVERIFY(Compositor::layerBox(smallCaps, 0).width() != plain.width());
         // Justified lines fill the block; every alignment draws something.
         for (const char *align : {"Left", "Right", "Justify Left", "Justify All", "Justify Center"}) {
             Effect e = text;
@@ -24385,10 +24455,10 @@ private slots:
             QVERIFY(std::abs(20 * std::log10(amplitudeAt(tone, 0, 48000, 1000)) + 20) < 0.2);
         }
         // Its New Item size: a quarter-size pattern sits small in the middle.
-        TimelineState small = TimelineState::makeDefault();
-        small.placeSynthetic("bars", 0, 0, -1, 30, {{"width", small.width / 2}, {"height", small.height / 2}});
+        TimelineState quarter = TimelineState::makeDefault();
+        quarter.placeSynthetic("bars", 0, 0, -1, 30, {{"width", quarter.width / 2}, {"height", quarter.height / 2}});
         Compositor pictures(RenderOptions{false});
-        const QImage frame = Compositor::flatten(pictures.layers(small, 0, 0.25), QSize(small.width / 4, small.height / 4));
+        const QImage frame = Compositor::flatten(pictures.layers(quarter, 0, 0.25), QSize(quarter.width / 4, quarter.height / 4));
         QCOMPARE(QColor(frame.pixel(2, 2)).value(), 0);
         QVERIFY(QColor(frame.pixel(frame.width() / 2, frame.height() / 2)).value() > 100);
     }
@@ -25621,9 +25691,9 @@ private slots:
         head.points = {QPointF((320 + 14) / 640.0, 110 / 360.0)};
         head.radius = 0.16;
         const QImage fixed = matte::cutNext(next, picture, cut, models, {head});
-        const QImage small = fixed.convertToFormat(QImage::Format_Grayscale8);
-        QVERIFY(small.pixelColor(int((320 + 14) / 640.0 * small.width()), int(110 / 360.0 * small.height())).value() < 128);
-        QVERIFY(small.pixelColor(int((320 + 14) / 640.0 * small.width()), int(280 / 360.0 * small.height())).value() > 128);
+        const QImage gray = fixed.convertToFormat(QImage::Format_Grayscale8);
+        QVERIFY(gray.pixelColor(int((320 + 14) / 640.0 * gray.width()), int(110 / 360.0 * gray.height())).value() < 128);
+        QVERIFY(gray.pixelColor(int((320 + 14) / 640.0 * gray.width()), int(280 / 360.0 * gray.height())).value() > 128);
         // Strokes survive the project's JSON.
         const QVector<matte::KeyStrokes> keys{{12, {stroke, head}}};
         const QVector<matte::KeyStrokes> back = matte::strokesFromJson(matte::strokesToJson(keys));

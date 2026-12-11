@@ -2551,7 +2551,7 @@ Item {
         PMenuItem { command: "edit.removeAttributes" }
         PMenuItem { command: "edit.clear" }
         PMenuItem { command: "edit.rippleDelete" }
-        AItem { command: "clip.mergeClips" }
+        AItem { command: "audio.mergeRecordings" }
         PMenuSeparator {}
         PMenuItem { command: "edit.editOriginal" }
         PMenuItem { command: "clip.editInCompositor" }

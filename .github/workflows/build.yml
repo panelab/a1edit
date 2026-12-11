@@ -31,20 +31,38 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # A hung step (brew once sat 6 hours on macOS Intel) holds the
+    # concurrency group and queues every later master build behind it.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
+          # 22.04 (glibc 2.35), so the AppImage and .deb start on Ubuntu
+          # 22.04 and Debian 12 too, with BtbN's FFmpeg (its 4.4 is too old).
           - name: Linux x86_64
-            os: ubuntu-24.04
+            os: ubuntu-22.04
             artifact: a1edit-linux-x86_64
+            ffmpeg-arch: linux64
+          # Qt's own ARM64 binaries need glibc 2.38, so this one stays on
+          # 24.04 (glibc 2.39).
           - name: Linux ARM64
             os: ubuntu-24.04-arm
             artifact: a1edit-linux-arm64
             qt-arch: linux_gcc_arm64
+            ffmpeg-arch: linuxarm64
+            glibc: "2.39"
           - name: Windows x64
             os: windows-2022
             artifact: a1edit-windows-x64
+          # Snapdragon laptops: native, not under x64 emulation (which
+          # Windows 10 on ARM doesn't have for 64-bit apps at all).
+          - name: Windows ARM64
+            os: windows-11-arm
+            artifact: a1edit-windows-arm64
+            qt-arch: win64_msvc2022_arm64
+            ffmpeg-arch: winarm64
+            msvc-arch: arm64
           - name: macOS Apple Silicon
             os: macos-15
             artifact: a1edit-macos-arm64
@@ -53,6 +71,16 @@ jobs:
             artifact: a1edit-macos-x86_64
     steps:
       - uses: actions/checkout@v7
+
+      # windows.h (through rpcndr.h) defines `small` as `char`, so a variable
+      # named `small` builds everywhere except Windows. Fail fast on Linux.
+      - name: Windows macro names
+        if: matrix.name == 'Linux x86_64'
+        run: |
+          if grep -rnwE '(QSize|QImage|QString|bool|auto|float|double|int|Fft|Spectra>)[&*]? +small|[.>]small\b|\bsmall *[;,=(.)\[{]' src tests --include='*.cpp' --include='*.h' --include='*.mm' \
+              | grep -v -e third_party -e 'src/ofx/' | grep -vE ':[0-9]+: *(//|\*)'; then
+            echo "::error::rename the variables above; windows.h defines small as char"; exit 1
+          fi
 
       - name: Qt
         uses: jurplel/install-qt-action@v4
@@ -64,27 +92,75 @@ jobs:
 
       - name: Dependencies (Linux)
         if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FFMPEG_ARCH: ${{ matrix.ffmpeg-arch }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config ffmpeg libavformat-dev libavcodec-dev libavutil-dev \
-            libswscale-dev libswresample-dev libgl1-mesa-dev libvulkan-dev libxkbcommon-dev libegl1 \
-            libpulse-dev libxcb-cursor0 libxcb1-dev xvfb libfuse2t64 file
+          # libfuse2 runs linuxdeploy's AppImages (libfuse2t64 from 24.04 on).
+          fuse=libfuse2; apt-cache show libfuse2t64 >/dev/null 2>&1 && fuse=libfuse2t64
+          sudo apt-get install -y ninja-build pkg-config libgl1-mesa-dev libvulkan-dev libxkbcommon-dev libegl1 \
+            libpulse-dev libxcb-cursor0 libxcb1-dev xvfb $fuse file xz-utils \
+            libva2 libva-drm2 libva-x11-2 libdrm2 libvulkan1 libxcb-shm0 libxcb-shape0 libxcb-xfixes0
+          # BtbN's shared GPL build (x264, x265, as on Windows and macOS),
+          # the older of its two release branches; it needs glibc 2.28. It
+          # aborts when libva, libdrm, libvulkan or libxcb are missing
+          # (stubs, not links), hence those above.
+          asset=$(gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' \
+            | grep -E "^ffmpeg-n[0-9.]+-latest-$FFMPEG_ARCH-gpl-shared-[0-9.]+\.tar\.xz$" | sort -V | head -1)
+          echo "FFmpeg: $asset"
+          curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$asset" -o ffmpeg.tar.xz
+          mkdir -p "$RUNNER_TEMP/ffmpeg" && tar -xJf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
+          echo "FFMPEG_ROOT=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
+
+      # FFmpeg and its codecs built for macOS 12 (#123), not Homebrew's:
+      # those need macOS 15, and Homebrew builds no Intel bottles since
+      # September 2026 (brew install ran for hours there). About 30
+      # minutes the first time, then restored from the cache.
+      - name: FFmpeg cache (macOS)
+        if: runner.os == 'macOS'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/a1edit-ffmpeg
+          key: ffmpeg-${{ matrix.artifact }}-12.0-${{ hashFiles('bin/build-ffmpeg') }}
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg pkg-config ninja librsvg
+        timeout-minutes: 75
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: |
+          if [ "${{ steps.ffmpeg-cache.outputs.cache-hit }}" != true ]; then
+            bin/build-ffmpeg "$HOME/a1edit-ffmpeg"
+          fi
+          echo "FFMPEG_ROOT=$HOME/a1edit-ffmpeg" >> "$GITHUB_ENV"
+          echo "$HOME/a1edit-ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "$HOME/a1edit-ffmpeg/tools/bin" >> "$GITHUB_PATH"
+
+      # Saved as soon as it's built, so a failure later in the job doesn't
+      # mean building it again next time.
+      - name: FFmpeg cache save (macOS)
+        if: runner.os == 'macOS' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/a1edit-ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Dependencies (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          FFMPEG_ARCH: ${{ matrix.ffmpeg-arch || 'win64' }}
         run: |
           # BtbN keeps only the two newest release branches: take the older,
           # closer to the FFmpeg the Linux build uses. The GPL build has x264
           # and x265, as the Linux and macOS FFmpeg builds do.
           $asset = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' |
-            Where-Object { $_ -match '^ffmpeg-n[0-9.]+-latest-win64-gpl-shared-[0-9.]+\.zip$' } |
+            Where-Object { $_ -match "^ffmpeg-n[0-9.]+-latest-$env:FFMPEG_ARCH-gpl-shared-[0-9.]+\.zip$" } |
             Sort-Object { [version]($_ -replace '^ffmpeg-n([0-9.]+)-.*$', '$1') } | Select-Object -First 1
           Write-Host "FFmpeg: $asset"
           Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$asset" -OutFile ffmpeg.zip
@@ -108,6 +184,8 @@ jobs:
       - name: MSVC
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc-arch || 'x64' }}
 
       - name: Configure
         shell: bash
@@ -141,10 +219,29 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QPA_FONTDIR: C:\Windows\Fonts
+          # Tests that loop over many cases log each one first, so a crash
+          # mid-loop says which case it was.
+          A1EDIT_TRACE: "1"
         run: |
           & build-cmake\a1edit_tests.exe -o "results.txt,txt" | Out-Null
           "exit code: $LASTEXITCODE"
-          Select-String -Path results.txt -Pattern "FAIL!|Totals|Actual|Expected" -Context 0,2 | Select-Object -First 150
+          # A crash ends the file early: its last lines are the test and case it died in.
+          if (-not (Select-String -Path results.txt -Pattern "Totals" -Quiet)) {
+            Get-Content results.txt -Tail 12
+            # The crashed test again under the console debugger: the faulting
+            # thread's stack with symbols, its registers and the code at the fault.
+            $test = (Select-String -Path results.txt -Pattern "^(PASS|QINFO|QWARN|QDEBUG|FAIL!|SKIP)\s*: A1EditTests::(\w+)\(" | Select-Object -Last 1).Matches.Groups[2].Value
+            $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+            $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\$arch" -Recurse -Filter cdb.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($test -and $cdb) {
+              "--- $test under cdb ---"
+              & $cdb.FullName -g -G -lines -y "build-cmake" -c "kn 40; r; u @pc-0x40 L24; q" build-cmake\a1edit_tests.exe $test 2>&1 | Select-Object -Last 120
+            } else { "no cdb for $arch ($test)" }
+          }
+          # Each failure with what the test logged before it (QINFO, QWARN,
+          # QDEBUG), which says why far more often than the comparison does.
+          Select-String -Path results.txt -Pattern "FAIL!" -Context 25,3 | Out-String -Width 400
+          Select-String -Path results.txt -Pattern "Totals"
 
       # Is the GPU path (Direct3D 11 on Microsoft's software adapter) what
       # stalls exports on these machines? One export test, with the GPU on.
@@ -165,7 +262,7 @@ jobs:
       # profile (no caches), the software renderer these runners have. The
       # limit is generous; it catches a start that got seconds slower.
       - name: Startup time (Linux x86_64)
-        if: matrix.os == 'ubuntu-24.04'
+        if: matrix.name == 'Linux x86_64'
         env:
           A1EDIT_BIN: build-cmake/a1edit
         run: bin/startup-bench 20000
@@ -180,6 +277,19 @@ jobs:
             "$QT_ROOT_DIR"/lib/cmake/Qt6Multimedia/Qt6QGstreamerMediaPlugin*.cmake
           bin/package-linux.sh
 
+      # Every ELF file in the AppImage: the newest glibc symbol it needs.
+      # Above the runner's 2.35, Ubuntu 22.04 and Debian 12 can't start it.
+      - name: Newest glibc needed (Linux)
+        if: runner.os == 'Linux'
+        env:
+          LIMIT: GLIBC_${{ matrix.glibc || '2.35' }}
+        run: |
+          newest=$(find build-linux/AppDir -type f -exec sh -c 'file -b "$1" | grep -q ^ELF && objdump -T "$1"' _ {} \; 2>/dev/null \
+            | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -1)
+          echo "Newest: $newest"
+          [ "$(printf '%s\n%s\n' "$newest" "$LIMIT" | sort -V | tail -1)" = "$LIMIT" ] \
+            || { echo "::error::the AppImage needs $newest, newer than $LIMIT"; exit 1; }
+
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -193,9 +303,9 @@ jobs:
           cp build-macos/A1Edit-*.dmg dist/
 
       # The app targets macOS 12, and it starts there only when every
-      # bundled library does too. Homebrew's bottles are built for the
-      # runner's macOS, so this lists what asks for more. A warning until
-      # FFmpeg is built with the deployment target set; then make it fail.
+      # bundled library does too; this lists what asks for more. FFmpeg is
+      # built for 12.0 (bin/build-ffmpeg), but ONNX Runtime 1.22's official
+      # dylib needs 13.3, so it stays a warning until that is settled.
       - name: Minimum macOS of bundled libraries
         if: runner.os == 'macOS'
         continue-on-error: true

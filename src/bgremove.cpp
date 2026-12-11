@@ -712,9 +712,9 @@ QImage bakedMatte(const QString &file, const Request &request, qint64 frame, QCo
     for (int y = 0; y < alpha.height(); ++y)
         memcpy(matteImage.scanLine(y), alpha.constScanLine(y), size_t(alpha.width()));
     if (backdrop) {
-        const QSize small = picture.size().scaled(kGuideSize, kGuideSize, Qt::KeepAspectRatio);
-        *backdrop = matte::backdrop(picture.convertToFormat(QImage::Format_RGB32).scaled(small, Qt::IgnoreAspectRatio, Qt::FastTransformation),
-                                    matteImage.scaled(small, Qt::IgnoreAspectRatio, Qt::FastTransformation));
+        const QSize scaledDown = picture.size().scaled(kGuideSize, kGuideSize, Qt::KeepAspectRatio);
+        *backdrop = matte::backdrop(picture.convertToFormat(QImage::Format_RGB32).scaled(scaledDown, Qt::IgnoreAspectRatio, Qt::FastTransformation),
+                                    matteImage.scaled(scaledDown, Qt::IgnoreAspectRatio, Qt::FastTransformation));
     }
     return matteImage;
 }

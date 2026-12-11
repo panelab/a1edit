@@ -2,11 +2,11 @@
  {"wait": 600},
  {"eval": "Ui.showPanel('colorManagement'); const v = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 10)).find(id => id > 0); timeline.addEffect([v], 'lumetri'); Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; true"},
  {"wait": 300},
- {"check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareList') === null && Ui.transitionClipboard.find(colorManagementPanel, 'cmAutoToneMap') === null", "note": "Advanced and the aware-effects list start closed (the list isn't built)"},
- {"eval": "colorManagementPanel.toggle('advanced'); colorManagementPanel.toggle('aware')"},
+ {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList') === null && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAutoToneMap') === null", "note": "Advanced and the aware-effects list start closed (the list isn't built)"},
+ {"eval": "Ui.ensurePanel('colorManagement').toggle('advanced'); Ui.ensurePanel('colorManagement').toggle('aware')"},
  {"wait": 200},
- {"check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmAutoToneMap') !== null", "note": "one click opens Advanced"},
- {"check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareList') !== null && Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareList').item.rows[0].type === 'lumetri' && Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareList').item.rows[0].used === 1", "note": "Lumetri leads the list as partially aware, with its use count"},
- {"check": "Ui.transitionClipboard.find(colorManagementPanel, 'cmAwareList').item.unaware > 10", "note": "the rest are counted as not aware"},
+ {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAutoToneMap') !== null", "note": "one click opens Advanced"},
+ {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.rows[0].type === 'lumetri' && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.rows[0].used === 1", "note": "Lumetri leads the list as partially aware, with its use count"},
+ {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.unaware > 10", "note": "the rest are counted as not aware"},
  {"quit": 0}
 ]

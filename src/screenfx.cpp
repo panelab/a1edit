@@ -238,8 +238,8 @@ QImage softShadow(QSize pixels, QRectF box, double radius, double blur, QColor c
     return cached(key, [=] {
         // Drawn small and blurred there, then stretched: the blur hides it.
         const double down = qBound(1.0, blur / 6, 8.0);
-        const QSize small(qMax(4, int(pixels.width() / down)), qMax(4, int(pixels.height() / down)));
-        QImage image(small, QImage::Format_ARGB32_Premultiplied);
+        const QSize scaledDown(qMax(4, int(pixels.width() / down)), qMax(4, int(pixels.height() / down)));
+        QImage image(scaledDown, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         {
             QPainter p(&image);

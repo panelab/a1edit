@@ -301,8 +301,8 @@ bool gpuEncoderTakes(const QString &encoder, QSize size, bool tenBit)
             return *it;
     }
     QStringList args = trialArguments(encoder + (tenBit ? "#10bit" : ""));
-    const QString small = "color=c=black:s=256x144:d=0.1";
-    const qsizetype at = args.indexOf(small);
+    const QString probeInput = "color=c=black:s=256x144:d=0.1";
+    const qsizetype at = args.indexOf(probeInput);
     if (at < 0)
         return true;
     args[at] = QString("color=c=black:s=%1x%2:d=0.1").arg(size.width()).arg(size.height());
@@ -1585,6 +1585,12 @@ public:
             if (!m_target->create())
                 return false;
         }
+        // Memory pressure (main.cpp): free the pools between frames, as the
+        // monitors do, so a long export doesn't hold them while RAM is short.
+        if (const quint64 serial = GpuRenderer::trimSerial(); serial != m_trimSeen) {
+            m_trimSeen = serial;
+            m_renderer->trim();
+        }
         QRhiCommandBuffer *cb = nullptr;
         if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
             return false;
@@ -1648,6 +1654,7 @@ private:
 #endif
     std::unique_ptr<QRhi> m_rhi;
     std::unique_ptr<GpuRenderer> m_renderer;
+    quint64 m_trimSeen = GpuRenderer::trimSerial();
     QString m_deviceName;
     QString m_pipelineFile;
     QRhiTexture *m_texture = nullptr;
@@ -1746,12 +1753,22 @@ public:
     bool render(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray *rgba, bool deep, const QColor &clear,
                 const std::function<bool()> &keepWaiting)
     {
+        return submit(frame, size, viewport, std::move(*rgba), deep, clear) && collect(rgba, keepWaiting);
+    }
+
+    // render() in two halves: submit() queues the frame on the worker and
+    // returns at once, so the export can decode the next frame while the
+    // GPU draws this one; collect() waits for it. One frame at a time:
+    // collect() before the next submit(). `buffer` is reused for the result.
+    bool submit(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray buffer, bool deep, const QColor &clear)
+    {
+        m_pending = {};
         if (!m_device || !m_worker || m_worker->abandoned())
             return false;
         // The task owns everything it touches: after a timeout it may still
         // be running when this frame has long gone to the CPU.
-        auto out = std::make_shared<QByteArray>(std::move(*rgba));
-        auto ok = std::make_shared<bool>(false);
+        m_pending.out = std::make_shared<QByteArray>(std::move(buffer));
+        m_pending.ok = std::make_shared<bool>(false);
         std::shared_ptr<GpuDevice> device = m_device;
         // A1EDIT_GPU_FIRST_FRAME_SECONDS gives a slow driver (a software
         // rasterizer forced on, compiling every pipeline) longer to start.
@@ -1761,24 +1778,30 @@ public:
         // A frame's allowance grows with its size: 20 s suits 4K, and an
         // 8K frame on an integrated GPU takes four times the work.
         const double scaleUp = std::max(1.0, double(size.width()) * size.height() / (3840.0 * 2160.0));
-        const int budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
-        if (!m_worker->call([device, frame, size, viewport, out, ok, deep, clear] {
-                *ok = device->render(frame, size, viewport, out.get(), deep, clear);
-            }, budget, keepWaiting)) {
-            stalled(keepWaiting, QStringLiteral("the GPU took over %1 s for a frame").arg(budget / 1000));
-            m_worker->post([device = std::move(device), mine = std::move(m_device)]() mutable {
-                device.reset();
-                mine.reset();
-            });
+        m_pending.budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
+        m_pending.ticket = m_worker->submit([device, frame, size, viewport, out = m_pending.out, ok = m_pending.ok, deep, clear] {
+            *ok = device->render(frame, size, viewport, out.get(), deep, clear);
+        });
+        return true;
+    }
+
+    bool collect(QByteArray *rgba, const std::function<bool()> &keepWaiting)
+    {
+        Pending pending = std::exchange(m_pending, {});
+        if (!pending.ticket || !m_worker)
+            return false;
+        if (!m_worker->wait(pending.ticket, pending.budget, keepWaiting)) {
+            stalled(keepWaiting, QStringLiteral("the GPU took over %1 s for a frame").arg(pending.budget / 1000));
+            m_worker->post([mine = std::move(m_device)]() mutable { mine.reset(); });
             return false;
         }
         if (m_firstFrame) {
             m_firstFrame = false;
             endGuard();
         }
-        if (!*ok)
+        if (!*pending.ok)
             return false;
-        *rgba = std::move(*out);
+        *rgba = std::move(*pending.out);
         ++m_rendered;
         return true;
     }
@@ -1842,6 +1865,14 @@ private:
     }
 
     std::unique_ptr<gpuguard::Worker> m_worker;
+    // The frame submit() queued and collect() hasn't taken yet.
+    struct Pending {
+        quint64 ticket = 0;
+        int budget = 0;
+        std::shared_ptr<QByteArray> out;
+        std::shared_ptr<bool> ok;
+    };
+    Pending m_pending;
     std::shared_ptr<GpuDevice> m_device;
 #ifdef A1EDIT_GLES_FALLBACK
     std::unique_ptr<QOffscreenSurface> m_surface;
@@ -1975,24 +2006,24 @@ void conform(const Exporter::Preset &preset, const TimelineState &state, Exporte
         // or interlaced, as set), or 720p at 50 or 59.94.
         s.pixelAspect = 1;
         const double wanted = s.fpsNum > 0 ? double(s.fpsNum) / s.fpsDen : rate;
-        const bool small = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
+        const bool upTo720 = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
         const bool pal = std::abs(wanted - 25) < 1 || std::abs(wanted - 50) < 1;
-        s.width = small ? 1280 : 1920;
-        s.height = small ? 720 : 1080;
-        s.fpsNum = small ? (pal ? 50 : 60000) : pal ? 25 : wanted < 24.5 ? 24000 : 30000;
+        s.width = upTo720 ? 1280 : 1920;
+        s.height = upTo720 ? 720 : 1080;
+        s.fpsNum = upTo720 ? (pal ? 50 : 60000) : pal ? 25 : wanted < 24.5 ? 24000 : 30000;
         s.fpsDen = s.fpsNum == 25 || s.fpsNum == 50 ? 1 : 1001;
-        if (small)
+        if (upTo720)
             s.fieldOrder = "progressive";
     } else if (preset.id == "p2") {
         // AVC-Intra 100 on P2: 720p at 50 or 59.94, 1080i at 25 or 29.97
         // frames, or 1080p at 23.976.
         s.pixelAspect = 1;
         const double wanted = s.fpsNum > 0 ? double(s.fpsNum) / s.fpsDen : rate;
-        const bool small = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
+        const bool upTo720 = (s.height > 0 ? s.height : state.height) <= 720 && wanted > 40;
         const bool pal = std::abs(wanted - 25) < 1 || std::abs(wanted - 50) < 1;
-        s.width = small ? 1280 : 1920;
-        s.height = small ? 720 : 1080;
-        if (small) {
+        s.width = upTo720 ? 1280 : 1920;
+        s.height = upTo720 ? 720 : 1080;
+        if (upTo720) {
             s.fpsNum = pal ? 50 : 60000;
             s.fpsDen = pal ? 1 : 1001;
             s.fieldOrder = "progressive";
@@ -3520,18 +3551,36 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             Compositor compositor(renderOptions);
             QByteArray rgba;
             const int bytesPerPixel = deep ? 8 : 4;
+            // The sequence frame on screen at an output frame's time.
+            const auto frameAt = [&](qint64 index) {
+                return qMin(to - 1, from + qint64(std::floor(index / renderRate * tempo * sequenceRate + 1e-6)));
+            };
+            const auto layersAt = [&](qint64 index) {
+                FrameLayers made = compositor.layers(scene, frameAt(index), std::max(rx, ry));
+                made.output = outputTransfer;
+                if (alpha)
+                    made.transparent = true;
+                return made;
+            };
+            // The next frame's layers, made while the GPU draws this one:
+            // decoding and drawing overlap instead of taking turns (#107).
+            // Still one frame at a time through the compositor, in order.
+            std::optional<FrameLayers> ahead;
             for (qint64 index = 0; index < renderFrames; ++index) {
                 reported = p0 + (p1 - p0) * double(index) / renderFrames;
                 if (!progress(reported))
                     return abort(tr("Export canceled."));
-                // The sequence frame on screen at this output frame's time.
-                const qint64 frame = qMin(to - 1, from + qint64(std::floor(index / renderRate * tempo * sequenceRate + 1e-6)));
-                FrameLayers layers = compositor.layers(scene, frame, std::max(rx, ry));
-                layers.output = outputTransfer;
-                if (alpha)
-                    layers.transparent = true;
+                const qint64 frame = frameAt(index);
+                FrameLayers layers = ahead ? std::move(*ahead) : layersAt(index);
+                ahead.reset();
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
-                if (!gpu || !gpu->render(layers, rendered, viewport, &rgba, deep, clear, keepWaiting)) {
+                bool drawn = false;
+                if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear)) {
+                    if (index + 1 < renderFrames)
+                        ahead = layersAt(index + 1);
+                    drawn = gpu->collect(&rgba, keepWaiting);
+                }
+                if (!drawn) {
                     if (gpu && !keepWaiting()) // the GPU wait ended in a cancel
                         return abort(tr("Export canceled."));
                     gpu.reset();

@@ -66,24 +66,6 @@ ApplicationWindow {
         })
         return names.map(n => ({ name: n, items: by[n].sort((a, b) => a.name.localeCompare(b.name)) }))
     }
-    // The two selected audio clips Crossfade Tracks would fade across, the
-    // one starting first as `first`, and how many frames they overlap; null
-    // unless exactly two are picked, on different tracks, overlapping.
-    function crossfadePair() {
-        const audio = Array.from(timeline.selection).filter(id => !timeline.clipIsVideo(id))
-        if (audio.length !== 2)
-            return null
-        let a = timeline.clip(audio[0]), b = timeline.clip(audio[1])
-        if (!a || !b || a.track === b.track)
-            return null
-        let first = audio[0], second = audio[1]
-        if (b.start < a.start) {
-            const c = a; a = b; b = c
-            first = audio[1]; second = audio[0]
-        }
-        const frames = Math.round(Math.min(a.start + a.length, b.start + b.length) - b.start)
-        return frames > 0 ? { first: first, second: second, frames: frames } : null
-    }
     function setMode(mode) {
         if (mode === "color" || mode === "edit") {
             if (mode === "color" && Ui.workspaceMode !== "color") {
@@ -978,23 +960,6 @@ ApplicationWindow {
               run: () => audioProcessDialog.openFor("process", "loudness") },
             { id: "clip.reverseAudio", label: qsTr("Reverse Audio"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => clipOps.processAudioLater(audioProcessDialog.audioClips(), "reverse", {}, audioProcessDialog.folder(), qsTr("Reverse Audio")) },
-            // Audacity's Crossfade Tracks: two selected audio clips on different
-            // tracks that overlap in time fade across the overlap, the earlier
-            // one out and the later one in, with the default audio transition
-            // (so each fade stays a transition to drag or change).
-            { id: "clip.crossfadeTracks", label: qsTr("Crossfade Tracks"), category: qsTr("Clip"), keys: [],
-              enabled: () => win.crossfadePair() !== null,
-              run: () => {
-                  const pair = win.crossfadePair()
-                  if (!pair) {
-                      Ui.toast(qsTr("Select two audio clips on different tracks that overlap in time."))
-                      return
-                  }
-                  timeline.beginGesture()
-                  timeline.setClipTransition(pair.first, false, pair.frames, prefs.transitionAudioDefault)
-                  timeline.setClipTransition(pair.second, true, pair.frames, prefs.transitionAudioDefault)
-                  timeline.endGesture()
-              } },
             { id: "clip.truncateSilence", label: qsTr("Truncate Silence…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
               run: () => audioProcessDialog.openFor("process", "truncateSilence") },
             { id: "clip.clipFix", label: qsTr("Clip Fix…"), category: qsTr("Clip"), keys: [], enabled: () => audioProcessDialog.audioClips().length > 0,
@@ -1745,7 +1710,9 @@ ApplicationWindow {
             { id: "window.source", label: qsTr("Source Monitor"), category: qsTr("Window"), keys: ["Shift+2"], run: () => { Ui.showPanel("source"); Ui.activeMonitor = "source" } },
             { id: "window.voiceEditor", label: qsTr("Voice Editor"), category: qsTr("Window"), keys: [],
               run: () => win.openVoiceSequence() },
-            { id: "clip.mergeClips", label: qsTr("Merge Clips"), category: qsTr("Clip"), keys: [],
+            // Its own id: sharing "clip.mergeClips" made the Clip menu's
+            // Merge Clips… run this instead, merging timeline audio.
+            { id: "audio.mergeRecordings", label: qsTr("Merge Audio Clips"), category: qsTr("Clip"), keys: [],
               enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
               run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
@@ -1945,7 +1912,7 @@ ApplicationWindow {
             { id: "audio.muteProgram", label: qsTr("Mute Program Monitor"), category: qsTr("Audio"), keys: [],
               checked: () => prefs.playbackMonitorMute && prefs.playbackMuteScope === "program", run: () => win.setGlobalMute("program") },
             { id: "window.sequenceIndex", label: qsTr("Sequence Index"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("sequenceIndex"); sequenceIndexPanel.focusField() } },
-            { id: "window.search", label: qsTr("Search"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("search"); searchPanel.focusField() } },
+            { id: "window.search", label: qsTr("Search"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("search"); Ui.ensurePanel("search").focusField() } },
             { id: "lumetri.browseLook", label: qsTr("Browse for a Look…"), category: qsTr("Color"), keys: [],
               run: () => win.openFiles("look", qsTr("Choose a Look (.cube LUT or .look)"), false, qsTr("Looks"), ["*.cube", "*.CUBE", "*.look", "*.LOOK"]) },
             { id: "window.scopes", label: qsTr("Lumetri Scopes"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("scopes"); Ui.focusPanelSearch("scopes") } },
@@ -1970,7 +1937,9 @@ ApplicationWindow {
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
-              run: () => win.chooseFile(true, qsTr("Save System Report"), "a1edit-system-report.txt", qsTr("Text"), ["*.txt"], (path) => {
+              // A zip of the report, crash guard state, encoder trials and both
+              // logs, to attach to an issue; a .txt name gets one text file.
+              run: () => win.chooseFile(true, qsTr("Save System Report"), "a1edit-system-report.zip", qsTr("Zip archive"), ["*.zip", "*.txt"], (path) => {
                   toast.show(prefs.saveSystemReport(path) ? qsTr("Saved the system report to %1").arg(path) : qsTr("Couldn't write %1").arg(path))
               }) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
@@ -2002,6 +1971,17 @@ ApplicationWindow {
             for (const c of list)
                 map[c.id] = c
             return map
+        }
+        // Ids defined twice: the later one silently wins (Merge Clips once
+        // ran the Voice Editor's merge). clip-menu checks this stays empty.
+        readonly property var duplicateIds: {
+            const seen = {}, twice = []
+            for (const c of list) {
+                if (seen[c.id])
+                    twice.push(c.id)
+                seen[c.id] = true
+            }
+            return twice
         }
         function label(id) { return byId[id] ? byId[id].label : id }
         function enabled(id) { const c = byId[id]; return !c || !c.enabled || c.enabled() }
@@ -3611,50 +3591,51 @@ ApplicationWindow {
         ProjectPanel { id: projectPanel }
         EffectsPanel { id: effectsPanel }
         EssentialGraphics { id: graphicsPanel }
-        MarkersPanel { id: markersPanel }
-        HistoryPanel { id: historyPanel }
         TextPanel { id: textPanel }
         EssentialSound { id: soundPanel }
-        InfoPanel { id: infoPanel }
-        SearchPanel { id: searchPanel }
         SequenceIndexPanel { id: sequenceIndexPanel }
-        MetadataPanel { id: metadataPanel }
-        EventsPanel { id: eventsPanel }
         ProgressPanel { id: progressPanel }
         MediaBrowser { id: browserPanel }
-        ReferenceMonitor { id: referencePanel }
         TimecodePanel { id: timecodePanel }
         PropertiesPanel { id: propertiesPanel }
-        GraphicsTemplatesPanel { id: templatesPanel }
-        ColorManagementPanel { id: colorManagementPanel }
-        ClipGrid { id: clipGridPanel }
         MotionPanel { id: motionPanel }
-        ImageEditor { id: imageEditorPanel }
-        ProductionPanel { id: productionPanel }
-        TeamPanel { id: teamPanel }
-        ReviewPanel { id: reviewPanel }
-        LibrariesPanel { id: librariesPanel }
-        AudioAnalysisPanel { id: audioAnalysisPanel }
-        StockAudioPanel { id: stockAudioPanel }
         StockImagesPanel { id: stockImagesPanel }
         GifsPanel { id: gifSearch }
+        // Made when a frame first shows them (Ui.ensurePanel), as bins are:
+        // rarely opened panels whose Items nothing else reads (#26).
+        Component { id: clipGridPanelComponent; ClipGrid {} }
+        Component { id: eventsPanelComponent; EventsPanel {} }
+        Component { id: librariesPanelComponent; LibrariesPanel {} }
+        Component { id: reviewPanelComponent; ReviewPanel {} }
+        Component { id: teamPanelComponent; TeamPanel {} }
+        Component { id: audioAnalysisPanelComponent; AudioAnalysisPanel {} }
+        Component { id: historyPanelComponent; HistoryPanel {} }
+        Component { id: imageEditorPanelComponent; ImageEditor {} }
+        Component { id: infoPanelComponent; InfoPanel {} }
+        Component { id: referencePanelComponent; ReferenceMonitor {} }
+        Component { id: markersPanelComponent; MarkersPanel {} }
+        Component { id: templatesPanelComponent; GraphicsTemplatesPanel {} }
+        Component { id: metadataPanelComponent; MetadataPanel {} }
+        Component { id: productionPanelComponent; ProductionPanel {} }
+        Component { id: stockAudioPanelComponent; StockAudioPanel {} }
+        Component { id: colorManagementPanelComponent; ColorManagementPanel {} }
+        Component { id: searchPanelComponent; SearchPanel {} }
         Component {
             id: binPanelComponent
             ProjectPanel {}
         }
         Component.onCompleted: {
             Ui.binPanelFactory = (binId) => binPanelComponent.createObject(panelPool, { rootBin: binId })
+            Ui.panelFactories = { clipGrid: clipGridPanelComponent, events: eventsPanelComponent, libraries: librariesPanelComponent,
+                                  review: reviewPanelComponent, teamProject: teamPanelComponent, audioAnalysis: audioAnalysisPanelComponent,
+                                  history: historyPanelComponent, imageEditor: imageEditorPanelComponent, info: infoPanelComponent, reference: referencePanelComponent, markers: markersPanelComponent, templates: templatesPanelComponent, metadata: metadataPanelComponent, production: productionPanelComponent, stockAudio: stockAudioPanelComponent, colorManagement: colorManagementPanelComponent, search: searchPanelComponent }
             Ui.panelPool = panelPool
             Ui.mainWindow = win
             Ui.panelItems = { source: sourcePanel, effectControls: effectControlsPanel, mixer: mixerPanel, clipMixer: clipMixerPanel, lumetri: lumetriPanel,
                               scopes: scopesPanel, program: programPanel, project: projectPanel, effects: effectsPanel,
-                              graphics: graphicsPanel, markers: markersPanel, history: historyPanel, text: textPanel, sound: soundPanel,
-                              info: infoPanel, metadata: metadataPanel, events: eventsPanel, progress: progressPanel, browser: browserPanel, reference: referencePanel,
-                              timecode: timecodePanel, properties: propertiesPanel, templates: templatesPanel, colorManagement: colorManagementPanel, motion: motionPanel,
-                              imageEditor: imageEditorPanel, production: productionPanel, teamProject: teamPanel, review: reviewPanel,
-                              libraries: librariesPanel, audioAnalysis: audioAnalysisPanel, search: searchPanel,
-                              stockAudio: stockAudioPanel, stockImages: stockImagesPanel, gifs: gifSearch,
-                              sequenceIndex: sequenceIndexPanel, clipGrid: clipGridPanel }
+                              graphics: graphicsPanel, text: textPanel, sound: soundPanel, progress: progressPanel, browser: browserPanel,
+                              timecode: timecodePanel, properties: propertiesPanel, motion: motionPanel,
+                              stockImages: stockImagesPanel, gifs: gifSearch, sequenceIndex: sequenceIndexPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'

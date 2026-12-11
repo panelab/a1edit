@@ -32,7 +32,12 @@ Rectangle {
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Stock Media"
         : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit Stock Media"
 
-    function reload() { page = 0; hasNext = false; items = []; message = ""; more() }
+    // A new search goes out even while another is loading (search() cancels
+    // it), as in Stock Images: waiting for it dropped the typed words.
+    function reload() {
+        page = 0; hasNext = false; items = []; message = ""
+        openverse.search("audio", query, 1, licenseMode, category)
+    }
     function more() { if (!openverse.audioBusy) openverse.search("audio", query, page + 1, licenseMode, category) }
     // Searches the first time the panel shows.
     // Hidden, a preview stops (it played on over the edit with no control).

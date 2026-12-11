@@ -6,6 +6,46 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.2-beta] - 2026-12-11
+
+Hardware support: A1Edit should start and run on far more machines, from
+old dual-core laptops and virtual machines to Intel and AMD integrated
+graphics, Snapdragon laptops and older Linux distributions.
+
+### Added
+
+- Hardware video encoding with AMD AMF, Intel Quick Sync and Apple
+  VideoToolbox, beside NVIDIA NVENC.
+- A Windows ARM64 build (installer and portable .zip) for Snapdragon
+  laptops, running natively instead of under emulation.
+- Help > Save System Report writes a .zip with the report, the GPU and
+  encoder checks and the logs, ready to attach to a bug report.
+
+### Changed
+
+- The Linux AppImage and .deb are built on Ubuntu 22.04 (glibc 2.35), so
+  they start on Ubuntu 22.04 and Debian 12; ARM64 still needs glibc 2.39.
+- The macOS builds bundle an FFmpeg built for macOS 12 instead of
+  Homebrew's, which needed macOS 15.
+- 17 rarely used panels are created the first time they are shown:
+  startup is about 100 ms faster on a two-core machine.
+- GPU caches share one budget, a third of the card's memory, across all
+  monitors and the export, so 1 GB cards and VMs no longer run out.
+- Exports decode the next frame while the GPU draws the current one.
+
+### Fixed
+
+- Startup recovers from a GPU hang after the first frame, and shared
+  integrated-GPU memory is counted, so "GPU memory below the minimum" no
+  longer appears wrongly.
+- SRT live streaming froze after half a second with FFmpeg 7 and later,
+  and the receiver got no sound.
+- Typing in Effect Controls' Text box ran one-key shortcuts (H, I) instead
+  of typing.
+- Clip > Merge Clips ran the voice-over merge, a duplicate command id.
+- A false "stopped unexpectedly" warning after command-line exports.
+- Linked drags mirror across the video/audio divider, as in Premiere.
+
 ## [0.0.1-beta] - 2026-12-10
 
 The first public beta of A1Edit, with installers for Linux (AppImage and
@@ -383,5 +423,6 @@ have been withdrawn; everything they had is part of this release.
   doesn't carry.
 - Floating panel windows keep their panels when they are rebuilt.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...HEAD
+[0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta
 [0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta
