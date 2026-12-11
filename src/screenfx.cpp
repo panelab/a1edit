@@ -1,4 +1,5 @@
 #include "screenfx.h"
+#include "settings.h"
 
 #include "compositor.h"
 #include "effects.h"
@@ -126,7 +127,8 @@ QImage cached(const QString &key, const std::function<QImage()> &make)
     qint64 bytes = 0;
     for (const QImage &kept : std::as_const(imageCache()))
         bytes += kept.sizeInBytes();
-    while (bytes > (128ll << 20) && imageCache().size() > 1) {
+    const qint64 most = Settings::memoryBudget(128ll << 20);
+    while (bytes > most && imageCache().size() > 1) {
         auto oldest = imageUsed().begin();
         for (auto it = imageUsed().begin(); it != imageUsed().end(); ++it)
             if (it.value() < oldest.value())

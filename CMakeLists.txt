@@ -117,12 +117,12 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 if(WIN32)
-    target_link_libraries(a1edit_core PUBLIC user32 dxgi ole32)
+    target_link_libraries(a1edit_core PUBLIC user32 dxgi ole32 psapi)
 endif()
 if(APPLE)
     # ScreenCaptureKit is weak: it exists from macOS 12.3, its audio from 13.
     target_link_libraries(a1edit_core PUBLIC "-framework Carbon" "-framework CoreGraphics" "-framework ApplicationServices"
-                          "-framework CoreMedia" "-framework Foundation" "-framework AppKit"
+                          "-framework CoreMedia" "-framework Foundation" "-framework AppKit" "-framework Metal" "-framework IOKit"
                           "-framework UniformTypeIdentifiers" "-weak_framework ScreenCaptureKit")
     set_source_files_properties(${A1EDIT_MM_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
@@ -167,14 +167,36 @@ file(GLOB TEMPLATE_FILES CONFIGURE_DEPENDS "${SRC}/templates/*.json")
 file(GLOB LOOK_FILES CONFIGURE_DEPENDS "${SRC}/looks/*.cube")
 file(GLOB MODEL_FILES CONFIGURE_DEPENDS "${SRC}/models/*.xml") # the face cascade (facefind.cpp)
 file(GLOB SHADER_FILES CONFIGURE_DEPENDS "${SRC}/shaders/*.vert" "${SRC}/shaders/*.frag")
-set(ASSET_FILES ${QML_FILES} ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
+set(DATA_FILES ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
+set(ASSET_FILES ${QML_FILES} ${DATA_FILES})
 
 # Resources go on each executable so nothing depends on static
 # initializers surviving the link. Each gets its own names: two targets
 # sharing one generated qrc_*.cpp race to write it in a parallel build.
+#
+# COMPILED_QML (the app): the .qml files go in as a QML module instead, so
+# qmlcachegen turns them into bytecode at build time, as qmake's
+# qtquickcompiler does. Added as plain resources, all of them were compiled
+# on the GUI thread at every first start after an install, before the
+# window showed. The module serves the same paths (:/qml/Main.qml) and
+# writes the same qmldir.
 function(a1edit_add_resources target)
-    qt_add_resources(${target} ${target}_assets PREFIX "/" BASE "${SRC}"
-        FILES ${ASSET_FILES} "${CMAKE_CURRENT_BINARY_DIR}/qmldir")
+    if("COMPILED_QML" IN_LIST ARGN)
+        foreach(file IN LISTS QML_FILES)
+            get_filename_component(name "${file}" NAME)
+            set_property(SOURCE "${file}" PROPERTY QT_RESOURCE_ALIAS "${name}")
+        endforeach()
+        set_source_files_properties("${SRC}/qml/Style.qml" "${SRC}/qml/Ui.qml" PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+        qt_add_qml_module(${target} URI qml VERSION 1.0 RESOURCE_PREFIX "/" NO_PLUGIN NO_LINT NO_GENERATE_QMLTYPES
+            QML_FILES ${QML_FILES})
+        # Bytecode only, like QMLCACHE_FLAGS in a1edit.pro: the C++ the
+        # compiler can also emit triples the build time for little gain.
+        set_target_properties(${target} PROPERTIES QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
+        qt_add_resources(${target} ${target}_assets PREFIX "/" BASE "${SRC}" FILES ${DATA_FILES})
+    else()
+        qt_add_resources(${target} ${target}_assets PREFIX "/" BASE "${SRC}"
+            FILES ${ASSET_FILES} "${CMAKE_CURRENT_BINARY_DIR}/qmldir")
+    endif()
     # The README, as F1's help when offline (:/help/README.md).
     qt_add_resources(${target} ${target}_help PREFIX "/help" BASE "${CMAKE_CURRENT_SOURCE_DIR}"
         FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
@@ -184,14 +206,14 @@ function(a1edit_add_resources target)
     # are compiled by D3DCompile when first drawn, which for these large
     # shaders takes minutes and freezes the monitor (or stalls an export).
     qt_add_shaders(${target} ${target}_shaders PREFIX "/" BASE "${SRC}" PRECOMPILE
-        GLSL "100 es,120,150" HLSL 50 MSL 12 FILES ${SHADER_FILES})
+        GLSL "100 es,120,150,300 es,330" HLSL 50 MSL 12 FILES ${SHADER_FILES})
 endfunction()
 
 # ---- The app ---------------------------------------------------------------------
 qt_add_executable(a1edit WIN32 MACOSX_BUNDLE "${SRC}/main.cpp")
 target_link_libraries(a1edit PRIVATE a1edit_core)
 target_compile_definitions(a1edit PRIVATE A1EDIT_VERSION="${A1EDIT_VERSION}")
-a1edit_add_resources(a1edit)
+a1edit_add_resources(a1edit COMPILED_QML)
 set_target_properties(a1edit PROPERTIES
     OUTPUT_NAME a1edit
     MACOSX_BUNDLE_BUNDLE_NAME "A1Edit"

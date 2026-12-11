@@ -1,6 +1,8 @@
 #include "hdroutput.h"
 
+#include "gpuguard.h"
 #include "gpurenderer.h"
+#include "interfacebackend.h"
 #include "player.h"
 #include "videodecoder.h"
 
@@ -9,6 +11,7 @@
 #include <QOffscreenSurface>
 #include <QPlatformSurfaceEvent>
 #include <QScreen>
+#include <QSemaphore>
 #include <QScopeGuard>
 #include <QThread>
 #include <rhi/qrhi.h>
@@ -80,11 +83,33 @@ void HdrOutputWindow::stopRendering()
 {
     if (!m_thread)
         return;
-    QMetaObject::invokeMethod(m_worker, [this] { release(); }, Qt::BlockingQueuedConnection);
+    const bool released = onWorker([this] { release(); });
     m_thread->quit();
-    m_thread->wait();
-    m_thread.reset();
+    if (released && m_thread->wait(3000)) {
+        m_thread.reset();
+    } else {
+        // The driver has the thread (a present that never returns, a device
+        // being reset). Closing the window must not take the GUI with it:
+        // the thread is left behind, and so is what it holds.
+        qWarning("HDR output: the render thread didn't stop; leaving it");
+        m_abandoned = true;
+        (void)m_thread.release();
+    }
     m_worker = nullptr;
+}
+
+bool HdrOutputWindow::onWorker(std::function<void()> task, int timeoutMs)
+{
+    if (!m_worker || m_abandoned)
+        return false;
+    // A blocking queued call waits as long as the driver does. This one
+    // gives up; the task and the semaphore outlive the wait either way.
+    auto done = std::make_shared<QSemaphore>();
+    QMetaObject::invokeMethod(m_worker, [task = std::move(task), done] {
+        task();
+        done->release();
+    }, Qt::QueuedConnection);
+    return done->tryAcquire(1, timeoutMs);
 }
 
 void HdrOutputWindow::requestRender()
@@ -171,6 +196,15 @@ bool HdrOutputWindow::init()
         reason = tr("The %1 platform has no display surface for the HDR window").arg(QGuiApplication::platformName());
         return false;
     }
+    // A second device on a machine whose first one crashed or runs on the
+    // CPU: the guard's answer for the interface holds here too, and a crash
+    // in this one is remembered under its own step.
+    QString why;
+    if (!gpuguard::begin(QStringLiteral("hdr"), &why)) {
+        reason = tr("The HDR window is off after a graphics crash (%1). Try the GPU Again in Preferences > Graphics turns it back on.").arg(why);
+        return false;
+    }
+    const auto guarded = qScopeGuard([] { gpuguard::end(QStringLiteral("hdr")); });
 #if defined(Q_OS_WIN)
     QRhiD3D11InitParams params;
     m_rhi.reset(QRhi::create(QRhi::D3D11, &params));
@@ -198,6 +232,14 @@ bool HdrOutputWindow::init()
     if (!m_rhi) {
         reason = tr("No graphics device for the output window");
         return false;
+    }
+    {
+        const QRhiDriverInfo info = m_rhi->driverInfo();
+        if (gpuguard::isUnfitDevice(QString::fromUtf8(info.deviceName), info.deviceType == QRhiDriverInfo::CpuDevice)) {
+            reason = tr("%1 draws on the CPU: no HDR output from it").arg(QString::fromUtf8(info.deviceName));
+            m_rhi.reset();
+            return false;
+        }
     }
     m_swapChain.reset(m_rhi->newSwapChain());
     m_swapChain->setWindow(this);
@@ -240,6 +282,17 @@ void HdrOutputWindow::render()
         resizeSwapChain();
         if (!m_hasSwapChain || m_rhi->beginFrame(m_swapChain.get()) != QRhi::FrameOpSuccess)
             return;
+    } else if (begun == QRhi::FrameOpDeviceLost) {
+        // A driver update, a reset, the GPU unplugged: everything made on
+        // the device is gone. Start over at the next frame, a few times.
+        release();
+        if (++m_lost <= 3) {
+            m_tried = false;
+            QMetaObject::invokeMethod(this, [this] { requestUpdate(); }, Qt::QueuedConnection);
+        } else {
+            QMetaObject::invokeMethod(this, [this] { m_reason = tr("The graphics device was lost"); }, Qt::QueuedConnection);
+        }
+        return;
     } else if (begun != QRhi::FrameOpSuccess) {
         return;
     }
@@ -257,7 +310,14 @@ void HdrOutputWindow::render()
     const QSizeF shown = frameSize * fit;
     const QRectF viewport(QPointF((out.width() - shown.width()) / 2, (out.height() - shown.height()) / 2), shown);
     m_renderer->render(cb, target, forOutput(frame, m_hdrSwapChain), viewport, Qt::black);
-    m_rhi->endFrame(m_swapChain.get());
+    if (m_rhi->endFrame(m_swapChain.get()) == QRhi::FrameOpDeviceLost) {
+        release();
+        if (++m_lost <= 3)
+            m_tried = false;
+        QMetaObject::invokeMethod(this, [this] { requestUpdate(); }, Qt::QueuedConnection);
+        return;
+    }
+    m_lost = 0;
     QMetaObject::invokeMethod(this, [this] {
         ++m_frames;
         emit frameShown();
@@ -287,11 +347,11 @@ bool HdrOutputWindow::event(QEvent *e)
         // The surface goes before the swapchain may: let go of it first.
         if (static_cast<QPlatformSurfaceEvent *>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
             m_exposed = false;
-            if (m_worker)
-                QMetaObject::invokeMethod(m_worker, [this] {
-                    release();
-                    m_tried = false; // a new surface may come (shown again)
-                }, Qt::BlockingQueuedConnection);
+            onWorker([this] {
+                release();
+                m_tried = false; // a new surface may come (shown again)
+                m_lost = 0;
+            });
         }
         break;
     default:
@@ -315,7 +375,7 @@ void HdrOutputWindow::mouseDoubleClickEvent(QMouseEvent *e)
 
 bool HdrOutput::supported()
 {
-    if (!nativeSurfaces())
+    if (!nativeSurfaces() || guardReason().isEmpty() == false)
         return false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     return true;
@@ -324,10 +384,26 @@ bool HdrOutput::supported()
 #endif
 }
 
+QString HdrOutput::guardReason()
+{
+    // WARP, llvmpipe, a remote session's adapter, or a GPU the guard turned
+    // off: a second device there is the crash the guard exists for.
+    if (gpuguard::mode() == gpuguard::Mode::Off)
+        return tr("The GPU is turned off for this session");
+    if (interfacebackend::software())
+        return tr("The interface draws on the CPU here, and the HDR window needs a GPU");
+    QString why;
+    if (gpuguard::blocked(QStringLiteral("ui"), &why) || gpuguard::blocked(QStringLiteral("hdr"), &why))
+        return tr("The GPU is off after a graphics crash (%1)").arg(why);
+    return QString();
+}
+
 QString HdrOutput::unsupportedReason()
 {
     if (supported())
         return QString();
+    if (const QString guard = guardReason(); !guard.isEmpty())
+        return guard;
     if (!nativeSurfaces())
         return tr("The %1 platform has no display to send HDR to").arg(QGuiApplication::platformName());
     return tr("X11 has no HDR output; under Wayland the HDR window is used where the display offers HDR");

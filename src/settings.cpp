@@ -1,8 +1,11 @@
 #include "settings.h"
 #include <algorithm>
+#include <cmath>
 #include "apppaths.h"
 #include "parallel.h"
 #include "compositor.h"
+#include "gpuinfo.h"
+#include "gpuguard.h"
 
 #include <QCoreApplication>
 
@@ -28,15 +31,29 @@
 #include <QThreadPool>
 #include <QCryptographicHash>
 #include <QSet>
+#include <QHash>
+#include <atomic>
 #include <QMutex>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
+#include <sys/stat.h>
+#if defined(Q_OS_LINUX)
+#include <sys/sysmacros.h>
+#endif
 #if defined(Q_OS_MACOS)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOBSD.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <sys/mount.h>
 #include <mach/mach.h>
 #endif
 #endif
 #ifdef Q_OS_WIN
-#include <dxgi.h>
+#include <qt_windows.h>
+#include <psapi.h>
+#include <winioctl.h>
 #endif
 
 Settings::Settings(const QString &file, QObject *parent)
@@ -123,13 +140,17 @@ static QVariantMap buildDefaults(const QString &cache)
         {"audioShuttlePitch", true},
         {"audioMuteInputRecording", true},
         {"audioRenderWithVideo", false},
-        {"audioExtendBuffer", false},
+        // The 1 s mix lookahead: four threads or fewer lose the 250 ms one
+        // to a busy decoder.
+        {"audioExtendBuffer", QThread::idealThreadCount() <= 4},
         {"audioAutoTag", false},
         {"audioOverrideTags", false},
         {"audioThinLinear", true},
         {"audioThinInterval", false},
         {"audioThinIntervalMs", 20},
-        {"audioWaveformsOnImport", true},
+        // On import where there are cores to spare; on four threads or
+        // fewer a clip's peaks are made when it first shows.
+        {"audioWaveformsOnImport", QThread::idealThreadCount() > 4},
         {"audioDisabledEffects", QStringList()},
         {"audioInputDevice", ""},
         {"audioSampleRate", 48000},
@@ -191,7 +212,9 @@ static QVariantMap buildDefaults(const QString &cache)
         {"playbackPreroll", 2},
         {"playbackPostroll", 2},
         {"playbackStepLarge", 5},
-        {"playbackResolution", 0}, // Auto
+        // Auto; a quarter on four threads or fewer or under 7 GB, where
+        // Auto spent the first seconds of every play finding that out.
+        {"playbackResolution", QThread::idealThreadCount() <= 4 || Settings::installedRamGb() < 7 ? 4 : 0},
         {"playbackLoop", false},
         // Timeline
         {"timelineVideoTransitionFrames", 30},
@@ -320,7 +343,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"autosaveSaveProject", false},
         {"mediaCacheManage", "size"},
         {"mediaCacheMaxDays", 90},
-        {"memoryOptimize", "performance"},
+        {"memoryOptimize", QThread::idealThreadCount() <= 4 || Settings::installedRamGb() < 7 ? "memory" : "performance"},
         {"playbackAudioOffsetMs", 0},
         {"playbackBackgroundVideo", true},
         // The top bar's playback volume, 0..1, and its mute.
@@ -428,6 +451,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"generalRichTooltips", true},
         {"generalWorkspaceResetWarning", true},
         {"generalCompatibilityCheck", true},
+        {"generalCompatibilityDismissed", QStringList{}},
         {"generalProjectTabLabels", true},
         {"generalMaskTrackerPreview", true},
         // Appearance: darkest, dark or light.
@@ -510,6 +534,11 @@ static QVariantMap buildDefaults(const QString &cache)
         {"mediaXmpLinking", false},
         {"mediaShowIxml", false},
         {"mediaProxyPrompt", true}, // offer proxies on importing long-GOP files
+        // Preferences > Graphics > GPU: "vendor:device" in hex, empty for
+        // the system's choice. Read at startup.
+        {"graphicsAdapter", ""},
+        // Playback at half resolution while a laptop runs on its battery.
+        {"playbackBatterySaver", true},
         {"mediaProxyPromptCost", 150}, // MediaPool::seekCost above which to offer them
         {"mediaProxyPromptSeconds", 15}, // and only for files at least this long
         {"mediaIncludeCaptions", true},
@@ -542,7 +571,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"mediaCacheDatabase", ""},           // empty keeps the index with the cache files
         {"mediaCacheNextToMedia", false},
         // Memory: RAM left to other programs; the rest bounds A1Edit's caches.
-        {"memoryReservedGb", 4},
+        {"memoryReservedGb", Settings::defaultReservedGb(Settings::installedRamGb())},
         // Playback
         {"playbackPauseQueue", true},
         {"playbackTransmit", false},
@@ -1094,6 +1123,11 @@ double Settings::installedRamGb()
     const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
     if (pages > 0 && size > 0)
         return double(pages) * double(size) / (1024.0 * 1024.0 * 1024.0);
+#elif defined(Q_OS_WIN)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status) && status.ullTotalPhys > 0)
+        return double(status.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return 8.0;
     }();
@@ -1116,6 +1150,13 @@ double Settings::usedRamGb()
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, task_info_t(&info), &count) == KERN_SUCCESS)
         return double(info.phys_footprint) / (1024.0 * 1024.0 * 1024.0);
+#elif defined(Q_OS_WIN)
+    // Private bytes: what Task Manager's "Commit size" shows, and what the
+    // memory gate has to count, since shared pages aren't A1Edit's to free.
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof(counters)))
+        return double(counters.PrivateUsage) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return 0;
 }
@@ -1140,8 +1181,270 @@ double Settings::freeSystemRamGb()
     if (host_page_size(mach_host_self(), &page) == KERN_SUCCESS
         && host_statistics64(mach_host_self(), HOST_VM_INFO64, host_info64_t(&vm), &count) == KERN_SUCCESS)
         return double(quint64(vm.free_count) + vm.inactive_count + vm.purgeable_count) * double(page) / (1024.0 * 1024.0 * 1024.0);
+#elif defined(Q_OS_WIN)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status))
+        return double(status.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0);
 #endif
     return installedRamGb();
+}
+
+namespace {
+// Whether the disk under `path` has heads to move. False when it can't be
+// told (a network share, a RAM disk, an OS that won't say).
+bool rotationalNow(const QString &path)
+{
+#if defined(Q_OS_LINUX)
+    struct stat st;
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return false;
+    // The block device by number, then up: a partition has no queue of its
+    // own, its disk has. Device-mapper and md volumes carry one themselves.
+    const QString node = QStringLiteral("/sys/dev/block/%1:%2").arg(major(st.st_dev)).arg(minor(st.st_dev));
+    for (const QString &candidate : {node + "/queue/rotational", node + "/../queue/rotational"}) {
+        QFile file(candidate);
+        if (file.open(QIODevice::ReadOnly))
+            return file.readAll().trimmed() == "1";
+    }
+    return false;
+#elif defined(Q_OS_WIN)
+    const QString root = QStorageInfo(path).rootPath(); // "C:/"
+    if (root.size() < 2 || root.at(1) != QLatin1Char(':'))
+        return false; // a UNC share
+    const QString volume = QStringLiteral("\\\\.\\%1:").arg(root.at(0));
+    const HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(volume.utf16()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                      OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return false;
+    STORAGE_PROPERTY_QUERY query{};
+    query.PropertyId = StorageDeviceSeekPenaltyProperty;
+    query.QueryType = PropertyStandardQuery;
+    DEVICE_SEEK_PENALTY_DESCRIPTOR penalty{};
+    DWORD bytes = 0;
+    const bool asked = DeviceIoControl(handle, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), &penalty, sizeof(penalty), &bytes, nullptr);
+    CloseHandle(handle);
+    return asked && penalty.IncursSeekPenalty;
+#elif defined(Q_OS_MACOS)
+    struct statfs fs;
+    if (::statfs(QFile::encodeName(path).constData(), &fs) != 0)
+        return false;
+    QByteArray bsd(fs.f_mntfromname); // "/dev/disk3s1"
+    if (!bsd.startsWith("/dev/"))
+        return false;
+    bsd.remove(0, 5);
+    io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, bsd.constData()));
+    if (!service)
+        return false;
+    // "Device Characteristics" sits on the storage device above the volume.
+    CFTypeRef found = IORegistryEntrySearchCFProperty(service, kIOServicePlane, CFSTR("Device Characteristics"), kCFAllocatorDefault,
+                                                      kIORegistryIterateRecursively | kIORegistryIterateParents);
+    IOObjectRelease(service);
+    bool rotational = false;
+    if (found) {
+        if (CFGetTypeID(found) == CFDictionaryGetTypeID()) {
+            const void *medium = CFDictionaryGetValue(static_cast<CFDictionaryRef>(found), CFSTR("Medium Type"));
+            rotational = medium && CFGetTypeID(medium) == CFStringGetTypeID()
+                         && CFStringCompare(static_cast<CFStringRef>(medium), CFSTR("Rotational"), 0) == kCFCompareEqualTo;
+        }
+        CFRelease(found);
+    }
+    return rotational;
+#else
+    Q_UNUSED(path)
+    return false;
+#endif
+}
+std::atomic<bool> g_rotationalMedia{false};
+}
+
+QString Settings::machineClassFor(int threads, double ramGb, qint64 gpuMb, bool gpuIntegrated)
+{
+    const bool smallGpu = gpuMb > 0 && gpuMb < 2048 && !gpuIntegrated;
+    if (threads <= 4 || ramGb < 7 || smallGpu)
+        return QStringLiteral("low");
+    if (threads >= 12 && ramGb >= 15 && gpuMb >= 6000 && !gpuIntegrated)
+        return QStringLiteral("high");
+    return QStringLiteral("mid");
+}
+
+QString Settings::machineClass()
+{
+    const bool known = gpuinfo::drawingKnown();
+    const gpuinfo::Adapter gpu = known ? gpuinfo::drawing() : gpuinfo::Adapter();
+    return machineClassFor(QThread::idealThreadCount(), installedRamGb(), known ? gpu.dedicatedMb : -1, known && gpu.integrated);
+}
+
+QStringList Settings::applyLowEndSettings()
+{
+    struct Change {
+        const char *key;
+        QVariant value;
+        QString says;
+    };
+    const QList<Change> changes{
+        {"playbackResolution", 4, tr("Playback resolution: 1/4")},
+        {"audioWaveformsOnImport", false, tr("Waveforms: made when a clip first shows, not on import")},
+        {"audioExtendBuffer", true, tr("Audio playback buffer: extended")},
+        {"memoryOptimize", QStringLiteral("memory"), tr("Rendering: optimized for memory")},
+        {"memoryMaxDecoders", 4, tr("Media kept open: 4 files")},
+        {"memoryPrefetchFrames", 2, tr("Frames rendered ahead: 2")},
+        {"memoryThumbnailCache", 150, tr("Thumbnails kept in memory: 150")},
+        {"mediaProxyPrompt", true, tr("Proxies: offered for heavy media on import")},
+    };
+    QStringList said;
+    for (const Change &change : changes) {
+        if (get(QLatin1String(change.key)) == change.value)
+            continue;
+        set(QLatin1String(change.key), change.value);
+        said << change.says;
+    }
+    return said;
+}
+
+bool Settings::saveSystemReport(const QString &path) const
+{
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+    const auto section = [&](const QString &title, const QByteArray &body) {
+        out.write("\n==== " + title.toUtf8() + " ====\n");
+        out.write(body.isEmpty() ? QByteArray("(nothing)\n") : body);
+        if (!body.endsWith('\n'))
+            out.write("\n");
+    };
+    const auto fileBody = [](const QString &file, qint64 most = 2 * 1024 * 1024) {
+        QFile in(file);
+        if (!in.open(QIODevice::ReadOnly))
+            return QByteArray();
+        // The end of a long log is the part that says what went wrong.
+        if (in.size() > most)
+            in.seek(in.size() - most);
+        return in.readAll();
+    };
+    out.write(systemReport().toUtf8() + "\n");
+    out.write("Machine class: " + machineClass().toUtf8() + "\n");
+    section(QStringLiteral("GPU crash guard"), fileBody(gpuguard::stateFile()));
+    const QString cache = apppaths::writable(QStandardPaths::CacheLocation);
+    section(QStringLiteral("GPU encoder trials"), fileBody(cache + "/gpu-encoders.json"));
+    section(QStringLiteral("ffmpeg encoders"), fileBody(cache + "/ffmpeg-encoders.json"));
+    const QString logs = apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit";
+    section(QStringLiteral("a1edit.log (this run)"), fileBody(logs + "/a1edit.log"));
+    section(QStringLiteral("a1edit-previous.log (the run before)"), fileBody(logs + "/a1edit-previous.log"));
+    return out.commit();
+}
+
+QVariantList Settings::gpuChoices() const
+{
+    QVariantList choices{QVariantMap{{"id", QString()}, {"label", tr("Automatic")}}};
+    for (const gpuinfo::Adapter &adapter : gpuinfo::adapters()) {
+        if (adapter.software)
+            continue;
+        const QString id = QStringLiteral("%1:%2").arg(adapter.vendorId, 4, 16, QLatin1Char('0')).arg(adapter.deviceId, 4, 16, QLatin1Char('0'));
+        choices.append(QVariantMap{{"id", id}, {"label", adapter.name.isEmpty() ? adapter.vendorName() : adapter.name}});
+    }
+    return choices;
+}
+
+bool Settings::onBattery()
+{
+#if defined(Q_OS_LINUX)
+    const QDir supplies(QStringLiteral("/sys/class/power_supply"));
+    for (const QString &name : supplies.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile type(supplies.filePath(name + "/type"));
+        if (!type.open(QIODevice::ReadOnly) || type.readAll().trimmed() != "Battery")
+            continue;
+        // A mouse's or a headset's battery discharges on a desktop too.
+        QFile scope(supplies.filePath(name + "/scope"));
+        if (scope.open(QIODevice::ReadOnly) && scope.readAll().trimmed() == "Device")
+            continue;
+        QFile status(supplies.filePath(name + "/status"));
+        if (status.open(QIODevice::ReadOnly) && status.readAll().trimmed() == "Discharging")
+            return true;
+    }
+    return false;
+#elif defined(Q_OS_WIN)
+    SYSTEM_POWER_STATUS power{};
+    return GetSystemPowerStatus(&power) && power.ACLineStatus == 0;
+#elif defined(Q_OS_MACOS)
+    bool battery = false;
+    if (CFTypeRef info = IOPSCopyPowerSourcesInfo()) {
+        if (CFStringRef type = IOPSGetProvidingPowerSourceType(info))
+            battery = CFStringCompare(type, CFSTR(kIOPMBatteryPowerKey), 0) == kCFCompareEqualTo;
+        CFRelease(info);
+    }
+    return battery;
+#else
+    return false;
+#endif
+}
+
+namespace {
+std::atomic<double> g_availableGb{-1};
+std::atomic<bool> g_memoryPressure{false};
+}
+
+void Settings::setMemoryState(double availableGb, bool pressure)
+{
+    g_availableGb = availableGb;
+    g_memoryPressure = pressure;
+}
+
+qint64 Settings::memoryBudget(qint64 most)
+{
+    double available = g_availableGb.load();
+    if (available < 0) {
+        const double installed = installedRamGb();
+        available = qMax(1.0, installed - defaultReservedGb(installed));
+    }
+    double share = std::clamp(available / 12.0, 0.25, 1.0);
+    if (g_memoryPressure.load())
+        share *= 0.5;
+    return qint64(double(most) * share);
+}
+
+bool Settings::isRotational(const QString &path)
+{
+    // Asked per import and per file: remembered by volume.
+    static QMutex mutex;
+    static QHash<QString, bool> known;
+    if (!qEnvironmentVariableIsEmpty("A1EDIT_ROTATIONAL"))
+        return qEnvironmentVariableIntValue("A1EDIT_ROTATIONAL") != 0; // tests, and a disk that lies
+    const QString volume = QStorageInfo(path).rootPath();
+    if (volume.isEmpty())
+        return false;
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = known.constFind(volume); it != known.constEnd())
+            return *it;
+    }
+    const bool rotational = rotationalNow(path);
+    QMutexLocker lock(&mutex);
+    known.insert(volume, rotational);
+    return rotational;
+}
+
+bool Settings::rotationalMedia()
+{
+    return g_rotationalMedia.load(std::memory_order_relaxed);
+}
+
+bool Settings::noteMediaDisk(const QString &path)
+{
+    if (rotationalMedia() || !isRotational(path))
+        return false;
+    g_rotationalMedia = true;
+    ioPool()->setMaxThreadCount(kIoThreadsRotational);
+    qInfo().noquote() << "Media on a hard disk (" + QStorageInfo(path).rootPath() + "): two I/O threads, the longer audio buffer";
+    return true;
+}
+
+double Settings::defaultReservedGb(double installedGb)
+{
+    // 4 GB left for everything else suits 12 GB and up; on a 4 GB laptop it
+    // left A1Edit 1 GB and the memory gate on from the first clip. A third
+    // of what's installed, in half gigabytes.
+    return std::round(std::clamp(installedGb * 0.35, 1.5, 4.0) * 2.0) / 2.0;
 }
 
 double Settings::availableRamGb() const
@@ -1171,82 +1474,24 @@ QString Settings::findProgram(const QStringList &names)
 
 qint64 Settings::gpuMemoryMb(const QString &drmRoot, bool askNvidia)
 {
-    // The machine's answer (default arguments) is worked out once and kept:
-    // checkCompatibility() asks first, on the pool, at start, so About's
-    // system summary doesn't run nvidia-smi on the GUI thread.
-    const bool machine = drmRoot == QLatin1String("/sys/class/drm") && askNvidia;
-    static QMutex knownMutex;
-    static qint64 known = -2;
-    if (machine) {
-        QMutexLocker lock(&knownMutex);
-        if (known != -2)
-            return known;
-    }
-    const qint64 found = gpuMemoryMbNow(drmRoot, askNvidia);
-    if (machine) {
-        QMutexLocker lock(&knownMutex);
-        known = found;
-    }
-    return found;
+    // The machine's adapters are read once and kept (gpuinfo); main() asks
+    // first on a pool thread, so About's summary never runs nvidia-smi on
+    // the GUI thread.
+    return gpuMemoryMbNow(drmRoot, askNvidia);
 }
-
-// Dedicated memory at or below this marks integrated graphics, which share
-// system memory.
-static constexpr qint64 kIntegratedMaxMb = 1024;
 
 qint64 Settings::gpuMemoryMbNow(const QString &drmRoot, bool askNvidia)
 {
+    // The machine's own answer is the adapter the interface draws with
+    // (a laptop's Radeon doesn't help a window drawn on its Intel chip);
+    // before that is known, or for a DRM folder of a test's, the largest.
+    const bool machine = drmRoot == QLatin1String("/sys/class/drm") && askNvidia;
+    if (machine)
+        return gpuinfo::drawing().usableMb();
     qint64 best = -1;
-#if defined(Q_OS_LINUX)
-    const QDir drm(drmRoot);
-    for (const QString &card : drm.entryList({"card*"}, QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (card.contains('-'))
-            continue; // a connector (card0-HDMI-A-1), not a GPU
-        const auto readMb = [&](const char *name) -> qint64 {
-            QFile f(drm.filePath(card + "/device/" + name));
-            return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().toLongLong() / (1024 * 1024) : -1;
-        };
-        qint64 vram = readMb("mem_info_vram_total");
-        // An AMD APU (Ryzen G) reserves only a little VRAM (often 512 MB)
-        // and draws from system memory through GTT: count that too.
-        if (vram >= 0 && vram <= kIntegratedMaxMb)
-            vram += std::max<qint64>(0, readMb("mem_info_gtt_total"));
-        best = std::max({best, vram, readMb("lmem_total_bytes")});
-    }
-    if (best < 0 && askNvidia && !findProgram({"nvidia-smi"}).isEmpty()) {
-        QProcess smi;
-        smi.start("nvidia-smi", {"--query-gpu=memory.total", "--format=csv,noheader,nounits"});
-        if (smi.waitForFinished(3000))
-            for (const QByteArray &line : smi.readAllStandardOutput().split('\n'))
-                if (bool ok = false; line.trimmed().toLongLong(&ok), ok)
-                    best = std::max(best, line.trimmed().toLongLong());
-    }
-#elif defined(Q_OS_WIN)
-    Q_UNUSED(drmRoot);
-    Q_UNUSED(askNvidia);
-    IDXGIFactory1 *factory = nullptr;
-    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(&factory)))) {
-        IDXGIAdapter1 *adapter = nullptr;
-        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
-            DXGI_ADAPTER_DESC1 desc;
-            if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && desc.DedicatedVideoMemory > 0) {
-                qint64 mb = qint64(desc.DedicatedVideoMemory / (1024 * 1024));
-                // AMD and Intel integrated graphics (Ryzen G's Radeon Vega,
-                // Intel UHD/Iris) reserve a small slice, 512 MB on a 5700G,
-                // and use system memory beyond it: count what they share.
-                constexpr UINT amd = 0x1002, intel = 0x8086;
-                if ((desc.VendorId == amd || desc.VendorId == intel) && mb <= kIntegratedMaxMb)
-                    mb += qint64(desc.SharedSystemMemory / (1024 * 1024));
-                best = std::max(best, mb);
-            }
-            adapter->Release();
-        }
-        factory->Release();
-    }
-#else
-    Q_UNUSED(drmRoot);
-    Q_UNUSED(askNvidia);
-#endif
+    for (const gpuinfo::Adapter &adapter : gpuinfo::readDrm(drmRoot, askNvidia, 0))
+        if (!adapter.software)
+            best = std::max(best, adapter.usableMb());
     return best;
 }
 
@@ -1256,12 +1501,25 @@ QVariantMap Settings::gpuMemoryIssue(qint64 mb)
         return {};
     const QString gb = QString::number(mb / 1024.0, 'f', 1);
     if (mb < 2048)
-        return {{"title", tr("GPU memory below the minimum: %1 GB").arg(gb)},
+        return {{"id", "gpu-memory-minimum"}, {"title", tr("GPU memory below the minimum: %1 GB").arg(gb)},
                 {"detail", tr("A1Edit needs 2 GB of GPU memory; effects, scaling and exports may fall back to the CPU or fail. "
                               "Use proxies and a lower playback resolution.")}};
     if (mb < 4096)
-        return {{"title", tr("Little GPU memory for 4K: %1 GB").arg(gb)},
+        return {{"id", "gpu-memory-4k"}, {"title", tr("Little GPU memory for 4K: %1 GB").arg(gb)},
                 {"detail", tr("4 GB or more is recommended for 4K and HDR editing. HD works as it is.")}};
+    return {};
+}
+
+QVariantMap Settings::gpuMemoryIssue(qint64 mb, bool integrated, double ramGb)
+{
+    if (!integrated)
+        return gpuMemoryIssue(mb);
+    // Integrated graphics draw from system memory, so the card's own slice
+    // (512 MB on a Ryzen G, nothing on Intel) says little: what counts is
+    // the RAM behind it. Under 8 GB is already reported as low memory.
+    if (ramGb >= 8 && ramGb < 16)
+        return {{"id", "gpu-integrated-4k"}, {"title", tr("Integrated graphics sharing %1 GB of memory").arg(ramGb, 0, 'f', 0)},
+                {"detail", tr("HD editing works as it is. For 4K and HDR, use proxies or a lower playback resolution; 16 GB of memory or more is recommended.")}};
     return {};
 }
 
@@ -1276,25 +1534,86 @@ QVariantMap Settings::osIssue(const QString &os, int major, int minor, int build
         minimum = tr("Linux kernel 5.4");
     if (minimum.isEmpty())
         return {};
-    return {{"title", tr("This system is older than A1Edit supports")},
+    return {{"id", "os"}, {"title", tr("This system is older than A1Edit supports")},
             {"detail", tr("A1Edit needs %1 or later. It may still start, but drawing, playback, audio devices and updates aren't "
                           "tested here. Update the operating system.").arg(minimum)}};
 }
 
 QVariantMap Settings::systemSummary()
 {
-    return {{"os", QSysInfo::prettyProductName()}, {"cpus", QThread::idealThreadCount()}, {"ramGb", installedRamGb()},
-            {"gpuMemoryMb", gpuMemoryMb()}};
+    const gpuinfo::Adapter gpu = gpuinfo::drawing();
+    QVariantMap summary{{"os", QSysInfo::prettyProductName()}, {"cpus", QThread::idealThreadCount()}, {"ramGb", installedRamGb()},
+                        {"gpuMemoryMb", gpu.usableMb()}, {"gpuName", gpu.name}, {"gpuDriver", gpu.driver},
+                        {"gpuIntegrated", gpu.integrated}, {"gpus", gpuinfo::toVariant()}};
+    // What main(), the decoder and the exporter said they use: "interface",
+    // "decode", "export".
+    const QVariantMap facts = systemFacts();
+    for (auto it = facts.cbegin(); it != facts.cend(); ++it)
+        summary.insert(it.key(), it.value());
+    return summary;
+}
+
+namespace {
+QMutex g_factsMutex;
+QVariantMap g_facts;
+}
+
+void Settings::setSystemFact(const QString &key, const QString &value)
+{
+    QMutexLocker locker(&g_factsMutex);
+    g_facts.insert(key, value);
+}
+
+QVariantMap Settings::systemFacts()
+{
+    QMutexLocker locker(&g_factsMutex);
+    return g_facts;
+}
+
+void Settings::retryGpu()
+{
+    gpuguard::clearBlocks();
+}
+
+QStringList Settings::gpuBlockedSteps()
+{
+    return gpuguard::blockedSteps();
+}
+
+QString Settings::systemReport()
+{
+    const QVariantMap summary = systemSummary();
+    QStringList lines;
+    lines << QStringLiteral("A1Edit %1").arg(QCoreApplication::applicationVersion());
+    lines << QStringLiteral("System: %1 (%2)").arg(summary.value("os").toString(), QSysInfo::currentCpuArchitecture());
+    lines << QStringLiteral("CPU threads: %1").arg(summary.value("cpus").toInt());
+    lines << QStringLiteral("RAM: %1 GB").arg(summary.value("ramGb").toDouble(), 0, 'f', 1);
+    for (const gpuinfo::Adapter &adapter : gpuinfo::adapters())
+        lines << QStringLiteral("GPU: ") + adapter.describe();
+    if (gpuinfo::drawingKnown())
+        lines << QStringLiteral("Drawing on: ") + gpuinfo::drawing().name;
+    for (const char *key : {"interface", "decode", "export"})
+        if (summary.contains(QLatin1String(key)))
+            lines << QString::fromLatin1(key).replace(0, 1, QChar(QLatin1Char(key[0])).toUpper()) + QStringLiteral(": ") + summary.value(QLatin1String(key)).toString();
+    for (const QString &step : gpuguard::blockedSteps())
+        lines << QStringLiteral("GPU step turned off: ") + step;
+    for (const QVariant &issue : compatibilityIssues(false))
+        lines << QStringLiteral("Issue: ") + issue.toMap().value("title").toString();
+    return lines.join(QLatin1Char('\n'));
 }
 
 void Settings::checkCompatibility(bool always)
 {
-    const bool noAudio = QMediaDevices::defaultAudioOutput().isNull();
     QPointer<Settings> self(this);
-    QThreadPool::globalInstance()->start([self, noAudio, always] {
-        QVariantList issues = compatibilityIssues(false);
-        if (noAudio)
-            issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
+    // Ids dismissed with Don't Show Again stay quiet at startup; a new
+    // problem (a full disk, a missing ffmpeg) still shows.
+    const QStringList dismissed = get("generalCompatibilityDismissed").toStringList();
+    QThreadPool::globalInstance()->start([self, always, dismissed] {
+        // The audio device is asked here too: on the GUI thread before the
+        // first frame it waited for Qt Multimedia, still loading on the pool.
+        QVariantList issues = compatibilityIssues(true);
+        if (!always)
+            issues.removeIf([&](const QVariant &issue) { return dismissed.contains(issue.toMap().value("id").toString()); });
         const QVariantMap summary = always ? systemSummary() : QVariantMap();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, issues, always, summary] {
             if (self)
@@ -1320,22 +1639,23 @@ QVariantList Settings::compatibilityIssues(bool audio)
         if (!os.isEmpty())
             issues.append(os);
     }
-    if (const QVariantMap gpu = gpuMemoryIssue(gpuMemoryMb()); !gpu.isEmpty())
+    const gpuinfo::Adapter adapter = gpuinfo::drawing();
+    if (const QVariantMap gpu = gpuMemoryIssue(adapter.usableMb(), adapter.integrated, installedRamGb()); !gpu.isEmpty())
         issues.append(gpu);
     if (findProgram({"ffmpeg"}).isEmpty())
-        issues.append(QVariantMap{{"title", tr("ffmpeg isn't installed")},
+        issues.append(QVariantMap{{"id", "ffmpeg"}, {"title", tr("ffmpeg isn't installed")},
                                   {"detail", tr("Proxies, ingest transcodes, render previews and some exports run the ffmpeg program. Install it from your package manager.")}});
     if (findProgram({"ffprobe"}).isEmpty() && !findProgram({"ffmpeg"}).isEmpty())
-        issues.append(QVariantMap{{"title", tr("ffprobe isn't installed")}, {"detail", tr("Some media details are read with ffprobe.")}});
+        issues.append(QVariantMap{{"id", "ffprobe"}, {"title", tr("ffprobe isn't installed")}, {"detail", tr("Some media details are read with ffprobe.")}});
     const double ram = installedRamGb();
     if (ram < 8)
-        issues.append(QVariantMap{{"title", tr("Low memory: %1 GB").arg(ram, 0, 'f', 1)},
+        issues.append(QVariantMap{{"id", "ram"}, {"title", tr("Low memory: %1 GB").arg(ram, 0, 'f', 1)},
                                   {"detail", tr("8 GB or more is recommended for HD editing; 16 GB for 4K. Lower Memory > RAM reserved for other applications, or use proxies.")}});
     if (audio && QMediaDevices::defaultAudioOutput().isNull())
-        issues.append(QVariantMap{{"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
+        issues.append(QVariantMap{{"id", "audio"}, {"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
     const QStorageInfo cacheDisk(apppaths::writable(QStandardPaths::GenericCacheLocation));
     if (cacheDisk.isValid() && cacheDisk.bytesAvailable() < qint64(5) * 1024 * 1024 * 1024)
-        issues.append(QVariantMap{{"title", tr("Little free disk space for the media cache")},
+        issues.append(QVariantMap{{"id", "cache-disk"}, {"title", tr("Little free disk space for the media cache")},
                                   {"detail", tr("%1 GB free on %2. Previews and proxies need room; choose another Media Cache location.")
                                                  .arg(cacheDisk.bytesAvailable() / 1e9, 0, 'f', 1).arg(cacheDisk.rootPath())}});
     return issues;

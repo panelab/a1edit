@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "exporter.h"
+#include "gpuinfo.h"
 #include "parallel.h"
 #include "colorlut.h"
 #include "apppaths.h"
@@ -25,7 +26,18 @@
 #if QT_CONFIG(vulkan)
 #include <QVulkanInstance>
 #include <QOffscreenSurface>
+#if __has_include(<vulkan/vulkan.h>)
+#include <QVulkanFunctions>
 #endif
+#endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <dxgi1_6.h>
+#endif
+#include <QDeadlineTimer>
+#include <QVarLengthArray>
+#include <QWaitCondition>
+#include "settings.h"
 class QOffscreenSurface;
 
 #include <QDir>
@@ -34,6 +46,8 @@ class QOffscreenSurface;
 #include <QFile>
 #include <QFileInfo>
 #include <QFloat16>
+#include <QElapsedTimer>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
@@ -93,26 +107,81 @@ bool copyOver(const QString &from, const QString &to)
 
 const QSet<QString> &encoderCache()
 {
-    // A function-local static: built once, safely, even when the start-up
-    // warm-up thread and the interface ask at the same time.
-    static const QSet<QString> encoders = [] {
-        QSet<QString> found;
-        QProcess process;
-        process.start("ffmpeg", {"-hide_banner", "-encoders"});
-        if (process.waitForFinished(10'000))
-            for (const QByteArray &line : process.readAllStandardOutput().split('\n')) {
-                const QList<QByteArray> parts = line.simplified().split(' ');
-                if (parts.size() >= 2 && parts[0].size() == 6)
-                    found.insert(QString::fromUtf8(parts[1]));
-            }
-        return found;
-    }();
+    // ff::cliEncoders() is the one list (and its disk cache); kept here
+    // once it is known so callers can hold a reference.
+    static const QSet<QString> encoders = ff::cliEncoders();
     return encoders;
 }
 
 // ffmpeg lists GPU encoders it was built with, not ones this GPU runs (an
-// RTX 20 card has no AV1 encoder), so each is tried once on a tiny clip. The
-// tries run side by side, so the check costs one encoder start-up.
+// RTX 20 card has no AV1 encoder), so each is tried once on a tiny clip.
+//
+// Only the encoders of a vendor this machine has, two at a time, under one
+// deadline, and remembered on disk until ffmpeg or a driver changes. All
+// thirteen used to start at once at every launch: nine ffmpeg.exe loading
+// their DLLs on a 4 GB laptop's hard disk while the window loaded, three
+// NVENC sessions at once (consumer cards allow few, so working encoders
+// were marked broken), and a hung Quick Sync dispatcher on an AMD box cost
+// 8 s per encoder.
+// What a trial encode passes: the arguments an export at the default
+// quality passes, not the encoder's defaults. An ffmpeg old enough to lack
+// NVENC's p1-p7 presets passed a bare trial and then failed every export.
+// "<encoder>#10bit" tries P010 and Main10 on their own: Maxwell NVENC,
+// Polaris and Vega AMF and Skylake Quick Sync encode H.265 and refuse that.
+QStringList trialArguments(const QString &candidate)
+{
+    const QString encoder = candidate.section('#', 0, 0), codec = encoder.section('_', 0, 0);
+    const bool tenBit = candidate.endsWith("#10bit");
+    const bool vaapi = encoder.endsWith("_vaapi");
+    QStringList a{"-hide_banner", "-loglevel", "error"};
+    if (vaapi)
+        a += QStringList{"-vaapi_device", QString::fromLatin1(ff::vaapiDevice())};
+    a += QStringList{"-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1"};
+    const QString pix = tenBit ? "p010le" : "nv12";
+    if (vaapi)
+        a += QStringList{"-vf", "format=" + pix + ",hwupload"};
+    else
+        a += QStringList{"-pix_fmt", pix};
+    a += QStringList{"-c:v", encoder};
+    const QString hevcProfile = tenBit ? "main10" : "main";
+    if (encoder.endsWith("_nvenc")) {
+        a += QStringList{"-preset", "p5", "-rc", "vbr", "-cq", "23", "-b:v", "0"};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", "high"};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", hevcProfile, "-tag:v", "hvc1"};
+    } else if (encoder.endsWith("_amf")) {
+        const QString qp = codec == "av1" ? "96" : "22";
+        a += QStringList{"-usage", "transcoding", "-quality", "quality", "-rc", "cqp", "-qp_i", qp, "-qp_p", qp};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", "high"};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", hevcProfile, "-tag:v", "hvc1"};
+    } else if (encoder.endsWith("_qsv")) {
+        a += QStringList{"-preset", "slow", "-global_quality", "22"};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", "high"};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", hevcProfile, "-tag:v", "hvc1"};
+    } else if (encoder.endsWith("_videotoolbox")) {
+        if (candidate.endsWith("#quality"))
+            a += QStringList{"-q:v", "60"};
+        a += QStringList{"-allow_sw", "0"}; // the hardware, not Apple's software fallback
+        if (codec == "hevc")
+            a += QStringList{"-profile:v", hevcProfile, "-tag:v", "hvc1"};
+    } else if (vaapi) {
+        a += QStringList{"-rc_mode", "CQP", "-qp", "22"};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", "high"};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", hevcProfile, "-tag:v", "hvc1"};
+    } else if (encoder.endsWith("_mf")) {
+        // Media Foundation's software encoder answers too: the GPU's only.
+        a += QStringList{"-hw_encoding", "1", "-rate_control", "quality", "-quality", "70"};
+    }
+    return a + QStringList{"-f", "null", "-"};
+}
+
 const QSet<QString> &workingHardwareEncoders()
 {
     static const QSet<QString> working = [] {
@@ -121,35 +190,136 @@ const QSet<QString> &workingHardwareEncoders()
         // whichever this machine's GPU and driver run. VideoToolbox's
         // constant quality (-q:v) is Apple Silicon only, so it is tried on
         // its own ("<encoder>#quality").
-        const QStringList candidates{"h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_amf", "hevc_amf", "av1_amf",
-                                     "h264_qsv", "hevc_qsv", "av1_qsv", "h264_videotoolbox", "hevc_videotoolbox",
-                                     "h264_videotoolbox#quality", "hevc_videotoolbox#quality"};
+        QStringList candidates;
+        const QList<quint32> vendors = gpuinfo::vendorIds();
+        const auto has = [&](quint32 vendor) { return vendors.isEmpty() || vendors.contains(vendor); };
+        if (has(gpuinfo::kNvidia))
+            candidates += QStringList{"h264_nvenc", "hevc_nvenc", "av1_nvenc", "hevc_nvenc#10bit", "av1_nvenc#10bit"};
+        if (has(gpuinfo::kAmd))
+            candidates += QStringList{"h264_amf", "hevc_amf", "av1_amf", "hevc_amf#10bit", "av1_amf#10bit"};
+        if (has(gpuinfo::kIntel))
+            candidates += QStringList{"h264_qsv", "hevc_qsv", "av1_qsv", "hevc_qsv#10bit", "av1_qsv#10bit"};
+#if defined(Q_OS_MACOS)
+        candidates += QStringList{"h264_videotoolbox", "hevc_videotoolbox", "h264_videotoolbox#quality", "hevc_videotoolbox#quality",
+                                  "hevc_videotoolbox#10bit"};
+#elif defined(Q_OS_LINUX)
+        // VA-API: AMD on Mesa (no AMF there) and Intel older than Quick
+        // Sync's runtime covers.
+        if (!ff::vaapiDevice().isEmpty())
+            candidates += QStringList{"h264_vaapi", "hevc_vaapi", "av1_vaapi", "hevc_vaapi#10bit", "av1_vaapi#10bit"};
+#elif defined(Q_OS_WIN)
+        // Media Foundation reaches the GPU's encoder where the AMF or Quick
+        // Sync runtime is missing.
+        candidates += QStringList{"h264_mf", "hevc_mf"};
+#endif
+        candidates.removeIf([](const QString &candidate) { return !encoderCache().contains(candidate.section('#', 0, 0)); });
+        if (candidates.isEmpty())
+            return found;
+        const QString key = ff::cliStamp() + QLatin1Char('|') + gpuinfo::signature() + QLatin1Char('|') + candidates.join(',');
+        if (const QJsonObject kept = ff::readProbeCache(QStringLiteral("gpu-encoders.json"), key); !kept.isEmpty()) {
+            for (const QJsonValue value : kept.value("working").toArray())
+                found.insert(value.toString());
+            return found;
+        }
+        QElapsedTimer clock;
+        clock.start();
+        constexpr qint64 deadlineMs = 30'000, eachMs = 8'000;
+        constexpr int atOnce = 2;
+        bool allAnswered = true;
         std::vector<std::unique_ptr<QProcess>> runs;
-        for (const QString &candidate : candidates) {
+        int next = 0;
+        const auto startNext = [&] {
+            const QString candidate = candidates[next++];
             const QString encoder = candidate.section('#', 0, 0);
-            if (!encoderCache().contains(encoder))
-                continue;
             auto process = std::make_unique<QProcess>();
             process->setObjectName(candidate);
-            QStringList args{"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=256x144:d=0.1",
-                             "-c:v", encoder, "-pix_fmt", "nv12"};
-            if (candidate.endsWith("#quality"))
-                args += QStringList{"-q:v", "60"};
-            if (encoder.endsWith("_videotoolbox"))
-                args += QStringList{"-allow_sw", "0"}; // the hardware, not Apple's software fallback
-            process->start("ffmpeg", args + QStringList{"-f", "null", "-"});
+            Q_UNUSED(encoder)
+            process->setProperty("startedAt", clock.elapsed());
+            process->start("ffmpeg", trialArguments(candidate));
             runs.push_back(std::move(process));
+        };
+        while (next < candidates.size() || !runs.empty()) {
+            while (int(runs.size()) < atOnce && next < candidates.size() && clock.elapsed() < deadlineMs)
+                startNext();
+            if (runs.empty())
+                break; // out of time with candidates left untried
+            for (auto it = runs.begin(); it != runs.end();) {
+                QProcess *process = it->get();
+                const bool done = process->waitForFinished(50);
+                const bool late = clock.elapsed() - process->property("startedAt").toLongLong() > eachMs || clock.elapsed() > deadlineMs + eachMs;
+                if (!done && !late && process->state() != QProcess::NotRunning) {
+                    ++it;
+                    continue;
+                }
+                if (process->state() == QProcess::NotRunning && process->exitStatus() == QProcess::NormalExit && process->exitCode() == 0) {
+                    found.insert(process->objectName());
+                } else if (process->state() != QProcess::NotRunning) {
+                    allAnswered = false; // hung, not refused: don't remember it as broken
+                    process->kill();
+                    process->waitForFinished(1'000);
+                }
+                it = runs.erase(it);
+            }
         }
-        for (auto &process : runs) {
-            if (process->waitForFinished(8'000) && process->exitStatus() == QProcess::NormalExit && process->exitCode() == 0)
-                found.insert(process->objectName());
-            else
-                process->kill();
-            process->waitForFinished(1'000);
+        allAnswered &= next >= candidates.size();
+        // Remembered only when every encoder answered: one that timed out
+        // (a session limit, a busy disk) gets another try next start.
+        if (allAnswered) {
+            QJsonArray names;
+            for (const QString &name : std::as_const(found))
+                names.append(name);
+            ff::writeProbeCache(QStringLiteral("gpu-encoders.json"), key, {{"working", names}, {"probed", true}});
         }
         return found;
     }();
     return working;
+}
+
+// Whether this GPU's encoder for `id` takes 10-bit frames (its "#10bit"
+// trial passed).
+bool gpuTenBit(const QString &id)
+{
+    return workingHardwareEncoders().contains(id + "#10bit");
+}
+
+// Whether a GPU encoder takes this frame size and depth. H.264 stops at
+// 4096 wide on NVENC, Quick Sync and VideoToolbox, H.265 at 4096 on
+// Maxwell and on Polaris and Vega AMF, and NVENC has minimum sizes too:
+// rather than a table per card, one frame of that size is tried, once per
+// size. HD and smaller is what the startup trial stands for. A trial that
+// times out counts as a yes: the export's own fallback catches a no.
+bool gpuEncoderTakes(const QString &encoder, QSize size, bool tenBit)
+{
+    if (size.width() <= 1920 && size.height() <= 1088 && size.width() >= 256 && size.height() >= 144)
+        return true;
+    static QMutex mutex;
+    static QHash<QString, bool> known;
+    const QString key = QString("%1|%2x%3|%4").arg(encoder).arg(size.width()).arg(size.height()).arg(tenBit);
+    {
+        QMutexLocker lock(&mutex);
+        if (const auto it = known.constFind(key); it != known.constEnd())
+            return *it;
+    }
+    QStringList args = trialArguments(encoder + (tenBit ? "#10bit" : ""));
+    const QString small = "color=c=black:s=256x144:d=0.1";
+    const qsizetype at = args.indexOf(small);
+    if (at < 0)
+        return true;
+    args[at] = QString("color=c=black:s=%1x%2:d=0.1").arg(size.width()).arg(size.height());
+    args.insert(args.size() - 3, "-frames:v");
+    args.insert(args.size() - 3, "1");
+    QProcess process;
+    process.start("ffmpeg", args);
+    bool takes = true;
+    if (process.waitForFinished(10'000)) {
+        takes = process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    } else {
+        process.kill();
+        process.waitForFinished(1'000);
+    }
+    QMutexLocker lock(&mutex);
+    known.insert(key, takes);
+    return takes;
 }
 
 QList<Exporter::Preset> buildAllPresets();
@@ -203,6 +373,11 @@ QList<Exporter::Preset> buildAllPresets()
         {"h264_qsv", Exporter::tr("H.264 · Intel GPU (MP4)"), "mp4", "h264_qsv", true, "video", video},
         {"hevc_qsv", Exporter::tr("H.265 · Intel GPU (MP4)"), "mp4", "hevc_qsv", true, "video", video},
         {"av1_qsv", Exporter::tr("AV1 · Intel GPU (MP4)"), "mp4", "av1_qsv", true, "video", video},
+        {"h264_vaapi", Exporter::tr("H.264 · GPU, VA-API (MP4)"), "mp4", "h264_vaapi", true, "video", video},
+        {"hevc_vaapi", Exporter::tr("H.265 · GPU, VA-API (MP4)"), "mp4", "hevc_vaapi", true, "video", video},
+        {"av1_vaapi", Exporter::tr("AV1 · GPU, VA-API (MP4)"), "mp4", "av1_vaapi", true, "video", video},
+        {"h264_mf", Exporter::tr("H.264 · GPU, Media Foundation (MP4)"), "mp4", "h264_mf", true, "video", video},
+        {"hevc_mf", Exporter::tr("H.265 · GPU, Media Foundation (MP4)"), "mp4", "hevc_mf", true, "video", video},
         {"h264", Exporter::tr("H.264 (MP4)"), "mp4", "libx264", false, "video", video},
         {"hevc", Exporter::tr("H.265 (MP4)"), "mp4", "libx265", false, "video", video},
         {"av1", Exporter::tr("AV1 (MP4)"), "mp4", "libsvtav1", false, "video", video},
@@ -257,7 +432,10 @@ bool isQsv(const QString &id) { return id.endsWith("_qsv"); }
 bool isVideoToolbox(const QString &id) { return id == "h264_videotoolbox" || id == "hevc_videotoolbox"; }
 // A GPU encoder (NVIDIA, AMD, Intel or Apple), and the codec it makes:
 // "h264", "hevc" or "av1"; empty for the others.
-bool isGpuEncoder(const QString &id) { return isNvenc(id) || isAmf(id) || isQsv(id) || isVideoToolbox(id); }
+// VA-API on Linux, Media Foundation on Windows.
+bool isVaapi(const QString &id) { return id == "h264_vaapi" || id == "hevc_vaapi" || id == "av1_vaapi"; }
+bool isMf(const QString &id) { return id == "h264_mf" || id == "hevc_mf"; }
+bool isGpuEncoder(const QString &id) { return isNvenc(id) || isAmf(id) || isQsv(id) || isVideoToolbox(id) || isVaapi(id) || isMf(id); }
 QString gpuCodec(const QString &id) { return isGpuEncoder(id) ? id.section('_', 0, 0) : QString(); }
 // Long-GOP codecs: key frame distance and bitrate control apply.
 bool isLongGop(const QString &id)
@@ -266,7 +444,9 @@ bool isLongGop(const QString &id)
 }
 bool takesInterlace(const QString &id)
 {
-    return isX264(id) || id == "h264_nvenc" || isMpeg2(id) || isProres(id) || isDnx(id) || isAvcIntra(id);
+    // Not h264_nvenc: it took woven frames and coded them progressive, and
+    // cards from the RTX 20 series on have no interlaced encoding at all.
+    return isX264(id) || isMpeg2(id) || isProres(id) || isDnx(id) || isAvcIntra(id);
 }
 bool takesHdr(const QString &id)
 {
@@ -521,8 +701,10 @@ QString Exporter::pixelFormat(const Preset &preset, const Settings &s, bool enco
         return profile == "high10" ? "yuv420p10le" : profile == "high422" ? "yuv422p" : "yuv420p";
     if (id == "h264_nvenc")
         return "yuv420p";
-    // AMD, Intel and Apple take NV12, and P010 for 10-bit.
-    if (isAmf(id) || isQsv(id) || isVideoToolbox(id)) {
+    if (isMf(id))
+        return "nv12"; // 8-bit only through Media Foundation
+    // AMD, Intel, Apple and VA-API take NV12, and P010 for 10-bit.
+    if (isAmf(id) || isQsv(id) || isVideoToolbox(id) || isVaapi(id)) {
         const bool tenBit = gpuCodec(id) == "hevc" ? profile == "main10" || hdrSpace(s)
                           : gpuCodec(id) == "av1" ? profile == "main10" || deep : false;
         return tenBit ? "p010le" : "nv12";
@@ -620,6 +802,7 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
     }
     if (!pix.isEmpty() && preset.id != "gif")
         chain << "format=" + pix;
+    const bool toVaapi = isVaapi(preset.id);
     // Tag the frames too: FFmpeg 7.1 and later take an encoder's color tags
     // from the frames it gets, over the -color_* output options.
     if (yuvFormat(pix) && preset.id != "jpeg") {
@@ -630,6 +813,9 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
             chain << "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
         }
     }
+    // VA-API encodes surfaces, not frames in memory: uploaded last, tagged.
+    if (toVaapi)
+        chain << "hwupload";
     if (preset.id == "gif")
         return (chain.isEmpty() ? QString() : chain.join(',') + ",")
                + "split[a][b];[a]palettegen=stats_mode=diff" + (s.alpha ? ":reserve_transparent=1" : ":reserve_transparent=0")
@@ -705,6 +891,29 @@ QStringList videoArguments(const Exporter::Preset &preset, const Exporter::Setti
             a += QStringList{"-profile:v", profile};
         else if (codec == "hevc")
             a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
+    } else if (isVaapi(id)) {
+        // VA-API. Constant QP for quality (AV1's scale runs to 255).
+        const QString codec = gpuCodec(id);
+        const int qp264[] = {30, 26, 22, 18}, qpAv1[] = {150, 120, 96, 72};
+        a += QStringList{"-c:v", preset.encoder};
+        if (mode == "quality")
+            a += QStringList{"-rc_mode", "CQP", "-qp", QString::number(codec == "av1" ? qpAv1[q] : qp264[q])};
+        else
+            a += QStringList{"-rc_mode", mode == "cbr" ? "CBR" : "VBR", "-b:v", kbps, "-maxrate", maxrate, "-bufsize", buffer};
+        if (codec == "h264")
+            a += QStringList{"-profile:v", profile == "baseline" ? "constrained_baseline" : profile};
+        else if (codec == "hevc")
+            a += QStringList{"-profile:v", profile == "main10" || hdrSpace(s) ? "main10" : "main", "-tag:v", "hvc1"};
+    } else if (isMf(id)) {
+        // Media Foundation, the GPU's encoder only. Quality runs 0 to 100.
+        const int quality[] = {50, 62, 74, 86};
+        a += QStringList{"-c:v", preset.encoder, "-hw_encoding", "1"};
+        if (mode == "quality")
+            a += QStringList{"-rate_control", "quality", "-quality", QString::number(quality[q])};
+        else
+            a += QStringList{"-rate_control", mode == "cbr" ? "cbr" : "pc_vbr", "-b:v", kbps, "-maxrate", maxrate, "-bufsize", buffer};
+        if (gpuCodec(id) == "hevc")
+            a += QStringList{"-tag:v", "hvc1"};
     } else if (isVideoToolbox(id)) {
         // Apple VideoToolbox. Constant quality on Apple Silicon; an Intel
         // Mac's encoder has none, so quality there is a bitrate by size.
@@ -996,8 +1205,13 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
         profiles = options({{"baseline", tr("Baseline")}, {"main", tr("Main")}, {"high", tr("High")}});
     else if (id == "hevc")
         profiles = options({{"main", tr("Main")}, {"main10", tr("Main10")}, {"main422-10", tr("Main 4:2:2 10")}});
+    else if (isMf(id))
+        profiles = options({{"main", tr("Main")}});
     else if (gpuCodec(id) == "hevc")
-        profiles = options({{"main", tr("Main")}, {"main10", tr("Main10")}});
+        // Main10 only where this GPU's encoder made a 10-bit frame.
+        profiles = gpuTenBit(id) ? options({{"main", tr("Main")}, {"main10", tr("Main10")}}) : options({{"main", tr("Main")}});
+    else if (gpuCodec(id) == "av1" && !gpuTenBit(id))
+        profiles = options({{"main8", tr("Main (8-bit)")}});
     else if (id == "av1" || gpuCodec(id) == "av1")
         profiles = options({{"main8", tr("Main (8-bit)")}, {"main10", tr("Main (10-bit)")}});
     else if (id == "vp9")
@@ -1022,7 +1236,7 @@ QVariantMap Exporter::capabilitiesOf(const QString &presetId)
     QStringList modes;
     if (isNvenc(id) || isX264(id) || id == "hevc" || id == "vp9" || id == "mpeg2" || id == "mpeg4")
         modes = {"quality", "cbr", "vbr1", "vbr2"};
-    else if (isAmf(id) || isQsv(id))
+    else if (isAmf(id) || isQsv(id) || isVaapi(id) || isMf(id))
         modes = {"quality", "cbr", "vbr1"};
     else if (isVideoToolbox(id))
         modes = {"quality", "vbr1"};
@@ -1195,35 +1409,102 @@ class GpuDevice {
 public:
     bool init(QString *error, QOffscreenSurface *fallbackSurface)
     {
+        // The pipelines are kept on disk between exports (below): without
+        // that every export compiled every one again, which alone could
+        // use up the first frame's allowance.
+        const QRhi::Flags flags = QRhi::EnablePipelineCacheDataSave;
 #if defined(Q_OS_MACOS)
         Q_UNUSED(fallbackSurface);
         QRhiMetalInitParams params;
-        m_rhi.reset(QRhi::create(QRhi::Metal, &params));
+        m_rhi.reset(QRhi::create(QRhi::Metal, &params, flags));
 #elif defined(Q_OS_WIN)
         Q_UNUSED(fallbackSurface);
         QRhiD3D11InitParams params;
-        m_rhi.reset(QRhi::create(QRhi::D3D11, &params));
+        // The fast GPU of a machine with two: the default adapter is the
+        // one the main display hangs on, often the integrated chip.
+        QRhiD3D11NativeHandles handles;
+        bool picked = false;
+        if (qEnvironmentVariableIsEmpty("QT_D3D_ADAPTER_INDEX")) {
+            IDXGIFactory6 *factory = nullptr;
+            if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory6), reinterpret_cast<void **>(&factory))) && factory) {
+                IDXGIAdapter1 *adapter = nullptr;
+                if (SUCCEEDED(factory->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, __uuidof(IDXGIAdapter1),
+                                                                  reinterpret_cast<void **>(&adapter))) && adapter) {
+                    DXGI_ADAPTER_DESC1 desc;
+                    if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                        handles.adapterLuidLow = quint32(desc.AdapterLuid.LowPart);
+                        handles.adapterLuidHigh = qint32(desc.AdapterLuid.HighPart);
+                        picked = true;
+                    }
+                    adapter->Release();
+                }
+                factory->Release();
+            }
+        }
+        if (picked)
+            m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags, &handles));
+        if (!m_rhi)
+            m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags));
 #elif QT_CONFIG(vulkan)
         m_instance = std::make_unique<QVulkanInstance>();
         m_instance->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
         if (m_instance->create()) {
             QRhiVulkanInitParams params;
             params.inst = m_instance.get();
-            m_rhi.reset(QRhi::create(QRhi::Vulkan, &params));
+#if __has_include(<vulkan/vulkan.h>)
+            // A discrete GPU before an integrated one, and either before
+            // lavapipe: Qt takes the first device the loader lists.
+            QRhiVulkanNativeHandles handles;
+            bool picked = false;
+            if (qEnvironmentVariableIsEmpty("QT_VK_PHYSICAL_DEVICE_INDEX")) {
+                QVulkanFunctions *f = m_instance->functions();
+                uint32_t count = 0;
+                f->vkEnumeratePhysicalDevices(m_instance->vkInstance(), &count, nullptr);
+                QVarLengthArray<VkPhysicalDevice, 4> devices(count);
+                if (count > 1 && f->vkEnumeratePhysicalDevices(m_instance->vkInstance(), &count, devices.data()) >= 0) {
+                    int best = -1;
+                    for (uint32_t i = 0; i < count; ++i) {
+                        VkPhysicalDeviceProperties properties;
+                        f->vkGetPhysicalDeviceProperties(devices[i], &properties);
+                        const int rank = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
+                                       : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
+                                       : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1;
+                        if (rank > best) {
+                            best = rank;
+                            handles.physDev = devices[i];
+                            picked = true;
+                        }
+                    }
+                }
+            }
+            if (picked)
+                m_rhi.reset(QRhi::create(QRhi::Vulkan, &params, flags, &handles));
+#endif
+            if (!m_rhi)
+                m_rhi.reset(QRhi::create(QRhi::Vulkan, &params, flags));
         } else {
             m_instance.reset();
         }
 #endif
+        const auto unfit = [this] {
+            const QRhiDriverInfo info = m_rhi->driverInfo();
+            return gpuguard::mode() != gpuguard::Mode::On
+                && gpuguard::isUnfitDevice(QString::fromUtf8(info.deviceName), info.deviceType == QRhiDriverInfo::CpuDevice);
+        };
 #ifdef A1EDIT_GLES_FALLBACK
         // Without a windowing system (a server, the offscreen platform) Qt
         // can't host Vulkan; OpenGL through EGL often still works there.
-        // The fallback surface is a window-system object, so it is made on
-        // the main thread (OffscreenGpu does that); exports started on other
-        // threads have none and fall back to the CPU.
-        if (!m_rhi && fallbackSurface) {
+        // The same when Vulkan only has lavapipe: on crocus, i965, nouveau
+        // and r600 machines the GPU's OpenGL works and was never tried.
+        // The fallback surface is a window-system object, made on the main
+        // thread (OffscreenGpu does that); without one the CPU takes over.
+        if ((!m_rhi || unfit()) && fallbackSurface) {
+            std::unique_ptr<QRhi> vulkan = std::move(m_rhi);
             QRhiGles2InitParams params;
             params.fallbackSurface = fallbackSurface;
-            m_rhi.reset(QRhi::create(QRhi::OpenGLES2, &params));
+            m_rhi.reset(QRhi::create(QRhi::OpenGLES2, &params, flags));
+            if (!m_rhi)
+                m_rhi = std::move(vulkan); // reported below as it was
         }
 #elif !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
         Q_UNUSED(fallbackSurface);
@@ -1237,11 +1518,17 @@ public:
         // WARP and llvmpipe render on the CPU anyway, through shaders that
         // must be compiled first (minutes for Direct3D's compiler on these
         // shaders): the CPU compositor is the quicker CPU path.
-        if (gpuguard::mode() != gpuguard::Mode::On
-            && gpuguard::isSoftwareDevice(m_deviceName, info.deviceType == QRhiDriverInfo::CpuDevice)) {
+        if (unfit()) {
             *error = QStringLiteral("only a software rasterizer (%1); A1EDIT_GPU=on uses it anyway").arg(m_deviceName);
             return false;
         }
+        // One cache file per backend, GPU and driver.
+        m_pipelineFile = apppaths::writable(QStandardPaths::CacheLocation) + QStringLiteral("/export-pipelines-%1-%2-%3.bin")
+                             .arg(QString::fromLatin1(m_rhi->backendName()).toLower().remove(' '))
+                             .arg(quint32(info.vendorId), 4, 16, QLatin1Char('0')).arg(quint32(info.deviceId), 4, 16, QLatin1Char('0'));
+        if (QFile file(m_pipelineFile); file.open(QIODevice::ReadOnly))
+            m_rhi->setPipelineCacheData(file.readAll());
+        Settings::setSystemFact("export", QStringLiteral("GPU (%1, %2)").arg(m_deviceName, QString::fromLatin1(m_rhi->backendName())));
         m_renderer = std::make_unique<GpuRenderer>(m_rhi.get());
         if (!m_renderer->isValid()) {
             *error = m_renderer->error();
@@ -1252,6 +1539,18 @@ public:
 
     ~GpuDevice()
     {
+        // What this export compiled is kept for the next one.
+        if (m_rhi && !m_pipelineFile.isEmpty() && !m_rhi->isDeviceLost()) {
+            const QByteArray data = m_rhi->pipelineCacheData();
+            if (!data.isEmpty()) {
+                QDir().mkpath(QFileInfo(m_pipelineFile).absolutePath());
+                QSaveFile file(m_pipelineFile);
+                if (file.open(QIODevice::WriteOnly)) {
+                    file.write(data);
+                    file.commit();
+                }
+            }
+        }
         m_renderer.reset();
         delete m_target;
         delete m_pass;
@@ -1289,7 +1588,16 @@ public:
         QRhiCommandBuffer *cb = nullptr;
         if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
             return false;
-        m_renderer->render(cb, m_target, frame, viewport, clear);
+        // A frame the renderer couldn't draw whole (a texture or pipeline
+        // that failed) must not be exported with layers missing: false
+        // sends this frame to the CPU compositor.
+        const bool drawn = m_renderer->render(cb, m_target, frame, viewport, clear);
+        if (!drawn) {
+            m_rhi->endOffscreenFrame();
+            if (m_rhi->isDeviceLost())
+                qWarning("The export's GPU device was lost; the frame is composited on the CPU");
+            return false;
+        }
         QRhiReadbackResult result;
         QRhiResourceUpdateBatch *readback = m_rhi->nextResourceUpdateBatch();
         readback->readBackTexture({m_texture}, &result);
@@ -1304,15 +1612,23 @@ public:
             rgba->resize(qsizetype(size.width()) * size.height() * 8);
             const qfloat16 *in = reinterpret_cast<const qfloat16 *>(result.data.constData());
             quint16 *out = reinterpret_cast<quint16 *>(rgba->data());
-            for (qsizetype i = 0, n = qsizetype(size.width()) * size.height() * 4; i < n; ++i)
-                out[i] = quint16(std::lround(std::clamp(float(in[i]), 0.0f, 1.0f) * 65535.0f));
+            // By rows across the cores: 33 million samples a 4K frame, which
+            // on one thread took longer than the GPU took to draw it.
+            const qsizetype perRow = qsizetype(size.width()) * 4;
+            parallelFor(size.height(), qint64(size.width()) * size.height(), [&](int from, int to) {
+                for (qsizetype i = from * perRow, n = to * perRow; i < n; ++i)
+                    out[i] = quint16(std::clamp(float(in[i]), 0.0f, 1.0f) * 65535.0f + 0.5f);
+            });
         } else if (deep) {
             // No half-float targets here: widen the 8-bit result.
             rgba->resize(qsizetype(size.width()) * size.height() * 8);
             quint16 *out = reinterpret_cast<quint16 *>(rgba->data());
             const uchar *in = reinterpret_cast<const uchar *>(result.data.constData());
-            for (qsizetype i = 0, n = qsizetype(size.width()) * size.height() * 4; i < n; ++i)
-                out[i] = quint16(in[i] * 257);
+            const qsizetype perRow = qsizetype(size.width()) * 4;
+            parallelFor(size.height(), qint64(size.width()) * size.height(), [&](int from, int to) {
+                for (qsizetype i = from * perRow, n = to * perRow; i < n; ++i)
+                    out[i] = quint16(in[i] * 257);
+            });
         } else {
             *rgba = result.data;
             rgba->resize(qsizetype(size.width()) * size.height() * 4);
@@ -1333,6 +1649,7 @@ private:
     std::unique_ptr<QRhi> m_rhi;
     std::unique_ptr<GpuRenderer> m_renderer;
     QString m_deviceName;
+    QString m_pipelineFile;
     QRhiTexture *m_texture = nullptr;
     QRhiTextureRenderTarget *m_target = nullptr;
     QRhiRenderPassDescriptor *m_pass = nullptr;
@@ -1372,6 +1689,34 @@ public:
 #ifdef A1EDIT_GLES_FALLBACK
         if (QThread::currentThread() == QCoreApplication::instance()->thread()) {
             m_surface.reset(QRhiGles2InitParams::newFallbackSurface());
+            surface = m_surface.get();
+        } else {
+            // An export runs on its own thread, and the surface has to be
+            // made on the main one: asked for there and waited for briefly
+            // (the main thread may itself be waiting on this export).
+            struct Made {
+                QMutex mutex;
+                QWaitCondition ready;
+                QOffscreenSurface *surface = nullptr;
+                bool done = false, wanted = true;
+            };
+            auto made = std::make_shared<Made>();
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [made] {
+                QOffscreenSurface *created = QRhiGles2InitParams::newFallbackSurface();
+                QMutexLocker locker(&made->mutex);
+                if (made->wanted) {
+                    made->surface = created;
+                } else {
+                    delete created; // nobody waited
+                }
+                made->done = true;
+                made->ready.wakeAll();
+            }, Qt::QueuedConnection);
+            QMutexLocker locker(&made->mutex);
+            if (!made->done)
+                made->ready.wait(&made->mutex, QDeadlineTimer(2000));
+            made->wanted = false;
+            m_surface.reset(made->surface);
             surface = m_surface.get();
         }
 #endif
@@ -1413,7 +1758,10 @@ public:
         static const int firstFrameMs = qEnvironmentVariableIntValue("A1EDIT_GPU_FIRST_FRAME_SECONDS") > 0
                                             ? qEnvironmentVariableIntValue("A1EDIT_GPU_FIRST_FRAME_SECONDS") * 1000
                                             : kFirstFrameMs;
-        const int budget = m_firstFrame ? firstFrameMs : kFrameMs;
+        // A frame's allowance grows with its size: 20 s suits 4K, and an
+        // 8K frame on an integrated GPU takes four times the work.
+        const double scaleUp = std::max(1.0, double(size.width()) * size.height() / (3840.0 * 2160.0));
+        const int budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
         if (!m_worker->call([device, frame, size, viewport, out, ok, deep, clear] {
                 *ok = device->render(frame, size, viewport, out.get(), deep, clear);
             }, budget, keepWaiting)) {
@@ -1431,6 +1779,7 @@ public:
         if (!*ok)
             return false;
         *rgba = std::move(*out);
+        ++m_rendered;
         return true;
     }
 
@@ -1445,8 +1794,12 @@ private:
     QString stalled(const std::function<bool()> &keepWaiting, const QString &why)
     {
         if (!keepWaiting || keepWaiting()) {
+            // One timeout turns the GPU off for this export only; it takes
+            // three in a row to turn it off for good (a laptop that slept
+            // mid-export, a cold compile and antivirus each cost one).
             qWarning("GPU export stalled: %s; rendering on the CPU", qPrintable(why));
-            gpuguard::block(QStringLiteral("export"), why);
+            gpuguard::strike(QStringLiteral("export"), why, 3);
+            m_stalled = true;
         }
         endGuard();
         return why;
@@ -1459,10 +1812,17 @@ private:
             gpuguard::end(QStringLiteral("export"));
         }
     }
+    bool m_stalled = false;
+    int m_rendered = 0;
 
     // Lets the device go on its own thread and stops the worker.
     void finish()
     {
+        // An export that drew on the GPU without a stall: earlier strikes
+        // were one-offs.
+        if (!m_stalled && m_rendered > 0)
+            gpuguard::clearStrikes(QStringLiteral("export"));
+        m_rendered = 0;
         if (m_worker && m_device)
             m_worker->post([device = std::move(m_device)]() mutable { device.reset(); });
         m_device.reset();
@@ -1472,7 +1832,9 @@ private:
         // An abandoned device may still be drawing on the surface.
         if (abandoned)
             (void)m_surface.release();
-        m_surface.reset();
+        // The surface belongs to the main thread, wherever this runs.
+        if (m_surface)
+            m_surface.release()->deleteLater();
 #else
         Q_UNUSED(abandoned);
 #endif
@@ -1925,12 +2287,74 @@ QString Exporter::rewrapSource(const SequenceSet &scene, qint64 from, qint64 to,
     return only->path;
 }
 
+static bool &fellBackFlag()
+{
+    static thread_local bool flag = false;
+    return flag;
+}
+
+QStringList Exporter::gpuH264Arguments(int qp, int gop)
+{
+    const QSet<QString> &working = workingHardwareEncoders();
+    const QString q = QString::number(qp);
+    QStringList a;
+    if (working.contains("h264_nvenc"))
+        a = {"-c:v", "h264_nvenc", "-preset", "p3", "-rc", "vbr", "-cq", q, "-b:v", "0", "-pix_fmt", "yuv420p"};
+    else if (working.contains("h264_amf"))
+        a = {"-c:v", "h264_amf", "-usage", "transcoding", "-quality", "speed", "-rc", "cqp", "-qp_i", q, "-qp_p", q, "-pix_fmt", "nv12"};
+    else if (working.contains("h264_qsv"))
+        a = {"-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", q, "-pix_fmt", "nv12"};
+    else if (working.contains("h264_videotoolbox#quality"))
+        a = {"-c:v", "h264_videotoolbox", "-allow_sw", "0", "-q:v", QString::number(qBound(30, 100 - qp * 2, 80)), "-pix_fmt", "nv12"};
+    else if (working.contains("h264_mf"))
+        a = {"-c:v", "h264_mf", "-hw_encoding", "1", "-rate_control", "quality", "-quality", QString::number(qBound(30, 110 - qp * 2, 90)),
+             "-pix_fmt", "nv12"};
+    if (!a.isEmpty() && gop > 0)
+        a += QStringList{"-g", QString::number(gop)};
+    return a;
+}
+
+bool Exporter::lastRunFellBack() { return fellBackFlag(); }
+
 bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const QString &presetId,
                    const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                    const RenderOptions &options, QString *rendererName, const Settings &settings)
 {
-    if (!encode(scene, from, to, path, presetId, progress, error, preferGpu, options, rendererName, settings))
-        return false;
+    // Whether the user stopped it: a cancel isn't a failure to retry.
+    bool &t_fellBack = fellBackFlag();
+    bool canceled = false;
+    const std::function<bool(double)> watched = [&](double value) {
+        const bool keep = !progress || progress(value);
+        canceled |= !keep;
+        return keep;
+    };
+    t_fellBack = false;
+    QString firstError;
+    if (!encode(scene, from, to, path, presetId, watched, &firstError, preferGpu, options, rendererName, settings)) {
+        // A GPU encoder fails for reasons the file has nothing to do with:
+        // NVENC's session limit with OBS or Discord open, no GPU memory
+        // left, a size or bit depth this card's encoder lacks, a driver
+        // reset. The same export in software, said in the renderer's name,
+        // rather than "ffmpeg failed".
+        const QString software = gpuCodec(presetId);
+        bool retried = false;
+        if (!canceled && !software.isEmpty()) {
+            for (const Preset &preset : availablePresets())
+                retried |= preset.id == software;
+        }
+        if (!retried) {
+            if (error)
+                *error = firstError;
+            return false;
+        }
+        qWarning().noquote() << "GPU encoder" << presetId << "failed (" + firstError.simplified() + "); encoding with" << software << "on the CPU";
+        QFile::remove(path);
+        if (!encode(scene, from, to, path, software, watched, error, preferGpu, options, rendererName, settings))
+            return false;
+        t_fellBack = true;
+        if (rendererName)
+            *rendererName = tr("%1; encoded on the CPU, the GPU encoder failed").arg(*rendererName);
+    }
     // Signed once the file is complete, before it goes anywhere.
     // Image sequences, P2 cards and "no muxer" leave no file at `path` (their
     // output is a folder or a pair): those aren't signed, rather than failing
@@ -2712,6 +3136,27 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     // otherwise. A different shape letterboxes, crops or stretches.
     const int width = settings.width > 0 ? settings.width : state.width / 2 * 2;
     const int height = settings.height > 0 ? settings.height : state.height / 2 * 2;
+    // A GPU encoder that can't make this file (10-bit on a card that
+    // encodes 8, 8K H.264, a frame under NVENC's minimum) is not started:
+    // the software encoder of the same codec, said in the renderer's name.
+    if (isGpuEncoder(presetId)) {
+        const bool tenBit = pixelFormat(*preset, settings).startsWith("p010");
+        const QString software = gpuCodec(presetId);
+        const bool softwareThere = std::any_of(presets.begin(), presets.end(), [&](const Preset &p) { return p.id == software; });
+        QString why;
+        if (tenBit && !gpuTenBit(presetId))
+            why = tr("this GPU's encoder has no 10-bit");
+        else if (!gpuEncoderTakes(preset->encoder, QSize(width, height), tenBit))
+            why = tr("this GPU's encoder doesn't take %1x%2").arg(width).arg(height);
+        if (!why.isEmpty() && softwareThere) {
+            qInfo().noquote() << "Export:" << presetId << "->" << software << "(" + why + ")";
+            if (!encode(inputScene, from, to, path, software, progress, error, preferGpu, options, rendererName, input))
+                return false;
+            if (rendererName)
+                *rendererName = tr("%1; encoded on the CPU, %2").arg(*rendererName, why);
+            return true;
+        }
+    }
     const int fpsNum = settings.fpsNum > 0 ? settings.fpsNum : state.fpsNum;
     const int fpsDen = settings.fpsNum > 0 ? settings.fpsDen : state.fpsDen;
     const double sequencePar = state.settings.pixelAspect > 0 ? state.settings.pixelAspect : 1;
@@ -2865,6 +3310,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
 
     auto inputs = [&](bool withSides) {
         QStringList a{"-hide_banner", "-loglevel", "error", "-y"};
+        if (!audioOnly && isVaapi(presetId))
+            a += {"-vaapi_device", QString::fromLatin1(ff::vaapiDevice())};
         if (!audioOnly)
             a += {"-f", "rawvideo", "-pix_fmt", deep ? "rgba64le" : "rgba", "-s", QString("%1x%2").arg(rendered.width()).arg(rendered.height()),
                   "-framerate", QString("%1/%2").arg(qint64(fpsNum) * (interlaced ? 2 : 1)).arg(fpsDen), "-i", "pipe:0"};

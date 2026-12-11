@@ -19,7 +19,9 @@ namespace interfacebackend {
 // (software when the GPU is a CPU rasterizer). A1EDIT_GPU=off means
 // software too; QT_QUICK_BACKEND or QSG_RHI_BACKEND set by hand win over
 // both.
-void choose(const QString &preference);
+// `vulkan`: the window draws with Vulkan (main() found a real Vulkan device
+// for it), so the default API's device isn't asked what it is.
+void choose(const QString &preference, bool vulkan = false);
 
 // What choose() settled on, for Preferences: whether the interface draws
 // in software, and the CPU rasterizer that made Auto pick it (if one did).

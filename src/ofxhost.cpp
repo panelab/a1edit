@@ -858,7 +858,10 @@ OfxStatus multiThreadNumCPUs(unsigned int *n)
 {
     if (!n)
         return kOfxStatErrBadHandle;
-    *n = std::max(1, QThread::idealThreadCount());
+    // The pixel pool's share plus the calling thread: decoders and
+    // parallelFor are on the same cores, and a plug-in told "all of them"
+    // starts as many threads again.
+    *n = unsigned(std::max(1, pixelPool()->maxThreadCount() + 1));
     return kOfxStatOK;
 }
 OfxStatus multiThreadIndex(unsigned int *index)

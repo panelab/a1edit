@@ -241,7 +241,7 @@ ApplicationWindow {
             // A project file imports its bins, media and sequences into this one.
             const projects = paths.filter(p => project.isProjectFile(p))
             for (const p of projects)
-                project.importProject(p, Ui.projectBin, prefs.mediaProjectFolder === true, prefs.mediaAllowDuplicates === true, prefs.mediaHideDependent === true)
+                project.importProjectLater(p, Ui.projectBin, prefs.mediaProjectFolder === true, prefs.mediaAllowDuplicates === true, prefs.mediaHideDependent === true)
             // EDLs, Final Cut Pro XML and AAF become sequences of the project's media.
             const lists = paths.filter(p => !project.isProjectFile(p) && /\.(edl|xml|aaf)$/i.test(p))
             for (const p of lists)
@@ -845,7 +845,7 @@ ApplicationWindow {
               run: () => win.guardUnsaved(() => { project.newProject(); session.loadSource(""); win.showHome = true }) },
             { id: "file.saveAll", label: qsTr("Save All"), category: qsTr("File"), keys: [], run: () => win.saveProject(false) },
             { id: "file.revert", label: qsTr("Revert"), category: qsTr("File"), keys: [], enabled: () => project.path !== "" && project.dirty,
-              run: () => confirm.ask(qsTr("Revert to the saved project?"), qsTr("Changes since the last save will be lost."), qsTr("Revert"), () => project.open(project.path)) },
+              run: () => confirm.ask(qsTr("Revert to the saved project?"), qsTr("Changes since the last save will be lost."), qsTr("Revert"), () => { if (!project.openLater(project.path)) toast.show(qsTr("A project is still opening.")) }) },
             { id: "file.newBinFromSelection", label: qsTr("Bin From Selection"), category: qsTr("File"), keys: [],
               enabled: () => Ui.projectSelection.filter(k => !k.startsWith("bin:")).length > 0,
               run: () => {
@@ -1969,6 +1969,10 @@ ApplicationWindow {
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
+            { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
+              run: () => win.chooseFile(true, qsTr("Save System Report"), "a1edit-system-report.txt", qsTr("Text"), ["*.txt"], (path) => {
+                  toast.show(prefs.saveSystemReport(path) ? qsTr("Saved the system report to %1").arg(path) : qsTr("Couldn't write %1").arg(path))
+              }) },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
               run: () => { if (ScopeSource.picking) ScopeSource.cancelPick(); else if (timelinePanel.cancelDrag()) return; else if (Ui.scrubbing) Ui.scrubbing.cancelScrub(); else if (typeof screenTools !== "undefined" && screenTools.editing && screenTools.editing.clipId) screenTools.editing = { clipId: 0, index: -1 }; else if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; Ui.selectedEdits = []; timeline.clearSelection() } } },
             { id: "project.newBin", label: qsTr("New Bin"), category: qsTr("Project"), keys: ["Ctrl+/"], run: () => { if (Ui.activePanel === "effects") { effectsPanel.newCustomBin(); return } Ui.showPanel("project"); Ui.newBinRequested() } },
@@ -2221,8 +2225,9 @@ ApplicationWindow {
     Connections { target: mediaPool; function onMessage(text) { toast.show(text) } }
     // Long-GOP files (keyframes more than 2 s apart: phone footage, some
     // screen recorders): every click on the timeline decodes seconds of
-    // frames to land. Offer proxies, once per import, as Premiere's ingest
-    // would make them. Scripted runs ask only when a test turns it on.
+    // frames to land. Offer proxies, once per import. The same offer on a
+    // small machine for media it won't play smoothly (H.265, AV1, 10-bit,
+    // above 1080p). Scripted runs ask only when a test turns it on.
     property bool proxyPromptInScripts: false
     property var longGopArrivals: []
     Connections {
@@ -2234,13 +2239,39 @@ ApplicationWindow {
             // frames in a file long enough to scrub (not a GIF clip from KLIPY).
             const cost = Number(prefs.mediaProxyPromptCost) || 150
             const longEnough = Number(prefs.mediaProxyPromptSeconds) || 15
-            const slow = paths.filter(p => mediaPool.keyframeGap(p) > 2 && mediaPool.seekCost(p) >= cost
+            const slow = paths.filter(p => ((mediaPool.keyframeGap(p) > 2 && mediaPool.seekCost(p) >= cost) || mediaPool.heavyForMachine(p))
                                            && mediaPool.durationSeconds(p) >= longEnough && proxies.status(p) === "none")
             if (slow.length === 0)
                 return
             win.longGopArrivals = win.longGopArrivals.concat(slow.filter(p => win.longGopArrivals.indexOf(p) < 0))
             longGopTimer.restart()
         }
+    }
+    // On battery a laptop's GPU and CPU are held back: Auto and Full
+    // playback go to half resolution until it is plugged in again.
+    Timer {
+        id: batteryTimer
+        property bool saving: false
+        property int before: 0
+        interval: 30000
+        repeat: true
+        running: prefs.playbackBatterySaver === true && !scripted
+        function check() {
+            if (!running)
+                return
+            const battery = prefs.onBattery()
+            if (battery && !saving && program.resolution < 2) {
+                before = program.resolution
+                program.resolution = 2
+                saving = true
+                toast.show(qsTr("On battery: playback at half resolution"))
+            } else if (!battery && saving) {
+                if (program.resolution === 2)
+                    program.resolution = before
+                saving = false
+            }
+        }
+        onTriggered: check()
     }
     Timer {
         id: longGopTimer
@@ -2253,8 +2284,10 @@ ApplicationWindow {
             const gap = Math.max(...files.map(p => mediaPool.keyframeGap(p)))
             const name = files.length === 1 ? files[0].split("/").pop() : qsTr("%n file(s)", "", files.length)
             confirm.ask(qsTr("Create proxies for smoother editing?"),
-                        qsTr("%1 has keyframes up to %2 s apart, so every jump on the timeline decodes seconds of video before it shows. Proxies are light copies used while you edit; exports still read the originals.")
-                            .arg(name).arg(gap.toFixed(1)),
+                        (gap > 2 ? qsTr("%1 has keyframes up to %2 s apart, so every jump on the timeline decodes seconds of video before it shows.")
+                                       .arg(name).arg(gap.toFixed(1))
+                                 : qsTr("%1 is heavy for this computer to play: H.265, AV1, 10-bit or larger than 1080p.").arg(name))
+                            + " " + qsTr("Proxies are light copies used while you edit; exports still read the originals."),
                         qsTr("Create Proxies"), () => { proxies.create(files); program.useProxies = true },
                         qsTr("Don't Ask Again"), () => prefs.set("mediaProxyPrompt", false))
         }
@@ -2440,6 +2473,8 @@ ApplicationWindow {
     Component.onCompleted: {
         // The GPU failed last time and the interface draws in software now:
         // say so once, and where to try the GPU again.
+        if (typeof gpuRestartNote !== "undefined" && gpuRestartNote !== "")
+            Qt.callLater(() => toast.show(gpuRestartNote + " " + qsTr("Preferences > Graphics can try the GPU again.")))
         if (typeof gpuFallbackReason !== "undefined" && gpuFallbackReason !== "")
             Qt.callLater(() => toast.show(qsTr("Drawing without the GPU, which failed at the last start (%1). Preferences > Graphics can try it again.").arg(gpuFallbackReason)))
         Ui.dragProxy = dragProxy
@@ -2451,10 +2486,11 @@ ApplicationWindow {
         Qt.callLater(applySizes)
         Ui.whenIdle(warmMenuGlyphs)
         program.resolution = prefs.playbackResolution
+        batteryTimer.check()
         program.loop = prefs.playbackLoop
         if (project.recoveryAvailable)
             confirm.ask(qsTr("Recover unsaved work?"), qsTr("A1Edit closed unexpectedly. An autosave from %1 is available.").arg(project.recoveryTime),
-                        qsTr("Recover"), () => { project.restoreRecovery(); win.showHome = false },
+                        qsTr("Recover"), () => { project.restoreRecoveryLater() },
                         qsTr("Discard"), () => project.discardRecovery())
         else if (prefs.generalStartup === "recent" && prefs.recentProjects.length > 0 && !startedWithFile)
             win.openPath(prefs.recentProjects[0])
@@ -2505,7 +2541,8 @@ ApplicationWindow {
     }
     // What is running in the background, for the status bar or, without
     // one, beside the buttons.
-    readonly property string busyText: exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
+    readonly property string busyText: project.opening ? (project.openTotal > 0 ? qsTr("Opening project: %1 of %2 media").arg(project.openDone).arg(project.openTotal) : qsTr("Opening project…"))
+        : exporter.running ? qsTr("Exporting %1%").arg(Math.round(exporter.progress * 100))
         : voiceOver.recording ? (voiceOverRecorder.lines > 0 ? qsTr("● Recording voice-over, line %1").arg(voiceOverRecorder.lines + 1) : qsTr("● Recording voice-over"))
         : previews.busy ? qsTr("Rendering previews %1%").arg(Math.round(previews.progress * 100))
         : proxies.busy ? qsTr("Building proxies %1%").arg(Math.round(proxies.progress * 100))
@@ -3343,6 +3380,7 @@ ApplicationWindow {
             Cmd { command: "help.help" }
             Cmd { command: "help.shortcuts" }
             Cmd { command: "help.compatibility" }
+            Cmd { command: "help.saveReport" }
             PMenuSeparator {}
             Cmd { command: "help.about" }
         }
@@ -3551,7 +3589,9 @@ ApplicationWindow {
             if (drop.hasUrls) {
                 drop.accept(Qt.CopyAction)
                 project.openOrImport(drop.urls)
-                win.showHome = false
+                // A project leaves Home once it has opened (onOpenFinished).
+                if (!project.opening)
+                    win.showHome = false
             }
         }
     }
@@ -3978,15 +4018,60 @@ ApplicationWindow {
                 return
             let text = issues.length > 0 ? issues.map(i => "• " + i.title + (i.detail ? "\n   " + i.detail : "")).join("\n\n")
                                          : qsTr("No problems found.")
-            if (always && summary.os !== undefined)
+            if (always && summary.os !== undefined) {
                 text += "\n\n" + qsTr("%1 · %2 CPU threads · %3 GB RAM · GPU memory: %4")
                     .arg(summary.os).arg(summary.cpus).arg(Number(summary.ramGb).toFixed(1))
-                    .arg(summary.gpuMemoryMb > 0 ? qsTr("%1 GB").arg((summary.gpuMemoryMb / 1024).toFixed(1)) : qsTr("not reported"))
-            if (always)
-                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {})
-            else
+                    .arg(summary.gpuMemoryMb > 0 ? (summary.gpuIntegrated ? qsTr("%1 GB, shared with the system") : qsTr("%1 GB")).arg((summary.gpuMemoryMb / 1024).toFixed(1))
+                                                 : qsTr("not reported"))
+                // Which GPU, which driver and what draws, decodes and exports.
+                if (summary.gpuName)
+                    text += "\n" + qsTr("GPU: %1").arg(summary.gpuName) + (summary.gpuDriver ? " · " + qsTr("driver %1").arg(summary.gpuDriver) : "")
+                const uses = []
+                if (summary.interface) uses.push(qsTr("Interface: %1").arg(summary.interface))
+                if (summary.decode) uses.push(qsTr("Decode: %1").arg(summary.decode))
+                if (summary.export) uses.push(qsTr("Export: %1").arg(summary.export))
+                if (uses.length > 0)
+                    text += "\n" + uses.join(" · ")
+            }
+            // A machine short on RAM or GPU memory: the settings that suit
+            // it are one button away, not a paragraph of advice.
+            const lowEnd = issues.some(i => i.id === "ram" || (i.id || "").startsWith("gpu-"))
+            const applyLowEnd = () => {
+                const changed = prefs.applyLowEndSettings()
+                toast.show(changed.length > 0 ? qsTr("Low-end settings applied: %1").arg(changed.join("; "))
+                                              : qsTr("The low-end settings were already in use"))
+            }
+            if (always) {
                 confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {},
-                            qsTr("Don't Show Again"), () => prefs.set("generalCompatibilityCheck", false))
+                            lowEnd ? qsTr("Apply Low-End Settings") : "", lowEnd ? applyLowEnd : null)
+            } else if (lowEnd) {
+                const shown = issues.map(i => i.id).filter(id => id)
+                confirm.ask(qsTr("System Compatibility Report"), text + "\n\n" + qsTr("Preferences > Graphics has these settings too."),
+                            qsTr("Apply Low-End Settings"), applyLowEnd,
+                            qsTr("Don't Show Again"), () => {
+                                const dismissed = (prefs.generalCompatibilityDismissed || []).slice()
+                                for (const id of shown)
+                                    if (!dismissed.includes(id))
+                                        dismissed.push(id)
+                                prefs.set("generalCompatibilityDismissed", dismissed)
+                            })
+            } else {
+                // Don't Show Again silences the issues shown, not the check:
+                // a new problem (a driver change, a full disk) still shows.
+                const shown = issues.map(i => i.id).filter(id => id)
+                confirm.ask(qsTr("System Compatibility Report"), text, qsTr("OK"), () => {},
+                            qsTr("Don't Show Again"), () => {
+                                const dismissed = (prefs.generalCompatibilityDismissed || []).slice()
+                                for (const id of shown)
+                                    if (!dismissed.includes(id))
+                                        dismissed.push(id)
+                                prefs.set("generalCompatibilityDismissed", dismissed)
+                            })
+            }
+            // With a button that changes settings there is a Cancel too.
+            confirm.informOnly = always || !lowEnd
+            confirm.extraText = qsTr("Copy Report")
+            confirm.onExtra = () => { keymap.copyText(prefs.systemReport()); toast.show(qsTr("Copied the system report")) }
         }
     }
     // An empty side frame opens to take a dragged panel only once the tab
@@ -4397,6 +4482,73 @@ ApplicationWindow {
     Connections { target: Ui; function onMarkerEditRequested(frame) { markerDialog.openFor(frame) } }
     Connections { target: Ui; function onClipMarkerEditRequested(clipId, frame) { markerDialog.openForClip(clipId, frame) } }
     ConfirmDialog { id: confirm }
+    // A first start after an install or a driver update: the GPU driver
+    // compiles the monitors' shaders, seconds during which nothing else can
+    // draw. Said before it starts, so the window doesn't look frozen.
+    Rectangle {
+        objectName: "gpuPreparingNote"
+        parent: Overlay.overlay
+        visible: prefs.gpuPreparing
+        anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
+        anchors.bottom: parent ? parent.bottom : undefined
+        anchors.bottomMargin: 48
+        width: gpuPreparingLabel.implicitWidth + 32
+        height: 36
+        radius: 8
+        z: 999
+        color: Style.panel
+        border.color: Style.border
+        Text {
+            id: gpuPreparingLabel
+            anchors.centerIn: parent
+            text: qsTr("Preparing the GPU. The first start after an install or a driver update takes a little longer.")
+            color: Style.text
+            font.pixelSize: Style.body
+            renderType: Text.NativeRendering
+        }
+    }
+    // A project opening on a worker: what it is doing, over the window, so
+    // a big project on a slow disk doesn't look like a frozen A1Edit.
+    Rectangle {
+        objectName: "openingOverlay"
+        parent: Overlay.overlay
+        anchors.fill: parent
+        visible: project.opening
+        color: Qt.rgba(0, 0, 0, 0.45)
+        z: 1000
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (wheel) => wheel.accepted = true }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.max(280, openingLabel.implicitWidth + 48)
+            height: 76
+            radius: 8
+            color: Style.panel
+            border.color: Style.border
+            Column {
+                anchors.centerIn: parent
+                spacing: 10
+                Text {
+                    id: openingLabel
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: project.openTotal > 0 ? qsTr("Opening project: %1 of %2 media").arg(project.openDone).arg(project.openTotal)
+                                                : qsTr("Opening project…")
+                    color: Style.text
+                    font.pixelSize: Style.body
+                    renderType: Text.NativeRendering
+                }
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 232; height: 4; radius: 2
+                    color: Style.border
+                    Rectangle {
+                        height: parent.height; radius: 2
+                        color: Style.accent
+                        width: project.openTotal > 0 ? parent.width * project.openDone / project.openTotal : 0
+                    }
+                }
+            }
+        }
+    }
     // Agents driving this window (a1edit mcp --attach): confirm prompts and toasts.
     AgentControl {}
 }

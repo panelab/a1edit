@@ -713,6 +713,18 @@ void Player::setCompareSwap(bool on)
     emit compareChanged();
 }
 
+static std::atomic<int> g_previewLimit{0};
+
+void Player::setPreviewLimit(int longestSide)
+{
+    g_previewLimit.store(qMax(0, longestSide), std::memory_order_relaxed);
+}
+
+int Player::previewLimit()
+{
+    return g_previewLimit.load(std::memory_order_relaxed);
+}
+
 double Player::previewScale() const
 {
     const double fit = m_highQuality ? 1.0 : qMin(m_viewSize.width() / m_state.width, m_viewSize.height() / m_state.height);
@@ -720,7 +732,10 @@ double Player::previewScale() const
     // so a big photo or a title keeps its detail instead of the sequence-size
     // frame blown up. At fit it never goes past the sequence's own size.
     const double most = m_zoomed && !m_highQuality ? qBound(1.0, 8192.0 / qMax(1, qMax(m_state.width, m_state.height)), 4.0) : 1.0;
-    return qBound(0.05, fit, most) / currentDivisor();
+    double scale = qBound(0.05, fit, most);
+    if (const int limit = previewLimit(); limit > 0 && !m_highQuality)
+        scale = qMin(scale, double(limit) / qMax(1, qMax(m_state.width, m_state.height)));
+    return scale / currentDivisor();
 }
 
 qint64 Player::lastFrame() const
@@ -1025,6 +1040,11 @@ void Player::pause()
     m_playing = false;
     m_prerolling = false;
     m_timer.stop();
+    if (m_autoGaveUp && VideoDecoder::fastDecode()) {
+        // The paused picture is the full one again, not a kept soft frame.
+        VideoDecoder::setFastDecode(false);
+        Compositor::flushFrames();
+    }
     // The device stream is suspended, as after a scrub, and let go after
     // half a minute without playing or scrubbing: a stop tears the stream
     // down on the GUI thread a moment later (CoreAudio, 47 ms after every
@@ -1364,6 +1384,11 @@ void Player::adaptResolution()
         if (cost > m_stepCost * 0.75) {
             next = m_autoDivisor / 2;
             m_autoGaveUp = true;
+            // What is left to give: the software decoders skip the
+            // deblocking filter (a softer picture, a quarter less work)
+            // until this play stops.
+            VideoDecoder::setFastDecode(true);
+            emit decodingTooSlow();
         }
         m_stepCost = 0;
     } else if ((cost > period * 0.85 || drops >= 3) && m_autoDivisor < kAutoLowest && !m_autoGaveUp) {

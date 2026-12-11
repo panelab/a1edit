@@ -74,7 +74,8 @@ public:
     // `probed`: the files' probes made already (on a worker, by
     // Project::openLater); otherwise they're made here.
     void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed = nullptr);
-    static QList<MediaInfo> probeAll(const QStringList &paths);
+    // `probedOne` (when given) is called on a pool thread after each file.
+    static QList<MediaInfo> probeAll(const QStringList &paths, const std::function<void()> &probedOne = {});
     // addNow with the probe on a worker; `done(ok)` on the GUI thread once
     // the row is in (a voice-over take, so the stop doesn't wait on it).
     void addLater(const QString &path, int bin, const std::function<void(bool)> &done);
@@ -115,6 +116,9 @@ public:
     // small GIF clip ~10), and its length; for offering proxies.
     Q_INVOKABLE double seekCost(const QString &path) const;
     Q_INVOKABLE double durationSeconds(const QString &path) const;
+    // Whether this file is more than a small machine (Settings::machineClass
+    // "low") plays smoothly: H.265, AV1, 10-bit or larger than 1080p.
+    Q_INVOKABLE bool heavyForMachine(const QString &path) const;
     Q_INVOKABLE void setMarks(const QString &path, qint64 inUs, qint64 outUs);
     // A file's In and Out (-1 for none) and its row (-1 when not in the
     // pool), without building get()'s map of every role.
@@ -272,6 +276,8 @@ public:
     // does one pass and returns how many grew.
     void setGrowingRefresh(bool on, int seconds);
     Q_INVOKABLE int refreshGrowing();
+    // The same pass with the disk asked on an I/O thread: what the timer runs.
+    void refreshGrowingLater();
     // A file changed on disk (an audio editor saved it): read it again.
     Q_INVOKABLE bool reprobe(const QString &path);
     // The same with the probe on a worker; the row updates when it's in.
@@ -394,6 +400,7 @@ private:
     QSet<QString> m_inFlight;
     int m_pending = 0;
     int m_quietBins = 0;
+    bool m_growBusy = false;          // a refreshGrowingLater pass is out
     int m_growTick = 0;               // refreshGrowing's ticks
     QSet<QString> m_growCandidates;   // files written lately, looked at every tick       // newBin holds its signals while above 0
     bool m_binsPending = false; // ...and one is owed

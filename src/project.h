@@ -56,8 +56,18 @@ public:
     Q_INVOKABLE bool openLater(const QString &path);
     Q_PROPERTY(bool opening READ opening NOTIFY openingChanged)
     bool opening() const { return m_opening; }
+    // How far the worker is with the project's media, for the overlay:
+    // "34 of 210". Both 0 while it reads the file, or when nothing opens.
+    Q_PROPERTY(int openDone READ openDone NOTIFY openProgressChanged)
+    Q_PROPERTY(int openTotal READ openTotal NOTIFY openProgressChanged)
+    int openDone() const { return m_openDone; }
+    int openTotal() const { return m_openTotal; }
+    void setOpenProgress(int done, int total);
     Q_INVOKABLE void newProject();
     Q_INVOKABLE bool restoreRecovery();
+    // The same off the GUI thread, as openLater: opening meanwhile, then
+    // openFinished(ok, "").
+    Q_INVOKABLE bool restoreRecoveryLater();
     Q_INVOKABLE void discardRecovery();
     Q_INVOKABLE void openOrImport(const QVariantList &pathsOrUrls);
     // File > Import of a project: its bins, media, subclips and sequences
@@ -67,6 +77,8 @@ public:
     // `hideDependent` the media only the imported sequences use is hidden.
     // Returns how many items came in, or -1 when the file can't be read.
     Q_INVOKABLE int importProject(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent);
+    // The same with the read and the probes on a worker; projectImported(count, path).
+    Q_INVOKABLE bool importProjectLater(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent);
     Q_INVOKABLE static bool isProjectFile(const QString &path);
     // Link Media: looks through `folder` (and below) for offline files by
     // name, preferring the same size; returns how many were relinked.
@@ -204,11 +216,17 @@ signals:
     // `orphaned` clips use the ones it lacks.
     void fewerAudioChannels(const QString &from, const QString &to, int had, int has, int orphaned);
     void openingChanged();
+    void openProgressChanged();
+    void projectImported(int count, const QString &path);
     void openFinished(bool ok, const QString &path);
     void fileRelinked(const QString &from, const QString &to, bool ok);
 
 private:
     bool applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed);
+    bool applyRecovered(const QString &file, bool ok, const Document &doc, const QString &error, const QList<MediaInfo> *probed);
+    int importDocument(const QString &path, const Document &doc, int bin, bool folder, bool duplicates, bool hideDependent,
+                       const QHash<QString, MediaInfo> *alreadyProbed);
+    int m_openDone = 0, m_openTotal = 0;
     bool relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed);
     bool m_opening = false;
     mutable QString m_title, m_titleFor;

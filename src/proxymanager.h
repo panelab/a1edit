@@ -62,6 +62,8 @@ private:
     QString m_partial;
     double m_progress = 0;
     qint64 m_durationUs = 0;
+    bool m_usedHardware = false; // the running job decodes or encodes on the GPU
+    bool m_softwareNext = false; // the next job is a retry without it
     int m_height = 540;
     QString m_codec = "h264";
     bool m_watermark = false;

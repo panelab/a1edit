@@ -488,10 +488,10 @@ PDialog {
             Label { visible: performance.visible; text: qsTr("Performance"); dim: true }
             PComboBox {
                 id: performance
-                readonly property string base: dialog.presetId.replace(/_(nvenc|amf|qsv|videotoolbox)$/, "")
+                readonly property string base: dialog.presetId.replace(/_(nvenc|amf|qsv|videotoolbox|vaapi|mf)$/, "")
                 // The machine's GPU encoder for this codec: NVIDIA, AMD, Intel or Apple.
                 readonly property string gpuId: {
-                    for (const suffix of ["_nvenc", "_amf", "_qsv", "_videotoolbox"])
+                    for (const suffix of ["_nvenc", "_amf", "_qsv", "_videotoolbox", "_vaapi", "_mf"])
                         if (exporter.presets.some(p => p.id === base + suffix))
                             return base + suffix
                     return ""
