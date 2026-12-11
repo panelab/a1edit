@@ -20185,6 +20185,21 @@ private slots:
         Compositor::setCacheDirectory(previous);
     }
 
+    void gpuSharedBudget()
+    {
+        // #94: every live renderer shares a third of the card's memory.
+        const qint64 upload = 192LL << 20, mb = 1LL << 20;
+        QCOMPARE(GpuRenderer::shareOf(upload, 0, 3), upload);      // unknown memory: the 4 GB figure
+        QCOMPARE(GpuRenderer::shareOf(upload, 8192, 1), upload);   // a big card: never more than that
+        // A 1 GB card: one monitor keeps more than each of four, and four
+        // stay within a third of the card together (uploads + idle, 3:4).
+        const qint64 one = GpuRenderer::shareOf(upload, 1024, 1), four = GpuRenderer::shareOf(upload, 1024, 4);
+        QVERIFY(one > four);
+        QVERIFY(4 * (four + GpuRenderer::shareOf(256 * mb, 1024, 4)) <= 1024 * mb / 3 + mb);
+        // A 128 MB VM with six: the floor, a sixth of the 4 GB figure.
+        QCOMPARE(GpuRenderer::shareOf(upload, 128, 6), upload / 6);
+    }
+
     void tenBitAndHdrSources()
     {
         if (m_colors.isEmpty())
