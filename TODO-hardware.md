@@ -18,6 +18,51 @@ NVIDIA driver). Every Windows and macOS branch is written but has never
 been compiled, so each ticked item with one still needs a build and a run
 there. `docs/hardware-matrix.md` tracks which machines have been tried.
 
+## What's left
+
+Where I stopped on 2026-12-11, in the order I'd pick it up.
+
+**1. Get Windows and macOS to compile.** Nothing in the `_WIN32`,
+`Q_OS_WIN`, `Q_OS_MACOS` or `.mm` branches has been through a compiler.
+Start from the CI run of the merge on master and fix what it reports.
+Files with the most untested platform code: `src/gpuinfo.cpp`,
+`src/gpuinfo_mac.mm`, `src/settings.cpp` (RAM, rotational disk, battery),
+`src/ffmpeg.cpp` and `src/videodecoder.cpp` (D3D11VA, VideoToolbox),
+`src/exporter.cpp` (AMF, QSV, Media Foundation), `src/hdroutput.cpp`,
+`src/audiodsp.h` (ARM64).
+
+**2. Run the checks that have never run.**
+- The "Startup time" and "Minimum macOS of bundled libraries" CI steps.
+- The packaging scripts, which now also ship `THIRD-PARTY-NOTICES.md`
+  (`bin/package-macos.sh` copies neither it nor `LICENSE`).
+- VAAPI encoding (#75), on a machine with an Intel or AMD GPU on Linux.
+- `A1EDIT_AI_PROVIDER=coreml` on a Mac and `=dml` on Windows (#114).
+
+**3. Try real machines** and add a row each to `docs/hardware-matrix.md`:
+an Intel iGPU laptop, a Ryzen APU, an Apple Silicon Mac, an Intel Mac, a
+VM, and something with 2-4 cores, 4-8 GB and a hard disk. `Help > Save
+System Report` writes the file to attach.
+
+**4. Finish the partly done items** (each has a "Left:" note below):
+36, 40, 42, 45, 75, 76, 94, 96, 113, 114, 115, 116, 121, 123, 126, 128.
+
+**5. The items with no fix yet:** 26, 67, 68, 77, 92, 95, 98, 99, 107,
+122, 124.
+
+**6. Tests that fail on master too**, so not from this work, but broken:
+- Unit: `srtStreamSettingsAndLoopback`.
+- UI: `audio-device-class`, `clip-menu`, `keyframe-graphs`,
+  `labels-track`, `playback-performance`, `playback-resolution-auto`,
+  `stock-loading`, `timeline-scale`.
+- `bin/uitest-fast` itself: scripts started in the same second can get
+  the same X server from `xvfb-run -a`, and the first to finish takes it
+  from the others. Each run also starts with an empty shader cache, so
+  six at once compile slowly enough to trip the hang watchdog on master.
+
+To build and check on a new Linux machine: `bin/build`, then `bin/test`
+(unit, about 15 minutes to compile) and `bin/uitest-fast` (UI, an hour;
+`UITEST_JOBS=1 bin/uitest-fast NAME` for one script).
+
 ## Do these first
 
 The ten items most likely behind "hangs while loading" and the wrong report:
