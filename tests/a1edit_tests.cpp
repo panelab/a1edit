@@ -14338,6 +14338,24 @@ private slots:
         QCOMPARE(Exporter::pixelFormat(Exporter::presetById("hevc_amf"), ten), QString("p010le"));
         QVERIFY(!Exporter::capabilitiesOf("h264_qsv").value("bitrateModes").toStringList().contains("vbr2"));
         QVERIFY(Exporter::capabilitiesOf("h264_nvenc").value("bitrateModes").toStringList().contains("vbr2"));
+
+        // Apple VideoToolbox: hardware only; without constant quality
+        // (Intel Macs, and this machine) quality is a bitrate by frame size.
+        const QStringList vt = args("hevc_videotoolbox", quality);
+        QVERIFY(vt.contains("hevc_videotoolbox") && vt.contains("-allow_sw") && vt.contains("hvc1"));
+        QVERIFY(vt.contains("-q:v") || vt.contains("-b:v"));
+        Exporter::Settings uhd;
+        uhd.width = 3840;
+        uhd.height = 2160;
+        uhd.fpsNum = 30;
+        uhd.fpsDen = 1;
+        const QStringList big = args("h264_videotoolbox", uhd), hd = args("h264_videotoolbox", quality);
+        if (big.contains("-b:v")) {
+            QCOMPARE(hd.at(hd.indexOf("-b:v") + 1), QString("16000k"));
+            QCOMPARE(big.at(big.indexOf("-b:v") + 1), QString("64000k"));
+        }
+        QCOMPARE(Exporter::pixelFormat(Exporter::presetById("h264_videotoolbox"), quality), QString("nv12"));
+        QCOMPARE(Exporter::capabilitiesOf("h264_videotoolbox").value("bitrateModes").toStringList(), QStringList({"quality", "vbr1"}));
     }
 
     void keyingAndTransitionsOnBothRenderers()
