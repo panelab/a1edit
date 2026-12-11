@@ -97,6 +97,7 @@ cp -a "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons" "$APPDIR/usr/sh
 printf '#!/bin/sh\nexec /opt/a1edit/bin/a1edit "$@"\n' > "$DEB/usr/bin/a1edit"
 chmod 755 "$DEB/usr/bin/a1edit"
 install -m644 "$ROOT/LICENSE" "$DEB/usr/share/doc/a1edit/copyright"
+install -m644 "$ROOT/THIRD-PARTY-NOTICES.md" "$DEB/usr/share/doc/a1edit/THIRD-PARTY-NOTICES.md"
 mkdir -p "$DEB/DEBIAN"
 cat > "$DEB/DEBIAN/control" <<CONTROL
 Package: a1edit
