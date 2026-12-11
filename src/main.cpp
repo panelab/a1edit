@@ -49,6 +49,12 @@
 #include <csignal>
 #include <unistd.h>
 #endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include "sampleview.h"
 #include "spectrogram.h"
 #include "interfacebackend.h"
@@ -212,6 +218,12 @@ static void startLog()
 {
     const QString folder = apppaths::writable(QStandardPaths::GenericDataLocation) + "/a1edit";
     QDir().mkpath(folder);
+    // The last run's log stays beside it: when A1Edit restarted itself after
+    // a hang (or someone sends the log after one), that run is the one to read.
+    if (QFileInfo::exists(folder + "/a1edit.log")) {
+        QFile::remove(folder + "/a1edit-previous.log");
+        QFile::rename(folder + "/a1edit.log", folder + "/a1edit-previous.log");
+    }
     auto *file = new QFile(folder + "/a1edit.log");
     if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
         delete file;
@@ -1200,11 +1212,80 @@ int main(int argc, char *argv[])
         // The first frame on screen clears the crash guard's mark.
         auto swapped = std::make_shared<QMetaObject::Connection>();
         auto framed = std::make_shared<bool>(false);
-        *swapped = QObject::connect(window, &QQuickWindow::frameSwapped, &app, [swapped, framed, uiStep] {
+        // The mark stays until the window has kept responding for a while
+        // after its first frame: on an AMD Vega iGPU (Ryzen 5700G) Direct3D
+        // 11 drew the first frames, the startup dialog included, and then
+        // the render thread stalled with the GUI thread waiting on it, "Not
+        // responding" on every start. Cleared at the first frame, the guard
+        // never saw it; now a window closed by force while it hangs there
+        // counts, and the watchdog below doesn't wait for anyone.
+        constexpr int settleMs = 20'000;
+        *swapped = QObject::connect(window, &QQuickWindow::frameSwapped, &app, [swapped, framed, uiStep, window] {
             QObject::disconnect(*swapped);
             *framed = true;
-            gpuguard::end(uiStep);
+            QTimer::singleShot(settleMs, window, [uiStep] { gpuguard::end(uiStep); });
         }, Qt::QueuedConnection);
+
+        // The hang watchdog: the GUI thread beats every 250 ms; a thread of
+        // its own checks the beat from the window's creation until a minute
+        // after the first frame. No beat for `hangMs` means the interface's
+        // GPU backend hung: that backend is blocked for this version and A1Edit
+        // starts again, on Vulkan or else the software renderer (the
+        // guard steps above), so each machine falls back at most twice.
+        // Later stalls aren't blamed on the GPU. A1EDIT_GPU=on turns it off.
+        if (gpuguard::mode() != gpuguard::Mode::On) {
+            using Clock = std::chrono::steady_clock;
+            const auto msNow = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()); };
+            struct Watch {
+                std::atomic<qint64> beat{0};
+                std::atomic<qint64> until{0}; // 0: no first frame yet
+                std::atomic<bool> stop{false};
+            };
+            auto watch = std::make_shared<Watch>();
+            watch->beat = msNow();
+            auto *beat = new QTimer(&app);
+            beat->setInterval(250);
+            QObject::connect(beat, &QTimer::timeout, &app, [watch, msNow, beat] {
+                watch->beat = msNow();
+                if (watch->until > 0 && msNow() > watch->until)
+                    beat->stop(); // idle stays idle once the watch is over
+            });
+            beat->start();
+            auto watchFramed = std::make_shared<QMetaObject::Connection>();
+            *watchFramed = QObject::connect(window, &QQuickWindow::frameSwapped, &app, [watchFramed, watch, msNow] {
+                QObject::disconnect(*watchFramed);
+                watch->until = msNow() + 60'000;
+            }, Qt::QueuedConnection);
+            QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [watch] { watch->stop = true; });
+            const QString appImage = qEnvironmentVariable("APPIMAGE");
+            const QString program = !appImage.isEmpty() && QFileInfo::exists(appImage) ? appImage : QCoreApplication::applicationFilePath();
+            const QStringList arguments = app.arguments().mid(1);
+            // Shader compiles on a first start can hold the GUI thread for
+            // seconds (14.5 s once on NVIDIA, before the pipeline cache):
+            // well past that.
+            constexpr qint64 hangMs = 25'000;
+            std::thread([watch, msNow, uiStep, program, arguments] {
+                while (!watch->stop) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    const qint64 now = msNow(), until = watch->until;
+                    if (until > 0 && now > until)
+                        return;
+                    if (now - watch->beat < hangMs)
+                        continue;
+                    qCritical().noquote() << "The interface stopped responding for" << (now - watch->beat) / 1000
+                                          << "s while starting on the GPU (" + uiStep + "); starting again without that renderer";
+                    gpuguard::block(uiStep, QStringLiteral("The interface stopped responding while drawing on the GPU"));
+                    gpuguard::end(uiStep);
+                    QProcess::startDetached(program, arguments);
+#ifdef Q_OS_WIN
+                    // ExitProcess would wait on the stalled driver thread.
+                    TerminateProcess(GetCurrentProcess(), 3);
+#else
+                    _exit(3);
+#endif
+                }
+            }).detach();
+        }
         // Quitting before the first frame counts against the GPU only as a
         // hang: a window that sat there 10 s without painting. A quick quit
         // while starting (the user, a script, the system asking politely)
@@ -1218,7 +1299,8 @@ int main(int argc, char *argv[])
                 shownClock->start();
         });
         QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [framed, shownClock, uiStep] {
-            if (!*framed && (!shownClock->isValid() || shownClock->elapsed() < 10'000))
+            // A clean quit after the first frame drew isn't a crash either.
+            if (*framed || !shownClock->isValid() || shownClock->elapsed() < 10'000)
                 gpuguard::end(uiStep);
         });
         // No usable GPU device at all: Qt Quick would stop with a fatal
