@@ -220,7 +220,7 @@ set_target_properties(a1edit PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.a1edit"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-    # bin/package-macos.sh makes a1edit.icns from src/icon.svg.
+    # bin/package-macos.sh copies src/icon.icns (bin/make-icns) here.
     MACOSX_BUNDLE_ICON_FILE a1edit.icns
     # Ours adds the microphone's usage description for voice-overs.
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/assets/Info.plist.in")

@@ -1,13 +1,14 @@
 #!/bin/sh
 # Builds A1Edit.app with CMake and makes it self-contained: Qt and
-# FFmpeg (from Homebrew, libraries and the ffmpeg and ffprobe programs)
-# copied in by macdeployqt, ONNX Runtime for the AI tools, the icon made from
-# src/icon.svg, an ad-hoc signature, and a .dmg next to it.
+# FFmpeg (its libraries and the ffmpeg and ffprobe programs) copied in by
+# macdeployqt, ONNX Runtime for the AI tools, the icon (src/icon.icns), an
+# ad-hoc signature, and a .dmg next to it.
 #
 #   bin/package-macos.sh [build-dir]
 #
-# Needs Qt 6 (qt-cmake and macdeployqt on PATH, or QT_ROOT set), Homebrew's
-# ffmpeg and pkg-config, and rsvg-convert (brew install librsvg) for the icon.
+# Needs Qt 6 (qt-cmake and macdeployqt on PATH, or QT_ROOT set) and FFmpeg:
+# bin/build-ffmpeg's (FFMPEG_ROOT set, as the CI does, for macOS 12 and
+# later) or Homebrew's, with ffmpeg and ffprobe on PATH.
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -19,17 +20,11 @@ if [ -n "${QT_ROOT:-}" ]; then
 fi
 
 # The icon first, so CMake puts it in the bundle and Info.plist names it.
-ICONSET="$BUILD/a1edit.iconset"
-rm -rf "$ICONSET"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-    rsvg-convert -w "$size" -h "$size" "$ROOT/src/icon.svg" -o "$ICONSET/icon_${size}x${size}.png"
-    double=$((size * 2))
-    rsvg-convert -w "$double" -h "$double" "$ROOT/src/icon.svg" -o "$ICONSET/icon_${size}x${size}@2x.png"
-done
-iconutil -c icns "$ICONSET" -o "$BUILD/a1edit.icns"
+# src/icon.icns is made from src/icon.svg by bin/make-icns.
+cp "$ROOT/src/icon.icns" "$BUILD/a1edit.icns"
 
 cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF \
+      ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"} \
       -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 cmake --build "$BUILD" --parallel
 
@@ -53,15 +48,14 @@ cp "$BUILD/a1edit.icns" "$APP/Contents/Resources/a1edit.icns"
 # render previews, exports and media scans run them), so nobody has to
 # install FFmpeg; the app puts its own folder first on PATH.
 for tool in ffmpeg ffprobe; do
-    src="$(command -v "$tool")" || { echo "$tool not found; brew install ffmpeg" >&2; exit 1; }
+    src="$(command -v "$tool")" || { echo "$tool not found; run bin/build-ffmpeg or brew install ffmpeg" >&2; exit 1; }
     # Homebrew's are symlinks into the Cellar; copy the real file.
     cp -L "$src" "$APP/Contents/MacOS/$tool"
     chmod 755 "$APP/Contents/MacOS/$tool"
 done
 
 # Qt's frameworks, the QML it imports, and every non-system dylib the app
-# and the ffmpeg and ffprobe programs link (FFmpeg and its codecs from
-# Homebrew).
+# and the ffmpeg and ffprobe programs link (FFmpeg's libraries).
 macdeployqt "$APP" -qmldir="$ROOT/src/qml" -always-overwrite \
     -executable="$APP/Contents/MacOS/ffmpeg" -executable="$APP/Contents/MacOS/ffprobe"
 

@@ -109,10 +109,39 @@ jobs:
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
 
+      # FFmpeg and its codecs built for macOS 12 (#123), not Homebrew's:
+      # those need macOS 15, and Homebrew builds no Intel bottles since
+      # September 2026 (brew install ran for hours there). About 30
+      # minutes the first time, then restored from the cache.
+      - name: FFmpeg cache (macOS)
+        if: runner.os == 'macOS'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/a1edit-ffmpeg
+          key: ffmpeg-${{ matrix.artifact }}-12.0-${{ hashFiles('bin/build-ffmpeg') }}
+
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
-        timeout-minutes: 30
-        run: brew install ffmpeg pkg-config ninja librsvg
+        timeout-minutes: 75
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+        run: |
+          if [ "${{ steps.ffmpeg-cache.outputs.cache-hit }}" != true ]; then
+            bin/build-ffmpeg "$HOME/a1edit-ffmpeg"
+          fi
+          echo "FFMPEG_ROOT=$HOME/a1edit-ffmpeg" >> "$GITHUB_ENV"
+          echo "$HOME/a1edit-ffmpeg/bin" >> "$GITHUB_PATH"
+          echo "$HOME/a1edit-ffmpeg/tools/bin" >> "$GITHUB_PATH"
+
+      # Saved as soon as it's built, so a failure later in the job doesn't
+      # mean building it again next time.
+      - name: FFmpeg cache save (macOS)
+        if: runner.os == 'macOS' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/a1edit-ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Dependencies (Windows)
         if: runner.os == 'Windows'
@@ -247,9 +276,9 @@ jobs:
           cp build-macos/A1Edit-*.dmg dist/
 
       # The app targets macOS 12, and it starts there only when every
-      # bundled library does too. Homebrew's bottles are built for the
-      # runner's macOS, so this lists what asks for more. A warning until
-      # FFmpeg is built with the deployment target set; then make it fail.
+      # bundled library does too; this lists what asks for more. FFmpeg is
+      # built for 12.0 (bin/build-ffmpeg), but ONNX Runtime 1.22's official
+      # dylib needs 13.3, so it stays a warning until that is settled.
       - name: Minimum macOS of bundled libraries
         if: runner.os == 'macOS'
         continue-on-error: true

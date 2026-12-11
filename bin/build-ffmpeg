@@ -1,0 +1,170 @@
+#!/bin/bash
+# Builds FFmpeg's shared libraries and its ffmpeg and ffprobe programs with
+# the codecs A1Edit exports with (x264, x265 8 and 10 bit, LAME, Opus,
+# SVT-AV1, OpenJPEG) and dav1d, all from pinned, checksummed sources, into
+# PREFIX. The codecs are linked into FFmpeg's libraries, so the app bundles
+# five dylibs and nothing else.
+#
+#   MACOSX_DEPLOYMENT_TARGET=12.0 bin/build-ffmpeg PREFIX
+#
+# For the macOS packages: Homebrew's FFmpeg needs the newest macOS its
+# runner had (15.0), and since September 2026 Homebrew builds no Intel
+# bottles at all, so `brew install ffmpeg` compiled for hours there. Every
+# file here honours MACOSX_DEPLOYMENT_TARGET. Runs on Linux too (to check
+# it). Needs a C/C++ compiler, make, python3 and curl; nasm, pkgconf,
+# CMake, Meson and Ninja are fetched into PREFIX/tools.
+set -euo pipefail
+
+PREFIX="${1:?usage: bin/build-ffmpeg PREFIX}"
+mkdir -p "$PREFIX"
+PREFIX="$(cd "$PREFIX" && pwd)"
+SRC="$PREFIX/src"
+TOOLS="$PREFIX/tools"
+mkdir -p "$SRC" "$TOOLS/bin"
+export PATH="$TOOLS/bin:$PATH"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+export CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC"
+JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)"
+MAC=0
+[ "$(uname -s)" = Darwin ] && MAC=1
+if [ "$MAC" = 1 ]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+    export CFLAGS="$CFLAGS -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+    export CXXFLAGS="$CXXFLAGS -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+    export LDFLAGS="-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+fi
+# Projects still declaring an old cmake_minimum_required (x265, LAME's
+# neighbours) configure with CMake 4 only with this.
+CMAKE=(cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+       -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
+
+# name, URL, SHA-256
+fetch() {
+    local file="$SRC/$1" url="$2" sum="$3"
+    [ -f "$file" ] || curl -fsSL --retry 3 -o "$file" "$url"
+    local got
+    got="$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)"
+    [ "$got" = "$sum" ] || { echo "checksum mismatch for $1: $got" >&2; exit 1; }
+    rm -rf "$SRC/${1%%.tar*}"
+    mkdir -p "$SRC/${1%%.tar*}"
+    tar -xf "$file" -C "$SRC/${1%%.tar*}" --strip-components=1
+    cd "$SRC/${1%%.tar*}"
+}
+
+step() { echo "== $* ($(date +%H:%M:%S))"; }
+
+# ---- build tools -----------------------------------------------------------
+step tools
+python3 -m venv "$TOOLS/venv"
+"$TOOLS/venv/bin/pip" install -q "meson==1.8.2" "ninja==1.11.1.4" "cmake==3.31.6"
+for tool in meson ninja cmake; do ln -sf "$TOOLS/venv/bin/$tool" "$TOOLS/bin/$tool"; done
+
+if [ "$(uname -m)" = x86_64 ]; then
+    step nasm
+    fetch nasm-2.16.03.tar.xz https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz \
+        1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148
+    ./configure --prefix="$TOOLS" >/dev/null
+    make -j"$JOBS" >/dev/null
+    make install >/dev/null
+fi
+
+step pkgconf
+fetch pkgconf-2.3.0.tar.xz https://distfiles.ariadne.space/pkgconf/pkgconf-2.3.0.tar.xz \
+    3a9080ac51d03615e7c1910a0a2a8df08424892b5f13b0628a204d3fcce0ea8b
+./configure --prefix="$TOOLS" --disable-shared >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+ln -sf "$TOOLS/bin/pkgconf" "$TOOLS/bin/pkg-config"
+
+# ---- codecs, static -------------------------------------------------------
+step x264
+fetch x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2 \
+    https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2 \
+    6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224
+./configure --prefix="$PREFIX" --enable-static --enable-pic --disable-cli >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+
+# 10-bit first, without its own C API, linked into the 8-bit library, as
+# Homebrew and the BtbN builds do: one libx265 that encodes both.
+step x265
+fetch x265_4.1.tar.gz https://download.videolan.org/videolan/x265/x265_4.1.tar.gz \
+    a31699c6a89806b74b0151e5e6a7df65de4b49050482fe5ebf8a4379d7af8f29
+X265="$PWD"
+"${CMAKE[@]}" -S source -B build10 -DHIGH_BIT_DEPTH=ON -DEXPORT_C_API=OFF -DENABLE_SHARED=OFF -DENABLE_CLI=OFF >/dev/null
+cmake --build build10 >/dev/null
+cp build10/libx265.a build10/libx265_main10.a
+"${CMAKE[@]}" -S source -B build8 -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DLINKED_10BIT=ON \
+    -DEXTRA_LIB="$X265/build10/libx265_main10.a" -DEXTRA_LINK_FLAGS="-L$X265/build10" >/dev/null
+cmake --build build8 >/dev/null
+cmake --install build8 >/dev/null
+# The installed libx265.a holds the 8-bit half only: merge the 10-bit in.
+if [ "$MAC" = 1 ]; then
+    libtool -static -o "$PREFIX/lib/libx265.a" build8/libx265.a build10/libx265_main10.a
+else
+    printf 'CREATE %s\nADDLIB build8/libx265.a\nADDLIB build10/libx265_main10.a\nSAVE\nEND\n' "$PREFIX/lib/libx265.a" | ar -M
+fi
+
+step lame
+fetch lame-3.100.tar.gz https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz \
+    ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+./configure --prefix="$PREFIX" --enable-static --disable-shared --disable-frontend --disable-decoder >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+
+step opus
+fetch opus-1.5.2.tar.gz https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz \
+    65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+./configure --prefix="$PREFIX" --enable-static --disable-shared --disable-doc --disable-extra-programs >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+
+step SVT-AV1
+fetch SVT-AV1-v3.0.2.tar.gz https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v3.0.2/SVT-AV1-v3.0.2.tar.gz \
+    5af7f4376aa00a4dee32df04be1cdd1983c9940bcc019ee6b29bb8a216bae2f8
+"${CMAKE[@]}" -S . -B build -DBUILD_SHARED_LIBS=OFF -DBUILD_APPS=OFF -DBUILD_DEC=OFF -DBUILD_TESTING=OFF >/dev/null
+cmake --build build >/dev/null
+cmake --install build >/dev/null
+
+step OpenJPEG
+fetch openjpeg-2.5.3.tar.gz https://github.com/uclouvain/openjpeg/archive/refs/tags/v2.5.3.tar.gz \
+    368fe0468228e767433c9ebdea82ad9d801a3ad1e4234421f352c8b06e7aa707
+"${CMAKE[@]}" -S . -B build -DBUILD_SHARED_LIBS=OFF -DBUILD_CODEC=OFF -DBUILD_TESTING=OFF >/dev/null
+cmake --build build >/dev/null
+cmake --install build >/dev/null
+
+step dav1d
+fetch dav1d-1.5.1.tar.xz https://downloads.videolan.org/pub/videolan/dav1d/1.5.1/dav1d-1.5.1.tar.xz \
+    401813f1f89fa8fd4295805aa5284d9aed9bc7fc1fdbe554af4292f64cbabe21
+meson setup build --prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
+    -Denable_tools=false -Denable_tests=false >/dev/null
+meson install -C build >/dev/null
+
+# ---- FFmpeg, shared -------------------------------------------------------
+# --disable-autodetect: only what is named here, so whatever else happens
+# to be installed on the build machine (Homebrew's libraries) stays out.
+step FFmpeg
+fetch ffmpeg-8.1.tar.xz https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz \
+    b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a
+platform=()
+if [ "$MAC" = 1 ]; then
+    platform=(--enable-videotoolbox --enable-audiotoolbox --enable-coreimage --enable-avfoundation
+              --install-name-dir="$PREFIX/lib")
+else
+    platform=(--enable-rpath)
+fi
+./configure --prefix="$PREFIX" --enable-gpl --enable-version3 --enable-shared --disable-static \
+    --disable-doc --disable-debug --disable-ffplay --disable-autodetect --enable-zlib \
+    --enable-libx264 --enable-libx265 --enable-libmp3lame --enable-libopus --enable-libsvtav1 \
+    --enable-libopenjpeg --enable-libdav1d \
+    --pkg-config="$TOOLS/bin/pkgconf" --pkg-config-flags=--static \
+    --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib ${LDFLAGS:-}" \
+    ${platform[@]+"${platform[@]}"} >/dev/null
+make -j"$JOBS" >/dev/null
+make install >/dev/null
+
+# What the CI caches and the app links: the build trees are not needed.
+rm -rf "$SRC"
+step done
+"$PREFIX/bin/ffmpeg" -hide_banner -version | head -1
