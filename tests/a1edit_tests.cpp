@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QLibrary>
 #include <QPainter>
 #include <QProcess>
 #include <QAudioDevice>
@@ -2396,6 +2397,14 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         cc.start("cc", {"-shared", "-fPIC", "-O1", "-o", dir.path() + "/a1edit-test.so", dir.path() + "/test.c"});
         QVERIFY(cc.waitForFinished(60000));
         QVERIFY2(cc.exitCode() == 0, cc.readAllStandardError().constData());
+        {
+            // The cc on GitHub's Windows ARM64 runner makes x64 libraries,
+            // which an ARM64 process can't load: nothing to host there.
+            QLibrary probe(dir.path() + "/a1edit-test.so");
+            if (!probe.load())
+                QSKIP(qPrintable("cc's library doesn't load in this process: " + probe.errorString()));
+            probe.unload();
+        }
         Timeline timeline;
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 2);
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 0); // already known
