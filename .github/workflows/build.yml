@@ -48,6 +48,14 @@ jobs:
           - name: Windows x64
             os: windows-2022
             artifact: a1edit-windows-x64
+          # Snapdragon laptops: native, not under x64 emulation (which
+          # Windows 10 on ARM doesn't have for 64-bit apps at all).
+          - name: Windows ARM64
+            os: windows-11-arm
+            artifact: a1edit-windows-arm64
+            qt-arch: win64_msvc2022_arm64
+            ffmpeg-arch: winarm64
+            msvc-arch: arm64
           - name: macOS Apple Silicon
             os: macos-15
             artifact: a1edit-macos-arm64
@@ -93,12 +101,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          FFMPEG_ARCH: ${{ matrix.ffmpeg-arch || 'win64' }}
         run: |
           # BtbN keeps only the two newest release branches: take the older,
           # closer to the FFmpeg the Linux build uses. The GPL build has x264
           # and x265, as the Linux and macOS FFmpeg builds do.
           $asset = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq '.assets[].name' |
-            Where-Object { $_ -match '^ffmpeg-n[0-9.]+-latest-win64-gpl-shared-[0-9.]+\.zip$' } |
+            Where-Object { $_ -match "^ffmpeg-n[0-9.]+-latest-$env:FFMPEG_ARCH-gpl-shared-[0-9.]+\.zip$" } |
             Sort-Object { [version]($_ -replace '^ffmpeg-n([0-9.]+)-.*$', '$1') } | Select-Object -First 1
           Write-Host "FFmpeg: $asset"
           Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$asset" -OutFile ffmpeg.zip
@@ -122,6 +131,8 @@ jobs:
       - name: MSVC
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc-arch || 'x64' }}
 
       - name: Configure
         shell: bash
