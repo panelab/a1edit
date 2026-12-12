@@ -244,9 +244,10 @@ set_target_properties(a1edit PROPERTIES
     OUTPUT_NAME a1edit
     MACOSX_BUNDLE_BUNDLE_NAME "A1Edit"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.a1edit"
-    # The whole version (0.0.3-beta): Sparkle compares it with the feed's.
+    # The whole version (0.0.3-beta): Sparkle compares it with the feed's
+    # and shows it ("you have 0.0.3-beta").
     MACOSX_BUNDLE_BUNDLE_VERSION "${A1EDIT_VERSION}"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${A1EDIT_VERSION}"
     # bin/package-macos.sh copies src/icon.icns (bin/make-icns) here.
     MACOSX_BUNDLE_ICON_FILE a1edit.icns
     # Ours adds the microphone's usage description for voice-overs.
