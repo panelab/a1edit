@@ -23,6 +23,30 @@ The current version is **0.0.1-beta**, the first public beta
 ([versioning](RELEASING.md)). Get it from [a1edit.app](https://a1edit.app) or the
 [Releases page](https://github.com/panelab/a1edit/releases/latest).
 
+Install from a terminal, which also checks the download against the
+release's SHA-256 checksums:
+
+| System | Command |
+|---|---|
+| macOS (Homebrew) | `brew install --cask panelab/tap/a1edit` |
+| macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/panelab/a1edit/master/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1 \| iex` |
+| Windows (Scoop) | `scoop bucket add a1edit https://github.com/panelab/scoop-bucket` then `scoop install a1edit/a1edit` |
+| Arch Linux (AUR) | `yay -S a1edit-bin` (or `paru -S a1edit-bin`) |
+
+- `install.sh` puts A1Edit in /Applications on macOS. On Linux it installs
+  the AppImage to `~/.local/share/a1edit`, the `a1edit` command to
+  `~/.local/bin`, and a menu entry. `A1EDIT_FORMAT=deb` installs the .deb
+  with apt instead, and `sh -s -- --uninstall` removes A1Edit again.
+- `install.ps1` installs for your user without asking for administrator
+  rights; `$env:A1EDIT_ALL_USERS = "1"` installs for everyone on the PC.
+- `A1EDIT_VERSION=0.0.1-beta` picks a version for either script.
+- Homebrew and the install scripts leave updates to A1Edit (Help > Check for
+  Updates). Scoop and the AUR update A1Edit themselves, so A1Edit turns its
+  own update checks off there.
+
+Or download a package:
+
 | Platform | File | Notes |
 |---|---|---|
 | Windows 10/11 (x64) | `A1Edit-<version>-windows-x64-setup.exe` | Installer. `A1Edit-<version>-windows-x64.zip` is the portable version. |
@@ -41,7 +65,8 @@ The current version is **0.0.1-beta**, the first public beta
   downloads the first time you use it.
 - **Linux AppImage:** `chmod +x A1Edit-*.AppImage`, then run it.
 - **Debian and Ubuntu:** `sudo apt install ./a1edit_*.deb`.
-- **Arch Linux:** `bin/install` builds and installs it from `pkgbuild/PKGBUILD`.
+- **Arch Linux:** `a1edit-bin` on the AUR installs the release. To build from
+  source instead, `bin/install` builds and installs `pkgbuild/PKGBUILD`.
 
 ## Features
 

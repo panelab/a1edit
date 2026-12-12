@@ -402,3 +402,40 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"
           fi
+
+      # The AUR's a1edit-bin gets this release from bin/package-manifests,
+      # pushed with an SSH key added to the AUR maintainer's account
+      # (AUR_SSH_PRIVATE_KEY; skipped while it isn't set). Pre-releases are
+      # skipped. Homebrew (panelab/homebrew-tap) and Scoop (panelab/scoop-bucket)
+      # follow the latest release by themselves: each has an hourly workflow
+      # that runs the same script.
+      - name: AUR
+        if: ${{ !contains(env.VERSION, '-alpha') && !contains(env.VERSION, '-nightly') && !contains(env.VERSION, '-dev') }}
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::notice::AUR_SSH_PRIVATE_KEY isn't set; a1edit-bin wasn't updated"
+            exit 0
+          fi
+          if ! bin/package-manifests --version "$VERSION" --sums dist/SHA256SUMS.txt --out manifests; then
+            echo "::warning::Some packages are missing from the release; a1edit-bin wasn't updated"
+            exit 0
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes"
+          git clone -q ssh://aur@aur.archlinux.org/a1edit-bin.git aur
+          cp manifests/aur/PKGBUILD manifests/aur/.SRCINFO aur/
+          git -C aur add -A
+          if git -C aur diff --cached --quiet; then
+            echo "a1edit-bin already has $VERSION"
+          else
+            git -C aur -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qm "a1edit-bin $VERSION"
+            git -C aur push -q origin HEAD:master
+            echo "Updated a1edit-bin to $VERSION"
+          fi
+          rm -f ~/.ssh/aur

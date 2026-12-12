@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- One-line installs: `install.sh` for macOS and Linux, `install.ps1` for
+  Windows, the Homebrew cask `panelab/tap/a1edit`, the Scoop bucket
+  `panelab/scoop-bucket`, and `a1edit-bin` on the AUR. The scripts check
+  each download against the release's SHA-256 checksums.
+- A `no-update-check` file beside the program turns off A1Edit's own update
+  checks, for package managers that update A1Edit themselves (Scoop, AUR).
+
 ## [0.0.1-beta] - 2026-12-12
 
 The first public beta, for Windows, macOS and Linux, with updates built
