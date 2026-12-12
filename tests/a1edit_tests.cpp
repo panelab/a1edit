@@ -2966,6 +2966,55 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
 #endif
     }
 
+    void pausedOpeningDefersTheGpuDecoder()
+    {
+        // #68: a clip opened paused (a monitor at rest, a preroll ahead of
+        // playback) opens no GPU decoder: its frames come from the software
+        // twin, and the GPU decoder opens when a frame first needs it.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString hevc = dir.filePath("twin.mp4"), h264 = dir.filePath("plain.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=2", "-c:v", "libx265", "-x265-params", "log-level=error",
+                        "-pix_fmt", "yuv420p", hevc}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", h264}));
+        auto same = [](const VideoFramePtr &a, const VideoFramePtr &b) {
+            if (!a || !b || a->width != b->width || a->height != b->height || a->format != b->format)
+                return false;
+            for (int y = 0; y < a->height; ++y)
+                if (std::memcmp(a->data(0) + qsizetype(y) * a->stride(0), b->data(0) + qsizetype(y) * b->stride(0), size_t(a->width)) != 0)
+                    return false;
+            return true;
+        };
+        VideoDecoder plain(hevc, false);
+        VideoDecoder paused(hevc, true, true);
+        QVERIFY(paused.isOpen());
+        // HEVC is worth the GPU on any machine (hardwarePays), so it waits.
+        QVERIFY(paused.isHardwarePending());
+        QVERIFY(!paused.isHardware());
+        paused.setPreferSoftware(true);
+        for (const qint64 us : {0LL, 1'200'000LL, 400'000LL}) {
+            QVERIFY2(same(paused.frame(us), plain.frame(us)), qPrintable(QString::number(us)));
+            QVERIFY(paused.isHardwarePending()); // scrubbing never opened it
+        }
+        // Playing on from the pause stays in the twin while it keeps up
+        // (a 320x180 clip always does).
+        paused.setPreferSoftware(false);
+        QVERIFY(same(paused.frame(440'000), plain.frame(440'000)));
+        QVERIFY(paused.isHardwarePending());
+        // A still or thumbnail request opens the decoder itself: on a GPU if
+        // there is one, else in software, the same picture.
+        QCOMPARE(paused.frameAt(800'000).size(), plain.frameAt(800'000).size());
+        QVERIFY(!paused.isHardwarePending());
+        QVERIFY(paused.isOpen());
+        // Not asked to defer: as before, opened at once.
+        QVERIFY(!VideoDecoder(hevc, true).isHardwarePending());
+        // H.264 that software decodes quicker (up to 1080p on more than four
+        // cores) never waits for a GPU decoder, so it gets no twin either.
+        const bool gpuWorthIt = VideoDecoder::hardwarePays(AV_CODEC_ID_H264, 320, 180);
+        QCOMPARE(VideoDecoder(h264, true, true).isHardwarePending(), gpuWorthIt);
+    }
+
     void machineClassAndBudgets()
     {
         // Low: four threads or fewer, under 7 GB, or a small graphics card.

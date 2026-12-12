@@ -28,7 +28,7 @@ constexpr qint64 kForwardDecodeLimitUs = 3'000'000;
 constexpr int kMaxFramesPerRequest = 20'000;
 }
 
-VideoDecoder::VideoDecoder(const QString &path, bool hardware)
+VideoDecoder::VideoDecoder(const QString &path, bool hardware, bool deferHardware)
     : m_path(path)
 {
     if (imageseq::isPattern(path)) {
@@ -116,9 +116,27 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
         m_error = "out of memory";
         return;
     }
+    if (hardware && deferHardware && !m_still && !hardwareFailedFor(m_path)
+        && hardwarePays(par->codec_id, par->width, par->height)) {
+        // Only when the GPU would really take it: otherwise the software
+        // decoder opens now, as it would have, and no twin is made.
+        m_hardwarePending = true;
+        m_open = true;
+        return;
+    }
     if (!openCodec(hardware && !m_still) && !(hardware && openCodec(false)))
         return;
     m_open = true;
+}
+
+bool VideoDecoder::openPending()
+{
+    if (!m_hardwarePending)
+        return m_open;
+    m_hardwarePending = false;
+    if (!openCodec(true) && !openCodec(false))
+        m_open = false;
+    return m_open;
 }
 
 VideoDecoder::~VideoDecoder()
@@ -619,6 +637,7 @@ qint64 VideoDecoder::rawIndex(qint64 us) const
 
 QImage VideoDecoder::frameAt(qint64 us, QSize maxSize)
 {
+    openPending();
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still) {
@@ -662,6 +681,7 @@ qint64 VideoDecoder::keyframeBefore(qint64 us) const
 
 QImage VideoDecoder::keyframeAt(qint64 us, QSize maxSize)
 {
+    openPending();
     if (m_raw || m_still || !m_open || !m_codec)
         return frameAt(us, maxSize);
     seek(us);
@@ -696,7 +716,7 @@ void VideoDecoder::setPreferSoftware(bool on)
 
 VideoFramePtr VideoDecoder::frame(qint64 us)
 {
-    if ((m_preferSoftware || m_softPlaying) && m_hardware && !m_still && !m_sequence && !m_raw) {
+    if ((m_preferSoftware || m_softPlaying) && (m_hardware || m_hardwarePending) && !m_still && !m_sequence && !m_raw) {
         if (!m_soft)
             m_soft = std::make_unique<VideoDecoder>(m_path, false);
         if (m_soft->isOpen()) {
@@ -717,6 +737,10 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
                 return picture;
         }
     }
+    // Playback outgrew the twin (or it has nothing here): the GPU decoder
+    // a paused opening put off opens now.
+    if (m_hardwarePending && !openPending())
+        return m_frame;
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still)
