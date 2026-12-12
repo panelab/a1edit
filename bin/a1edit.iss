@@ -71,9 +71,38 @@ Root: HKA; Subkey: "Software\Classes\A1Edit.Project\shell\open\command"; ValueTy
 ; drawing before dying again. Install it before the first launch below.
 ; Exit codes are not checked by [Run], so the 1638 a newer runtime returns is
 ; harmless.
-Filename: "{app}\vc_redist.{#Arch}.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated skipifdoesntexist
+; Only when the machine's runtime is missing or older than the shipped one:
+; vc_redist asks for administrator rights even when it has nothing to do,
+; which held every per-user install and silent update on a UAC prompt.
+Filename: "{app}\vc_redist.{#Arch}.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated skipifdoesntexist; Check: RuntimeNeeded
 Filename: "{app}\a1edit.exe"; Description: "{cm:LaunchProgram,A1Edit}"; Flags: nowait postinstall skipifsilent
 ; An update (WinSparkle runs this installer with /SILENT once A1Edit has
 ; closed, src\updater.h) starts A1Edit again, as the person, not as the
 ; administrator the install ran as.
 Filename: "{app}\a1edit.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
+
+[Code]
+// The Visual C++ runtime this folder ships (vc_redist's file version) is
+// newer than the one Windows records as installed, or none is.
+function RuntimeNeeded: Boolean;
+var
+  Key: String;
+  Installed, Major, Minor, Bld: Cardinal;
+  FMajor, FMinor, FRev, FBuild: Word;
+begin
+  Result := True;
+  if not GetVersionComponents(ExpandConstant('{app}\vc_redist.{#Arch}.exe'), FMajor, FMinor, FRev, FBuild) then
+    Exit;
+  Key := 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\{#Arch}';
+  if not (RegQueryDWordValue(HKLM64, Key, 'Installed', Installed) and (Installed = 1)
+          and RegQueryDWordValue(HKLM64, Key, 'Major', Major)
+          and RegQueryDWordValue(HKLM64, Key, 'Minor', Minor)
+          and RegQueryDWordValue(HKLM64, Key, 'Bld', Bld)) then
+    Exit;
+  if Major <> FMajor then
+    Result := Major < FMajor
+  else if Minor <> FMinor then
+    Result := Minor < FMinor
+  else
+    Result := Bld < FRev;
+end;
