@@ -30909,7 +30909,9 @@ private slots:
         QCOMPARE(info.width, 320);
         QCOMPARE(info.height, 240);
         const double seconds = info.durationUs / 1e6;
-        QVERIFY2(seconds > 1.8 && seconds < takeWall + 0.5, qPrintable(QString("%1 s, %2 s of wall clock").arg(seconds).arg(takeWall)));
+        // At least the first stretch: a busy runner's x11grab drops frames
+        // (1.6 s of 2.7 on an ARM64 runner), so not the whole take.
+        QVERIFY2(seconds > 1.2 && seconds < takeWall + 0.5, qPrintable(QString("%1 s, %2 s of wall clock").arg(seconds).arg(takeWall)));
         // The screen, two audio files and the sidecar.
         const QStringList written = QDir(folder.path()).entryList(QDir::Files);
         QVERIFY2(written.filter("-mic.m4a").size() == 1 && written.filter("-system.m4a").size() == 1, qPrintable(written.join(", ")));
