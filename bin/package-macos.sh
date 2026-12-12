@@ -24,7 +24,11 @@ fi
 # src/icon.icns is made from src/icon.svg by bin/make-icns.
 cp "$ROOT/src/icon.icns" "$BUILD/a1edit.icns"
 
+# With QT_ROOT, that Qt and no other: on a Mac with Homebrew's Qt too, a
+# module could otherwise come from Homebrew (a 6.12 QtConcurrent beside a
+# 6.9 QtCore stops the app at launch: "Symbol not found").
 cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DA1EDIT_UPDATES=ON \
+      ${QT_ROOT:+-DCMAKE_PREFIX_PATH="$QT_ROOT"} ${QT_ROOT:+-DQt6_DIR="$QT_ROOT/lib/cmake/Qt6"} \
       ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"} \
       -DCMAKE_OSX_DEPLOYMENT_TARGET="${A1EDIT_MACOS_MINIMUM:-13.3}"
 cmake --build "$BUILD" --parallel
@@ -59,6 +63,18 @@ done
 # and the ffmpeg and ffprobe programs link (FFmpeg's libraries).
 macdeployqt "$APP" -qmldir="$ROOT/src/qml" -always-overwrite \
     -executable="$APP/Contents/MacOS/ffmpeg" -executable="$APP/Contents/MacOS/ffprobe"
+
+# Every bundled Qt framework must be the same Qt as QtCore.
+core="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Contents/Frameworks/QtCore.framework/Resources/Info.plist")"
+mixed=0
+for fw in "$APP"/Contents/Frameworks/Qt*.framework; do
+    v="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$fw/Resources/Info.plist" 2>/dev/null || echo "?")"
+    if [ "$v" != "$core" ]; then
+        echo "$(basename "$fw") is Qt $v, QtCore is Qt $core" >&2
+        mixed=1
+    fi
+done
+[ "$mixed" -eq 0 ] || { echo "Mixed Qt versions in the bundle; set QT_ROOT to one Qt and rebuild from a clean build folder" >&2; exit 1; }
 
 # ONNX Runtime, which runs the AI tools' models (the models themselves are
 # downloaded when first used). The app looks in Contents/Frameworks. The
