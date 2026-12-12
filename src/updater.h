@@ -14,6 +14,8 @@
 //            where to download it
 // Only packaged builds (CMake -DA1EDIT_UPDATES=ON, as bin/package-* pass)
 // check; a development build has no menu item and never asks the network.
+// A package manager that updates A1Edit itself (the AUR package, Scoop)
+// puts a file named no-update-check beside the program to turn this off.
 
 #include <QObject>
 #include <QPointer>
