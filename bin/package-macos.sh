@@ -7,8 +7,9 @@
 #   bin/package-macos.sh [build-dir]
 #
 # Needs Qt 6 (qt-cmake and macdeployqt on PATH, or QT_ROOT set) and FFmpeg:
-# bin/build-ffmpeg's (FFMPEG_ROOT set, as the CI does, for macOS 12 and
-# later) or Homebrew's, with ffmpeg and ffprobe on PATH.
+# bin/build-ffmpeg's (FFMPEG_ROOT set, as the CI does; built for macOS 12)
+# or Homebrew's, with ffmpeg and ffprobe on PATH. The app targets macOS
+# 13.3, what the bundled ONNX Runtime needs (A1EDIT_MACOS_MINIMUM).
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -25,7 +26,7 @@ cp "$ROOT/src/icon.icns" "$BUILD/a1edit.icns"
 
 cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF \
       ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"} \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+      -DCMAKE_OSX_DEPLOYMENT_TARGET="${A1EDIT_MACOS_MINIMUM:-13.3}"
 cmake --build "$BUILD" --parallel
 
 APP="$BUILD/A1Edit.app"

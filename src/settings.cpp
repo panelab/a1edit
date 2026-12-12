@@ -1606,8 +1606,9 @@ QVariantMap Settings::osIssue(const QString &os, int major, int minor, int build
     QString minimum;
     if (os == "windows" && (major < 10 || (major == 10 && minor == 0 && build < 17763)))
         minimum = tr("Windows 10 version 1809");
-    else if (os == "macos" && major < 12)
-        minimum = tr("macOS 12 Monterey");
+    // 13.3: what the bundled ONNX Runtime's dylib needs.
+    else if (os == "macos" && (major < 13 || (major == 13 && minor < 3)))
+        minimum = tr("macOS 13.3 Ventura");
     else if (os == "linux" && (major < 5 || (major == 5 && minor < 4)))
         minimum = tr("Linux kernel 5.4");
     if (minimum.isEmpty())
