@@ -448,7 +448,9 @@ int main(int argc, char *argv[])
 #endif
         }
         if (step.api != QSGRendererInterface::Unknown) {
-            qWarning().noquote() << "Drawing with" << step.name << "rather than the default:" << uiGpuProblem;
+            // Empty when no step failed: a Vega that starts on Vulkan by rule.
+            qWarning().noquote() << "Drawing with" << step.name << "rather than the default:"
+                                 << (uiGpuProblem.isEmpty() ? QStringLiteral("this GPU hangs on Direct3D 11") : uiGpuProblem);
             QQuickWindow::setGraphicsApi(step.api);
         }
         uiStep = step.id;
