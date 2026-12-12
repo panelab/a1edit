@@ -89,6 +89,8 @@ cp "$ORT/LICENSE" "$ORT/ThirdPartyNotices.txt" "$APP/Contents/Resources/onnxrunt
 # Sparkle 2, which checks for updates and installs them (src/updater.h):
 # the framework in Contents/Frameworks, loaded at run time, and the key
 # releases are signed with in Info.plist (bin/make-appcast signs them).
+# Updates are found by themselves but always installed by a click
+# (SUAllowsAutomaticUpdates false): an editor mustn't restart mid-edit.
 SPARKLE_VERSION=2.10.1
 SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
 SPARKLE_DIR="$BUILD/sparkle-$SPARKLE_VERSION"
@@ -107,6 +109,7 @@ ditto "$SPARKLE_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framewo
 plist="$APP/Contents/Info.plist"
 for entry in "SUPublicEDKey string $(cat "$ROOT/assets/sparkle-public-key.txt")" \
              "SUEnableAutomaticChecks bool true" \
+             "SUAllowsAutomaticUpdates bool false" \
              "SUFeedURL string https://github.com/panelab/a1edit/releases/latest/download/appcast-macos-$(uname -m).xml"; do
     set -- $entry
     /usr/libexec/PlistBuddy -c "Delete :$1" "$plist" 2>/dev/null || true
