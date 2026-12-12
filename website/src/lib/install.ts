@@ -1,7 +1,7 @@
 import type { Platform } from "./release";
 
 // One-line installs; each checks the download against the release's SHA-256 sums.
-const RAW = "https://raw.githubusercontent.com/panelab/a1edit/master";
+const RAW = "https://a1edit.app";  // the worker serves master's scripts (src/server.ts)
 export const INSTALL_SH = `curl -fsSL ${RAW}/install.sh | sh`;
 export const INSTALL_PS1 = `irm ${RAW}/install.ps1 | iex`;
 
