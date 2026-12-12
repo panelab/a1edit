@@ -14482,6 +14482,9 @@ private slots:
         QVERIFY(!Settings::osIssue("windows", 6, 1, 7601).isEmpty());
         QVERIFY(!Settings::osIssue("macos", 11, 7, 0).isEmpty());
         QVERIFY(Settings::osIssue("macos", 14, 0, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 12, 7, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 13, 2, 1).isEmpty());
+        QVERIFY(Settings::osIssue("macos", 13, 3, 0).isEmpty());
         QVERIFY(!Settings::osIssue("linux", 4, 19, 0).isEmpty());
         QVERIFY(Settings::osIssue("linux", 6, 8, 0).isEmpty());
         QVERIFY(Settings::osIssue("windows", 10, 0, 17134).value("detail").toString().contains("1809"));

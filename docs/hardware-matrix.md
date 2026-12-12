@@ -56,7 +56,7 @@ written about, in rough order of how many people have them:
 - Radeon RX 500 series and RX 6000 series, Windows and Linux (Mesa, VA-API)
 - NVIDIA Maxwell (GTX 900) and an RTX 40 card
 - Optimus laptop (Intel + NVIDIA), Windows and Linux
-- A 2015-2017 Intel Mac on macOS 12, and an M1 on macOS 12 (the oldest supported)
+- A 2017-2018 Intel Mac on macOS 13.3, and an M1 on macOS 13.3 (the oldest supported)
 - Snapdragon X laptop (Windows on ARM, x64 emulation)
 - A virtual machine with a virtual GPU adapter: VMware, VirtualBox and Hyper-V (the KVM row above has none), and a remote desktop session
 - 4 GB RAM laptop with a hard disk
