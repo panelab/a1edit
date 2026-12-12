@@ -6,6 +6,48 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.3-beta] - 2026-12-12
+
+Speed on modest hardware: faster startup, much shorter GPU shader
+compiles, lighter GPU exports, and low-end machines found by timing them.
+
+### Breaking
+
+- macOS 13.3 Ventura is now the oldest macOS supported (the bundled
+  ONNX Runtime needs it); the app says so on anything older.
+
+### Added
+
+- A first-start benchmark: half a minute after the first start, two short
+  HD clips are decoded in the background. A processor too slow for HD is
+  rated low-end, and the low-end settings are offered. The System Report
+  shows the result.
+
+### Changed
+
+- Nine more panels (both mixers, Scopes, Essential Sound, Media Browser,
+  Properties, Motion, Stock Images, GIFs) are created when first shown:
+  startup is about 100 ms faster again on a two-core machine.
+- Transition and effect shaders are split by family, so the GPU compiles
+  only what is used: a first transition's pipeline compiles 3 to 10 times
+  faster, and every composite draw uses a much smaller shader.
+- Exports through a GPU encoder get their frames converted on the GPU,
+  so FFmpeg does less work per frame.
+- Heavy effects (camera blur, glow, bokeh) draw in bands, so one frame
+  never holds the GPU long enough to trip a driver reset.
+- A clip opened while paused waits for playback before opening a GPU
+  decoder.
+- CoreML (`A1EDIT_AI_PROVIDER=coreml`) uses ML Program on the processor
+  and GPU with a model cache; it was slower than the processor before.
+
+### Fixed
+
+- The modern Slide transition moved with its Elastic style on the GPU,
+  whatever its setting.
+- On macOS, a process that had used CoreML crashed when it quit.
+- Building with CMake given Qt's folder as a prefix path linked the wrong
+  FFmpeg and decoded wrongly.
+
 ## [0.0.2-beta] - 2026-12-11
 
 Hardware support: A1Edit should start and run on far more machines, from
@@ -423,6 +465,7 @@ have been withdrawn; everything they had is part of this release.
   doesn't carry.
 - Floating panel windows keep their panels when they are rebuilt.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...HEAD
+[0.0.3-beta]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...v0.0.3-beta
 [0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta
 [0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta
