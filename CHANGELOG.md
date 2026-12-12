@@ -6,10 +6,22 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.2-beta] - 2026-12-13
+
+A fix for macOS and easier ways to install.
+
+### Fixed
+
+- macOS: A1Edit no longer crashes as it quits once its AI tools have
+  loaded ONNX Runtime. Its environment is now released before the process
+  exits; left to the runtime's own teardown, it locked a mutex that was
+  already gone and ended in abort().
+
 ### Added
 
-- One-line installs: `install.sh` for macOS and Linux, `install.ps1` for
-  Windows, the Homebrew cask `panelab/tap/a1edit`, the Scoop bucket
+- One-line installs: `curl -fsSL https://a1edit.app/install.sh | sh` for
+  macOS and Linux, `irm https://a1edit.app/install.ps1 | iex` for Windows,
+  the Homebrew cask `panelab/tap/a1edit`, the Scoop bucket
   `panelab/scoop-bucket`, and `a1edit-bin` on the AUR. The scripts check
   each download against the release's SHA-256 checksums.
 - A `no-update-check` file beside the program turns off A1Edit's own update
@@ -92,5 +104,6 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...HEAD
+[0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta
 [0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta

@@ -14,6 +14,7 @@
 #include "third_party/onnxruntime_c_api.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <numeric>
 
@@ -90,6 +91,34 @@ void noteGpuProblem(const QString &why)
         listener();
 }
 
+// The environments are let go before the process exits. Left to ONNX
+// Runtime's own static (a unique_ptr<OrtEnv>), its teardown at exit locks a
+// mutex another static destructor has already destroyed: 1.22's
+// WebGpuContextFactory::Cleanup threw "mutex lock failed" out of a noexcept
+// destructor, and every quit after the runtime had loaded ended in abort().
+// Released when the application goes (a post routine) or, should a session
+// outlive that, when the last session goes.
+std::atomic<int> liveSessions{0};
+std::atomic<bool> quitting{false};
+
+void releaseEnvironments()
+{
+    for (Runtime *r : {&runtime(), &gpuRuntime()}) {
+        QMutexLocker lock(&r->mutex);
+        if (r->env && r->api) {
+            r->api->ReleaseEnv(r->env);
+            r->env = nullptr;
+        }
+    }
+}
+
+void releaseAtQuit()
+{
+    quitting = true;
+    if (liveSessions.load() == 0)
+        releaseEnvironments();
+}
+
 QString message(const OrtApi *api, OrtStatus *status)
 {
     if (!status)
@@ -125,6 +154,11 @@ bool tryLoad(Runtime &r, const QString &file, QString *loadError = nullptr)
         // Left loaded: a half-made environment may still point into it.
         return false;
     }
+    static const bool hooked = [] {
+        qAddPostRoutine(releaseAtQuit);
+        return true;
+    }();
+    Q_UNUSED(hooked);
     r.library = library;
     r.api = api;
     r.env = env;
@@ -528,8 +562,11 @@ void setGpuProblemListener(std::function<void()> listener)
 // the runtime's bookkeeping (function statics go in reverse order).
 Session::~Session()
 {
-    if (m_session && m_api)
+    if (m_session && m_api) {
         static_cast<const OrtApi *>(m_api)->ReleaseSession(static_cast<OrtSession *>(m_session));
+        if (liveSessions.fetch_sub(1) == 1 && quitting.load())
+            releaseEnvironments();
+    }
 }
 
 std::shared_ptr<Session> Session::open(const QString &path, int threads, bool arena, QString *error, Provider provider)
@@ -546,6 +583,10 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
         {
             QMutexLocker lock(&r.mutex);
             env = r.env;
+        }
+        if (!env) { // released: A1Edit is quitting
+            *why = tr("A1Edit is quitting");
+            return std::shared_ptr<Session>();
         }
         OrtSessionOptions *options = nullptr;
         auto fail = [&](OrtStatus *status) {
@@ -667,6 +708,7 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
         a->ReleaseSessionOptions(options);
         std::shared_ptr<Session> out(new Session);
         out->m_session = session;
+        liveSessions.fetch_add(1);
         out->m_api = a;
         out->m_path = path;
         out->m_threads = threads;
