@@ -37,22 +37,27 @@ fields lost keys to shortcuts.
 **2. Done, never tried on the hardware it is for.**
 - GPU encode: VAAPI on Linux AMD/Intel (#75), Media Foundation (#76),
   AMF and QSV on Windows.
-- GPU decode: D3D11VA, VideoToolbox.
-- AI providers: `A1EDIT_AI_PROVIDER=coreml|dml` (#114); the CUDA device
-  pick with two NVIDIA cards (#113).
+- GPU decode: D3D11VA. (VideoToolbox decode and encode passed on an
+  M3 Pro, 2026-12-12; see docs/hardware-matrix.md.)
+- AI providers: `A1EDIT_AI_PROVIDER=dml` (#114); CoreML's new options and
+  the exit fix (the M3 Pro found it 2-6x slower than the processor, a
+  BiRefNet stall and an abort at exit); the CUDA device pick with two
+  NVIDIA cards (#113).
+- Since 2026-12-12, on Vulkan and GL here only: GPU NV12 for GPU encoders
+  (#77; its D3D11 and Metal self-test), heavy effects in bands (#92), the
+  paused opening's deferred GPU decoder (#68), the split shaders (#98, #99),
+  the first-start benchmark's thresholds (#115) on a slow processor.
 - The shared VRAM budget on a 1 GB card (#94); decode/draw overlap in
   export on a real GPU (#107); half playback on battery (#121).
 - The Windows ARM64 build on a Snapdragon laptop (#124); the Linux x86_64
   packages starting on Ubuntu 22.04 and Debian 12 (#122); the Intel .dmg
   on macOS 12-13 (#123).
-- Real machines (#126): two rows so far.
+- Real machines (#126): three rows so far (an RTX desktop, a KVM VM, an M3 Pro MacBook).
 
 **3. Not done.**
-- The other 20 panels still built at startup (#26).
-- A timed first-start benchmark (#115, #116): the class comes from
-  threads, RAM and VRAM.
+- 11 panels still built at startup (#26): Source, Program, Project, Effect Controls, Effects, Essential Graphics, Text, Lumetri, Progress, Timecode, Sequence Index. Other panels and menus read each of them by id.
 - Linux ARM64 packages need glibc 2.39: Qt's ARM64 binaries need 2.38.
-- No fix yet: 67, 95, 98, 99.
+- No fix yet: 67 (decoder surfaces straight into textures), 95 (pool sizes rounded up).
 
 **4. Your call.** ONNX Runtime 1.22's dylib needs macOS 13.3: raise the
 minimum to 13.3, or ship an older ONNX Runtime. The bundled-library check
@@ -112,7 +117,7 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 - [x] 23. **Restore crash recovery off the GUI thread.** `restoreRecovery()` probes all media synchronously. The watchdog's `_exit(3)` leaves the autosave behind, so the next start offers Recover, which stalls again: a loop. *Where: `src/project.cpp:741-752`. Fix: `restoreRecoveryLater()` like `openLater`; same for Revert (`Main.qml:848`) and `importProject` (`project.cpp:846`).*
 - [x] 24. **Show a progress screen while a project loads.** Today the window just sits there. *Fix: a "Opening project: 34 of 210 media" overlay fed by `openLater`'s probe progress.*
 - [x] 25. **Compile QML ahead of time in the CMake build.** The `.pro` has `qtquickcompiler`, but CMake (what CI ships) adds 187 QML files with `qt_add_resources`, so 71.6k lines of QML compile on the GUI thread on every first start after an install. *Where: `CMakeLists.txt:170-178`. Fix: `qt_add_qml_module(a1edit URI A1Edit QML_FILES ...)`.*
-- [x] 26. **Create panels on first show, not at load.** 37 panels (Lumetri, Scopes, Libraries, Stock, Team, Image Editor...) are built in `engine.load()` whatever the workspace shows. *Where: `src/qml/Main.qml:3555-3600`. Fix: a factory on `Ui.showPanel` like `binPanelComponent`, or `Loader { asynchronous: true; active: wanted }`.* **Done for 17 rarely used panels (Clip Grid, Events, Libraries, Review, Team Project, Audio Analysis, History, Image Editor, Info, Reference, Markers, Templates, Metadata, Production, Stock Audio, Color Management, Search): Components in `Ui.panelFactories`, built by `Ui.ensurePanel(id)` on first show, command or search. Startup median 1918 to 1815 ms (2 CPUs, no GPU, `bin/startup-bench`). Left: the other 20, which the default workspaces show or other panels reach by id; each needs its own pass.**
+- [x] 26. **Create panels on first show, not at load.** 37 panels (Lumetri, Scopes, Libraries, Stock, Team, Image Editor...) are built in `engine.load()` whatever the workspace shows. *Where: `src/qml/Main.qml:3555-3600`. Fix: a factory on `Ui.showPanel` like `binPanelComponent`, or `Loader { asynchronous: true; active: wanted }`.* **Done for 17 rarely used panels (Clip Grid, Events, Libraries, Review, Team Project, Audio Analysis, History, Image Editor, Info, Reference, Markers, Templates, Metadata, Production, Stock Audio, Color Management, Search): Components in `Ui.panelFactories`, built by `Ui.ensurePanel(id)` on first show, command or search. Startup median 1918 to 1815 ms (2 CPUs, no GPU, `bin/startup-bench`). 2026-12-12: 9 more made the same way (Audio Track Mixer, Audio Clip Mixer, Scopes, Essential Sound, Media Browser, Properties, Motion, Stock Images, GIFs); menu commands and UI scripts reach them through `Ui.ensurePanel`. Startup median 1824 / 1827 ms before, 1749 / 1696 ms after (two runs each, same machine, `bin/startup-bench`). Left: 11 panels that menus, monitors and other panels read by id (Source, Program, Project, Effect Controls, Effects, Essential Graphics, Text, Lumetri, Progress, Timecode, Sequence Index).**
 - [x] 27. **Don't start every encoder probe at launch.** One ffmpeg process per GPU encoder starts at once (up to 13; 9 with the BtbN Windows build). On 4 GB and a hard disk that is nine `ffmpeg.exe` loading DLLs while the window loads, and three NVENC sessions at once can hit the session limit and mark encoders broken. *Where: `src/exporter.cpp:119-150`. Fix: filter by GPU vendor, run one or two at a time, start after the first idle moment or when Export opens, and cache results on disk keyed by ffmpeg mtime and driver version.*
 - [x] 28. **Run `ffmpeg -encoders` once.** It runs twice at startup (`cliHasEncoder` and `encoderCache`) with different timeouts. *Where: `src/ffmpeg.cpp:117-120`, `src/exporter.cpp:100`. Fix: one cached list; don't cache a timed-out read as "none" (Defender scanning a fresh `ffmpeg.exe` can take more than 5 s).*
 - [x] 29. **Move the audio device check off the GUI thread.** `checkCompatibility` calls `QMediaDevices::defaultAudioOutput()` before the first frame while Qt Multimedia is still loading on the pool. *Where: `src/settings.cpp:1292`. Fix: do it inside the pool lambda, or start the check 3 s after the first frame.*
@@ -208,8 +213,8 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 ## H11. Shader compile cost
 
 - [x] 97. **Warm the transition pipeline only when the timeline has a transition.** It compiles at every monitor's second frame (14.5 s on NVIDIA Vulkan, 2.3 s on Metal per the code's own notes). The warm-up uses RGBA8, so HDR nests still compile at first use. *Where: `src/gpurenderer.cpp:1129-1144`. Fix: warm on demand, and include the RGBA16F pass format when `working > 0`.*
-- [ ] 98. **Split `transition.frag` by family.** It pulls in the 966-line `transition_modern.glsl`. *Fix: `qt_add_shaders(... DEFINES)` variants per family.* **Not done.**
-- [ ] 99. **Split the `fx.frag` uber-shader.** 810 lines covering composite, YUV, blur and grade; every draw pays the register cost of the biggest path, which lowers occupancy on Intel Gen7-9, Vega and old GL drivers. *Where: `src/shaders/fx.frag`, `src/gpurenderer.cpp:422`. Fix: composite-only, source/grade and blur variants.* **Not done.**
+- [x] 98. **Split `transition.frag` by family.** It pulls in the 966-line `transition_modern.glsl`. *Fix: `qt_add_shaders(... DEFINES)` variants per family.* **Done 2026-12-12: `transition_body.glsl` built three ways by `TR_FAMILY` (`transition.frag` kinds below 60, `transition_mt1.frag` 60 to 99, `transition_mt2.frag` 100 up; `MT_FAMILY` trims `modern()`, the software path still takes all). `GpuRenderer` picks the shader by kind, and warms only the families the open sequences use (a plain Cross Dissolve warms none, as it never reaches these shaders). .qsb 249 KB to 83 + 86 + 128 KB. Pipeline compile, Mesa shader cache off, two runs: lavapipe Vulkan 1574 / 1393 ms for the old shader against 133 / 130, 553 / 713 and 244 / 394 ms; llvmpipe GL 271 / 176 ms against 33 / 36, 90 / 91 and 47 / 44 ms. All 108 kinds still match the CPU (`videoTransitionsOnBothRenderers`).**
+- [x] 99. **Split the `fx.frag` uber-shader.** 810 lines covering composite, YUV, blur and grade; every draw pays the register cost of the biggest path, which lowers occupancy on Intel Gen7-9, Vega and old GL drivers. *Where: `src/shaders/fx.frag`, `src/gpurenderer.cpp:422`. Fix: composite-only, source/grade and blur variants.* **Done 2026-12-12, in two: `fx_body.glsl` built as `fx.frag` (modes 0 to 2, a layer's source converted, cropped and graded; only the one draw in `prepare()` uses it, flagged `kSourceShader`) and `fx_composite.frag` (modes 3 to 7: solid, blur, composite, blend, scopes' copy; every other draw). The blur stays with the composite: its loop is small. .qsb 136 KB to 107 + 85 KB. Pipeline compile on lavapipe Vulkan, two runs: 141 / 163 ms old, 94 / 92 ms source, 34 / 36 ms composite. Register counts on real Intel, AMD and old GL drivers still to read.**
 - [x] 100. **Add GLSL 300 es and 330 targets.** Targets are `"100 es,120,150"`; ES 3 contexts fall back to 100 es where `textureLod` and the non-constant loops in `rolled()` aren't allowed, so strict drivers (Mali, Adreno, PowerVR, Raspberry Pi) reject the pipeline. *Where: `CMakeLists.txt:187`, `src/sources.pri:68`. Fix: add `300 es,330`; route GL < 3 / ES2 to the CPU monitor explicitly.*
 - [x] 101. **Fail loudly when fxc is missing in qmake builds.** `system($$QSB -c ...): next()` silently ships HLSL source that compiles "for minutes" at first draw. *Where: `src/sources.pri:77`. Fix: `warning()` or `error()`.*
 - [x] 102. **Show "Preparing the GPU" during a first compile.** On a first start after an install or driver update the window looks frozen. *Fix: a spinner overlay while the pipeline cache is cold.*
@@ -240,8 +245,8 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 
 ## H16. Low-end mode and good defaults
 
-- [x] 115. **Run a short benchmark on first start.** *Fix: decode two seconds of a bundled 1080p H.264 and HEVC clip and render a few composites with PerfProbe; store a "machine class" (low, mid, high).* **Left: the class comes from threads, RAM and VRAM, not a timed benchmark.**
-- [x] 116. **Set defaults from the machine class.** *Fix: low class gets playback at 1/4, waveforms on demand (#46), scopes paused during playback (#112), transitions warmed on demand (#97), and proxy suggestions on.* **Left: same as 115.**
+- [x] 115. **Run a short benchmark on first start.** *Fix: decode two seconds of a bundled 1080p H.264 and HEVC clip and render a few composites with PerfProbe; store a "machine class" (low, mid, high).* **Timed since 2026-12-12 (`machinebench.cpp`): half a minute after a first start, on a lowest-priority worker, two seconds each of a bundled 1080p H.264 and HEVC clip (700 KB together) are decoded in software on playback's threads; the fps go into the settings with a version. Under 60 fps H.264 or 45 HEVC the machine rates low whatever its threads, RAM and VRAM say. Here: 974 / 1048 fps on 14 threads (144 ms), 401 / 213 on 2 cores, 246 / 165 on one. The composites through PerfProbe are not timed; decoding is what drops frames first on a slow processor.**
+- [x] 116. **Set defaults from the machine class.** *Fix: low class gets playback at 1/4, waveforms on demand (#46), scopes paused during playback (#112), transitions warmed on demand (#97), and proxy suggestions on.* **A slow benchmark result is a compatibility issue ("This processor decodes HD video slowly") with Apply Low-End Settings one button away: shown when the benchmark finishes, and at later starts until dismissed. The System Report has the benchmark's line. Scripted runs skip the benchmark.**
 - [x] 117. **Suggest proxies automatically.** *Fix: on import, when cores ≤ 4 or the iGPU can't decode the codec in hardware (#55), and the file is HEVC, AV1, 10-bit or above 1080p, offer "Create proxies" once per import.*
 - [x] 118. **Use hardware decode and encode for proxies.** Proxies decode on the CPU and encode with libx264 using all cores; 4K HEVC 10-bit phone clips take hours on a 2-4 core laptop. *Where: `src/proxymanager.cpp:141-160`. Fix: `-hwaccel <preferred type>` (retry without), the probed `h264_*` hardware encoder with x264 as fallback.*
 - [x] 119. **Same for ingest transcodes.** `libx264 -preset medium -crf 16`, no hardware, no thread cap. *Where: `src/ingest.cpp:69-71`. Fix: hardware first, then x264 `veryfast`.*

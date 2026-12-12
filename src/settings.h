@@ -130,6 +130,10 @@ public:
     // wait for. `always`: answered even with no issues (Help > System
     // Compatibility Report).
     Q_INVOKABLE void checkCompatibility(bool always = false);
+    // The first-start benchmark (machinebench.h), half a minute from now on
+    // a worker, unless this version of it has run on this machine. A slow
+    // result goes into machineClass() and the compatibility check.
+    Q_INVOKABLE void benchMachineLater();
     // What the report says of the machine: {os, cpus, ramGb, gpuMemoryMb}
     // (may run nvidia-smi: not for the GUI thread).
     static QVariantMap systemSummary();
@@ -236,6 +240,7 @@ private:
 
     QString m_file;
     QTimer m_saveTimer;
+    bool m_benchQueued = false;
     // Keys this window changed since its last save: only those are written
     // over what's on disk, so two windows don't revert each other's changes.
     QSet<QString> m_changedKeys;
