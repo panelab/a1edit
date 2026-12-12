@@ -12,55 +12,51 @@ Same format as `TODO.md`: **macro** areas (H1, H2, ...) split into numbered
 items. Each item names the problem, where it is, and the fix I have in mind.
 
 Status: a ticked item has its fix in the tree; a bold "Left:" at its end
-says what part is still open, and an unticked item says why. I built and
-ran all of it on one Linux machine only (Ryzen 7 5800X, RTX 2060 SUPER,
-NVIDIA driver). Every Windows and macOS branch is written but has never
-been compiled, so each ticked item with one still needs a build and a run
-there. `docs/hardware-matrix.md` tracks which machines have been tried.
+says what part is still open, and an unticked item says why. Since
+v0.0.2-beta (2026-12-11, master `25d1640`) every platform branch compiles
+and passes the unit tests in CI: Linux x86_64 and ARM64, Windows x64 and
+ARM64, macOS Apple Silicon and Intel. CI machines have no real GPU, so
+hardware paths (GPU decode and encode, AI providers, VRAM budgets) are
+still only tried on the machines in `docs/hardware-matrix.md`.
 
 ## What's left
 
-Where I stopped on 2026-12-11, in the order I'd pick it up.
+As of 2026-12-12, after v0.0.2-beta.
 
-**1. Get Windows and macOS to compile.** Nothing in the `_WIN32`,
-`Q_OS_WIN`, `Q_OS_MACOS` or `.mm` branches has been through a compiler.
-Start from the CI run of the merge on master and fix what it reports.
-Files with the most untested platform code: `src/gpuinfo.cpp`,
-`src/gpuinfo_mac.mm`, `src/settings.cpp` (RAM, rotational disk, battery),
-`src/ffmpeg.cpp` and `src/videodecoder.cpp` (D3D11VA, VideoToolbox),
-`src/exporter.cpp` (AMF, QSV, Media Foundation), `src/hdroutput.cpp`,
-`src/audiodsp.h` (ARM64).
+**1. Done, verified in CI on all six platforms.** Windows and macOS
+compile, pass the unit tests and package (they had never been compiled).
+Windows ARM64 builds (#124); the Linux x86_64 packages build against
+glibc 2.35 (#122); macOS builds its own FFmpeg for 12.0 (#123). The
+"Startup time" and "Minimum macOS of bundled libraries" steps run. Real
+bugs found on the way: a proxy whose ffmpeg crashed was never retried and
+said nothing (Windows); SRT streaming froze with FFmpeg 7+; convolution
+reverb cost 5x what it should with GCC 11 -O3; MSVC 14.52 for ARM64
+miscompiled `std::min` in the transitions (crash); Effect Controls' text
+fields lost keys to shortcuts.
 
-**2. Run the checks that have never run.**
-- The "Startup time" and "Minimum macOS of bundled libraries" CI steps.
-- The packaging scripts, which now also ship `THIRD-PARTY-NOTICES.md`
-  (`bin/package-macos.sh` copies neither it nor `LICENSE`).
-- VAAPI encoding (#75), on a machine with an Intel or AMD GPU on Linux.
-- `A1EDIT_AI_PROVIDER=coreml` on a Mac and `=dml` on Windows (#114).
+**2. Done, never tried on the hardware it is for.**
+- GPU encode: VAAPI on Linux AMD/Intel (#75), Media Foundation (#76),
+  AMF and QSV on Windows.
+- GPU decode: D3D11VA, VideoToolbox.
+- AI providers: `A1EDIT_AI_PROVIDER=coreml|dml` (#114); the CUDA device
+  pick with two NVIDIA cards (#113).
+- The shared VRAM budget on a 1 GB card (#94); decode/draw overlap in
+  export on a real GPU (#107); half playback on battery (#121).
+- The Windows ARM64 build on a Snapdragon laptop (#124); the Linux x86_64
+  packages starting on Ubuntu 22.04 and Debian 12 (#122); the Intel .dmg
+  on macOS 12-13 (#123).
+- Real machines (#126): two rows so far.
 
-**3. Try real machines** and add a row each to `docs/hardware-matrix.md`:
-an Intel iGPU laptop, a Ryzen APU, an Apple Silicon Mac, an Intel Mac, a
-VM, and something with 2-4 cores, 4-8 GB and a hard disk. `Help > Save
-System Report` writes the file to attach.
+**3. Not done.**
+- The other 20 panels still built at startup (#26).
+- A timed first-start benchmark (#115, #116): the class comes from
+  threads, RAM and VRAM.
+- Linux ARM64 packages need glibc 2.39: Qt's ARM64 binaries need 2.38.
+- No fix yet: 67, 68, 77, 92, 95, 98, 99.
 
-**4. Finish the partly done items** (each has a "Left:" note below):
-36, 40, 42, 45, 75, 76, 94, 96, 113, 114, 115, 116, 121, 123, 126, 128.
-
-**5. The items with no fix yet:** 26, 67, 68, 77, 92, 95, 98, 99, 107,
-122, 124.
-
-**6. Tests that fail on master too**, so not from this work, but broken:
-- Unit: `srtStreamSettingsAndLoopback`. Fixed 2026-12-11: a real bug with FFmpeg 7 and later (BtbN's 8.1 in CI reproduced it every time). One thread wrote the picture and sound pipes in turn; FFmpeg 7+ stops reading one input while its muxer waits for the other, so the writer sat on a full picture pipe and the stream froze after half a second. Now one thread per pipe, and the sound's wall-clock stamps are rebased to 0 (`asetpts`, `aresample`), without which the receiver got no sound. The RTX desktop likely had an FFmpeg 7+; the Windows CI skip for SRT loopback may be the same bug.
-- UI: fixed 2026-12-11. `audio-device-class`, `clip-menu`, `keyframe-graphs` and
-  `stock-loading` found real bugs (a duplicate command id, a dropped stock
-  search, focus kept by a search field) or test bugs (an exponential tree
-  walk, a moved Preferences page); `labels-track`, `playback-performance`,
-  `playback-resolution-auto` and `timeline-scale` failed only from the
-  X-server race below.
-- Fixed 2026-12-11: `bin/uitest-fast` itself: scripts started in the same second could get
-  the same X server from `xvfb-run -a`, and the first to finish takes it
-  from the others. Each run also starts with an empty shader cache, so
-  six at once compile slowly enough to trip the hang watchdog on master.
+**4. Your call.** ONNX Runtime 1.22's dylib needs macOS 13.3: raise the
+minimum to 13.3, or ship an older ONNX Runtime. The bundled-library check
+stays a warning until then.
 
 To build and check on a new Linux machine: `bin/build`, then `bin/test`
 (unit, about 15 minutes to compile) and `bin/uitest-fast` (UI, an hour;
