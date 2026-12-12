@@ -2479,6 +2479,9 @@ ApplicationWindow {
         // Checked on a worker (the GPU memory read can run nvidia-smi).
         if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable)
             prefs.checkCompatibility(false)
+        // Once per machine: how fast it decodes HD, timed (#115).
+        if (!scripted)
+            prefs.benchMachineLater()
         // A video plug-in that crashed the last session is switched off.
         const crashedPlugin = timeline.videoPluginCrash()
         if (crashedPlugin !== "")
@@ -4018,7 +4021,7 @@ ApplicationWindow {
             }
             // A machine short on RAM or GPU memory: the settings that suit
             // it are one button away, not a paragraph of advice.
-            const lowEnd = issues.some(i => i.id === "ram" || (i.id || "").startsWith("gpu-"))
+            const lowEnd = issues.some(i => i.id === "ram" || i.id === "cpu-slow" || (i.id || "").startsWith("gpu-"))
             const applyLowEnd = () => {
                 const changed = prefs.applyLowEndSettings()
                 toast.show(changed.length > 0 ? qsTr("Low-end settings applied: %1").arg(changed.join("; "))

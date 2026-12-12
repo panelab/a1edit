@@ -155,6 +155,7 @@ QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSiz
 #include "klipy.h"
 #include "openverse.h"
 #include "settings.h"
+#include "machinebench.h"
 #include "videodecoder.h"
 #include "voiceover.h"
 #include "voicesession.h"
@@ -3026,6 +3027,29 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(Settings::machineClassFor(8, 16, -1, false), QStringLiteral("mid"));
         QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("high"));
         QCOMPARE(Settings::machineClassFor(16, 32, 8192, true), QStringLiteral("mid"));
+
+        // The first-start benchmark (#115): both bundled clips decode, and
+        // a machine too slow for 1080p rates low however much it has.
+        {
+            const machinebench::Result before = machinebench::stored();
+            const auto restore = qScopeGuard([before] { machinebench::setStored(before); });
+            QElapsedTimer clock;
+            clock.start();
+            const machinebench::Result measured = machinebench::run();
+            QVERIFY2(measured.valid(), "the bundled H.264 and HEVC clips didn't decode");
+            qInfo("First-start benchmark: H.264 %.0f fps, HEVC %.0f fps, %lld ms in all", measured.h264Fps, measured.hevcFps,
+                  static_cast<long long>(clock.elapsed()));
+            QVERIFY(!machinebench::slow({200, 150}));
+            QVERIFY(machinebench::slow({50, 150}));
+            QVERIFY(machinebench::slow({200, 40}));
+            QVERIFY(!machinebench::slow({}));
+            machinebench::setStored({50, 40});
+            QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("low"));
+            const QVariantList issues = Settings::compatibilityIssues(false);
+            QVERIFY(std::any_of(issues.cbegin(), issues.cend(), [](const QVariant &i) { return i.toMap().value("id") == "cpu-slow"; }));
+            machinebench::setStored({200, 150});
+            QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("high"));
+        }
 
         // Caches: full size with 12 GB for A1Edit, a quarter at least, half
         // under memory pressure.
