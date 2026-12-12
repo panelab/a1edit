@@ -19,7 +19,7 @@ C++ and Qt Quick, and runs on Windows, macOS and Linux.
 
 ## Install
 
-The current version is **0.0.3-beta**, the third public beta
+The current version is **0.0.1-beta**, the first public beta
 ([versioning](RELEASING.md)). Get it from [a1edit.app](https://a1edit.app) or the
 [Releases page](https://github.com/panelab/a1edit/releases/latest).
 

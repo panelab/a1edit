@@ -1,5 +1,5 @@
 pkgname=a1edit
-pkgver=0.0.3beta  # VERSION with the hyphen dropped: pacman orders 0.0.1beta before 0.0.1
+pkgver=0.0.1beta  # VERSION with the hyphen dropped: pacman orders 0.0.1beta before 0.0.1
 pkgrel=1
 pkgdesc='Non-linear video editor laid out like Premiere Pro, with GPU decode and compositing'
 arch=('x86_64' 'aarch64')
