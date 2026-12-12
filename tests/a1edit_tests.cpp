@@ -3907,6 +3907,143 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         }
     }
 
+    void gpuNv12Export()
+    {
+        // #77: exports to GPU encoders get NV12 made on the GPU (nv12.frag),
+        // with Exporter::rgbaToNv12 doing the same on the CPU.
+        auto nv12Of = [](const QImage &picture) {
+            const QImage rgba = picture.convertToFormat(QImage::Format_RGBA8888);
+            QByteArray out(qsizetype(rgba.width()) * rgba.height() * 3 / 2, 0);
+            QByteArray tight(qsizetype(rgba.width()) * rgba.height() * 4, 0);
+            for (int y = 0; y < rgba.height(); ++y)
+                std::memcpy(tight.data() + qsizetype(y) * rgba.width() * 4, rgba.constScanLine(y), size_t(rgba.width()) * 4);
+            Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(tight.constData()), rgba.size(), reinterpret_cast<uchar *>(out.data()));
+            return out;
+        };
+        // BT.709 limited range: black 16, white 235, the primaries' codes.
+        const QList<std::tuple<QColor, int, int, int>> codes{
+            {Qt::black, 16, 128, 128}, {Qt::white, 235, 128, 128}, {QColor(255, 0, 0), 63, 102, 240},
+            {QColor(0, 255, 0), 173, 42, 26}, {QColor(0, 0, 255), 32, 240, 118}};
+        for (const auto &[color, y, u, v] : codes) {
+            QImage flat(4, 2, QImage::Format_RGBA8888);
+            flat.fill(color);
+            const QByteArray out = nv12Of(flat);
+            QCOMPARE(int(uchar(out[0])), y);
+            QCOMPARE(int(uchar(out[8])), u);
+            QCOMPARE(int(uchar(out[9])), v);
+        }
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Against FFmpeg's own conversion, the one the export did before
+        // (scale=out_color_matrix=bt709:out_range=tv): the same picture
+        // within rounding, chroma within its sample siting.
+        QTemporaryDir dir;
+        const QSize size(320, 180);
+        QImage card(size, QImage::Format_RGBA8888);
+        {
+            QPainter painter(&card);
+            QLinearGradient gradient(0, 0, size.width(), size.height());
+            gradient.setColorAt(0, QColor(220, 30, 40));
+            gradient.setColorAt(0.5, QColor(30, 200, 90));
+            gradient.setColorAt(1, QColor(40, 60, 230));
+            painter.fillRect(card.rect(), gradient);
+            painter.fillRect(QRect(40, 40, 80, 60), Qt::white);
+            painter.fillRect(QRect(200, 100, 60, 50), Qt::black);
+        }
+        QFile raw(dir.filePath("card.rgba"));
+        QVERIFY(raw.open(QIODevice::WriteOnly));
+        for (int y = 0; y < size.height(); ++y)
+            raw.write(reinterpret_cast<const char *>(card.constScanLine(y)), size.width() * 4);
+        raw.close();
+        const QString theirs = dir.filePath("card.nv12");
+        QVERIFY(ffmpeg({"-f", "rawvideo", "-pix_fmt", "rgba", "-s", "320x180", "-i", raw.fileName(), "-vf",
+                        "scale=out_color_matrix=bt709:out_range=tv,format=nv12", "-f", "rawvideo", theirs}));
+        QFile theirFile(theirs);
+        QVERIFY(theirFile.open(QIODevice::ReadOnly));
+        const QByteArray expected = theirFile.readAll(), mine = nv12Of(card);
+        QCOMPARE(mine.size(), expected.size());
+        const qsizetype lumaBytes = qsizetype(size.width()) * size.height();
+        double luma = 0, chroma = 0;
+        for (qsizetype i = 0; i < mine.size(); ++i)
+            (i < lumaBytes ? luma : chroma) += std::abs(int(uchar(mine[i])) - int(uchar(expected[i])));
+        luma /= lumaBytes;
+        chroma /= mine.size() - lumaBytes;
+        QVERIFY2(luma < 0.6, qPrintable(QString::number(luma)));
+        QVERIFY2(chroma < 1.5, qPrintable(QString::number(chroma)));
+
+        // Only when nothing needs the RGBA frame on the way to the encoder.
+        Exporter::Settings plain;
+        const Exporter::Preset nvenc = Exporter::presetById("h264_nvenc");
+        const QSize hd(1920, 1080);
+        QVERIFY(Exporter::nv12Fits(nvenc, plain, hd, hd));
+        QVERIFY(!Exporter::nv12Fits(nvenc, plain, hd, QSize(3840, 2160))); // scaled down by ffmpeg
+        QVERIFY(!Exporter::nv12Fits(nvenc, plain, QSize(1921, 1080), QSize(1921, 1080)));
+        for (auto change : QList<std::function<void(Exporter::Settings &)>>{
+                 [](Exporter::Settings &s) { s.alpha = true; }, [](Exporter::Settings &s) { s.maxDepth = true; },
+                 [](Exporter::Settings &s) { s.colorSpace = "rec2100pq"; }, [](Exporter::Settings &s) { s.fieldOrder = "upper"; },
+                 [](Exporter::Settings &s) { s.cropLeft = 8; },
+                 [](Exporter::Settings &s) { s.effects = true; s.timecodeOverlay = true; },
+                 [](Exporter::Settings &s) { s.effects = true; s.videoLimiter = true; }}) {
+            Exporter::Settings changed;
+            change(changed);
+            QVERIFY(!Exporter::nv12Fits(nvenc, changed, hd, hd));
+        }
+        const Exporter::Preset x264 = Exporter::presetById("h264");
+        QVERIFY(!Exporter::nv12Fits(x264, plain, hd, hd)); // a CPU encoder: as before
+        qputenv("A1EDIT_GPU_NV12", "1");
+        QVERIFY(Exporter::nv12Fits(x264, plain, hd, hd));
+        // The whole way, when the GPU renders: the same frame through NV12
+        // and through RGBA (A1EDIT_GPU=on lets a software rasterizer do it).
+        TimelineState state = nightWith("vrSharpen", {{"amount", 0}});
+        QString renderer;
+        const QImage viaNv12 = exported(state, 0, 20, "nv12-on.mp4", &renderer);
+        qunsetenv("A1EDIT_GPU_NV12");
+        if (renderer != "GPU") {
+            qInfo("no GPU export here (%s); NV12 checked on the CPU only", qPrintable(renderer));
+            return;
+        }
+        const QImage viaRgba = exported(state, 0, 20, "nv12-off.mp4");
+        QVERIFY(!viaNv12.isNull() && !viaRgba.isNull());
+        const double difference = meanDifference(viaNv12, viaRgba);
+        QVERIFY2(difference < 1.5, qPrintable(QString::number(difference)));
+        // Upright: the top-left quarter matches, not just the average.
+        const double corner = meanDifference(viaNv12.copy(0, 0, 160, 90), viaRgba.copy(0, 0, 160, 90));
+        QVERIFY2(corner < 2.5, qPrintable(QString::number(corner)));
+        qInfo("NV12 against RGBA through the GPU: %.2f on average, %.2f top left", difference, corner);
+#ifdef Q_OS_LINUX
+        // A1EDIT_BENCH: 100 frames at 1080p each way; wall time, and the CPU
+        // this process and ffmpeg used.
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            TimelineState big = TimelineState::makeDefault();
+            big.width = 1920;
+            big.height = 1080;
+            big.placeSynthetic("bars", 0, 0, -1, 100);
+            for (const bool on : {false, true, false, true}) {
+                if (on)
+                    qputenv("A1EDIT_GPU_NV12", "1");
+                rusage self0{}, kids0{}, self1{}, kids1{};
+                getrusage(RUSAGE_SELF, &self0);
+                getrusage(RUSAGE_CHILDREN, &kids0);
+                QElapsedTimer timer;
+                timer.start();
+                QString error;
+                QVERIFY2(Exporter::run(single(big), 0, 100, m_media.filePath("nv12-bench.mp4"), "h264", [](double) { return true; }, &error, true),
+                         qPrintable(error));
+                const double wall = timer.nsecsElapsed() / 1e6;
+                getrusage(RUSAGE_SELF, &self1);
+                getrusage(RUSAGE_CHILDREN, &kids1);
+                qunsetenv("A1EDIT_GPU_NV12");
+                const auto ms = [](const rusage &a, const rusage &b) {
+                    return (b.ru_utime.tv_sec - a.ru_utime.tv_sec + b.ru_stime.tv_sec - a.ru_stime.tv_sec) * 1000.0
+                           + (b.ru_utime.tv_usec - a.ru_utime.tv_usec + b.ru_stime.tv_usec - a.ru_stime.tv_usec) / 1000.0;
+                };
+                qInfo("1080p x 100, %s: %.0f ms, this process %.0f ms CPU, ffmpeg %.0f ms CPU", on ? "NV12" : "RGBA", wall,
+                      ms(self0, self1), ms(kids0, kids1));
+            }
+        }
+#endif
+    }
+
     void captionsBurnInAndSrt()
     {
         TimelineState state = TimelineState::makeDefault();

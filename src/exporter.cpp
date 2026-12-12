@@ -754,7 +754,7 @@ QString Exporter::pixelFormat(const Preset &preset, const Settings &s, bool enco
     return {};
 }
 
-QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize output, QSize rendered)
+QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize output, QSize rendered, bool yuvInput)
 {
     QStringList chain;
     if (rendered.isValid() && rendered != output)
@@ -779,7 +779,7 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
             chain << "format=gbrpf32le"
                   << QString("zscale=rangein=full:primariesin=709:transferin=709:matrixin=gbr:primaries=2020:transfer=%1"
                              ":matrix=2020_ncl:range=limited:npl=%2").arg(transfer).arg(s.hdrWhite);
-        } else {
+        } else if (!yuvInput) {
             chain << "scale=out_color_matrix=bt709:out_range=tv";
         }
         if (s.effects && s.videoLimiter) {
@@ -821,6 +821,56 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
                + "split[a][b];[a]palettegen=stats_mode=diff" + (s.alpha ? ":reserve_transparent=1" : ":reserve_transparent=0")
                + "[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" + (s.alpha ? ":alpha_threshold=128" : "");
     return chain.join(',');
+}
+
+void Exporter::rgbaToNv12(const uchar *rgba, QSize size, uchar *nv12)
+{
+    const int w = size.width(), h = size.height();
+    const qsizetype stride = qsizetype(w) * 4;
+    uchar *chroma = nv12 + qsizetype(w) * h;
+    // The same sums as nv12.frag, in floats, rounded to the nearest code.
+    const auto code = [](float v) { return uchar(std::clamp(int(v * 255.0f + 0.5f), 0, 255)); };
+    parallelFor(h / 2, qint64(w) * h, [&](int from, int to) {
+        for (int r = from; r < to; ++r) {
+            for (int y = 2 * r; y < 2 * r + 2; ++y) {
+                const uchar *in = rgba + y * stride;
+                uchar *out = nv12 + qsizetype(y) * w;
+                for (int x = 0; x < w; ++x, in += 4)
+                    out[x] = code((16.0f + 219.0f * (0.2126f * in[0] + 0.7152f * in[1] + 0.0722f * in[2]) / 255.0f) / 255.0f);
+            }
+            const uchar *top = rgba + qsizetype(2 * r) * stride, *bottom = top + stride;
+            uchar *out = chroma + qsizetype(r) * w;
+            for (int x = 0; x < w; x += 2) {
+                float c[3];
+                for (int k = 0; k < 3; ++k)
+                    c[k] = (top[x * 4 + k] + top[x * 4 + 4 + k] + bottom[x * 4 + k] + bottom[x * 4 + 4 + k]) / (4.0f * 255.0f);
+                const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+                out[x] = code((128.0f + 224.0f * (c[2] - luma) / 1.8556f) / 255.0f);
+                out[x + 1] = code((128.0f + 224.0f * (c[0] - luma) / 1.5748f) / 255.0f);
+            }
+        }
+    });
+}
+
+bool Exporter::nv12Fits(const Preset &preset, const Settings &s, QSize output, QSize rendered)
+{
+    const bool forced = qEnvironmentVariableIntValue("A1EDIT_GPU_NV12") > 0;
+    if (!forced && !isGpuEncoder(preset.id))
+        return false;
+    if (isVaapi(preset.id) || preset.id == "jpeg" || preset.id == "gif")
+        return false;
+    const QString pix = pixelFormat(preset, s);
+    if (pix != "nv12" && pix != "yuv420p")
+        return false;
+    if (s.alpha || s.alphaOnly || s.maxDepth || s.hdrFrames || wideSpace(s))
+        return false;
+    if (s.fieldOrder != "progressive" || rendered != output || rendered.width() % 2 || rendered.height() % 2)
+        return false;
+    if (s.cropLeft + s.cropTop + s.cropRight + s.cropBottom > 0)
+        return false;
+    if (s.effects && (!s.lut.isEmpty() || s.videoLimiter || !s.imageOverlay.isEmpty() || !s.nameOverlay.isEmpty() || s.timecodeOverlay))
+        return false;
+    return true;
 }
 
 namespace {
@@ -1552,6 +1602,12 @@ public:
             }
         }
         m_renderer.reset();
+        releaseNv12();
+        delete m_nv12Pipeline;
+        delete m_nv12Bindings;
+        delete m_nv12Uniforms;
+        delete m_nv12Quad;
+        delete m_nv12Sampler;
         delete m_target;
         delete m_pass;
         delete m_texture;
@@ -1560,9 +1616,49 @@ public:
 
     QString deviceName() const { return m_deviceName; }
 
-    // `deep` renders into half floats and hands back 16-bit RGBA.
-    bool render(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray *rgba, bool deep, const QColor &clear)
+    // Whether frames can come back as NV12: a small frame, red over blue,
+    // drawn through the renderer and the NV12 pass, must read back as the
+    // right codes, the right way up. One OpenGL driver read the R8 target
+    // back as all 255s; any device that gets it wrong keeps RGBA.
+    bool supportsNv12()
     {
+        if (!m_rhi || !m_rhi->isTextureFormatSupported(QRhiTexture::R8))
+            return false;
+        const QSize size(16, 16);
+        QImage card(size, QImage::Format_ARGB32_Premultiplied);
+        card.fill(QColor(0, 0, 255));
+        for (int y = 0; y < size.height() / 2; ++y)
+            for (int x = 0; x < size.width(); ++x)
+                card.setPixel(x, y, qRgb(255, 0, 0));
+        FrameLayers frame;
+        frame.width = size.width();
+        frame.height = size.height();
+        Layer layer;
+        layer.kind = Layer::Image;
+        layer.image = card;
+        layer.size = QSizeF(size);
+        layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+        frame.layers.append(layer);
+        QByteArray out;
+        if (!render(frame, size, QRectF(QPointF(0, 0), QSizeF(size)), &out, false, Qt::black, true))
+            return false;
+        const auto near = [&](qsizetype at, int code) { return std::abs(int(uchar(out.at(at))) - code) <= 2; };
+        const qsizetype luma = qsizetype(size.width()) * size.height();
+        // Red: Y 63, Cb 102, Cr 240 on top; blue: Y 32, Cb 240, Cr 118 below.
+        const bool right = out.size() == luma * 3 / 2 && near(0, 63) && near(luma - 1, 32) && near(luma, 102) && near(luma + 1, 240)
+                           && near(out.size() - 2, 240) && near(out.size() - 1, 118);
+        if (!right)
+            qWarning("GPU NV12 output failed its check on %s; export frames go out as RGBA", qPrintable(m_deviceName));
+        return right;
+    }
+
+    // `deep` renders into half floats and hands back 16-bit RGBA; `nv12`
+    // hands back the frame as NV12 (nv12.frag), 1.5 bytes a pixel.
+    bool render(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray *rgba, bool deep, const QColor &clear,
+                bool nv12 = false)
+    {
+        if (nv12 && (deep || !prepareNv12(size)))
+            return false;
         const QRhiTexture::Format format = deep && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? QRhiTexture::RGBA16F
                                                                                                          : QRhiTexture::RGBA8;
         if (!m_texture || m_texture->pixelSize() != size || m_texture->format() != format) {
@@ -1574,6 +1670,7 @@ public:
             m_pass = nullptr;
             delete m_texture;
             m_texture = m_rhi->newTexture(format, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource);
+            ++m_textureSerial;
             if (!m_texture->create()) {
                 delete m_texture;
                 m_texture = nullptr;
@@ -1603,6 +1700,45 @@ public:
             if (m_rhi->isDeviceLost())
                 qWarning("The export's GPU device was lost; the frame is composited on the CPU");
             return false;
+        }
+        if (nv12) {
+            // The picture just drawn, read once a pixel into the NV12 layout.
+            QRhiResourceUpdateBatch *updates = m_rhi->nextResourceUpdateBatch();
+            const float uniforms[8] = {float(size.width()), float(size.height()), 0, 0,
+                                       m_rhi->isYUpInNDC() ? 1.0f : 0.0f, m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f,
+                                       m_rhi->isYUpInFramebuffer() ? 1.0f : 0.0f, 0};
+            updates->updateDynamicBuffer(m_nv12Uniforms, 0, sizeof(uniforms), uniforms);
+            if (!m_nv12QuadReady) {
+                static const float quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+                updates->uploadStaticBuffer(m_nv12Quad, quad);
+                m_nv12QuadReady = true;
+            }
+            cb->beginPass(m_nv12Target, Qt::black, {1.0f, 0}, updates);
+            cb->setGraphicsPipeline(m_nv12Pipeline);
+            cb->setViewport(QRhiViewport(0, 0, m_nv12Texture->pixelSize().width(), m_nv12Texture->pixelSize().height()));
+            cb->setShaderResources(m_nv12Bindings);
+            const QRhiCommandBuffer::VertexInput input(m_nv12Quad, 0);
+            cb->setVertexInput(0, 1, &input);
+            cb->draw(4);
+            QRhiReadbackResult result;
+            QRhiResourceUpdateBatch *readback = m_rhi->nextResourceUpdateBatch();
+            readback->readBackTexture({m_nv12Texture}, &result);
+            cb->endPass(readback);
+            if (m_rhi->endOffscreenFrame() != QRhi::FrameOpSuccess)
+                return false;
+            const int w = size.width(), rows = size.height() * 3 / 2;
+            if (rows <= 0 || result.data.size() < qsizetype(w) * rows)
+                return false;
+            const qsizetype pitch = result.data.size() / rows; // some backends pad rows
+            if (pitch == w) {
+                *rgba = result.data;
+                rgba->resize(qsizetype(w) * rows);
+            } else {
+                rgba->resize(qsizetype(w) * rows);
+                for (int y = 0; y < rows; ++y)
+                    std::memcpy(rgba->data() + qsizetype(y) * w, result.data.constData() + y * pitch, size_t(w));
+            }
+            return true;
         }
         QRhiReadbackResult result;
         QRhiResourceUpdateBatch *readback = m_rhi->nextResourceUpdateBatch();
@@ -1660,6 +1796,120 @@ private:
     QRhiTexture *m_texture = nullptr;
     QRhiTextureRenderTarget *m_target = nullptr;
     QRhiRenderPassDescriptor *m_pass = nullptr;
+
+    // NV12 out (#77): an R8 target width x 1.5 height, drawn from m_texture.
+    QRhiTexture *m_nv12Texture = nullptr;
+    QRhiTextureRenderTarget *m_nv12Target = nullptr;
+    QRhiRenderPassDescriptor *m_nv12Pass = nullptr;
+    QRhiGraphicsPipeline *m_nv12Pipeline = nullptr;
+    QRhiShaderResourceBindings *m_nv12Bindings = nullptr;
+    QRhiBuffer *m_nv12Uniforms = nullptr, *m_nv12Quad = nullptr;
+    QRhiSampler *m_nv12Sampler = nullptr;
+    quint64 m_textureSerial = 0;     // bumped with each new m_texture
+    quint64 m_nv12Source = 0;        // the m_texture the bindings read
+    bool m_nv12QuadReady = false;
+
+    void releaseNv12()
+    {
+        delete m_nv12Target;
+        m_nv12Target = nullptr;
+        delete m_nv12Pass;
+        m_nv12Pass = nullptr;
+        delete m_nv12Texture;
+        m_nv12Texture = nullptr;
+    }
+
+    static QShader nv12Shader(const char *name)
+    {
+        QFile file(QStringLiteral(":/shaders/%1.qsb").arg(QLatin1String(name)));
+        return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
+    }
+
+    // The picture target (m_texture) at `size` and the NV12 target and
+    // pipeline that read it; made again when the size changes.
+    bool prepareNv12(QSize size)
+    {
+        if (size.width() % 2 || size.height() % 2)
+            return false;
+        if (!m_texture || m_texture->pixelSize() != size || m_texture->format() != QRhiTexture::RGBA8) {
+            delete m_target;
+            m_target = nullptr;
+            delete m_pass;
+            m_pass = nullptr;
+            delete m_texture;
+            m_texture = m_rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource);
+            ++m_textureSerial;
+            if (!m_texture->create()) {
+                delete m_texture;
+                m_texture = nullptr;
+                return false;
+            }
+            m_target = m_rhi->newTextureRenderTarget({QRhiColorAttachment(m_texture)});
+            m_pass = m_target->newCompatibleRenderPassDescriptor();
+            m_target->setRenderPassDescriptor(m_pass);
+            if (!m_target->create())
+                return false;
+        }
+        const QSize nv12Size(size.width(), size.height() * 3 / 2);
+        if (!m_nv12Texture || m_nv12Texture->pixelSize() != nv12Size) {
+            releaseNv12();
+            m_nv12Texture = m_rhi->newTexture(QRhiTexture::R8, nv12Size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource);
+            if (!m_nv12Texture->create()) {
+                releaseNv12();
+                return false;
+            }
+            m_nv12Target = m_rhi->newTextureRenderTarget({QRhiColorAttachment(m_nv12Texture)});
+            m_nv12Pass = m_nv12Target->newCompatibleRenderPassDescriptor();
+            m_nv12Target->setRenderPassDescriptor(m_nv12Pass);
+            if (!m_nv12Target->create()) {
+                releaseNv12();
+                return false;
+            }
+            // The pipeline was made against the pass just deleted.
+            delete m_nv12Pipeline;
+            m_nv12Pipeline = nullptr;
+        }
+        if (!m_nv12Uniforms) {
+            m_nv12Uniforms = m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 32);
+            m_nv12Quad = m_rhi->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, 8 * sizeof(float));
+            m_nv12Sampler = m_rhi->newSampler(QRhiSampler::Nearest, QRhiSampler::Nearest, QRhiSampler::None,
+                                              QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge);
+            if (!m_nv12Uniforms->create() || !m_nv12Quad->create() || !m_nv12Sampler->create())
+                return false;
+        }
+        if (!m_nv12Bindings || m_nv12Source != m_textureSerial) {
+            delete m_nv12Bindings;
+            m_nv12Bindings = m_rhi->newShaderResourceBindings();
+            m_nv12Bindings->setBindings({QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage, m_nv12Uniforms),
+                                         QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_texture, m_nv12Sampler)});
+            if (!m_nv12Bindings->create()) {
+                delete m_nv12Bindings;
+                m_nv12Bindings = nullptr;
+                return false;
+            }
+            m_nv12Source = m_textureSerial;
+        }
+        if (!m_nv12Pipeline) {
+            const QShader vertex = nv12Shader("nv12.vert"), fragment = nv12Shader("nv12.frag");
+            if (!vertex.isValid() || !fragment.isValid())
+                return false;
+            m_nv12Pipeline = m_rhi->newGraphicsPipeline();
+            m_nv12Pipeline->setTopology(QRhiGraphicsPipeline::TriangleStrip);
+            m_nv12Pipeline->setShaderStages({{QRhiShaderStage::Vertex, vertex}, {QRhiShaderStage::Fragment, fragment}});
+            QRhiVertexInputLayout layout;
+            layout.setBindings({{2 * sizeof(float)}});
+            layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});
+            m_nv12Pipeline->setVertexInputLayout(layout);
+            m_nv12Pipeline->setShaderResourceBindings(m_nv12Bindings);
+            m_nv12Pipeline->setRenderPassDescriptor(m_nv12Pass);
+            if (!m_nv12Pipeline->create()) {
+                delete m_nv12Pipeline;
+                m_nv12Pipeline = nullptr;
+                return false;
+            }
+        }
+        return true;
+    }
 };
 
 // GPU export with bounded waits. The device lives on a worker thread and
@@ -1730,8 +1980,11 @@ public:
         m_worker = std::make_unique<gpuguard::Worker>(QStringLiteral("gpu export"));
         auto device = std::make_shared<GpuDevice>();
         auto result = std::make_shared<std::pair<bool, QString>>(false, QString());
-        if (!m_worker->call([device, result, surface] { result->first = device->init(&result->second, surface); }, kInitMs,
-                            keepWaiting)) {
+        auto nv12 = std::make_shared<bool>(false);
+        if (!m_worker->call([device, result, surface, nv12] {
+                result->first = device->init(&result->second, surface);
+                *nv12 = result->first && device->supportsNv12();
+            }, kInitMs, keepWaiting)) {
             *error = stalled(keepWaiting, QStringLiteral("the GPU didn't start within %1 s").arg(kInitMs / 1000));
             // Whatever drops the device last must be the worker's thread.
             m_worker->post([device = std::move(device)]() mutable { device.reset(); });
@@ -1744,23 +1997,28 @@ public:
             return false;
         }
         m_device = std::move(device);
+        m_nv12 = *nv12;
         return true;
     }
+
+    // Whether frames can come back as NV12 (render's `nv12`), found at init.
+    bool supportsNv12() const { return m_nv12; }
 
     // Renders on the worker into `rgba`; false when the device failed or
     // didn't answer in time (or `keepWaiting` said stop). After a false the
     // caller renders on the CPU.
     bool render(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray *rgba, bool deep, const QColor &clear,
-                const std::function<bool()> &keepWaiting)
+                const std::function<bool()> &keepWaiting, bool nv12 = false)
     {
-        return submit(frame, size, viewport, std::move(*rgba), deep, clear) && collect(rgba, keepWaiting);
+        return submit(frame, size, viewport, std::move(*rgba), deep, clear, nv12) && collect(rgba, keepWaiting);
     }
 
     // render() in two halves: submit() queues the frame on the worker and
     // returns at once, so the export can decode the next frame while the
     // GPU draws this one; collect() waits for it. One frame at a time:
     // collect() before the next submit(). `buffer` is reused for the result.
-    bool submit(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray buffer, bool deep, const QColor &clear)
+    bool submit(const FrameLayers &frame, QSize size, const QRectF &viewport, QByteArray buffer, bool deep, const QColor &clear,
+                bool nv12 = false)
     {
         m_pending = {};
         if (!m_device || !m_worker || m_worker->abandoned())
@@ -1779,8 +2037,8 @@ public:
         // 8K frame on an integrated GPU takes four times the work.
         const double scaleUp = std::max(1.0, double(size.width()) * size.height() / (3840.0 * 2160.0));
         m_pending.budget = int((m_firstFrame ? firstFrameMs : kFrameMs) * scaleUp);
-        m_pending.ticket = m_worker->submit([device, frame, size, viewport, out = m_pending.out, ok = m_pending.ok, deep, clear] {
-            *ok = device->render(frame, size, viewport, out.get(), deep, clear);
+        m_pending.ticket = m_worker->submit([device, frame, size, viewport, out = m_pending.out, ok = m_pending.ok, deep, clear, nv12] {
+            *ok = device->render(frame, size, viewport, out.get(), deep, clear, nv12);
         });
         return true;
     }
@@ -1836,6 +2094,7 @@ private:
         }
     }
     bool m_stalled = false;
+    bool m_nv12 = false; // the device renders NV12 (supportsNv12)
     int m_rendered = 0;
 
     // Lets the device go on its own thread and stops the worker.
@@ -3332,7 +3591,25 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
 
     // Video goes in as input 0 (none for audio), the sound next, side inputs after.
     const int audioInput = audioOnly ? 0 : 1;
-    const QString chain = audioOnly ? QString() : videoFilters(*preset, settings, QSize(width, height), rendered);
+    // Asked while waiting on the GPU or on ffmpeg: false once the export is
+    // canceled, so no wait outlasts a cancel by more than a moment.
+    double reported = 0.1;
+    const std::function<bool()> keepWaiting = [&] { return progress(reported); };
+    std::unique_ptr<OffscreenGpu> gpu;
+    if (preferGpu && !audioOnly) {
+        QString gpuError;
+        gpu = std::make_unique<OffscreenGpu>();
+        if (!gpu->init(&gpuError, keepWaiting)) {
+            qWarning("GPU export unavailable, rendering on the CPU: %s", qPrintable(gpuError));
+            gpu.reset();
+        }
+    }
+    // GPU encoders get NV12 made on the GPU when nothing needs the RGBA
+    // frame on the way (#77); the CPU converts any frame the GPU can't draw.
+    const bool nv12 = gpu && gpu->supportsNv12() && nv12Fits(*preset, settings, QSize(width, height), rendered);
+    if (nv12)
+        qInfo("Export frames go to ffmpeg as NV12 made on the GPU");
+    const QString chain = audioOnly ? QString() : videoFilters(*preset, settings, QSize(width, height), rendered, nv12);
     QStringList audioFilters;
     if (std::abs(tempo - 1) > 1e-6)
         audioFilters << QString("atempo=%1").arg(tempo, 0, 'f', 6);
@@ -3344,7 +3621,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         if (!audioOnly && isVaapi(presetId))
             a += {"-vaapi_device", QString::fromLatin1(ff::vaapiDevice())};
         if (!audioOnly)
-            a += {"-f", "rawvideo", "-pix_fmt", deep ? "rgba64le" : "rgba", "-s", QString("%1x%2").arg(rendered.width()).arg(rendered.height()),
+            a += {"-f", "rawvideo", "-pix_fmt", nv12 ? "nv12" : deep ? "rgba64le" : "rgba", "-s", QString("%1x%2").arg(rendered.width()).arg(rendered.height()),
                   "-framerate", QString("%1/%2").arg(qint64(fpsNum) * (interlaced ? 2 : 1)).arg(fpsDen), "-i", "pipe:0"};
         a += {"-f", "s16le", "-ar", QString::number(state.sampleRate()), "-ac", QString::number(settings.channels > 2 ? settings.channels : 2), "-i", audio.fileName()};
         if (withSides)
@@ -3481,19 +3758,6 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     int topClip = -1;
     qint64 topFrom = 1, topTo = 0; // empty: found at the first frame
     QHash<QString, QPair<QString, double>> mediaStarts;
-    // Asked while waiting on the GPU or on ffmpeg: false once the export is
-    // canceled, so no wait outlasts a cancel by more than a moment.
-    double reported = 0.1;
-    const std::function<bool()> keepWaiting = [&] { return progress(reported); };
-    std::unique_ptr<OffscreenGpu> gpu;
-    if (preferGpu && !audioOnly) {
-        QString gpuError;
-        gpu = std::make_unique<OffscreenGpu>();
-        if (!gpu->init(&gpuError, keepWaiting)) {
-            qWarning("GPU export unavailable, rendering on the CPU: %s", qPrintable(gpuError));
-            gpu.reset();
-        }
-    }
     if (rendererName)
         *rendererName = audioOnly ? tr("audio") : gpu ? QStringLiteral("GPU") : QStringLiteral("CPU");
 
@@ -3575,7 +3839,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 ahead.reset();
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
                 bool drawn = false;
-                if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear)) {
+                if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear, nv12)) {
                     if (index + 1 < renderFrames)
                         ahead = layersAt(index + 1);
                     drawn = gpu->collect(&rgba, keepWaiting);
@@ -3682,7 +3946,17 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 }
                 if (ffmpeg.state() != QProcess::Running)
                     return stopped();
-                ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * bytesPerPixel);
+                if (nv12) {
+                    // A frame the CPU drew is converted here, as the GPU would have.
+                    if (!drawn) {
+                        QByteArray converted(qsizetype(rendered.width()) * rendered.height() * 3 / 2, Qt::Uninitialized);
+                        rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(converted.data()));
+                        rgba = std::move(converted);
+                    }
+                    ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * 3 / 2);
+                } else {
+                    ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * bytesPerPixel);
+                }
                 // Up to 64 MB of frames queue up while ffmpeg encodes.
                 const Fed fed = feed(64 * 1024 * 1024);
                 if (fed == Fed::Canceled)
