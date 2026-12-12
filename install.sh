@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs A1Edit on macOS or Linux from the latest GitHub release.
 #
-#   curl -fsSL https://raw.githubusercontent.com/panelab/a1edit/master/install.sh | sh
+#   curl -fsSL https://a1edit.app/install.sh | sh
 #
 # macOS   the .dmg's A1Edit.app into /Applications (or ~/Applications when
 #         /Applications isn't writable); Sparkle keeps it up to date.
@@ -157,6 +157,6 @@ DESKTOP
     ;;
 *)
     die "this script is for macOS and Linux; on Windows run in PowerShell:
-  irm https://raw.githubusercontent.com/$REPO/master/install.ps1 | iex"
+  irm https://a1edit.app/install.ps1 | iex"
     ;;
 esac

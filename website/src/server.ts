@@ -47,6 +47,32 @@ async function posthogProxy(request: Request, path: string): Promise<Response> {
   });
 }
 
+// a1edit.app/install.sh and /install.ps1 serve master's install scripts, so a
+// change to a script reaches the short URL without a deploy.
+const INSTALL_SCRIPTS: Record<string, string> = {
+  "/install.sh": "https://raw.githubusercontent.com/panelab/a1edit/master/install.sh",
+  "/install.ps1": "https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1",
+};
+
+async function installScript(request: Request, source: string): Promise<Response> {
+  const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
+  const key = new Request(new URL(request.url).origin + new URL(request.url).pathname);
+  const hit = await cache?.match(key);
+  if (hit) return hit;
+  const upstream = await fetch(source);
+  if (!upstream.ok) return new Response("The install script is unavailable right now; try again in a minute.\n", { status: 502 });
+  const res = new Response(upstream.body, {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+      "Access-Control-Allow-Origin": "*",
+      ...SECURITY_HEADERS,
+    },
+  });
+  await cache?.put(key, res.clone());
+  return res;
+}
+
 export default createServerEntry({
   async fetch(request, opts) {
     const to = wwwRedirect(request);
@@ -54,6 +80,8 @@ export default createServerEntry({
 
     const url = new URL(request.url);
     if (url.pathname.startsWith("/ph/")) return posthogProxy(request, url.pathname.slice(3) + url.search);
+    const script = INSTALL_SCRIPTS[url.pathname];
+    if (script && (request.method === "GET" || request.method === "HEAD")) return installScript(request, script);
 
     const response = await handler.fetch(request, opts);
     const headers = new Headers(response.headers);
