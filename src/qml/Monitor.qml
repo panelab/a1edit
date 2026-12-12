@@ -2855,6 +2855,53 @@ Item {
                     }
                     property var boxHandle: null
                     property var boxStart: null
+                    // The pointer over the mask says what a drag would do, as
+                    // Premiere's does: a two-way arrow on a box handle (turned
+                    // with the mask), the curved arrow just past a corner, the
+                    // four-way arrow on a vertex or inside. Elsewhere it is
+                    // left to the tool below (undefined resets it).
+                    hoverEnabled: true
+                    property string hover: ""
+                    property real hoverTurn: 0
+                    cursorShape: hover === "rotate" ? Qt.BlankCursor : hover === "move" ? Qt.SizeAllCursor
+                               : hover === "h0" ? Qt.SizeHorCursor : hover === "h90" ? Qt.SizeVerCursor
+                               : hover === "h45" ? Qt.SizeFDiagCursor : hover === "h135" ? Qt.SizeBDiagCursor : undefined
+                    function hoverAt(x, y) {
+                        const o = maskOverlay
+                        if (o.boxMode) {
+                            const h = o.hitBox(x, y)
+                            const f = o.boxFrame()
+                            if (h === "rotate") {
+                                // The nearest corner, for the arrow's turn.
+                                let best = 0, bestD = 1e9
+                                for (const [cx, cy, turn] of [[-1, -1, 0], [1, -1, 90], [1, 1, 180], [-1, 1, 270]]) {
+                                    const q = o.boxPoint(f, cx, cy), d = Math.hypot(q.x - x, q.y - y)
+                                    if (d < bestD) { bestD = d; best = turn }
+                                }
+                                hoverTurn = best + o.maskRotation
+                                return "rotate"
+                            }
+                            if (h) {
+                                const deg = ((Math.atan2(h[1] * f.h, h[0] * f.w) * 180 / Math.PI + o.maskRotation) % 180 + 180) % 180
+                                return deg < 22.5 || deg >= 157.5 ? "h0" : deg < 67.5 ? "h45" : deg < 112.5 ? "h90" : "h135"
+                            }
+                        } else if (hitPoint(x, y) >= 0 || hitHandle(x, y)) {
+                            return "move"
+                        }
+                        return o.inside(x, y) ? "move" : ""
+                    }
+                    onExited: hover = ""
+                    Item {
+                        objectName: "maskRotateCursor"
+                        visible: editMouse.hover === "rotate" && (editMouse.containsMouse || editMouse.pressed)
+                        x: editMouse.mouseX - 11
+                        y: editMouse.mouseY - 11
+                        width: 22; height: 22
+                        z: 10
+                        rotation: editMouse.hoverTurn
+                        Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "black"; scale: 1.18; opacity: 0.7 }
+                        Icon { anchors.centerIn: parent; name: "rotateCursor"; size: 22; color: "white" }
+                    }
                     onDoubleClicked: (event) => {
                         const o = maskOverlay
                         if (o.inside(event.x, event.y) || o.boxMode) {
@@ -2986,7 +3033,11 @@ Item {
                     }
                     onPositionChanged: (event) => {
                         const o = maskOverlay
-                        if (!pressed || !o.dragging)
+                        if (!pressed) {
+                            hover = hoverAt(event.x, event.y)
+                            return
+                        }
+                        if (!o.dragging)
                             return
                         const clip = o.clipId, index = o.fxIndex, fx = o.effect, w = o.geo.w, h = o.geo.h, slot = o.slot
                         const key = (k) => Ui.maskKey(slot, k)
