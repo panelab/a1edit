@@ -5,7 +5,7 @@
 
 #include <QString>
 
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 
 // The parts of SPUStandardUpdaterController and SPUUpdater used here.
 @protocol A1SparkleController <NSObject>
@@ -29,6 +29,49 @@
 {
     (void)updater;
     return self.feed;
+}
+// Sparkle's windows open behind A1Edit's main window (seen with "Ready to
+// Install", which then waits unseen): at each step that shows one, bring
+// Sparkle's windows to the front once, a moment after they appear. Only
+// then, so the main window can be brought back over them by hand.
+- (void)raiseSparkleWindows
+{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSBundle *sparkle = [NSBundle bundleWithPath:[[[NSBundle mainBundle] privateFrameworksPath]
+                                                         stringByAppendingPathComponent:@"Sparkle.framework"]];
+        bool raised = false;
+        for (NSWindow *window in [NSApp windows]) {
+            if (!window.isVisible)
+                continue;
+            id owner = window.windowController ?: window.delegate;
+            if (owner && [NSBundle bundleForClass:[owner class]] == sparkle) {
+                [window makeKeyAndOrderFront:nil];
+                raised = true;
+            }
+        }
+        if (raised)
+            [NSApp activateIgnoringOtherApps:YES];
+    });
+}
+- (void)updater:(id)updater didFindValidUpdate:(id)item
+{
+    (void)updater; (void)item;
+    [self raiseSparkleWindows];
+}
+- (void)updater:(id)updater didDownloadUpdate:(id)item
+{
+    (void)updater; (void)item;
+    [self raiseSparkleWindows];
+}
+- (void)updater:(id)updater didExtractUpdate:(id)item
+{
+    (void)updater; (void)item;
+    [self raiseSparkleWindows];
+}
+- (void)updaterDidNotFindUpdate:(id)updater
+{
+    (void)updater;
+    [self raiseSparkleWindows];
 }
 @end
 
