@@ -6,12 +6,12 @@ Website: https://a1edit.app
 Source code: https://github.com/panelab/a1edit
 Downloads: https://github.com/panelab/a1edit/releases/latest
 License: MIT
-Current release: v0.0.1-beta (12 December 2026), the first public beta.
+Current release: v0.0.2-beta (13 December 2026), a public beta.
 
 ## Summary
 
 - Free, with every feature included. There is no paid tier, trial, export limit or watermark.
-- No account, no sign-in, no telemetry and no automatic update checks in the app.
+- No account, no sign-in and no telemetry. A1Edit checks for updates once a day and installs one only when asked (Preferences > General turns the check off).
 - Runs on Linux (x86_64 and ARM64), Windows 10 and 11 (x64, and ARM64 on Windows 11), and macOS (Apple Silicon and Intel).
 - Laid out like Premiere Pro, so Premiere editors can work without relearning. A1Edit is an independent project and is not made by, affiliated with or endorsed by Adobe.
 - In public beta: the core editing, color, audio, titles and export work, and autosave with crash recovery is on by default. Users should keep backups of important projects.
@@ -20,13 +20,15 @@ Current release: v0.0.1-beta (12 December 2026), the first public beta.
 
 | Platform | File | Notes |
 |---|---|---|
-| Windows 10/11 x64 | `A1Edit-0.0.1-beta-windows-x64-setup.exe` | Installer. `A1Edit-0.0.1-beta-windows-x64.zip` is the portable version. Not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway. |
-| Windows 11 ARM64 | `A1Edit-0.0.1-beta-windows-arm64-setup.exe` | Snapdragon laptops, native. `A1Edit-0.0.1-beta-windows-arm64.zip` is the portable version. |
-| macOS, Apple Silicon | `A1Edit-0.0.1-beta-arm64.dmg` | macOS 13.3 or later. Not notarized yet: the first time, right-click the app and choose Open. |
-| macOS, Intel | `A1Edit-0.0.1-beta-x86_64.dmg` | macOS 13.3 or later. |
-| Linux x86_64 | `A1Edit-0.0.1-beta-x86_64.AppImage` or `a1edit_0.0.1-beta_amd64.deb` | AppImage: `chmod +x A1Edit-*.AppImage`, then run it. Debian/Ubuntu: `sudo apt install ./a1edit_*.deb`. |
-| Linux ARM64 | `A1Edit-0.0.1-beta-aarch64.AppImage` or `a1edit_0.0.1-beta_arm64.deb` | |
-| Arch Linux | `pkgbuild/PKGBUILD` | `bin/install` in the source tree builds and installs it. |
+| Windows 10/11 x64 | `A1Edit-0.0.2-beta-windows-x64-setup.exe` | Installer. `A1Edit-0.0.2-beta-windows-x64.zip` is the portable version. Not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway. |
+| Windows 11 ARM64 | `A1Edit-0.0.2-beta-windows-arm64-setup.exe` | Snapdragon laptops, native. `A1Edit-0.0.2-beta-windows-arm64.zip` is the portable version. |
+| macOS, Apple Silicon | `A1Edit-0.0.2-beta-arm64.dmg` | macOS 13.3 or later. Not notarized yet: the first time, right-click the app and choose Open. |
+| macOS, Intel | `A1Edit-0.0.2-beta-x86_64.dmg` | macOS 13.3 or later. |
+| Linux x86_64 | `A1Edit-0.0.2-beta-x86_64.AppImage` or `a1edit_0.0.2-beta_amd64.deb` | AppImage: `chmod +x A1Edit-*.AppImage`, then run it. Debian/Ubuntu: `sudo apt install ./a1edit_*.deb`. |
+| Linux ARM64 | `A1Edit-0.0.2-beta-aarch64.AppImage` or `a1edit_0.0.2-beta_arm64.deb` | |
+| Arch Linux | `a1edit-bin` on the AUR | `yay -S a1edit-bin`. |
+
+One-line installs: `brew install --cask panelab/tap/a1edit` (macOS), `curl -fsSL https://a1edit.app/install.sh | sh` (macOS, Linux), `irm https://a1edit.app/install.ps1 | iex` (Windows), Scoop bucket `panelab/scoop-bucket`.
 
 Every release includes `SHA256SUMS.txt`. Downloads come from GitHub Releases. The download page at https://a1edit.app/#download picks the right file for the visitor's operating system.
 

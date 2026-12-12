@@ -328,7 +328,9 @@ bool MediaJobs::runNow(const MediaJob &request, const std::function<bool(double)
             QFile::remove(partial);
             return fail(why);
         }
-        QFile::remove(job.output);
+        // Renamed only into a free name: the same job finished elsewhere
+        // (the app and an export) made the same file, and deleting it first
+        // left a moment with no file for a reader to open.
         if (!QFile::rename(partial, job.output)) {
             QFile::remove(partial);
             if (!QFileInfo::exists(job.output))
@@ -396,7 +398,7 @@ bool MediaJobs::runNow(const MediaJob &request, const std::function<bool(double)
             }
             partial = moving;
         }
-        QFile::remove(final);
+        // Into a free name only, as above: never a moment without the file.
         if (!QFile::rename(partial, final)) {
             QFile::remove(partial);
             if (!QFileInfo::exists(final))

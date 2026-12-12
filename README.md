@@ -49,7 +49,7 @@ scoop install a1edit/a1edit
 yay -S a1edit-bin
 ```
 
-The current version is **0.0.1-beta**, the first public beta
+The current version is **0.0.2-beta**, a public beta
 ([versioning](RELEASING.md)). The install scripts check each download
 against the release's SHA-256 checksums. You can also download a package
 from [a1edit.app](https://a1edit.app) or the
