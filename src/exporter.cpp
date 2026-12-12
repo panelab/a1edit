@@ -1457,18 +1457,9 @@ namespace {
 // only touched by, OffscreenGpu's worker thread.
 class GpuDevice {
 public:
-    bool init(QString *error, QOffscreenSurface *fallbackSurface)
+#ifdef Q_OS_WIN
+    void createD3D11(QRhi::Flags flags)
     {
-        // The pipelines are kept on disk between exports (below): without
-        // that every export compiled every one again, which alone could
-        // use up the first frame's allowance.
-        const QRhi::Flags flags = QRhi::EnablePipelineCacheDataSave;
-#if defined(Q_OS_MACOS)
-        Q_UNUSED(fallbackSurface);
-        QRhiMetalInitParams params;
-        m_rhi.reset(QRhi::create(QRhi::Metal, &params, flags));
-#elif defined(Q_OS_WIN)
-        Q_UNUSED(fallbackSurface);
         QRhiD3D11InitParams params;
         // The fast GPU of a machine with two: the default adapter is the
         // one the main display hangs on, often the integrated chip.
@@ -1495,7 +1486,11 @@ public:
             m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags, &handles));
         if (!m_rhi)
             m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags));
-#elif QT_CONFIG(vulkan)
+    }
+#endif
+#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS)
+    void createVulkan(QRhi::Flags flags)
+    {
         m_instance = std::make_unique<QVulkanInstance>();
         m_instance->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
         if (m_instance->create()) {
@@ -1535,6 +1530,34 @@ public:
         } else {
             m_instance.reset();
         }
+    }
+#endif
+
+    bool init(QString *error, QOffscreenSurface *fallbackSurface)
+    {
+        // The pipelines are kept on disk between exports (below): without
+        // that every export compiled every one again, which alone could
+        // use up the first frame's allowance.
+        const QRhi::Flags flags = QRhi::EnablePipelineCacheDataSave;
+#if defined(Q_OS_MACOS)
+        Q_UNUSED(fallbackSurface);
+        QRhiMetalInitParams params;
+        m_rhi.reset(QRhi::create(QRhi::Metal, &params, flags));
+#elif defined(Q_OS_WIN)
+        Q_UNUSED(fallbackSurface);
+        // The Vega iGPUs that hang on Direct3D 11 render through Vulkan, as
+        // their interface does (gpuinfo.h); Direct3D 11 if that won't start.
+        // An export there waited out 60 s on its first frame and went on
+        // through the CPU, three exports in a row, after which the GPU was
+        // turned off for exports altogether.
+#if QT_CONFIG(vulkan)
+        if (gpuinfo::vulkanBeforeDirect3D11())
+            createVulkan(flags);
+#endif
+        if (!m_rhi)
+            createD3D11(flags);
+#elif QT_CONFIG(vulkan)
+        createVulkan(flags);
 #endif
         const auto unfit = [this] {
             const QRhiDriverInfo info = m_rhi->driverInfo();
@@ -1785,7 +1808,7 @@ public:
     }
 
 private:
-#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
+#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS)
     std::unique_ptr<QVulkanInstance> m_instance;
 #endif
     std::unique_ptr<QRhi> m_rhi;
