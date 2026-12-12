@@ -27,13 +27,13 @@ brew install --cask panelab/tap/a1edit
 **macOS and Linux** (any distribution)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/panelab/a1edit/master/install.sh | sh
+curl -fsSL https://a1edit.app/install.sh | sh
 ```
 
 **Windows** (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1 | iex
+irm https://a1edit.app/install.ps1 | iex
 ```
 
 **Windows** (Scoop)
