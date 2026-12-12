@@ -953,14 +953,27 @@ vec4 mtShapeFlow(vec2 p, float t) MT_CONST
     return mix(mtAB(p, coverB), mtColor1(), max(coverC - coverB, 0.0));
 }
 
+// MT_FAMILY: 0 every kind (the software path), 1 only 60 to 99, 2 only 100
+// and up (one GPU shader each, transition_mt1.frag and transition_mt2.frag).
+#ifndef MT_FAMILY
+#define MT_FAMILY 0
+#endif
 vec4 modern(int kind, vec2 p, float t) MT_CONST
 {
+#if MT_FAMILY != 2
     if (kind < 70) return mtDissolve(kind, p, t);
     if (kind < 90) return mtLights(kind, p, t);
+#if MT_FAMILY == 1
+    return mtGrunge(kind, p, t);
+#else
     if (kind < 100) return mtGrunge(kind, p, t);
+#endif
+#endif
+#if MT_FAMILY != 1
     if (kind == 141) return mtTween(p, t);
     if (kind == 142) return mtShapeFlow(p, t);
     if (kind < 110 || kind == 113 || kind == 114 || kind == 117 || kind == 140) return mtMotion(kind, p, t);
     if (kind < 130 || kind == 134 || kind == 138) return mtTransform(kind, p, t);
     return mtWipe(kind, p, t);
+#endif
 }

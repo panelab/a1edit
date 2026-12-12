@@ -28,9 +28,10 @@
 // mixes them.
 class GpuRenderer {
 public:
-    // Whether any open sequence has a transition (the GUI thread says):
-    // their pipelines are compiled ahead only then.
-    static void setTransitionsExpected(bool expected) { g_transitionsExpected.store(expected, std::memory_order_relaxed); }
+    // Which transition shaders the open sequences use (the GUI thread says):
+    // bit 1 << transitions::shaderFamily(kind) for each. Only their
+    // pipelines are compiled ahead.
+    static void setTransitionFamilies(int families) { g_transitionFamilies.store(families, std::memory_order_relaxed); }
     explicit GpuRenderer(QRhi *rhi);
     ~GpuRenderer();
 
@@ -309,16 +310,19 @@ private:
     bool m_baseReady = false;
     QString m_error;
     QShader m_vertex;
-    QShader m_fragment;
-    QShader m_transitionFragment;
+    QShader m_fragment;          // fx.frag: a layer's source, converted and graded
+    QShader m_compositeFragment; // fx_composite.frag: every other pass
+    QShader m_transitionFragment[3]; // by transitions::shaderFamily()
     QRhiBuffer *m_quad = nullptr;
     QRhiSampler *m_sampler = nullptr;
     QRhiTexture *m_dummy = nullptr;
     QRhiBuffer *m_layoutBuffer = nullptr;
     QRhiShaderResourceBindings *m_layout = nullptr;
     QHash<QByteArray, QRhiGraphicsPipeline *> m_pipelines;
-    int m_transitionWarm = 0; // transition pipelines made ahead of their first use: 1 for RGBA8 targets, 2 half-float
-    static inline std::atomic<bool> g_transitionsExpected{false};
+    // Transition pipelines made ahead of their first use: per shader family
+    // (two bits each, from bit 2 * family) 1 for RGBA8 targets, 2 half-float.
+    int m_transitionWarm = 0;
+    static inline std::atomic<int> g_transitionFamilies{0};
     static qint64 budget(qint64 most);
     static inline std::atomic<qint64> g_fxBandReads{kFxBandReads};
     static inline std::atomic<int> g_live{0}; // renderers alive, for the shared budget

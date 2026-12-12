@@ -37,6 +37,9 @@ const Info *find(const QString &type);
 
 // Drawn from both pictures by this file, rather than by fading one clip.
 bool twoSided(const QString &type);
+// Which GPU shader draws a kind (GpuRenderer): 0 transition.frag (below
+// 60), 1 transition_mt1.frag (60 to 99), 2 transition_mt2.frag (100 up).
+inline int shaderFamily(int kind) { return kind >= 100 ? 2 : kind >= 60 ? 1 : 0; }
 
 // The settings Effect Controls shows for a transition: {key, label, kind
 // (number, choice, bool, color or file), defaultValue, min, max, step,

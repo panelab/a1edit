@@ -1,6 +1,8 @@
-#version 440
-#extension GL_GOOGLE_include_directive : enable
-
+// Included by transition.frag (kinds below 60), transition_mt1.frag (the
+// modern ones 60 to 99) and transition_mt2.frag (100 and up), each built with
+// TR_FAMILY set: one shader for all of them took 14.5 s to compile on
+// NVIDIA's Vulkan driver, and every draw paid the registers of the largest
+// path (#98). GpuRenderer picks the shader by kind (transitionFamily()).
 // Two-sided transitions: the outgoing clip (t0) and the incoming one (t1),
 // each drawn alone into a picture the size of the frame, mixed here pixel by
 // pixel. Keep in step with transitions.cpp, the software path, which runs
@@ -21,9 +23,10 @@ layout(std140, binding = 0) uniform Tr {
     vec4 direction;   // transpose, flip x, flip y, direction index
     vec4 center;      // x, y as fractions, gradient picture on
     vec4 fill;        // rgba
-    vec4 frame;       // width, height in pixels, HDR Graphics White in nits
+    vec4 frame;       // width, height in pixels; the modern transitions' e and f
     vec4 view;        // viewport x, y in target pixels, pictures upside down, composite in linear light (1 SDR, 2 PQ, 3 HLG)
-    vec4 extra;       // the modern transitions: easing, angle in radians, unused, seed
+    vec4 extra;       // the modern transitions: easing, angle in radians, g, seed
+    vec4 hdr;         // HDR Graphics White in nits
 };
 
 layout(binding = 1) uniform sampler2D t0; // outgoing
@@ -60,7 +63,7 @@ vec4 linearized(vec4 c)
     } else {
         return vec4(pow(e, vec3(2.2)) * c.a, c.a);
     }
-    return vec4(l / (frame.z > 0.0 ? frame.z : 203.0) * c.a, c.a);
+    return vec4(l / (hdr.x > 0.0 ? hdr.x : 203.0) * c.a, c.a);
 }
 
 vec4 pictureA(vec2 p)
@@ -556,17 +559,19 @@ vec4 dissolve(int kind, vec2 p, float t)
     return alpha > 0.0 ? vec4(pow(mixed / alpha, vec3(1.0 / 2.2)) * alpha, alpha) : vec4(0.0);
 }
 
+#if TR_FAMILY != 1
+#define MT_FAMILY (TR_FAMILY - 1)
 #include "transition_modern.glsl"
+#endif
 
 void main()
 {
     vec2 p = (vPos - view.xy) / max(frame.xy, vec2(1.0));
     int kind = int(timing.x + 0.5);
     float t = clamp(timing.y, 0.0, 1.0);
-    if (kind >= 60) {
-        fragColor = modern(kind, p, t);
-        return;
-    }
+#if TR_FAMILY != 1
+    fragColor = modern(kind, p, t);
+#else
     if (kind >= 50) {
         fragColor = immersive(kind, p, t);
         return;
@@ -607,4 +612,5 @@ void main()
         color = mix(color, vec4(borderColor.rgb * borderColor.a, borderColor.a), edge);
     }
     fragColor = mix(color, b, cover);
+#endif
 }

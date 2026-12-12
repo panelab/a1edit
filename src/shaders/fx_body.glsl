@@ -1,5 +1,9 @@
-#version 440
-
+// Included by fx.frag (FX_FAMILY 2: modes 0 to 2, a source converted,
+// cropped and graded into a layer) and fx_composite.frag (FX_FAMILY 1:
+// modes 3 to 7, every other pass). One shader for all of them made each
+// composite, solid and blur draw pay the registers of the source path, the
+// largest by far, which lowers occupancy on Intel Gen7-9, Vega and old GL
+// drivers (#99). GpuRenderer picks fx.frag only for a layer's source draw.
 // Every pass of the renderer in one shader, picked by misc.x:
 // 0 RGBA source, 1 YUV 4:2:0, 2 NV12 (8 or 16-bit planes): convert, crop and grade into a layer
 // 3 solid color, 4 one direction of a Gaussian blur, 5 composite a layer,
@@ -570,6 +574,7 @@ void main()
     if (misc.y > 0.5)
         uv.y = 1.0 - uv.y;
 
+#if FX_FAMILY == 1
     if (mode == 3) {
         int w = int(wipe.x + 0.5);
         vec3 rgb = w > 0 ? sdrToWorking(solid.rgb, w) : solid.rgb;
@@ -648,6 +653,8 @@ void main()
         fragColor = c * misc.z;
         return;
     }
+    fragColor = vec4(0.0);
+#else
 
     // A layer with room around it (a drop shadow's blur spreads into it):
     // lv is the position inside the layer proper.
@@ -822,4 +829,5 @@ void main()
         }
     }
     fragColor = vec4(color.rgb * color.a, color.a);
+#endif
 }
