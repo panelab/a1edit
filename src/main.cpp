@@ -106,6 +106,7 @@
 #include "theme.h"
 #include "timeline.h"
 #include "translator.h"
+#include "transitions.h"
 #include "trimcursors.h"
 
 #include <QDir>
@@ -1048,16 +1049,21 @@ int main(int argc, char *argv[])
 
     auto syncSequence = [&] {
         const SequenceSet scene = timeline.scene();
-        // The monitors compile the transition pipelines ahead of playback
-        // only once a sequence has a transition to play.
-        bool transitions = false;
-        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && !transitions; ++it)
-            for (const Clip &clip : it->clips)
-                if (clip.transIn > 0 || clip.transOut > 0) {
-                    transitions = true;
-                    break;
-                }
-        GpuRenderer::setTransitionsExpected(transitions);
+        // The monitors compile a transition shader's pipelines ahead of
+        // playback only once a sequence has a transition it draws.
+        int families = 0;
+        auto note = [&](qint64 length, const QString &type, const QVariantMap &settings) {
+            const QString drawn = transitions::drawnType(type, settings);
+            if (length > 0 && transitions::twoSided(drawn))
+                if (const transitions::Info *info = transitions::find(drawn))
+                    families |= 1 << transitions::shaderFamily(info->kind);
+        };
+        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && families != 7; ++it)
+            for (const Clip &clip : it->clips) {
+                note(clip.transIn, clip.transInType, clip.transInSettings);
+                note(clip.transOut, clip.transOutType, clip.transOutSettings);
+            }
+        GpuRenderer::setTransitionFamilies(families);
         program.setScene(scene);
         exporter.setScene(scene);
         PreviewCache::instance()->setScene(scene);

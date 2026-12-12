@@ -24,13 +24,25 @@ constexpr int kModeScopeCopy = 7;
 constexpr int kBlendReplace = 4;
 constexpr int kBlendTransition = 8; // normal blending, drawn by transition.frag
 constexpr int kBlendAccumulate = 9; // adds color and alpha: motion blur's samples (motionblur_gpu.cpp)
+// The modern transitions' two shaders, blended as kBlendTransition.
+constexpr int kBlendTransitionMt1 = 10; // transition_mt1.frag
+constexpr int kBlendTransitionMt2 = 11; // transition_mt2.frag
+// Or'd into a blend: drawn by fx.frag (a layer's source converted and
+// graded) rather than fx_composite.frag (every other pass), #99.
+constexpr int kSourceShader = 16;
+constexpr int transitionBlend(int family) { return family == 2 ? kBlendTransitionMt2 : family == 1 ? kBlendTransitionMt1 : kBlendTransition; }
+constexpr int transitionFamilyOf(int blend)
+{
+    return blend == kBlendTransition ? 0 : blend == kBlendTransitionMt1 ? 1 : blend == kBlendTransitionMt2 ? 2 : -1;
+}
 
 // transition.frag's view of the uniform buffer: the vertex shader's two
-// matrices, then transitions::pack()'s numbers and where the frame sits.
+// matrices, then transitions::pack()'s numbers and where the frame sits,
+// then HDR Graphics White (values[36]).
 struct alignas(16) TransitionUniforms {
     float mvp[16];
     float model[16];
-    float values[36];
+    float values[40];
 };
 
 QShader loadShader(const QString &name)
@@ -103,12 +115,16 @@ GpuRenderer::GpuRenderer(QRhi *rhi)
     g_live.fetch_add(1, std::memory_order_relaxed);
     m_vertex = loadShader("quad.vert");
     m_fragment = loadShader("fx.frag");
-    m_transitionFragment = loadShader("transition.frag");
+    m_compositeFragment = loadShader("fx_composite.frag");
+    m_transitionFragment[0] = loadShader("transition.frag");
+    m_transitionFragment[1] = loadShader("transition_mt1.frag");
+    m_transitionFragment[2] = loadShader("transition_mt2.frag");
     if (!m_rhi) {
         m_error = "no graphics device";
         return;
     }
-    if (!m_vertex.isValid() || !m_fragment.isValid() || !m_transitionFragment.isValid()) {
+    if (!m_vertex.isValid() || !m_fragment.isValid() || !m_compositeFragment.isValid() || !m_transitionFragment[0].isValid() || !m_transitionFragment[1].isValid()
+        || !m_transitionFragment[2].isValid()) {
         m_error = "the shaders are missing from this build";
         return;
     }
@@ -531,12 +547,15 @@ QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int 
     }
 
     const Compiling compilingNow;
+    const QShader &fragment = transitionFamilyOf(blend) >= 0 ? m_transitionFragment[transitionFamilyOf(blend)]
+                              : (blend & kSourceShader) ? m_fragment : m_compositeFragment;
+    const int blending = blend & ~kSourceShader;
     QRhiGraphicsPipeline *ps = m_rhi->newGraphicsPipeline();
     QRhiGraphicsPipeline::TargetBlend b;
-    b.enable = blend != kBlendReplace;
+    b.enable = blending != kBlendReplace;
     b.srcAlpha = QRhiGraphicsPipeline::One;
     b.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
-    switch (blend) {
+    switch (blending) {
     case 1: // add
         b.srcColor = QRhiGraphicsPipeline::One;
         b.dstColor = QRhiGraphicsPipeline::One;
@@ -560,7 +579,7 @@ QRhiGraphicsPipeline *GpuRenderer::pipeline(QRhiRenderPassDescriptor *pass, int 
     ps->setTargetBlends({b});
     ps->setTopology(QRhiGraphicsPipeline::TriangleStrip);
     ps->setShaderStages({{QRhiShaderStage::Vertex, m_vertex},
-                         {QRhiShaderStage::Fragment, blend == kBlendTransition ? m_transitionFragment : m_fragment}});
+                         {QRhiShaderStage::Fragment, fragment}});
     QRhiVertexInputLayout layout;
     layout.setBindings({{2 * sizeof(float)}});
     layout.setAttributes({{0, 0, QRhiVertexInputAttribute::Float2, 0}});
@@ -896,7 +915,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
     bind(draw, t0, t1, t2, lutTexture, maskTexture);
     cb->beginPass(target->target, Qt::transparent, {1.0f, 0}, updates);
-    drawQuad(cb, target->pass, kBlendReplace, draw, size);
+    drawQuad(cb, target->pass, kBlendReplace | kSourceShader, draw, size);
     cb->endPass();
 
     if (!layer.styles.isEmpty())
@@ -1027,7 +1046,9 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
             put(u.model, model);
             const transitions::Packed packed = transitions::pack(layer.transition, QSizeF(frame.width, frame.height), viewport.size());
             std::copy(packed.begin(), packed.end(), u.values);
-            u.values[26] = float(colorpipe::options().hdrWhite);
+            // Its own slot: frame.z is the modern transitions' "e" (Slide's
+            // motion style), which this used to overwrite with 203 nits.
+            u.values[36] = float(colorpipe::options().hdrWhite);
             put(u.values + 28, float(viewport.x()), float(viewport.y()), flipRt ? 1 : 0, linear ? 1 + m_working : 0);
             updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(TransitionUniforms), &u);
             const std::array<Texture *, 3> &side = sides[index];
@@ -1116,7 +1137,10 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         return draw;
     };
     auto drawable = [&](int i) { return frame.layers[i].kind == Layer::Solid || prepared[i] || blurred[i]; };
-    auto pipelineFor = [&](int i) { return frame.layers[i].kind == Layer::Transition ? kBlendTransition : 0; };
+    auto pipelineFor = [&](int i) {
+        const Layer &layer = frame.layers[i];
+        return layer.kind == Layer::Transition ? transitionBlend(transitions::shaderFamily(layer.transition.kind)) : 0;
+    };
 
     // Composite in Linear Color goes the accumulating way below, in half
     // floats where there are some: each layer goes in as linear light and
@@ -1331,22 +1355,31 @@ bool GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     // the compile is 14.5 s on NVIDIA's Vulkan driver, 2.3 s on Metal), and
     // again in the working format once an HDR sequence draws: its nests
     // render to half-float targets, another pass format to the driver.
-    const int warmWanted = !g_transitionsExpected.load(std::memory_order_relaxed) ? 0 : targetFormat() == QRhiTexture::RGBA8 ? 1 : 3;
+    // Each of the three transition shaders only for the kinds in use (#98).
+    const int families = g_transitionFamilies.load(std::memory_order_relaxed);
+    int warmWanted = 0;
+    for (int family = 0; family < 3; ++family)
+        if (families & (1 << family))
+            warmWanted |= (targetFormat() == QRhiTexture::RGBA8 ? 1 : 3) << (2 * family);
     if ((m_transitionWarm & warmWanted) != warmWanted && m_frameSerial >= 2) {
         const int missing = warmWanted & ~m_transitionWarm;
         m_transitionWarm |= warmWanted;
         QElapsedTimer timer;
         timer.start();
-        if (missing & 1)
-            pipeline(target->renderPassDescriptor(), kBlendTransition);
-        for (const QRhiTexture::Format format : {QRhiTexture::RGBA8, QRhiTexture::RGBA16F}) {
-            if (!(missing & (format == QRhiTexture::RGBA8 ? 1 : 2)))
-                continue;
-            if (Texture *side = acquire(QSize(16, 16), format, true)) {
-                pipeline(side->pass, kBlendReplace);
-                pipeline(side->pass, 0);
-                pipeline(side->pass, kBlendTransition); // a transition inside a nest
-                side->used = false;
+        for (int family = 0; family < 3; ++family) {
+            const int bits = (missing >> (2 * family)) & 3;
+            if (bits & 1)
+                pipeline(target->renderPassDescriptor(), transitionBlend(family));
+            for (const QRhiTexture::Format format : {QRhiTexture::RGBA8, QRhiTexture::RGBA16F}) {
+                if (!(bits & (format == QRhiTexture::RGBA8 ? 1 : 2)))
+                    continue;
+                if (Texture *side = acquire(QSize(16, 16), format, true)) {
+                    pipeline(side->pass, kBlendReplace | kSourceShader);
+                    pipeline(side->pass, kBlendReplace);
+                    pipeline(side->pass, 0);
+                    pipeline(side->pass, transitionBlend(family)); // a transition inside a nest
+                    side->used = false;
+                }
             }
         }
         // Worth a line when the driver had to compile (about 2.3 s on Metal
