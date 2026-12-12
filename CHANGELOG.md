@@ -45,7 +45,8 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
 - Hardware-decoded frames are copied off the GPU only when shown, not for
   every frame skipped on the way to one.
 - Playback that falls behind skips ahead to where the clock will be,
-  instead of making each late frame and falling further behind.
+  instead of making each late frame and falling further behind: 4K HEVC
+  10-bit on a Ryzen 7 3700U laptop plays at 24-26 fps (0.6 fps before).
 - `A1EDIT_PERF=1` logs which decoder (GPU or CPU) each file opened.
 
 ### Fixed
@@ -59,6 +60,10 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
   series) exports rendered on the CPU after waiting 60 s for a Direct3D 11
   frame that never came, and after three such exports the GPU was turned
   off for exports. They render through Vulkan now, as the interface does.
+- Those Ryzen Vega chips read as 2 GB graphics cards when the firmware
+  gives them 2 GB of their own: the compatibility report called them short
+  of GPU memory. They count as integrated graphics, with the system's
+  memory behind them.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
