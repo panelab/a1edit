@@ -1,7 +1,7 @@
 # Installs the latest A1Edit on Windows, for the current user (no administrator
 # prompt unless the Microsoft Visual C++ runtime is missing or out of date):
 #
-#   irm https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1 | iex
+#   irm https://a1edit.app/install.ps1 | iex
 #
 # $env:A1EDIT_VERSION = "0.0.1-beta" picks a version; $env:A1EDIT_ALL_USERS = "1"
 # installs for everyone on the PC (asks for administrator rights).
