@@ -30,7 +30,9 @@ Item {
     }
     property var audioClip: ({})
     property var collapsed: ({})
-    property real split: 0.6
+    // Where the properties end and the keyframe lanes begin, as a share of
+    // the width: dragged on the line between them, kept in the settings.
+    property real split: typeof prefs.ecSplit === "number" ? prefs.ecSplit : 0.6
     // Show/Hide Timeline View: without it the properties take the width.
     property bool timelineView: true
     // The sequence markers that fall inside the clip, for the time ruler.
@@ -1511,6 +1513,39 @@ Item {
                     onClicked: controls.snapKeys = !controls.snapKeys
                 }
             }
+        }
+    }
+
+    // The line between the properties and the keyframe lanes: drag it to
+    // give either more room, as Premiere's. Double-click puts it back.
+    MouseArea {
+        id: splitter
+        objectName: "ecSplitter"
+        visible: controls.lanesShown && (controls.videoId || controls.audioId)
+        x: controls.leftWidth - 3
+        y: 34
+        width: 7
+        height: Math.max(0, parent.height - y - 30)
+        z: 15
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        preventStealing: true
+        property real grabbedAt: 0
+        onPressed: (event) => grabbedAt = event.x
+        onPositionChanged: (event) => {
+            if (!pressed || controls.width <= 0)
+                return
+            const left = controls.leftWidth + event.x - grabbedAt
+            controls.split = Math.max(0.2, Math.min(0.9, left / controls.width))
+        }
+        onReleased: prefs.set("ecSplit", controls.split)
+        onDoubleClicked: { controls.split = 0.6; prefs.set("ecSplit", 0.6) }
+        Rectangle {
+            x: 3
+            width: 1
+            height: parent.height
+            color: Style.accent
+            visible: splitter.containsMouse || splitter.pressed
         }
     }
 

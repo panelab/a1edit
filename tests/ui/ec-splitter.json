@@ -1,0 +1,16 @@
+[
+ {"wait": 800},
+ {"eval": "const id = timeline.clipAt(timeline.videoTarget, 30); timeline.selectIds([id]); program.seek(30); Ui.showPanel('effectControls'); const all = function f(o, n, out) { if (!o) return out; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; Ui.transitionClipboard = { all: all, before: effectControlsPanel.leftWidth }; true"},
+ {"wait": 500},
+ {"check": "Ui.transitionClipboard.all(effectControlsPanel, 'ecSplitter', []).length === 1", "note": "a divider sits between the properties and the keyframe lanes"},
+ {"eval": "const C = Ui.transitionClipboard; const s = C.all(effectControlsPanel, 'ecSplitter', [])[0]; const a = s.mapToItem(null, 3, 40); C.from = [a.x, a.y]; C.to = [a.x + 80, a.y]; true"},
+ {"press": "Ui.transitionClipboard.from"},
+ {"move": "[Ui.transitionClipboard.from[0] + 40, Ui.transitionClipboard.from[1]]"},
+ {"move": "Ui.transitionClipboard.to"},
+ {"release": "Ui.transitionClipboard.to"},
+ {"wait": 200},
+ {"check": "effectControlsPanel.leftWidth > Ui.transitionClipboard.before + 40 || effectControlsPanel.leftWidth === effectControlsPanel.width - 154", "note": "dragging it right widens the property column"},
+ {"check": "Math.abs(prefs.ecSplit - effectControlsPanel.split) < 1e-6 && prefs.ecSplit !== 0.6", "note": "and the width is kept in the settings"},
+ {"eval": "prefs.set('ecSplit', 0.6); effectControlsPanel.split = 0.6; true"},
+ {"quit": 0}
+]

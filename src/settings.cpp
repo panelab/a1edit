@@ -337,6 +337,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineStereoMedia", "file"},
         {"markersRipple", false},
         {"ecLoopAudio", false},
+        {"ecSplit", 0.6},
         {"ecAudioPlayback", true},
         {"captionsMaxChars", 42},
         {"captionsMinSeconds", 0},
