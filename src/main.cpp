@@ -394,9 +394,7 @@ int main(int argc, char *argv[])
     };
     // The Radeon Vega chips in Ryzen 2000G-5000G hang on Direct3D 11 and run
     // Vulkan: start them there rather than finding out by hanging twice.
-    if (const gpuinfo::Adapter first = gpuinfo::adapters().value(0);
-        first.vendorId == gpuinfo::kAmd && first.integrated
-        && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(first.deviceId))
+    if (gpuinfo::vulkanBeforeDirect3D11())
         chain.move(2, 0);
 #elif defined(Q_OS_MACOS)
     chain = {{QStringLiteral("ui"), QSGRendererInterface::Unknown, QStringLiteral("Metal")}};

@@ -178,6 +178,20 @@ QString vendorNameOf(quint32 vendorId)
     }
 }
 
+bool hangsOnDirect3D11(quint32 vendorId, quint32 deviceId, bool integrated)
+{
+    return vendorId == kAmd && integrated && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(deviceId);
+}
+
+bool vulkanBeforeDirect3D11()
+{
+    const QString d3d11 = qEnvironmentVariable("A1EDIT_D3D11").trimmed().toLower();
+    if (d3d11 == QLatin1String("on") || d3d11 == QLatin1String("1"))
+        return false;
+    const Adapter first = adapters().value(0);
+    return hangsOnDirect3D11(first.vendorId, first.deviceId, first.integrated);
+}
+
 bool isVirtualVendor(quint32 vendorId)
 {
     return vendorId == kVmware || vendorId == kVirtualBox || vendorId == kVirtio || vendorId == kParallels
