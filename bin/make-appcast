@@ -52,6 +52,8 @@ def packages(version):
 
 def notes_html(path):
     text = Path(path).read_text(encoding="utf-8") if path and Path(path).exists() else ""
+    if not text.strip():
+        return ""
     try:
         import markdown  # pip install markdown
 
@@ -111,6 +113,8 @@ def main():
         ]
         if os_name == "windows":
             attrs.append(f'sparkle:installerArguments="{WINDOWS_ARGS}"')
+        # No notes, no description: WinSparkle draws an empty one as a black box.
+        description = f'      <description><![CDATA[{notes.replace("]]>", "]]&gt;")}]]></description>\n' if notes else ""
         extra = f"\n      <sparkle:minimumSystemVersion>{MACOS_MINIMUM}</sparkle:minimumSystemVersion>" if os_name == "macos" else ""
         xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="{SPARKLE_NS}" xmlns:a1edit="{A1EDIT_NS}">
@@ -123,8 +127,7 @@ def main():
       <pubDate>{date}</pubDate>
       <sparkle:version>{html.escape(args.version)}</sparkle:version>
       <sparkle:shortVersionString>{html.escape(args.version)}</sparkle:shortVersionString>{extra}
-      <description><![CDATA[{notes.replace("]]>", "]]&gt;")}]]></description>
-      <enclosure {" ".join(attrs)}/>
+{description}      <enclosure {" ".join(attrs)}/>
     </item>
   </channel>
 </rss>
