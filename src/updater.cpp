@@ -213,6 +213,10 @@ Updater::Updater(Settings *prefs, QObject *parent)
 #else
     m_available = asked;
 #endif
+    // A package manager that updates A1Edit itself (AUR, Scoop) ships a
+    // no-update-check file beside the program: no menu item, no checks.
+    if (QFile::exists(QCoreApplication::applicationDirPath() + QStringLiteral("/no-update-check")))
+        m_available = false;
 #if defined(Q_OS_MACOS)
     m_available = m_available && a1editSparkleBundled();
 #elif defined(Q_OS_WIN)
