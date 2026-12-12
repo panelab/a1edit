@@ -14460,6 +14460,12 @@ private slots:
         QCOMPARE(igpu[0].usableMb(), qint64(4096));
         QCOMPARE(igpu[0].vendorName(), QString("Intel"));
 #endif
+        // The Ryzen Vega APUs that hang on Direct3D 11, by id alone: a
+        // 3700U (15d8) given 2 GB by its firmware is still one.
+        QVERIFY(gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x15d8));
+        QVERIFY(gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x1638));
+        QVERIFY(!gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x73bf)); // a discrete RX 6800
+        QVERIFY(!gpuinfo::hangsOnDirect3D11(gpuinfo::kIntel, 0x15d8));
         // Integrated graphics are judged by the RAM behind them: no "0.5 GB,
         // below the minimum" for a Ryzen G with 16 GB.
         QVERIFY(Settings::gpuMemoryIssue(512, true, 16.0).isEmpty());

@@ -130,7 +130,9 @@ QList<Adapter> readMachine()
             // Integrated graphics of any make (Intel UHD and Iris, Ryzen's
             // Radeon, Qualcomm Adreno) and virtual adapters reserve a small
             // slice or nothing at all, and use system memory beyond it.
-            a.integrated = !a.software && a.dedicatedMb <= kIntegratedMaxMb;
+            // Ryzen Vega APUs may be given 2 GB of their own by the firmware:
+            // known by their ids (they count system memory as theirs too).
+            a.integrated = !a.software && (a.dedicatedMb <= kIntegratedMaxMb || hangsOnDirect3D11(a.vendorId, a.deviceId));
             LARGE_INTEGER version{};
             if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
                 a.driver = QStringLiteral("%1.%2.%3.%4").arg(HIWORD(version.HighPart)).arg(LOWORD(version.HighPart))
@@ -178,9 +180,12 @@ QString vendorNameOf(quint32 vendorId)
     }
 }
 
-bool hangsOnDirect3D11(quint32 vendorId, quint32 deviceId, bool integrated)
+bool hangsOnDirect3D11(quint32 vendorId, quint32 deviceId)
 {
-    return vendorId == kAmd && integrated && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(deviceId);
+    // By id alone: these are APU-only chips, and the firmware may give
+    // them more than kIntegratedMaxMb of their own (2 GB on a ZenBook
+    // UX434DA's 3700U), which read them as discrete and kept Direct3D 11.
+    return vendorId == kAmd && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(deviceId);
 }
 
 bool vulkanBeforeDirect3D11()
@@ -189,7 +194,7 @@ bool vulkanBeforeDirect3D11()
     if (d3d11 == QLatin1String("on") || d3d11 == QLatin1String("1"))
         return false;
     const Adapter first = adapters().value(0);
-    return hangsOnDirect3D11(first.vendorId, first.deviceId, first.integrated);
+    return hangsOnDirect3D11(first.vendorId, first.deviceId);
 }
 
 bool isVirtualVendor(quint32 vendorId)
