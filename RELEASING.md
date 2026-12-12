@@ -67,3 +67,34 @@ key means everyone downloads the next version by hand.
 The packages bundle ONNX Runtime 1.22.0 (`bin/fetch-onnxruntime`, and the
 Windows script), checked against the same SHA-256 sums as the app's own
 download in `src/aimodels.cpp`; change both together.
+
+## Package managers
+
+`bin/package-manifests` writes the Homebrew cask, the Scoop manifest and the
+AUR `PKGBUILD` and `.SRCINFO` for a version from the release's
+`SHA256SUMS.txt`:
+
+- **Homebrew** ([panelab/homebrew-tap](https://github.com/panelab/homebrew-tap))
+  and **Scoop** ([panelab/scoop-bucket](https://github.com/panelab/scoop-bucket))
+  each have an hourly `Update` workflow that runs the script for the latest
+  release and commits any change, so they follow a release within the hour.
+  Run it at once with `gh workflow run update.yml --repo panelab/homebrew-tap`
+  (or `panelab/scoop-bucket`).
+- **AUR** (`a1edit-bin`): the release job pushes the new `PKGBUILD` with the
+  `AUR_SSH_PRIVATE_KEY` secret, an SSH key added to the maintainer's AUR
+  account. Without the secret, push it by hand:
+
+  ```sh
+  bin/package-manifests --version <version> --sums SHA256SUMS.txt --out m
+  git clone ssh://aur@aur.archlinux.org/a1edit-bin.git
+  cp m/aur/PKGBUILD m/aur/.SRCINFO a1edit-bin/
+  git -C a1edit-bin commit -am "a1edit-bin <version>" && git -C a1edit-bin push
+  ```
+
+Pre-releases (`-alpha`, `-nightly`, `-dev`) aren't the latest release, so none
+of them reach a package manager. `install.sh` and `install.ps1` always fetch
+the latest release.
+
+Scoop and the AUR put a `no-update-check` file beside the program, which
+turns off A1Edit's own updates (`src/updater.h`): those package managers
+update A1Edit themselves.
