@@ -17173,6 +17173,64 @@ private slots:
         QVERIFY(any > 100);
     }
 
+    void heavyFxDrawnInBands()
+    {
+        // #92: a heavy pass is cut into horizontal bands by its texture
+        // reads, so no single draw runs long enough to trip Windows' GPU
+        // timeout on hardware that can't preempt mid-draw.
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 4), 1);            // a cheap pass
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 2 * 12 + 2), 2);   // Glow, 25 taps
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 96), 6);           // Camera Blur
+        QCOMPARE(GpuRenderer::fxBands(QSize(7680, 4320), 96), 95);          // at 8K, 35 M reads a band
+        QCOMPARE(GpuRenderer::fxBands(QSize(64, 20), 1 << 20), 2);          // one band per 8 rows at most
+        QCOMPARE(GpuRenderer::fxBands(QSize(64, 4), 1 << 20), 1);
+        // The bands tile the frame: the picture is the same, byte for byte,
+        // drawn whole or in a band every 8 rows (on Vulkan when there is one).
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        int compared = 0;
+        for (const auto &[type, params] : QList<QPair<QString, QVariantMap>>{
+                 {"cameraBlur", {{"percent", 60}}}, {"glow", {{"radius", 30}, {"threshold", 40}}}, {"bokehBlur", {{"radius", 12}}}}) {
+            const FrameLayers frame = compositor.layers(nightWith(type, params), 10, 1.0);
+            const QImage whole = gpuPicture(frame, size);
+            if (whole.isNull())
+                break;
+            GpuRenderer::setFxBandReads(1);
+            const QImage banded = gpuPicture(frame, size);
+            GpuRenderer::setFxBandReads(0);
+            QVERIFY2(banded == whole, qPrintable(type));
+            QVERIFY2(meanDifference(whole, gpuPicture(compositor.layers(nightWith("vrSharpen", {{"amount", 0}}), 10, 1.0), size)) > 1,
+                     qPrintable(type + " changed nothing"));
+            ++compared;
+        }
+        if (!compared)
+            qInfo("no Vulkan under this platform; only the band counts were checked");
+        // A1EDIT_BENCH: Camera Blur at 1080p in one draw against its bands.
+        if (compared && qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            TimelineState big = TimelineState::makeDefault();
+            big.width = 1920;
+            big.height = 1080;
+            const int id = big.placeSynthetic("bars", 0, 0, -1, 30).first();
+            big.addEffect(id, "cameraBlur");
+            big.find(id)->effects.last().params["percent"] = Param{60, {}};
+            const FrameLayers frame = compositor.layers(big, 10, 1.0);
+            QCOMPARE(frame.layers.value(0).size.toSize(), QSize(1920, 1080));
+            for (const qint64 reads : {qint64(1) << 40, qint64(0)}) {
+                GpuRenderer::setFxBandReads(reads);
+                gpuPicture(frame, QSize(1920, 1080));
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 10; ++i)
+                    gpuPicture(frame, QSize(1920, 1080));
+                qInfo("camera blur 1080p, %d band(s): %.1f ms a frame", GpuRenderer::fxBands(QSize(1920, 1080), 96),
+                      timer.nsecsElapsed() / 10e6);
+            }
+            GpuRenderer::setFxBandReads(0);
+        }
+    }
+
     void glowAndParticlesOnBothRenderers()
     {
         if (m_colors.isEmpty())

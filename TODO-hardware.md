@@ -52,7 +52,7 @@ fields lost keys to shortcuts.
 - A timed first-start benchmark (#115, #116): the class comes from
   threads, RAM and VRAM.
 - Linux ARM64 packages need glibc 2.39: Qt's ARM64 binaries need 2.38.
-- No fix yet: 67, 68, 77, 92, 95, 98, 99.
+- No fix yet: 67, 68, 77, 95, 98, 99.
 
 **4. Your call.** ONNX Runtime 1.22's dylib needs macOS 13.3: raise the
 minimum to 13.3, or ship an older ONNX Runtime. The bundled-library check
@@ -196,7 +196,7 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 - [x] 89. **Count device loss.** A TDR or `VK_ERROR_DEVICE_LOST` shows only as a failed frame; the export finishes on the CPU but the cause is never logged, so every export retries a device that keeps resetting. *Where: `src/exporter.cpp:1290,1297,1431`. Fix: check `isDeviceLost()`, log it and count it in gpuguard.*
 - [x] 90. **Check 32-bit index support for Puppet.** It draws with `IndexUInt32` without `isFeatureSupported(QRhi::ElementIndexUint)`, which ES2-class GL lacks. *Where: `src/gpurenderer_fx.cpp:211`. Fix: split into 16-bit batches when missing.*
 - [x] 91. **Cache Color Mode Adjustment mask textures.** `channelCoverage` runs on the CPU and uploads a full-size RGBA8 texture every frame. *Where: `src/gpurenderer_fx.cpp:97-98`. Fix: cache by coverage `cacheKey()` like `maskTexture()`.*
-- [ ] 92. **Split heavy blur passes.** Camera Blur (96 taps), Glow (up to 161) and Bokeh (64) each run as one full-frame quad; at 8K on GPUs without mid-draw preemption (pre-Gen9 Intel, GCN1) that risks the 2 s Windows TDR, which kills Qt Quick's device too. *Where: `src/shaders/layerfx.frag:633,898`, `src/shaders/modernfx.glsl:163-174`. Fix: cap taps by pixel radius at preview scale; draw in scissored bands.* **Not done.**
+- [x] 92. **Split heavy blur passes.** Camera Blur (96 taps), Glow (up to 161) and Bokeh (64) each run as one full-frame quad; at 8K on GPUs without mid-draw preemption (pre-Gen9 Intel, GCN1) that risks the 2 s Windows TDR, which kills Qt Quick's device too. *Where: `src/shaders/layerfx.frag:633,898`, `src/shaders/modernfx.glsl:163-174`. Fix: cap taps by pixel radius at preview scale; draw in scissored bands.* **Done: every effect pass is drawn as scissored horizontal bands of at most 32 M texture reads each (`GpuRenderer::fxBands`, reads a pixel from each kind's loop: Camera Blur 96, Glow 2n + 2, Bokeh 64, Channel Blur 99, the VR disks 48, other blurs 33-40, the rest 4). 8K Camera Blur is 95 draws, 1080p Camera Blur 6, a cheap 1080p pass 1. The picture is byte-identical in 22 bands (Vulkan, `heavyFxDrawnInBands`), and 1080p Camera Blur costs the same: 182.5 ms a frame whole, 181.5 ms in 6 bands (lavapipe). No tap cap: a 60 % blur is still 13 px across at a quarter-size preview of 4K, which needs all 96 taps to stay smooth. Left: whether the driver preempts between the draws, on a pre-Gen9 Intel or GCN1 card.**
 - [x] 93. **Treat virtual GPUs like software in auto mode.** VMware SVGA3D, VBoxSVGA, virgl/Venus, Parallels, Apple Paravirtual and Hyper-V pass as real GPUs, compile the 800-1500 line shaders slowly and crash often. *Where: `src/gpuguard.cpp:141-144`, `src/interfacebackend.cpp:22`. Fix: one shared list in gpuguard that includes them (and `swrast`, which only one list has); `A1EDIT_GPU=on` still overrides.*
 
 ## H10. GPU memory (VRAM)

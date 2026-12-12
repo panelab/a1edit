@@ -69,6 +69,18 @@ public:
     // as a share of `most` (a renderer's figure for a 4 GB card), never
     // under a sixth of it. vramMb <= 0: unknown, `most`.
     static qint64 shareOf(qint64 most, qint64 vramMb, int live);
+    // Heavy effect passes (Camera Blur's 96 taps, Glow's up to 161, Bokeh)
+    // are drawn as horizontal bands of at most this many texture reads
+    // each (#92): one full-frame quad at 8K could run past Windows' 2 s GPU
+    // timeout on GPUs that can't preempt mid-draw (pre-Gen9 Intel, GCN1),
+    // and the reset takes Qt Quick's device with it. Tests lower it to
+    // force many bands.
+    static constexpr qint64 kFxBandReads = 32LL << 20;
+    static void setFxBandReads(qint64 reads) { g_fxBandReads.store(reads > 0 ? reads : kFxBandReads, std::memory_order_relaxed); }
+    // How many bands a pass of `size` doing about `readsPerPixel` texture
+    // reads a pixel is drawn in: 1 when it fits the budget, never more than
+    // one per 8 rows.
+    static int fxBands(QSize size, int readsPerPixel);
     // Test switches (A1EDIT_GPU_FAIL, a comma list): "half-float" (no
     // RGBA16F targets), "rg" (no R8/RG8), "size" (a 4096 texture limit),
     // "target" (render targets fail to create), "gl2" (an OpenGL 2
@@ -308,6 +320,7 @@ private:
     int m_transitionWarm = 0; // transition pipelines made ahead of their first use: 1 for RGBA8 targets, 2 half-float
     static inline std::atomic<bool> g_transitionsExpected{false};
     static qint64 budget(qint64 most);
+    static inline std::atomic<qint64> g_fxBandReads{kFxBandReads};
     static inline std::atomic<int> g_live{0}; // renderers alive, for the shared budget
     std::vector<Texture *> m_textures;
     // A deque, so pointers handed out by nextDraw() stay valid while a
