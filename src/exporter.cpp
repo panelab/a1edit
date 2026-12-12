@@ -1450,6 +1450,12 @@ namespace {
 #if QT_CONFIG(vulkan) && QT_CONFIG(opengl) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
 #define A1EDIT_GLES_FALLBACK 1
 #endif
+// Vulkan for exports: everywhere but macOS on Linux; on Windows only where
+// the Vulkan headers were there at build time (QVulkanInstance is declared
+// only then), for the GPUs that hang on Direct3D 11.
+#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && (!defined(Q_OS_WIN) || __has_include(<vulkan/vulkan.h>))
+#define A1EDIT_EXPORT_VULKAN 1
+#endif
 
 // An offscreen GPU device that renders a frame with GpuRenderer and reads it
 // back: Metal on macOS, Direct3D 11 on Windows, Vulkan elsewhere. None of
@@ -1488,7 +1494,7 @@ public:
             m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags));
     }
 #endif
-#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS)
+#ifdef A1EDIT_EXPORT_VULKAN
     void createVulkan(QRhi::Flags flags)
     {
         m_instance = std::make_unique<QVulkanInstance>();
@@ -1550,13 +1556,13 @@ public:
         // An export there waited out 60 s on its first frame and went on
         // through the CPU, three exports in a row, after which the GPU was
         // turned off for exports altogether.
-#if QT_CONFIG(vulkan)
+#ifdef A1EDIT_EXPORT_VULKAN
         if (gpuinfo::vulkanBeforeDirect3D11())
             createVulkan(flags);
 #endif
         if (!m_rhi)
             createD3D11(flags);
-#elif QT_CONFIG(vulkan)
+#elif defined(A1EDIT_EXPORT_VULKAN)
         createVulkan(flags);
 #endif
         const auto unfit = [this] {
@@ -1808,7 +1814,7 @@ public:
     }
 
 private:
-#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS)
+#ifdef A1EDIT_EXPORT_VULKAN
     std::unique_ptr<QVulkanInstance> m_instance;
 #endif
     std::unique_ptr<QRhi> m_rhi;
