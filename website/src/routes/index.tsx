@@ -6,6 +6,7 @@ import { VERSION_TAG } from "~/lib/version";
 import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
+import { COMMANDS } from "~/lib/install";
 import { Roadmap } from "~/components/Roadmap";
 import { Features } from "~/components/Features";
 import { Gpus } from "~/components/Gpus";
@@ -44,6 +45,7 @@ function primaryFor(detected: Platform | null, release: Release | null): Primary
     href: a?.url ?? RELEASES_URL,
     note: `${what} · No account needed`,
     tag,
+    install: COMMANDS[detected][0].cmd,
   };
 }
 

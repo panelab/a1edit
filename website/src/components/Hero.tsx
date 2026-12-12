@@ -1,8 +1,9 @@
 import { Download04Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "./Icon";
 import { Shot } from "./Shot";
+import { CopyCommand } from "./CopyCommand";
 
-export type PrimaryDownload = { label: string; href: string; note: string; tag: string };
+export type PrimaryDownload = { label: string; href: string; note: string; tag: string; install?: string };
 
 export function Hero({ primary }: { primary: PrimaryDownload }) {
   return (
@@ -19,6 +20,12 @@ export function Hero({ primary }: { primary: PrimaryDownload }) {
         <Icon icon={Download04Icon} size={17} />
       </a>
       <p className="hero-note">{primary.note}</p>
+      {primary.install && (
+        <>
+          <p className="hero-note mt-6">Or install from a terminal</p>
+          <CopyCommand cmd={primary.install} className="hero-cmd" />
+        </>
+      )}
       <Shot className="hero-frame">
         <picture>
           <source type="image/webp" srcSet="/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w" sizes="(max-width: 940px) 100vw, 900px" />

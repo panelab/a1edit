@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { RELEASE_DATE_LABEL, VERSION_TAG } from "~/lib/version";
+import { COMMANDS } from "~/lib/install";
+import { CopyCommand } from "./CopyCommand";
 import { BUILDS, PLATFORMS, PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 
 const NOTES: Record<Platform, React.ReactNode> = {
@@ -22,23 +24,6 @@ const NOTES: Record<Platform, React.ReactNode> = {
       Silicon and Intel.
     </>
   ),
-};
-
-// One-line installs; each checks the download against the release's SHA-256 sums.
-const RAW = "https://raw.githubusercontent.com/panelab/a1edit/master";
-const COMMANDS: Record<Platform, { label: string; cmd: string }[]> = {
-  linux: [
-    { label: "Any distribution", cmd: `curl -fsSL ${RAW}/install.sh | sh` },
-    { label: "Arch Linux (AUR)", cmd: "yay -S a1edit-bin" },
-  ],
-  windows: [
-    { label: "PowerShell", cmd: `irm ${RAW}/install.ps1 | iex` },
-    { label: "Scoop", cmd: "scoop bucket add a1edit https://github.com/panelab/scoop-bucket; scoop install a1edit/a1edit" },
-  ],
-  mac: [
-    { label: "Homebrew", cmd: "brew install --cask panelab/tap/a1edit" },
-    { label: "Terminal", cmd: `curl -fsSL ${RAW}/install.sh | sh` },
-  ],
 };
 
 const mb = (b: number) => `${Math.round(b / 1048576)} MB`;
@@ -158,7 +143,7 @@ export function Download({ release, detected }: { release: Release | null; detec
                   <div key={c.label}>
                     <dt className="fine">{c.label}</dt>
                     <dd className="mt-1">
-                      <code className="cmd block overflow-x-auto whitespace-pre select-all">{c.cmd}</code>
+                      <CopyCommand cmd={c.cmd} />
                     </dd>
                   </div>
                 ))}

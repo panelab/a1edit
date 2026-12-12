@@ -11,28 +11,49 @@ It has the same panels, tools, shortcuts and menus, written from scratch in
 C++ and Qt Quick, and runs on Windows, macOS and Linux.
 
 [Website](https://a1edit.app) ·
+[Install](#install) ·
 [Download](https://github.com/panelab/a1edit/releases/latest) ·
 [Changelog](CHANGELOG.md) ·
 [Report a bug](https://github.com/panelab/a1edit/issues)
 
-![A1Edit editing a sequence: Source and Program monitors, Effect Controls, the Project panel and the timeline](website/public/shots/hero.webp)
-
 ## Install
 
+**macOS** (Homebrew)
+
+```sh
+brew install --cask panelab/tap/a1edit
+```
+
+**macOS and Linux** (any distribution)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/panelab/a1edit/master/install.sh | sh
+```
+
+**Windows** (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1 | iex
+```
+
+**Windows** (Scoop)
+
+```powershell
+scoop bucket add a1edit https://github.com/panelab/scoop-bucket
+scoop install a1edit/a1edit
+```
+
+**Arch Linux** (AUR)
+
+```sh
+yay -S a1edit-bin
+```
+
 The current version is **0.0.1-beta**, the first public beta
-([versioning](RELEASING.md)). Get it from [a1edit.app](https://a1edit.app) or the
-[Releases page](https://github.com/panelab/a1edit/releases/latest).
-
-Install from a terminal, which also checks the download against the
-release's SHA-256 checksums:
-
-| System | Command |
-|---|---|
-| macOS (Homebrew) | `brew install --cask panelab/tap/a1edit` |
-| macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/panelab/a1edit/master/install.sh \| sh` |
-| Windows (PowerShell) | `irm https://raw.githubusercontent.com/panelab/a1edit/master/install.ps1 \| iex` |
-| Windows (Scoop) | `scoop bucket add a1edit https://github.com/panelab/scoop-bucket` then `scoop install a1edit/a1edit` |
-| Arch Linux (AUR) | `yay -S a1edit-bin` (or `paru -S a1edit-bin`) |
+([versioning](RELEASING.md)). The install scripts check each download
+against the release's SHA-256 checksums. You can also download a package
+from [a1edit.app](https://a1edit.app) or the
+[Releases page](https://github.com/panelab/a1edit/releases/latest) (below).
 
 - `install.sh` puts A1Edit in /Applications on macOS. On Linux it installs
   the AppImage to `~/.local/share/a1edit`, the `a1edit` command to
@@ -67,6 +88,8 @@ Or download a package:
 - **Debian and Ubuntu:** `sudo apt install ./a1edit_*.deb`.
 - **Arch Linux:** `a1edit-bin` on the AUR installs the release. To build from
   source instead, `bin/install` builds and installs `pkgbuild/PKGBUILD`.
+
+![A1Edit editing a sequence: Source and Program monitors, Effect Controls, the Project panel and the timeline](website/public/shots/hero.webp)
 
 ## Features
 
