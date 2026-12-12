@@ -52,7 +52,7 @@ fields lost keys to shortcuts.
 - A timed first-start benchmark (#115, #116): the class comes from
   threads, RAM and VRAM.
 - Linux ARM64 packages need glibc 2.39: Qt's ARM64 binaries need 2.38.
-- No fix yet: 67, 68, 77, 95, 98, 99.
+- No fix yet: 67, 77, 95, 98, 99.
 
 **4. Your call.** ONNX Runtime 1.22's dylib needs macOS 13.3: raise the
 minimum to 13.3, or ship an older ONNX Runtime. The bundled-library check
@@ -166,7 +166,7 @@ The ten items most likely behind "hangs while loading" and the wrong report:
 - [x] 65. **Skip VideoToolbox for ProRes on Intel Macs.** Without Afterburner, VT decodes ProRes in software one frame at a time plus a copy, slower than FFmpeg's threaded `prores`. *Where: `src/ffmpeg.cpp:88-89`. Fix: hardware ProRes only on Apple Silicon Pro/Max/Ultra or later.*
 - [x] 66. **Only use hardware decode where it pays.** Each frame is copied GPU to CPU and uploaded again; on iGPUs and for 1080p H.264 on 4+ cores that is slower than software. *Where: `src/videodecoder.cpp:183-191,253`. Fix: hardware for HEVC, AV1, VP9 or ≥ 2160p, or when cores ≤ 4; software otherwise.*
 - [ ] 67. **Import decoder surfaces straight into textures.** Longer term: skip the download and re-upload. *Where: `src/videodecoder.cpp:253`. Fix: `QRhiTexture::createFrom` with the D3D11/VAAPI/VT surface when decoder and renderer share a device.* **Not done. Needs a shared device between decoder and renderer on each backend; too big for this pass.**
-- [ ] 68. **Preroll only the software twin.** Preroll opens a hardware decoder and a twin with up to 8 threads for every clip in the next 1.5 s. *Where: `src/compositor.cpp:513-517`. Fix: preroll the twin with hardware off; open hardware lazily.* **Not done. The twin only exists once the hardware decoder is open, so this is a restructure of `open`. Item 41 caps how many hardware decoders can be open meanwhile.**
+- [x] 68. **Preroll only the software twin.** Preroll opens a hardware decoder and a twin with up to 8 threads for every clip in the next 1.5 s. *Where: `src/compositor.cpp:513-517`. Fix: preroll the twin with hardware off; open hardware lazily.* **Done: a decoder opened paused (`VideoDecoder(path, hardware, deferHardware)`, which the compositor passes when it renders paused: a preroll, a monitor at rest) opens no GPU decoder when the stream would go to one (`hardwarePays`); its frames come from the software twin, and the GPU decoder opens the first time a frame falls through to it, once playback outgrows the twin, or for a still (`frameAt`, `keyframeAt`). A stream that software decodes quicker opens in software at once, with no twin, as before. Test: `pausedOpeningDefersTheGpuDecoder`. Left: on a GPU, how many decoder sessions a preroll of four 4K HEVC clips holds now (none until playback) against before (four, plus four twins).**
 - [x] 69. **Guard hardware decode against crashes.** A driver segfault in VAAPI or NVDEC on one file crashes A1Edit at every launch of that project. *Fix: a `gpuguard::begin("decode")` step around the first hardware open and decode of a session; two crashes turn off `graphicsHardwareDecode` and say why.*
 - [x] 70. **Don't write 10-bit intermediates as H.264 High10.** No NVDEC before Blackwell and no VAAPI, QSV or VT decode it, so Stabilize and Optical Flow clips always decode on one thread. *Where: `src/mediajobs.cpp:264-265`. Fix: HEVC Main10, ProRes or DNxHR.*
 
