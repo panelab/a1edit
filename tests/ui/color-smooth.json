@@ -21,7 +21,7 @@
  { "check": "!Ui.transitionClipboard.points || Ui.transitionClipboard.points.handles === Ui.transitionClipboard.handles0", "note": "an edit that moves no point keeps the monitor's point handles (no full-size canvas repaint)" },
 
  { "check": "!Ui.ensurePanel('colorManagement').visible && Object.keys(Ui.ensurePanel('colorManagement').clipData).length === 0", "note": "the hidden Color Management panel does not read the clip on every edit" },
- { "check": "!motionPanel.visible && Object.keys(motionPanel.clipData).length === 0 && motionPanel.trackSource === 0", "note": "the hidden Motion panel does not either" },
+ { "check": "!Ui.ensurePanel('motion').visible && Object.keys(Ui.ensurePanel('motion').clipData).length === 0 && Ui.ensurePanel('motion').trackSource === 0", "note": "the hidden Motion panel does not either" },
  { "eval": "Ui.showPanel('colorManagement'); 'cm'" },
  { "wait": 300 },
  { "check": "Ui.ensurePanel('colorManagement').visible && Ui.ensurePanel('colorManagement').clipData.name === timeline.clip(Ui.transitionClipboard.id).name", "note": "shown, it reads the clip again" },

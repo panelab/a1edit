@@ -1,7 +1,7 @@
 [
  { "run": "window.audioMixer" },
  { "wait": 300 },
- { "eval": "Ui.transitionClipboard = { find: (pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || []).concat(Array.from(o.data || []))) f(c) })(mixerPanel); return hit } }; Ui.transitionClipboard.a = timeline.tracks.find(t => !t.video).index; Object.defineProperty(Ui.transitionClipboard, 'strip', { get: () => Ui.transitionClipboard.find(o => o.safeIds !== undefined && o.trackIndex === Ui.transitionClipboard.a && !o.master) }); Object.defineProperty(Ui.transitionClipboard, 'item', { get: () => { const m = Ui.transitionClipboard.strip.safeMenuItem(); return m } }); !!Ui.transitionClipboard.strip" },
+ { "eval": "Ui.transitionClipboard = { find: (pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || []).concat(Array.from(o.data || []))) f(c) })(Ui.ensurePanel('mixer')); return hit } }; Ui.transitionClipboard.a = timeline.tracks.find(t => !t.video).index; Object.defineProperty(Ui.transitionClipboard, 'strip', { get: () => Ui.transitionClipboard.find(o => o.safeIds !== undefined && o.trackIndex === Ui.transitionClipboard.a && !o.master) }); Object.defineProperty(Ui.transitionClipboard, 'item', { get: () => { const m = Ui.transitionClipboard.strip.safeMenuItem(); return m } }); !!Ui.transitionClipboard.strip" },
  { "check": "Ui.transitionClipboard.strip && !Ui.transitionClipboard.strip.safeVolume", "note": "a strip's fader isn't safe to begin with" },
  { "eval": "Ui.transitionClipboard.strip.openSafeMenu('volume')" },
  { "wait": 200 },
@@ -28,7 +28,7 @@
  { "wait": 100 },
  { "check": "timeline.tracks.find(t => t.index === Ui.transitionClipboard.a).automation === 'write'", "note": "without Switch to Touch after Write, the track stays in Write" },
 
- { "eval": "Ui.activePanel = 'mixer'; const m = mixerPanel.contextMenu; let hit = null; for (let i = 0; i < m.count; ++i) if (m.itemAt(i) && m.itemAt(i).objectName === 'touchAfterWrite') hit = m.itemAt(i); hit.triggered()" },
+ { "eval": "Ui.activePanel = 'mixer'; const m = Ui.ensurePanel('mixer').contextMenu; let hit = null; for (let i = 0; i < m.count; ++i) if (m.itemAt(i) && m.itemAt(i).objectName === 'touchAfterWrite') hit = m.itemAt(i); hit.triggered()" },
  { "check": "prefs.mixerTouchAfterWrite === true && Ui.commandChecked('mixer.touchAfterWrite') === true", "note": "the mixer's menu turns on Switch to Touch after Write" },
  { "eval": "program.seek(30); program.play()" },
  { "wait": 300 },

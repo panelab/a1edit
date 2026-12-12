@@ -815,7 +815,7 @@ ApplicationWindow {
             { id: "file.projectManager", label: qsTr("Project Manager…"), category: qsTr("File"), keys: [],
               run: () => win.openFolder("collect", qsTr("Project Manager: collect the project and its media into…")) },
             { id: "file.import", label: qsTr("Import…"), category: qsTr("File"), keys: ["Ctrl+I"], run: () => win.openFiles("import", qsTr("Import"), true, qsTr("Media"), win.mediaPatterns) },
-            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => gifSearch.open() },
+            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => Ui.ensurePanel("gifs").open() },
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
@@ -1070,7 +1070,7 @@ ApplicationWindow {
             ops.panelCommand("browser", qsTr("Media Browser Panel"), "openInSource", qsTr("Open in Source Monitor"), ["Shift+O"]),
             ops.panelCommand("browser", qsTr("Media Browser Panel"), "import", qsTr("Import from Media Browser"), ["Ctrl+Alt+I"]),
             { id: "file.importFromBrowser", label: qsTr("Import from Media Browser"), category: qsTr("File"), keys: [],
-              enabled: () => browserPanel.picked.length > 0, run: () => browserPanel.command("import") },
+              enabled: () => !!Ui.panelItems.browser && Ui.panelItems.browser.picked.length > 0, run: () => Ui.panelItems.browser.command("import") },
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "play", qsTr("Play"), ["Space"]),
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "loop", qsTr("Loop"), ["Ctrl+L"]),
             { id: "window.timecode", label: qsTr("Timecode"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("timecode"); Ui.focusPanelSearch("timecode") } },
@@ -1721,7 +1721,7 @@ ApplicationWindow {
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
             { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
             { id: "window.stockAudio", label: qsTr("Stock Audio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockAudio"); Ui.focusPanelSearch("stockAudio") } },
-            { id: "window.gifs", label: qsTr("GIFs"), category: qsTr("Window"), keys: [], run: () => gifSearch.open() },
+            { id: "window.gifs", label: qsTr("GIFs"), category: qsTr("Window"), keys: [], run: () => Ui.ensurePanel("gifs").open() },
             { id: "window.stockImages", label: qsTr("Stock Images"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockImages"); Ui.focusPanelSearch("stockImages") } },
             { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
             { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
@@ -3583,24 +3583,15 @@ ApplicationWindow {
         visible: false
         Monitor { id: sourcePanel; isSource: true }
         EffectControls { id: effectControlsPanel }
-        AudioMixer { id: mixerPanel }
-        AudioMixer { id: clipMixerPanel; clipMixer: true }
         LumetriPanel { id: lumetriPanel }
-        ScopesPanel { id: scopesPanel }
         Monitor { id: programPanel; isSource: false }
         ProjectPanel { id: projectPanel }
         EffectsPanel { id: effectsPanel }
         EssentialGraphics { id: graphicsPanel }
         TextPanel { id: textPanel }
-        EssentialSound { id: soundPanel }
         SequenceIndexPanel { id: sequenceIndexPanel }
         ProgressPanel { id: progressPanel }
-        MediaBrowser { id: browserPanel }
         TimecodePanel { id: timecodePanel }
-        PropertiesPanel { id: propertiesPanel }
-        MotionPanel { id: motionPanel }
-        StockImagesPanel { id: stockImagesPanel }
-        GifsPanel { id: gifSearch }
         // Made when a frame first shows them (Ui.ensurePanel), as bins are:
         // rarely opened panels whose Items nothing else reads (#26).
         Component { id: clipGridPanelComponent; ClipGrid {} }
@@ -3620,6 +3611,15 @@ ApplicationWindow {
         Component { id: stockAudioPanelComponent; StockAudioPanel {} }
         Component { id: colorManagementPanelComponent; ColorManagementPanel {} }
         Component { id: searchPanelComponent; SearchPanel {} }
+        Component { id: mixerPanelComponent; AudioMixer {} }
+        Component { id: clipMixerPanelComponent; AudioMixer { clipMixer: true } }
+        Component { id: scopesPanelComponent; ScopesPanel {} }
+        Component { id: soundPanelComponent; EssentialSound {} }
+        Component { id: browserPanelComponent; MediaBrowser {} }
+        Component { id: propertiesPanelComponent; PropertiesPanel {} }
+        Component { id: motionPanelComponent; MotionPanel {} }
+        Component { id: stockImagesPanelComponent; StockImagesPanel {} }
+        Component { id: gifsPanelComponent; GifsPanel {} }
         Component {
             id: binPanelComponent
             ProjectPanel {}
@@ -3628,14 +3628,16 @@ ApplicationWindow {
             Ui.binPanelFactory = (binId) => binPanelComponent.createObject(panelPool, { rootBin: binId })
             Ui.panelFactories = { clipGrid: clipGridPanelComponent, events: eventsPanelComponent, libraries: librariesPanelComponent,
                                   review: reviewPanelComponent, teamProject: teamPanelComponent, audioAnalysis: audioAnalysisPanelComponent,
-                                  history: historyPanelComponent, imageEditor: imageEditorPanelComponent, info: infoPanelComponent, reference: referencePanelComponent, markers: markersPanelComponent, templates: templatesPanelComponent, metadata: metadataPanelComponent, production: productionPanelComponent, stockAudio: stockAudioPanelComponent, colorManagement: colorManagementPanelComponent, search: searchPanelComponent }
+                                  history: historyPanelComponent, imageEditor: imageEditorPanelComponent, info: infoPanelComponent, reference: referencePanelComponent, markers: markersPanelComponent, templates: templatesPanelComponent, metadata: metadataPanelComponent, production: productionPanelComponent, stockAudio: stockAudioPanelComponent, colorManagement: colorManagementPanelComponent, search: searchPanelComponent,
+                                  mixer: mixerPanelComponent, clipMixer: clipMixerPanelComponent, scopes: scopesPanelComponent, sound: soundPanelComponent,
+                                  browser: browserPanelComponent, properties: propertiesPanelComponent, motion: motionPanelComponent,
+                                  stockImages: stockImagesPanelComponent, gifs: gifsPanelComponent }
             Ui.panelPool = panelPool
             Ui.mainWindow = win
-            Ui.panelItems = { source: sourcePanel, effectControls: effectControlsPanel, mixer: mixerPanel, clipMixer: clipMixerPanel, lumetri: lumetriPanel,
-                              scopes: scopesPanel, program: programPanel, project: projectPanel, effects: effectsPanel,
-                              graphics: graphicsPanel, text: textPanel, sound: soundPanel, progress: progressPanel, browser: browserPanel,
-                              timecode: timecodePanel, properties: propertiesPanel, motion: motionPanel,
-                              stockImages: stockImagesPanel, gifs: gifSearch, sequenceIndex: sequenceIndexPanel }
+            Ui.panelItems = { source: sourcePanel, effectControls: effectControlsPanel, lumetri: lumetriPanel,
+                              program: programPanel, project: projectPanel, effects: effectsPanel,
+                              graphics: graphicsPanel, text: textPanel, progress: progressPanel,
+                              timecode: timecodePanel, sequenceIndex: sequenceIndexPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'

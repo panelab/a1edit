@@ -12,17 +12,17 @@
   "wait": 400
  },
  {
-  "check": "(() => { const g = propertiesPanel.groups.find(g => g.type === 'colorMode'); return g && g.video && g.params.some(p => p.key === 'chromaOn') && Ui.transitionClipboard.find(propertiesPanel, 'propertiesSectionReset_lumOn') !== null })()",
+  "check": "(() => { const g = Ui.ensurePanel('properties').groups.find(g => g.type === 'colorMode'); return g && g.video && g.params.some(p => p.key === 'chromaOn') && Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesSectionReset_lumOn') !== null })()",
   "note": "Color Mode shows on Video with its Luminance, Chroma and Detail sections"
  },
  {
-  "eval": "propertiesPanel.set('colorMode', 'contrast', 1.5); propertiesPanel.set('colorMode', 'exposure', 0.5)"
+  "eval": "Ui.ensurePanel('properties').set('colorMode', 'contrast', 1.5); Ui.ensurePanel('properties').set('colorMode', 'exposure', 0.5)"
  },
  {
   "wait": 300
  },
  {
-  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(propertiesPanel, 'propertiesSectionReset_lumOn'))"
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesSectionReset_lumOn'))"
  },
  {
   "wait": 300
@@ -42,7 +42,7 @@
   "note": "the section reset is one undo step"
  },
  {
-  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(propertiesPanel, 'property_colorMode_chromaOn'))"
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'property_colorMode_chromaOn'))"
  },
  {
   "wait": 300
@@ -52,7 +52,7 @@
   "note": "a section switches off"
  },
  {
-  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(propertiesPanel, 'propertiesOn_colorMode'))"
+  "click": "Ui.transitionClipboard.at(Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesOn_colorMode'))"
  },
  {
   "wait": 300

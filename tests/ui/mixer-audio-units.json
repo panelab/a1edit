@@ -1,6 +1,6 @@
 [
  {"wait": 1500},
- {"eval": "Ui.showPanel('mixer'); program.seek(12); Ui.transitionClipboard = {}; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name && item.visible) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(mixerPanel); true"},
+ {"eval": "Ui.showPanel('mixer'); program.seek(12); Ui.transitionClipboard = {}; Ui.transitionClipboard.find = (name) => (function f(item) { if (item.objectName === name && item.visible) return item; for (const c of item.children) { const r = f(c); if (r) return r } return null })(Ui.ensurePanel('mixer')); true"},
  {"wait": 300},
  {"check": "Ui.transitionClipboard.find('mixerTimecode').text === timeline.timecode(12)", "note": "the mixer shows timecode"},
  {"eval": "prefs.set('mixerAudioUnits', true); true"},
