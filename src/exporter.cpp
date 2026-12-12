@@ -1642,11 +1642,11 @@ public:
         QByteArray out;
         if (!render(frame, size, QRectF(QPointF(0, 0), QSizeF(size)), &out, false, Qt::black, true))
             return false;
-        const auto near = [&](qsizetype at, int code) { return std::abs(int(uchar(out.at(at))) - code) <= 2; };
+        const auto codeNear = [&](qsizetype at, int code) { return std::abs(int(uchar(out.at(at))) - code) <= 2; };
         const qsizetype luma = qsizetype(size.width()) * size.height();
         // Red: Y 63, Cb 102, Cr 240 on top; blue: Y 32, Cb 240, Cr 118 below.
-        const bool right = out.size() == luma * 3 / 2 && near(0, 63) && near(luma - 1, 32) && near(luma, 102) && near(luma + 1, 240)
-                           && near(out.size() - 2, 240) && near(out.size() - 1, 118);
+        const bool right = out.size() == luma * 3 / 2 && codeNear(0, 63) && codeNear(luma - 1, 32) && codeNear(luma, 102) && codeNear(luma + 1, 240)
+                           && codeNear(out.size() - 2, 240) && codeNear(out.size() - 1, 118);
         if (!right)
             qWarning("GPU NV12 output failed its check on %s; export frames go out as RGBA", qPrintable(m_deviceName));
         return right;
