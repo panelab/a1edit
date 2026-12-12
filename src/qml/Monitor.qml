@@ -199,12 +199,20 @@ Item {
         const a = -g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
         return Qt.point((c * px - sn * py + g.ax) / g.w + 0.5, (sn * px + c * py + g.ay) / g.h + 0.5)
     }
-    // Which effect the mask tools draw on (Premiere 26): the effect picked
-    // in Effect Controls when it's on this clip and takes masks, else none
-    // (-2): the mask is drawn unassigned and waits to be assigned.
+    // Which effect the mask tools draw on: the effect picked in Effect
+    // Controls when it's on this clip and takes masks (Premiere 26), else
+    // the clip's Opacity, so the mask cuts the picture out at once and shows
+    // under Opacity. Drawn unassigned (-2) it did nothing until dragged onto
+    // an effect, and read as a mask that didn't work; the Masks card (picked)
+    // still takes an unassigned one.
     function maskToolEffect(id) {
         const pick = effectControlsPanel.selectedEffect
-        return pick && pick.clipId === id && timeline.effectTakesMasks(id, pick.index) ? pick.index : -2
+        if (pick && pick.clipId === id && timeline.effectTakesMasks(id, pick.index))
+            return pick.index
+        if (pick && pick.clipId === id && ((timeline.clip(id).effects || [])[pick.index] || {}).type === "masks")
+            return -2
+        const opacity = (timeline.clip(id).effects || []).find(e => e.type === "opacity")
+        return opacity ? opacity.index : -2
     }
     function drawOpacityMask(x, y, w, h) {
         const id = opacityMaskTarget()
@@ -2557,6 +2565,13 @@ Item {
                     width: visible ? parent.width : 1
                     height: visible ? parent.height : 1
                     onVisibleChanged: if (visible) requestPaint()
+                    // The picture moved (zoom, pan, a resized panel): drawn
+                    // again where it is now. The outline and its box stayed
+                    // where they were drawn while the frame shrank away.
+                    Connections {
+                        target: view
+                        function onFrameRectChanged() { if (canvas.visible && maskOverlay.geo.w) canvas.requestPaint() }
+                    }
                     property bool showing: true // drawn on (or not yet cleared)
                     onPaint: {
                         const ctx = getContext("2d")
