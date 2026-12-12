@@ -48,6 +48,12 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
   instead of making each late frame and falling further behind: 4K HEVC
   10-bit on a Ryzen 7 3700U laptop plays at 24-26 fps (0.6 fps before).
 - `A1EDIT_PERF=1` logs which decoder (GPU or CPU) each file opened.
+- The mask tools in the toolbar mask the clip's Opacity when no effect is
+  picked in Effect Controls, so the picture is cut out at once and the mask
+  shows under Opacity; with an effect picked (Gaussian Blur, say) they draw
+  on it, as before. Unassigned masks were easy to mistake for broken ones.
+- The line between Effect Controls' properties and its keyframe lanes can
+  be dragged; the width is kept. Double-click puts it back.
 
 ### Fixed
 
@@ -64,6 +70,8 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
   gives them 2 GB of their own: the compatibility report called them short
   of GPU memory. They count as integrated graphics, with the system's
   memory behind them.
+- A mask's outline and handles in the Program Monitor stayed where they
+  were drawn when the monitor zoomed or panned, away from the picture.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
