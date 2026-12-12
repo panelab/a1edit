@@ -1,0 +1,103 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "win.switchWorkspace('editing'); program.seek(45); const id = timeline.topVideoClipAt(45); timeline.selectIds([id]); Ui.showPanel('effectControls'); effectControlsPanel.selectedEffect = null; Ui.transitionClipboard = { id: id, all: function f(o, n, out) { if (!o) return out; if (o.objectName === n && o.visible) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out } }; Ui.tool = 'opacityEllipse'; const r = programPanel.frameRectForTest(); const p = programPanel.mapToItem(null, r.x + r.width * 0.3, r.y + r.height * 0.3); const q = programPanel.mapToItem(null, r.x + r.width * 0.6, r.y + r.height * 0.6); Ui.transitionClipboard.drag = [p.x, p.y, q.x, q.y]; true"
+ },
+ {
+  "drag": "Ui.transitionClipboard.drag"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "Ui.tool = 'selection'; true"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "const C = Ui.transitionClipboard; C.o = C.all(programPanel, 'maskOverlay', [])[0]; C.e = C.all(C.o, 'maskEditArea', [])[0]; C.at = (hx, hy, out) => { const f = C.o.boxFrame(); const q = C.o.boxPoint(f, hx, hy); const p = C.o.mapToItem(null, q.x + hx * (out || 0), q.y + hy * (out || 0)); return [p.x, p.y] }; !!C.e && C.o.boxMode"
+ },
+ {
+  "check": "!!Ui.transitionClipboard.e && Ui.transitionClipboard.o.boxMode",
+  "note": "an ellipse mask shows its bounding box"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(1, 0)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.hover === 'h0' && Ui.transitionClipboard.e.cursorShape === Qt.SizeHorCursor",
+  "note": "a side handle shows the left-right arrow"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(0, 1)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.cursorShape === Qt.SizeVerCursor",
+  "note": "the bottom handle the up-down arrow"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(1, 1)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.cursorShape === Qt.SizeFDiagCursor",
+  "note": "the bottom-right corner the diagonal arrow"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(1, -1)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.cursorShape === Qt.SizeBDiagCursor",
+  "note": "the top-right corner the other diagonal"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(1, 1, 9)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.hover === 'rotate' && Ui.transitionClipboard.all(Ui.transitionClipboard.e, 'maskRotateCursor', []).length === 1",
+  "note": "just past a corner the curved rotate arrow shows"
+ },
+ {
+  "hover": "Ui.transitionClipboard.at(0.5, 0.3)"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.cursorShape === Qt.SizeAllCursor && Ui.transitionClipboard.all(Ui.transitionClipboard.e, 'maskRotateCursor', []).length === 0",
+  "note": "inside the mask the move arrow"
+ },
+ {
+  "eval": "const p = Ui.transitionClipboard.o.mapToItem(null, 4, 4); Ui.transitionClipboard.far = [p.x, p.y]; true"
+ },
+ {
+  "hover": "Ui.transitionClipboard.far"
+ },
+ {
+  "wait": 100
+ },
+ {
+  "check": "Ui.transitionClipboard.e.hover === ''",
+  "note": "away from the mask the tool's own pointer is left alone"
+ },
+ {
+  "quit": 0
+ }
+]
