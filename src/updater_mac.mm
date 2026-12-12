@@ -30,49 +30,6 @@
     (void)updater;
     return self.feed;
 }
-// Sparkle's windows open behind A1Edit's main window (seen with "Ready to
-// Install", which then waits unseen): at each step that shows one, bring
-// Sparkle's windows to the front once, a moment after they appear. Only
-// then, so the main window can be brought back over them by hand.
-- (void)raiseSparkleWindows
-{
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        NSBundle *sparkle = [NSBundle bundleWithPath:[[[NSBundle mainBundle] privateFrameworksPath]
-                                                         stringByAppendingPathComponent:@"Sparkle.framework"]];
-        bool raised = false;
-        for (NSWindow *window in [NSApp windows]) {
-            if (!window.isVisible)
-                continue;
-            id owner = window.windowController ?: window.delegate;
-            if (owner && [NSBundle bundleForClass:[owner class]] == sparkle) {
-                [window makeKeyAndOrderFront:nil];
-                raised = true;
-            }
-        }
-        if (raised)
-            [NSApp activateIgnoringOtherApps:YES];
-    });
-}
-- (void)updater:(id)updater didFindValidUpdate:(id)item
-{
-    (void)updater; (void)item;
-    [self raiseSparkleWindows];
-}
-- (void)updater:(id)updater didDownloadUpdate:(id)item
-{
-    (void)updater; (void)item;
-    [self raiseSparkleWindows];
-}
-- (void)updater:(id)updater didExtractUpdate:(id)item
-{
-    (void)updater; (void)item;
-    [self raiseSparkleWindows];
-}
-- (void)updaterDidNotFindUpdate:(id)updater
-{
-    (void)updater;
-    [self raiseSparkleWindows];
-}
 @end
 
 static NSString *frameworkPath()
@@ -87,6 +44,31 @@ bool a1editSparkleBundled()
 
 // Sparkle keeps its delegate weakly.
 static A1SparkleDelegate *g_delegate = nil;
+static id g_windowObserver = nil;
+
+// Sparkle's windows opened behind A1Edit's main window ("Ready to Install"
+// then waited unseen). Each one, when it first shows, floats over A1Edit's
+// windows the way a palette does, and hides while another app is in front.
+// It takes no keyboard focus and doesn't bring A1Edit forward: a Return
+// meant for another app must never press "Install".
+static void floatSparkleWindows(NSBundle *sparkle)
+{
+    g_windowObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSWindowDidChangeOcclusionStateNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+                    NSWindow *window = note.object;
+                    if (![window isKindOfClass:[NSWindow class]] || !window.isVisible || window.level != NSNormalWindowLevel)
+                        return;
+                    id owner = window.windowController ?: window.delegate;
+                    if (!owner || ![[NSBundle bundleForClass:[owner class]].bundlePath isEqualToString:sparkle.bundlePath])
+                        return;
+                    window.level = NSFloatingWindowLevel;
+                    window.hidesOnDeactivate = YES;
+                    [window orderFront:nil];
+                }];
+}
 
 void *a1editSparkleStart(const QString &feed, bool automatic)
 {
@@ -100,6 +82,7 @@ void *a1editSparkleStart(const QString &feed, bool automatic)
         Class cls = NSClassFromString(@"SPUStandardUpdaterController");
         if (!cls)
             return nullptr;
+        floatSparkleWindows(bundle);
         g_delegate = [A1SparkleDelegate new];
         g_delegate.feed = feed.toNSString();
         id<A1SparkleController> controller = [(id<A1SparkleController>)[cls alloc] initWithStartingUpdater:YES
