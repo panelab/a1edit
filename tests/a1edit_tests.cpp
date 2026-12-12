@@ -155,10 +155,12 @@ QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSiz
 #include "klipy.h"
 #include "openverse.h"
 #include "settings.h"
+#include "machinebench.h"
 #include "videodecoder.h"
 #include "voiceover.h"
 #include "voicesession.h"
 #include "audioout.h"
+#include "updater.h"
 
 namespace {
 
@@ -2966,6 +2968,55 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
 #endif
     }
 
+    void pausedOpeningDefersTheGpuDecoder()
+    {
+        // #68: a clip opened paused (a monitor at rest, a preroll ahead of
+        // playback) opens no GPU decoder: its frames come from the software
+        // twin, and the GPU decoder opens when a frame first needs it.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString hevc = dir.filePath("twin.mp4"), h264 = dir.filePath("plain.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=2", "-c:v", "libx265", "-x265-params", "log-level=error",
+                        "-pix_fmt", "yuv420p", hevc}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", h264}));
+        auto same = [](const VideoFramePtr &a, const VideoFramePtr &b) {
+            if (!a || !b || a->width != b->width || a->height != b->height || a->format != b->format)
+                return false;
+            for (int y = 0; y < a->height; ++y)
+                if (std::memcmp(a->data(0) + qsizetype(y) * a->stride(0), b->data(0) + qsizetype(y) * b->stride(0), size_t(a->width)) != 0)
+                    return false;
+            return true;
+        };
+        VideoDecoder plain(hevc, false);
+        VideoDecoder paused(hevc, true, true);
+        QVERIFY(paused.isOpen());
+        // HEVC is worth the GPU on any machine (hardwarePays), so it waits.
+        QVERIFY(paused.isHardwarePending());
+        QVERIFY(!paused.isHardware());
+        paused.setPreferSoftware(true);
+        for (const qint64 us : {0LL, 1'200'000LL, 400'000LL}) {
+            QVERIFY2(same(paused.frame(us), plain.frame(us)), qPrintable(QString::number(us)));
+            QVERIFY(paused.isHardwarePending()); // scrubbing never opened it
+        }
+        // Playing on from the pause stays in the twin while it keeps up
+        // (a 320x180 clip always does).
+        paused.setPreferSoftware(false);
+        QVERIFY(same(paused.frame(440'000), plain.frame(440'000)));
+        QVERIFY(paused.isHardwarePending());
+        // A still or thumbnail request opens the decoder itself: on a GPU if
+        // there is one, else in software, the same picture.
+        QCOMPARE(paused.frameAt(800'000).size(), plain.frameAt(800'000).size());
+        QVERIFY(!paused.isHardwarePending());
+        QVERIFY(paused.isOpen());
+        // Not asked to defer: as before, opened at once.
+        QVERIFY(!VideoDecoder(hevc, true).isHardwarePending());
+        // H.264 that software decodes quicker (up to 1080p on more than four
+        // cores) never waits for a GPU decoder, so it gets no twin either.
+        const bool gpuWorthIt = VideoDecoder::hardwarePays(AV_CODEC_ID_H264, 320, 180);
+        QCOMPARE(VideoDecoder(h264, true, true).isHardwarePending(), gpuWorthIt);
+    }
+
     void machineClassAndBudgets()
     {
         // Low: four threads or fewer, under 7 GB, or a small graphics card.
@@ -2977,6 +3028,29 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(Settings::machineClassFor(8, 16, -1, false), QStringLiteral("mid"));
         QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("high"));
         QCOMPARE(Settings::machineClassFor(16, 32, 8192, true), QStringLiteral("mid"));
+
+        // The first-start benchmark (#115): both bundled clips decode, and
+        // a machine too slow for 1080p rates low however much it has.
+        {
+            const machinebench::Result before = machinebench::stored();
+            const auto restore = qScopeGuard([before] { machinebench::setStored(before); });
+            QElapsedTimer clock;
+            clock.start();
+            const machinebench::Result measured = machinebench::run();
+            QVERIFY2(measured.valid(), "the bundled H.264 and HEVC clips didn't decode");
+            qInfo("First-start benchmark: H.264 %.0f fps, HEVC %.0f fps, %lld ms in all", measured.h264Fps, measured.hevcFps,
+                  static_cast<long long>(clock.elapsed()));
+            QVERIFY(!machinebench::slow({200, 150}));
+            QVERIFY(machinebench::slow({50, 150}));
+            QVERIFY(machinebench::slow({200, 40}));
+            QVERIFY(!machinebench::slow({}));
+            machinebench::setStored({50, 40});
+            QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("low"));
+            const QVariantList issues = Settings::compatibilityIssues(false);
+            QVERIFY(std::any_of(issues.cbegin(), issues.cend(), [](const QVariant &i) { return i.toMap().value("id") == "cpu-slow"; }));
+            machinebench::setStored({200, 150});
+            QCOMPARE(Settings::machineClassFor(16, 32, 8192, false), QStringLiteral("high"));
+        }
 
         // Caches: full size with 12 GB for A1Edit, a quarter at least, half
         // under memory pressure.
@@ -3856,6 +3930,143 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
             // Black & White turns pure red into a dark grey on either renderer.
             QVERIFY2(qAbs(c.red() - c.green()) < 25 && c.red() > 20 && c.red() < 120, qPrintable(c.name() + " " + renderer));
         }
+    }
+
+    void gpuNv12Export()
+    {
+        // #77: exports to GPU encoders get NV12 made on the GPU (nv12.frag),
+        // with Exporter::rgbaToNv12 doing the same on the CPU.
+        auto nv12Of = [](const QImage &picture) {
+            const QImage rgba = picture.convertToFormat(QImage::Format_RGBA8888);
+            QByteArray out(qsizetype(rgba.width()) * rgba.height() * 3 / 2, 0);
+            QByteArray tight(qsizetype(rgba.width()) * rgba.height() * 4, 0);
+            for (int y = 0; y < rgba.height(); ++y)
+                std::memcpy(tight.data() + qsizetype(y) * rgba.width() * 4, rgba.constScanLine(y), size_t(rgba.width()) * 4);
+            Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(tight.constData()), rgba.size(), reinterpret_cast<uchar *>(out.data()));
+            return out;
+        };
+        // BT.709 limited range: black 16, white 235, the primaries' codes.
+        const QList<std::tuple<QColor, int, int, int>> codes{
+            {Qt::black, 16, 128, 128}, {Qt::white, 235, 128, 128}, {QColor(255, 0, 0), 63, 102, 240},
+            {QColor(0, 255, 0), 173, 42, 26}, {QColor(0, 0, 255), 32, 240, 118}};
+        for (const auto &[color, y, u, v] : codes) {
+            QImage flat(4, 2, QImage::Format_RGBA8888);
+            flat.fill(color);
+            const QByteArray out = nv12Of(flat);
+            QCOMPARE(int(uchar(out[0])), y);
+            QCOMPARE(int(uchar(out[8])), u);
+            QCOMPARE(int(uchar(out[9])), v);
+        }
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Against FFmpeg's own conversion, the one the export did before
+        // (scale=out_color_matrix=bt709:out_range=tv): the same picture
+        // within rounding, chroma within its sample siting.
+        QTemporaryDir dir;
+        const QSize size(320, 180);
+        QImage card(size, QImage::Format_RGBA8888);
+        {
+            QPainter painter(&card);
+            QLinearGradient gradient(0, 0, size.width(), size.height());
+            gradient.setColorAt(0, QColor(220, 30, 40));
+            gradient.setColorAt(0.5, QColor(30, 200, 90));
+            gradient.setColorAt(1, QColor(40, 60, 230));
+            painter.fillRect(card.rect(), gradient);
+            painter.fillRect(QRect(40, 40, 80, 60), Qt::white);
+            painter.fillRect(QRect(200, 100, 60, 50), Qt::black);
+        }
+        QFile raw(dir.filePath("card.rgba"));
+        QVERIFY(raw.open(QIODevice::WriteOnly));
+        for (int y = 0; y < size.height(); ++y)
+            raw.write(reinterpret_cast<const char *>(card.constScanLine(y)), size.width() * 4);
+        raw.close();
+        const QString theirs = dir.filePath("card.nv12");
+        QVERIFY(ffmpeg({"-f", "rawvideo", "-pix_fmt", "rgba", "-s", "320x180", "-i", raw.fileName(), "-vf",
+                        "scale=out_color_matrix=bt709:out_range=tv,format=nv12", "-f", "rawvideo", theirs}));
+        QFile theirFile(theirs);
+        QVERIFY(theirFile.open(QIODevice::ReadOnly));
+        const QByteArray expected = theirFile.readAll(), mine = nv12Of(card);
+        QCOMPARE(mine.size(), expected.size());
+        const qsizetype lumaBytes = qsizetype(size.width()) * size.height();
+        double luma = 0, chroma = 0;
+        for (qsizetype i = 0; i < mine.size(); ++i)
+            (i < lumaBytes ? luma : chroma) += std::abs(int(uchar(mine[i])) - int(uchar(expected[i])));
+        luma /= lumaBytes;
+        chroma /= mine.size() - lumaBytes;
+        QVERIFY2(luma < 0.6, qPrintable(QString::number(luma)));
+        QVERIFY2(chroma < 1.5, qPrintable(QString::number(chroma)));
+
+        // Only when nothing needs the RGBA frame on the way to the encoder.
+        Exporter::Settings plain;
+        const Exporter::Preset nvenc = Exporter::presetById("h264_nvenc");
+        const QSize hd(1920, 1080);
+        QVERIFY(Exporter::nv12Fits(nvenc, plain, hd, hd));
+        QVERIFY(!Exporter::nv12Fits(nvenc, plain, hd, QSize(3840, 2160))); // scaled down by ffmpeg
+        QVERIFY(!Exporter::nv12Fits(nvenc, plain, QSize(1921, 1080), QSize(1921, 1080)));
+        for (auto change : QList<std::function<void(Exporter::Settings &)>>{
+                 [](Exporter::Settings &s) { s.alpha = true; }, [](Exporter::Settings &s) { s.maxDepth = true; },
+                 [](Exporter::Settings &s) { s.colorSpace = "rec2100pq"; }, [](Exporter::Settings &s) { s.fieldOrder = "upper"; },
+                 [](Exporter::Settings &s) { s.cropLeft = 8; },
+                 [](Exporter::Settings &s) { s.effects = true; s.timecodeOverlay = true; },
+                 [](Exporter::Settings &s) { s.effects = true; s.videoLimiter = true; }}) {
+            Exporter::Settings changed;
+            change(changed);
+            QVERIFY(!Exporter::nv12Fits(nvenc, changed, hd, hd));
+        }
+        const Exporter::Preset x264 = Exporter::presetById("h264");
+        QVERIFY(!Exporter::nv12Fits(x264, plain, hd, hd)); // a CPU encoder: as before
+        qputenv("A1EDIT_GPU_NV12", "1");
+        QVERIFY(Exporter::nv12Fits(x264, plain, hd, hd));
+        // The whole way, when the GPU renders: the same frame through NV12
+        // and through RGBA (A1EDIT_GPU=on lets a software rasterizer do it).
+        TimelineState state = nightWith("vrSharpen", {{"amount", 0}});
+        QString renderer;
+        const QImage viaNv12 = exported(state, 0, 20, "nv12-on.mp4", &renderer);
+        qunsetenv("A1EDIT_GPU_NV12");
+        if (renderer != "GPU") {
+            qInfo("no GPU export here (%s); NV12 checked on the CPU only", qPrintable(renderer));
+            return;
+        }
+        const QImage viaRgba = exported(state, 0, 20, "nv12-off.mp4");
+        QVERIFY(!viaNv12.isNull() && !viaRgba.isNull());
+        const double difference = meanDifference(viaNv12, viaRgba);
+        QVERIFY2(difference < 1.5, qPrintable(QString::number(difference)));
+        // Upright: the top-left quarter matches, not just the average.
+        const double corner = meanDifference(viaNv12.copy(0, 0, 160, 90), viaRgba.copy(0, 0, 160, 90));
+        QVERIFY2(corner < 2.5, qPrintable(QString::number(corner)));
+        qInfo("NV12 against RGBA through the GPU: %.2f on average, %.2f top left", difference, corner);
+#ifdef Q_OS_LINUX
+        // A1EDIT_BENCH: 100 frames at 1080p each way; wall time, and the CPU
+        // this process and ffmpeg used.
+        if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            TimelineState big = TimelineState::makeDefault();
+            big.width = 1920;
+            big.height = 1080;
+            big.placeSynthetic("bars", 0, 0, -1, 100);
+            for (const bool on : {false, true, false, true}) {
+                if (on)
+                    qputenv("A1EDIT_GPU_NV12", "1");
+                rusage self0{}, kids0{}, self1{}, kids1{};
+                getrusage(RUSAGE_SELF, &self0);
+                getrusage(RUSAGE_CHILDREN, &kids0);
+                QElapsedTimer timer;
+                timer.start();
+                QString error;
+                QVERIFY2(Exporter::run(single(big), 0, 100, m_media.filePath("nv12-bench.mp4"), "h264", [](double) { return true; }, &error, true),
+                         qPrintable(error));
+                const double wall = timer.nsecsElapsed() / 1e6;
+                getrusage(RUSAGE_SELF, &self1);
+                getrusage(RUSAGE_CHILDREN, &kids1);
+                qunsetenv("A1EDIT_GPU_NV12");
+                const auto ms = [](const rusage &a, const rusage &b) {
+                    return (b.ru_utime.tv_sec - a.ru_utime.tv_sec + b.ru_stime.tv_sec - a.ru_stime.tv_sec) * 1000.0
+                           + (b.ru_utime.tv_usec - a.ru_utime.tv_usec + b.ru_stime.tv_usec - a.ru_stime.tv_usec) / 1000.0;
+                };
+                qInfo("1080p x 100, %s: %.0f ms, this process %.0f ms CPU, ffmpeg %.0f ms CPU", on ? "NV12" : "RGBA", wall,
+                      ms(self0, self1), ms(kids0, kids1));
+            }
+        }
+#endif
     }
 
     void captionsBurnInAndSrt()
@@ -14205,6 +14416,39 @@ private slots:
         QCOMPARE(many[499].audio.size(), 4);
     }
 
+    // Updates offer only what is newer, in Sparkle's order (updater.h).
+    void updateVersionsAndAppcast()
+    {
+        using updates::compareVersions;
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.2-beta"), 1);
+        QCOMPARE(compareVersions("0.0.2-beta", "0.0.3-beta"), -1);
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.3-beta"), 0);
+        QCOMPARE(compareVersions("0.0.3", "0.0.3-beta"), 1);
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.3"), -1);
+        QCOMPARE(compareVersions("0.0.10", "0.0.9"), 1);
+        QCOMPARE(compareVersions("1.0.1", "1.0"), 1);
+        QCOMPARE(compareVersions("0.1.0-rc.1", "0.1.0-beta"), 1);
+        const QByteArray xml =
+            "<?xml version=\"1.0\"?>\n"
+            "<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\" xmlns:a1edit=\"https://github.com/panelab/a1edit/appcast\">\n"
+            " <channel>\n"
+            "  <item><sparkle:version>0.0.4-beta</sparkle:version><link>https://example.com/v4</link>\n"
+            "   <description><![CDATA[<p>Four</p>]]></description>\n"
+            "   <enclosure url=\"https://example.com/a4.AppImage\" length=\"12\" a1edit:sha256=\"ABCDEF\"/></item>\n"
+            "  <item><enclosure url=\"https://example.com/a3.AppImage\" sparkle:version=\"0.0.3-beta\" length=\"10\"/></item>\n"
+            " </channel>\n"
+            "</rss>\n";
+        const updates::Item item = updates::parseAppcast(xml);
+        QCOMPARE(item.version, QString("0.0.4-beta"));
+        QCOMPARE(item.url, QUrl("https://example.com/a4.AppImage"));
+        QCOMPARE(item.length, 12);
+        QCOMPARE(item.sha256, QString("abcdef"));
+        QCOMPARE(item.notes, QString("<p>Four</p>"));
+        QCOMPARE(item.page, QUrl("https://example.com/v4"));
+        QVERIFY(updates::parseAppcast("not xml").version.isEmpty());
+        QVERIFY(updates::platformId().contains('-'));
+    }
+
     void compatibilityReportGpuAndOs()
     {
         // GPU memory from the kernel's DRM files: amdgpu's VRAM, Intel
@@ -14250,6 +14494,12 @@ private slots:
         QCOMPARE(igpu[0].usableMb(), qint64(4096));
         QCOMPARE(igpu[0].vendorName(), QString("Intel"));
 #endif
+        // The Ryzen Vega APUs that hang on Direct3D 11, by id alone: a
+        // 3700U (15d8) given 2 GB by its firmware is still one.
+        QVERIFY(gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x15d8));
+        QVERIFY(gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x1638));
+        QVERIFY(!gpuinfo::hangsOnDirect3D11(gpuinfo::kAmd, 0x73bf)); // a discrete RX 6800
+        QVERIFY(!gpuinfo::hangsOnDirect3D11(gpuinfo::kIntel, 0x15d8));
         // Integrated graphics are judged by the RAM behind them: no "0.5 GB,
         // below the minimum" for a Ryzen G with 16 GB.
         QVERIFY(Settings::gpuMemoryIssue(512, true, 16.0).isEmpty());
@@ -14272,6 +14522,9 @@ private slots:
         QVERIFY(!Settings::osIssue("windows", 6, 1, 7601).isEmpty());
         QVERIFY(!Settings::osIssue("macos", 11, 7, 0).isEmpty());
         QVERIFY(Settings::osIssue("macos", 14, 0, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 12, 7, 0).isEmpty());
+        QVERIFY(!Settings::osIssue("macos", 13, 2, 1).isEmpty());
+        QVERIFY(Settings::osIssue("macos", 13, 3, 0).isEmpty());
         QVERIFY(!Settings::osIssue("linux", 4, 19, 0).isEmpty());
         QVERIFY(Settings::osIssue("linux", 6, 8, 0).isEmpty());
         QVERIFY(Settings::osIssue("windows", 10, 0, 17134).value("detail").toString().contains("1809"));
@@ -17171,6 +17424,64 @@ private slots:
             for (int x = 0; x < fallback.width(); ++x)
                 any += qAlpha(fallback.pixel(x, y)) > 64;
         QVERIFY(any > 100);
+    }
+
+    void heavyFxDrawnInBands()
+    {
+        // #92: a heavy pass is cut into horizontal bands by its texture
+        // reads, so no single draw runs long enough to trip Windows' GPU
+        // timeout on hardware that can't preempt mid-draw.
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 4), 1);            // a cheap pass
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 2 * 12 + 2), 2);   // Glow, 25 taps
+        QCOMPARE(GpuRenderer::fxBands(QSize(1920, 1080), 96), 6);           // Camera Blur
+        QCOMPARE(GpuRenderer::fxBands(QSize(7680, 4320), 96), 95);          // at 8K, 35 M reads a band
+        QCOMPARE(GpuRenderer::fxBands(QSize(64, 20), 1 << 20), 2);          // one band per 8 rows at most
+        QCOMPARE(GpuRenderer::fxBands(QSize(64, 4), 1 << 20), 1);
+        // The bands tile the frame: the picture is the same, byte for byte,
+        // drawn whole or in a band every 8 rows (on Vulkan when there is one).
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        int compared = 0;
+        for (const auto &[type, params] : QList<QPair<QString, QVariantMap>>{
+                 {"cameraBlur", {{"percent", 60}}}, {"glow", {{"radius", 30}, {"threshold", 40}}}, {"bokehBlur", {{"radius", 12}}}}) {
+            const FrameLayers frame = compositor.layers(nightWith(type, params), 10, 1.0);
+            const QImage whole = gpuPicture(frame, size);
+            if (whole.isNull())
+                break;
+            GpuRenderer::setFxBandReads(1);
+            const QImage banded = gpuPicture(frame, size);
+            GpuRenderer::setFxBandReads(0);
+            QVERIFY2(banded == whole, qPrintable(type));
+            QVERIFY2(meanDifference(whole, gpuPicture(compositor.layers(nightWith("vrSharpen", {{"amount", 0}}), 10, 1.0), size)) > 1,
+                     qPrintable(type + " changed nothing"));
+            ++compared;
+        }
+        if (!compared)
+            qInfo("no Vulkan under this platform; only the band counts were checked");
+        // A1EDIT_BENCH: Camera Blur at 1080p in one draw against its bands.
+        if (compared && qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
+            TimelineState big = TimelineState::makeDefault();
+            big.width = 1920;
+            big.height = 1080;
+            const int id = big.placeSynthetic("bars", 0, 0, -1, 30).first();
+            big.addEffect(id, "cameraBlur");
+            big.find(id)->effects.last().params["percent"] = Param{60, {}};
+            const FrameLayers frame = compositor.layers(big, 10, 1.0);
+            QCOMPARE(frame.layers.value(0).size.toSize(), QSize(1920, 1080));
+            for (const qint64 reads : {qint64(1) << 40, qint64(0)}) {
+                GpuRenderer::setFxBandReads(reads);
+                gpuPicture(frame, QSize(1920, 1080));
+                QElapsedTimer timer;
+                timer.start();
+                for (int i = 0; i < 10; ++i)
+                    gpuPicture(frame, QSize(1920, 1080));
+                qInfo("camera blur 1080p, %d band(s): %.1f ms a frame", GpuRenderer::fxBands(QSize(1920, 1080), 96),
+                      timer.nsecsElapsed() / 10e6);
+            }
+            GpuRenderer::setFxBandReads(0);
+        }
     }
 
     void glowAndParticlesOnBothRenderers()

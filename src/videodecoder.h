@@ -107,7 +107,13 @@ using VideoFramePtr = std::shared_ptr<const VideoFrame>;
 // the codec allows and falls back to software on any failure.
 class VideoDecoder {
 public:
-    explicit VideoDecoder(const QString &path, bool hardware = true);
+    // deferHardware: opened paused (a monitor at rest, a preroll ahead of
+    // playback), a stream that would decode on the GPU opens no hardware
+    // decoder yet. Its frames come from the software twin, which seeks far
+    // quicker; the hardware decoder opens the first time a frame needs it,
+    // when playback has outgrown the twin. Preroll opened both for every
+    // clip in the next 1.5 s, holding GPU decoder sessions (#68).
+    explicit VideoDecoder(const QString &path, bool hardware = true, bool deferHardware = false);
     // Stepping back keeps the frames decoded on the way (up to 384 MB) for
     // the monitors' frame-by-frame scrubbing. Thumbnail decoders turn it
     // off: they jump about a file and never read those frames back.
@@ -124,6 +130,7 @@ public:
 
     bool isOpen() const { return m_open; }
     bool isHardware() const { return m_hardware; }
+    bool isHardwarePending() const { return m_hardwarePending; } // deferHardware, not opened yet
     bool isStill() const { return m_still; }
     QString error() const { return m_error; }
     QSize displaySize() const { return m_display; }
@@ -183,6 +190,9 @@ private:
     void closeCodec();
     void seek(qint64 us);
     bool decodeInto(AVFrame *frame, qint64 *us);
+    // A hardware frame copied to memory, in place; false when that failed
+    // and the decoder went over to software.
+    bool download(AVFrame *frame);
     // Reopens on the CPU and goes back to `us` (the frame being asked
     // for, not the last seek, which may be minutes behind).
     void fallBackToSoftware();
@@ -239,6 +249,8 @@ private:
 
     bool m_open = false;
     bool m_hardware = false;
+    bool m_hardwarePending = false; // deferHardware: the GPU decoder opens on first need
+    bool openPending();             // opens it (software if the GPU refuses); false when nothing opens
     bool m_still = false;
     bool m_stillTried = false; // the probe's queued packet was tried
     bool m_inputDone = false;

@@ -106,7 +106,9 @@
 #include "theme.h"
 #include "timeline.h"
 #include "translator.h"
+#include "transitions.h"
 #include "trimcursors.h"
+#include "updater.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -393,9 +395,7 @@ int main(int argc, char *argv[])
     };
     // The Radeon Vega chips in Ryzen 2000G-5000G hang on Direct3D 11 and run
     // Vulkan: start them there rather than finding out by hanging twice.
-    if (const gpuinfo::Adapter first = gpuinfo::adapters().value(0);
-        first.vendorId == gpuinfo::kAmd && first.integrated
-        && QList<quint32>{0x15d8, 0x15dd, 0x1636, 0x1638, 0x164c, 0x15e7}.contains(first.deviceId))
+    if (gpuinfo::vulkanBeforeDirect3D11())
         chain.move(2, 0);
 #elif defined(Q_OS_MACOS)
     chain = {{QStringLiteral("ui"), QSGRendererInterface::Unknown, QStringLiteral("Metal")}};
@@ -449,7 +449,9 @@ int main(int argc, char *argv[])
 #endif
         }
         if (step.api != QSGRendererInterface::Unknown) {
-            qWarning().noquote() << "Drawing with" << step.name << "rather than the default:" << uiGpuProblem;
+            // Empty when no step failed: a Vega that starts on Vulkan by rule.
+            qWarning().noquote() << "Drawing with" << step.name << "rather than the default:"
+                                 << (uiGpuProblem.isEmpty() ? QStringLiteral("this GPU hangs on Direct3D 11") : uiGpuProblem);
             QQuickWindow::setGraphicsApi(step.api);
         }
         uiStep = step.id;
@@ -1048,16 +1050,21 @@ int main(int argc, char *argv[])
 
     auto syncSequence = [&] {
         const SequenceSet scene = timeline.scene();
-        // The monitors compile the transition pipelines ahead of playback
-        // only once a sequence has a transition to play.
-        bool transitions = false;
-        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && !transitions; ++it)
-            for (const Clip &clip : it->clips)
-                if (clip.transIn > 0 || clip.transOut > 0) {
-                    transitions = true;
-                    break;
-                }
-        GpuRenderer::setTransitionsExpected(transitions);
+        // The monitors compile a transition shader's pipelines ahead of
+        // playback only once a sequence has a transition it draws.
+        int families = 0;
+        auto note = [&](qint64 length, const QString &type, const QVariantMap &settings) {
+            const QString drawn = transitions::drawnType(type, settings);
+            if (length > 0 && transitions::twoSided(drawn))
+                if (const transitions::Info *info = transitions::find(drawn))
+                    families |= 1 << transitions::shaderFamily(info->kind);
+        };
+        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && families != 7; ++it)
+            for (const Clip &clip : it->clips) {
+                note(clip.transIn, clip.transInType, clip.transInSettings);
+                note(clip.transOut, clip.transOutType, clip.transOutSettings);
+            }
+        GpuRenderer::setTransitionFamilies(families);
         program.setScene(scene);
         exporter.setScene(scene);
         PreviewCache::instance()->setScene(scene);
@@ -1260,6 +1267,8 @@ int main(int argc, char *argv[])
     prefs.watch(&app, applyCursorSize);
     QObject::connect(&desktopAccess, &DesktopAccess::changed, &app, applyCursorSize);
     context->setContextProperty("trimCursors", &trimCursors);
+    static Updater updater(&prefs);
+    context->setContextProperty("updater", &updater);
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
@@ -1389,6 +1398,10 @@ int main(int argc, char *argv[])
 #endif
     engine.load(QUrl("qrc:/qml/Main.qml"));
     windowFilters->installOnAll();
+    // Updates (packaged builds): Sparkle, WinSparkle or the AppImage's own
+    // check start once the window is up; scripted runs never check.
+    if (qEnvironmentVariableIsEmpty("A1EDIT_SCRIPT"))
+        QTimer::singleShot(5000, &app, [] { updater.start(); });
 #ifdef Q_OS_MACOS
     // A1EDIT_BENCH_IMPORT=<folder>: opens Import on that folder and reports
     // how long the panel took to show and how long the main thread was held

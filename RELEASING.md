@@ -52,6 +52,18 @@ platforms. Re-run the failed jobs from the workflow run's page (or
 `gh run rerun <run-id> --failed`): the missing packages are added to the
 same release and `SHA256SUMS.txt` is refreshed.
 
+## Updates
+
+The release job also writes one update feed per package,
+`appcast-<platform>.xml` (`bin/make-appcast`), which installed copies read
+from the latest release (`src/updater.h`). Each package in a feed is signed
+with the EdDSA key in the `SPARKLE_ED_PRIVATE_KEY` repository secret;
+the public half is `assets/sparkle-public-key.txt` and `kPublicKey` in
+`src/updater.cpp`. Without the secret no feed is written and nobody is
+offered the release. Keep a copy of the private key somewhere safe: a
+release signed with a new key is refused by every installed copy, so a lost
+key means everyone downloads the next version by hand.
+
 The packages bundle ONNX Runtime 1.22.0 (`bin/fetch-onnxruntime`, and the
 Windows script), checked against the same SHA-256 sums as the app's own
 download in `src/aimodels.cpp`; change both together.

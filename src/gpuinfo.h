@@ -72,6 +72,17 @@ QList<quint32> vendorIds();
 QVariantList toVariant();
 
 bool isVirtualVendor(quint32 vendorId);
+// The Radeon Vega iGPUs of Ryzen 2000G-5000G and 2000U-5000U (Raven Ridge,
+// Picasso, Renoir, Lucienne, Cezanne): Direct3D 11 starts on them and then
+// never finishes a frame (the interface hung at its first, an export's first
+// offscreen frame waited out its 60 s), while Vulkan runs. The adapter's
+// PCI ids (whatever memory the firmware gives the chip); the machine's
+// first adapter for vulkanBeforeDirect3D11().
+bool hangsOnDirect3D11(quint32 vendorId, quint32 deviceId);
+// Windows: whether to draw through Vulkan before Direct3D 11, for the
+// first adapter (the one Windows draws the desktop on). A1EDIT_D3D11=on
+// keeps Direct3D 11 first.
+bool vulkanBeforeDirect3D11();
 QString vendorNameOf(quint32 vendorId);
 
 }

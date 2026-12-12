@@ -20,6 +20,11 @@
     <string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
     <key>CFBundleVersion</key>
     <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+    <!-- The oldest macOS it starts on: what the bundled ONNX Runtime needs
+         (bin/package-macos.sh builds for it; CI fails on a library that
+         asks for more). Finder says so instead of the app failing to open. -->
+    <key>LSMinimumSystemVersion</key>
+    <string>13.3</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>

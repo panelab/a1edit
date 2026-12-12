@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 
+#include <QFileInfo>
 #include <QElapsedTimer>
 #include "mediainfo.h"
 
@@ -28,7 +29,7 @@ constexpr qint64 kForwardDecodeLimitUs = 3'000'000;
 constexpr int kMaxFramesPerRequest = 20'000;
 }
 
-VideoDecoder::VideoDecoder(const QString &path, bool hardware)
+VideoDecoder::VideoDecoder(const QString &path, bool hardware, bool deferHardware)
     : m_path(path)
 {
     if (imageseq::isPattern(path)) {
@@ -116,9 +117,27 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware)
         m_error = "out of memory";
         return;
     }
+    if (hardware && deferHardware && !m_still && !hardwareFailedFor(m_path)
+        && hardwarePays(par->codec_id, par->width, par->height)) {
+        // Only when the GPU would really take it: otherwise the software
+        // decoder opens now, as it would have, and no twin is made.
+        m_hardwarePending = true;
+        m_open = true;
+        return;
+    }
     if (!openCodec(hardware && !m_still) && !(hardware && openCodec(false)))
         return;
     m_open = true;
+}
+
+bool VideoDecoder::openPending()
+{
+    if (!m_hardwarePending)
+        return m_open;
+    m_hardwarePending = false;
+    if (!openCodec(true) && !openCodec(false))
+        m_open = false;
+    return m_open;
 }
 
 VideoDecoder::~VideoDecoder()
@@ -298,6 +317,9 @@ bool VideoDecoder::openCodec(bool hardware)
         m_codec->hw_device_ctx = hardwareDevice;
         m_codec->get_format = &VideoDecoder::pickFormat;
         m_codec->opaque = this;
+        // The current and the next frame are held on the GPU (download()):
+        // room for both beyond what the decoder itself keeps.
+        m_codec->extra_hw_frames = 3;
         m_hwFormat = hardwareFormat;
         m_hwType = int(hardwareType);
         m_hardware = true;
@@ -334,6 +356,15 @@ bool VideoDecoder::openCodec(bool hardware)
     }
     m_inputDone = false;
     m_eof = false;
+    // A1EDIT_PERF: which decoder each file got, to tell a slow GPU decode
+    // from a stream that went to the CPU (the hardware limit, a failed
+    // device, a deferred opening that never happened).
+    static const bool perf = qEnvironmentVariableIntValue("A1EDIT_PERF") > 0;
+    if (perf)
+        qInfo("decoder %s: %s %s, %d thread(s), %d hardware / %d software open%s", qPrintable(QFileInfo(m_path).fileName()),
+              decoder->name, m_hardware ? av_hwdevice_get_type_name(AVHWDeviceType(m_hwType)) : "software",
+              m_codec->thread_count, g_hardwareDecoders.load(), g_softwareDecoders.load(),
+              isBackgroundThread() ? " (background)" : "");
     return true;
 }
 
@@ -406,22 +437,12 @@ bool VideoDecoder::decodeInto(AVFrame *frame, qint64 *us)
                 fallBackToSoftware();
                 return false;
             }
-            if (m_hardware && frame->format == m_hwFormat) {
-                av_frame_unref(m_transfer);
-                if (av_hwframe_transfer_data(m_transfer, frame, 0) < 0) {
-                    av_frame_unref(frame);
-                    m_hwErrored = true;
-                    fallBackToSoftware();
-                    return false;
-                }
-                if (!m_hwReported) {
-                    m_hwReported = true;
-                    ff::hardwareDecodeResult(AVHWDeviceType(m_hwType), true);
-                }
-                av_frame_copy_props(m_transfer, frame);
-                av_frame_unref(frame);
-                av_frame_move_ref(frame, m_transfer);
-            }
+            // A hardware frame stays on the GPU until it is looked at
+            // (download()): frames decoded on the way to a later one, while
+            // playback catches up or a seek runs on from a keyframe, were
+            // each copied to memory and thrown away, 25 MB a 4K 10-bit
+            // frame, which on an APU reading back from the GPU took longer
+            // than decoding it.
             qint64 pts = frame->best_effort_timestamp;
             if (pts == AV_NOPTS_VALUE)
                 pts = frame->pts;
@@ -574,6 +595,27 @@ bool VideoDecoder::position(qint64 us)
     return m_hasCur;
 }
 
+bool VideoDecoder::download(AVFrame *frame)
+{
+    if (!m_hardware || frame->format != m_hwFormat || m_hwFormat == AV_PIX_FMT_NONE)
+        return true;
+    av_frame_unref(m_transfer);
+    if (av_hwframe_transfer_data(m_transfer, frame, 0) < 0) {
+        av_frame_unref(m_transfer);
+        m_hwErrored = true;
+        fallBackToSoftware(); // seeks again: the caller's frame is gone
+        return false;
+    }
+    if (!m_hwReported) {
+        m_hwReported = true;
+        ff::hardwareDecodeResult(AVHWDeviceType(m_hwType), true);
+    }
+    av_frame_copy_props(m_transfer, frame);
+    av_frame_unref(frame);
+    av_frame_move_ref(frame, m_transfer);
+    return true;
+}
+
 VideoDecoder *VideoDecoder::sequenceStill(qint64 us)
 {
     const qint64 index = qint64(std::floor(qMax<qint64>(0, us) * m_sequenceFps / 1e6 + 1e-3));
@@ -619,6 +661,7 @@ qint64 VideoDecoder::rawIndex(qint64 us) const
 
 QImage VideoDecoder::frameAt(qint64 us, QSize maxSize)
 {
+    openPending();
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still) {
@@ -642,7 +685,7 @@ QImage VideoDecoder::frameAt(qint64 us, QSize maxSize)
         m_imageSize = maxSize;
         return m_image;
     }
-    if (!position(us))
+    if (!position(us) || !download(m_cur))
         return m_image;
     return convert(m_cur, m_still ? 0 : m_curUs, maxSize);
 }
@@ -662,6 +705,7 @@ qint64 VideoDecoder::keyframeBefore(qint64 us) const
 
 QImage VideoDecoder::keyframeAt(qint64 us, QSize maxSize)
 {
+    openPending();
     if (m_raw || m_still || !m_open || !m_codec)
         return frameAt(us, maxSize);
     seek(us);
@@ -677,6 +721,8 @@ QImage VideoDecoder::keyframeAt(qint64 us, QSize maxSize)
         return m_open ? frameAt(us, maxSize) : QImage();
     }
     m_curUs = at; // normalize() (HDR) reads the current frame
+    if (!download(m_cur))
+        return m_open ? frameAt(us, maxSize) : QImage();
     const QImage image = convert(m_cur, at, maxSize);
     // The next request (keyframe or exact) starts from a fresh seek.
     av_frame_unref(m_cur);
@@ -696,7 +742,7 @@ void VideoDecoder::setPreferSoftware(bool on)
 
 VideoFramePtr VideoDecoder::frame(qint64 us)
 {
-    if ((m_preferSoftware || m_softPlaying) && m_hardware && !m_still && !m_sequence && !m_raw) {
+    if ((m_preferSoftware || m_softPlaying) && (m_hardware || m_hardwarePending) && !m_still && !m_sequence && !m_raw) {
         if (!m_soft)
             m_soft = std::make_unique<VideoDecoder>(m_path, false);
         if (m_soft->isOpen()) {
@@ -717,6 +763,10 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
                 return picture;
         }
     }
+    // Playback outgrew the twin (or it has nothing here): the GPU decoder
+    // a paused opening put off opens now.
+    if (m_hardwarePending && !openPending())
+        return m_frame;
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still)
@@ -846,6 +896,8 @@ VideoFramePtr VideoDecoder::cachedBehind(qint64 us, qint64 *start) const
 
 VideoFramePtr VideoDecoder::normalize()
 {
+    if (!download(m_cur))
+        return nullptr;
     const AVFrame *src = m_cur;
     if (src->width <= 0 || src->height <= 0 || src->format < 0)
         return nullptr;

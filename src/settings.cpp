@@ -38,6 +38,7 @@
 #include <QHash>
 #include <atomic>
 #include <QMutex>
+#include "machinebench.h"
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #include <sys/stat.h>
@@ -70,6 +71,40 @@ Settings::Settings(const QString &file, QObject *parent)
     m_saveTimer.setInterval(400);
     connect(&m_saveTimer, &QTimer::timeout, this, &Settings::save);
     load();
+    if (get("machineBenchVersion").toInt() == machinebench::kVersion)
+        machinebench::setStored({get("machineBenchH264Fps").toDouble(), get("machineBenchHevcFps").toDouble()});
+}
+
+void Settings::benchMachineLater()
+{
+    if (m_benchQueued || get("machineBenchVersion").toInt() == machinebench::kVersion)
+        return;
+    m_benchQueued = true;
+    // Half a minute in, once the first project has opened and its
+    // thumbnails and peaks are made, and at the lowest priority: a slow
+    // machine spends a few seconds of its spare time on it, once.
+    QTimer::singleShot(30000, this, [this] {
+        QPointer<Settings> self(this);
+        QThreadPool::globalInstance()->start([self] {
+            QThread::currentThread()->setPriority(QThread::LowestPriority);
+            const machinebench::Result result = machinebench::run();
+            QThread::currentThread()->setPriority(QThread::InheritPriority);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, result] {
+                if (!self || !result.valid())
+                    return;
+                qInfo("First-start benchmark: 1080p H.264 %.0f fps, HEVC %.0f fps (software)%s", result.h264Fps,
+                      result.hevcFps, machinebench::slow(result) ? ": a low-end machine" : "");
+                machinebench::setStored(result);
+                self->setMany({{"machineBenchVersion", machinebench::kVersion},
+                               {"machineBenchH264Fps", result.h264Fps},
+                               {"machineBenchHevcFps", result.hevcFps}});
+                // Slow: the compatibility check says so now, with the
+                // low-end settings one button away.
+                if (machinebench::slow(result) && self->get("generalCompatibilityCheck").toBool())
+                    self->checkCompatibility(false);
+            });
+        });
+    });
 }
 
 Settings::~Settings()
@@ -302,6 +337,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineStereoMedia", "file"},
         {"markersRipple", false},
         {"ecLoopAudio", false},
+        {"ecSplit", 0.6},
         {"ecAudioPlayback", true},
         {"captionsMaxChars", 42},
         {"captionsMinSeconds", 0},
@@ -455,7 +491,16 @@ static QVariantMap buildDefaults(const QString &cache)
         {"generalRichTooltips", true},
         {"generalWorkspaceResetWarning", true},
         {"generalCompatibilityCheck", true},
+        // Updates (updater.h): a daily check, the version "Skip" passed over,
+        // and when the AppImage last asked (seconds since 1970).
+        {"updateAutoCheck", true},
+        {"updateSkipped", ""},
+        {"updateLastCheck", 0},
         {"generalCompatibilityDismissed", QStringList{}},
+        // The first-start benchmark (machinebench.h): its version, 0 until it ran.
+        {"machineBenchVersion", 0},
+        {"machineBenchH264Fps", 0.0},
+        {"machineBenchHevcFps", 0.0},
         {"generalProjectTabLabels", true},
         {"generalMaskTrackerPreview", true},
         // Appearance: darkest, dark or light.
@@ -1265,7 +1310,9 @@ std::atomic<bool> g_rotationalMedia{false};
 QString Settings::machineClassFor(int threads, double ramGb, qint64 gpuMb, bool gpuIntegrated)
 {
     const bool smallGpu = gpuMb > 0 && gpuMb < 2048 && !gpuIntegrated;
-    if (threads <= 4 || ramGb < 7 || smallGpu)
+    // Timed on this machine (#115): one that can't decode 1080p with room
+    // to spare is low whatever it has.
+    if (threads <= 4 || ramGb < 7 || smallGpu || machinebench::slow(machinebench::stored()))
         return QStringLiteral("low");
     if (threads >= 12 && ramGb >= 15 && gpuMb >= 6000 && !gpuIntegrated)
         return QStringLiteral("high");
@@ -1328,7 +1375,11 @@ bool Settings::saveSystemReport(const QString &path) const
         {QStringLiteral("a1edit.log (this run)"), QStringLiteral("a1edit.log"), fileBody(logs + "/a1edit.log")},
         {QStringLiteral("a1edit-previous.log (the run before)"), QStringLiteral("a1edit-previous.log"), fileBody(logs + "/a1edit-previous.log")},
     };
-    const QByteArray summary = systemReport().toUtf8() + "\nMachine class: " + machineClass().toUtf8() + "\n";
+    const machinebench::Result bench = machinebench::stored();
+    const QByteArray benchLine = bench.valid() ? QStringLiteral("First-start benchmark: 1080p H.264 %1 fps, HEVC %2 fps (software)\n")
+                                                     .arg(qRound(bench.h264Fps)).arg(qRound(bench.hevcFps)).toUtf8()
+                                               : QByteArray("First-start benchmark: not run yet\n");
+    const QByteArray summary = systemReport().toUtf8() + "\nMachine class: " + machineClass().toUtf8() + "\n" + benchLine;
 
 #if __has_include(<QtCore/private/qzipwriter_p.h>)
     // A .zip: one file per part, to attach to an issue as it is.
@@ -1561,8 +1612,9 @@ QVariantMap Settings::osIssue(const QString &os, int major, int minor, int build
     QString minimum;
     if (os == "windows" && (major < 10 || (major == 10 && minor == 0 && build < 17763)))
         minimum = tr("Windows 10 version 1809");
-    else if (os == "macos" && major < 12)
-        minimum = tr("macOS 12 Monterey");
+    // 13.3: what the bundled ONNX Runtime's dylib needs.
+    else if (os == "macos" && (major < 13 || (major == 13 && minor < 3)))
+        minimum = tr("macOS 13.3 Ventura");
     else if (os == "linux" && (major < 5 || (major == 5 && minor < 4)))
         minimum = tr("Linux kernel 5.4");
     if (minimum.isEmpty())
@@ -1680,6 +1732,10 @@ QVariantList Settings::compatibilityIssues(bool audio)
                                   {"detail", tr("Proxies, ingest transcodes, render previews and some exports run the ffmpeg program. Install it from your package manager.")}});
     if (findProgram({"ffprobe"}).isEmpty() && !findProgram({"ffmpeg"}).isEmpty())
         issues.append(QVariantMap{{"id", "ffprobe"}, {"title", tr("ffprobe isn't installed")}, {"detail", tr("Some media details are read with ffprobe.")}});
+    if (const machinebench::Result bench = machinebench::stored(); machinebench::slow(bench))
+        issues.append(QVariantMap{{"id", "cpu-slow"}, {"title", tr("This processor decodes HD video slowly")},
+                                  {"detail", tr("1080p in software: H.264 at %1 frames a second, HEVC at %2; playing 30 needs about twice that. Quarter-resolution playback and proxies keep it smooth.")
+                                                 .arg(qRound(bench.h264Fps)).arg(qRound(bench.hevcFps))}});
     const double ram = installedRamGb();
     if (ram < 8)
         issues.append(QVariantMap{{"id", "ram"}, {"title", tr("Low memory: %1 GB").arg(ram, 0, 'f', 1)},

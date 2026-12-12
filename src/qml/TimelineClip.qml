@@ -851,7 +851,13 @@ Item {
             const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
             move({ x: q.x, y: q.y, modifiers: lastModifiers })
         }
-        onPositionChanged: (event) => move(event)
+        onPositionChanged: (event) => {
+            // The edit point lies `overhang` in from the head edge's left,
+            // `inner` in from the tail edge's.
+            if (!pressed)
+                outside = head ? event.x < overhang : event.x > inner
+            move(event)
+        }
         function move(event) {
             const p = mapToItem(clipItem.parent, event.x, event.y)
             if (Ui.tool === "razor")
@@ -1767,6 +1773,7 @@ Item {
     component Edge: MouseArea {
         id: edge
         required property bool head
+        objectName: head ? "trimEdgeHead" : "trimEdgeTail"
         // At least 6 px to grab: on a narrow clip the edge reaches out past
         // it (into the gap or the neighbour), leaving the middle third to the
         // body, as Premiere's do.
@@ -1795,22 +1802,29 @@ Item {
         readonly property bool rippleHeld: typeof keyWatch !== "undefined" && (keyWatch.modifiers & Qt.ControlModifier) !== 0
         readonly property string cursorKind: Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "slip" || Ui.tool === "slide" ? Ui.tool
                                            : Ui.tool === "rateStretch" ? "stretch" : Ui.tool === "select" ? (rippleHeld ? "ripple" : "trim") : "none"
+        // Which side of the edit point the pointer is on. As in Premiere the
+        // bracket faces the pointer's side: inside the clip it points in
+        // ("[>" at the start, "<]" at the end), out in the empty track past
+        // the edge it points out the other way. Set while hovering only, so
+        // a drag keeps the glyph it began with.
+        property bool outside: false
         function applyCursor() {
             if (cursorKind === "none")
                 cursorShape = undefined
             else if (typeof trimCursors === "undefined")
                 cursorShape = Qt.SizeHorCursor
             else
-                trimCursors.apply(edge, cursorKind, head)
+                trimCursors.apply(edge, cursorKind, (cursorKind === "trim" || cursorKind === "ripple") && outside ? !head : head)
         }
         onCursorKindChanged: applyCursor()
+        onOutsideChanged: applyCursor()
         Component.onCompleted: applyCursor()
         property real pressX
         readonly property bool hot: containsMouse || pressed
         onHotChanged: clipItem.hotEdges += hot ? 1 : -1
         Component.onDestruction: if (hot) clipItem.hotEdges -= 1
         onEntered: Ui.statusHint = Ui.tool === "select" ? qsTr("To trim, drag edge. Use Ctrl to ripple trim, Alt to trim one side of a linked clip.") : ""
-        onExited: if (!pressed) Ui.statusHint = ""
+        onExited: if (!pressed) { Ui.statusHint = ""; outside = false }
 
         property bool moved: false
         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -1871,7 +1885,13 @@ Item {
             const q = mapFromItem(null, panel.dragScenePoint.x, panel.dragScenePoint.y)
             move({ x: q.x, y: q.y, modifiers: 0 })
         }
-        onPositionChanged: (event) => move(event)
+        onPositionChanged: (event) => {
+            // The edit point lies `overhang` in from the head edge's left,
+            // `inner` in from the tail edge's.
+            if (!pressed)
+                outside = head ? event.x < overhang : event.x > inner
+            move(event)
+        }
         function move(event) {
             if (!pressed || panel.dragCancelled || (pressedButtons & Qt.RightButton))
                 return

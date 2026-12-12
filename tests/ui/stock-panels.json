@@ -11,6 +11,6 @@
  {"check": "(() => { const id = timeline.clipAt(timeline.audioTarget, 401); return id > 0 && timeline.clip(id).path.indexOf('Test Whoosh - snd12345') >= 0 && Ui.ensurePanel('stockAudio').message.indexOf('CREDITS.txt') >= 0 })()", "note": "Put at the playhead downloads, imports and places it, its credit noted"},
  {"run": "window.stockImages"},
  {"wait": 300},
- {"check": "stockImagesPanel.visible && win.activeFocusItem && win.activeFocusItem.objectName === 'stockImagesSearch'", "note": "Stock Images is a panel of its own, its search focused"},
+ {"check": "Ui.ensurePanel('stockImages').visible && win.activeFocusItem && win.activeFocusItem.objectName === 'stockImagesSearch'", "note": "Stock Images is a panel of its own, its search focused"},
  {"quit": 0}
 ]
