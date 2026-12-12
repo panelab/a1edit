@@ -39,6 +39,14 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
   decoder.
 - CoreML (`A1EDIT_AI_PROVIDER=coreml`) uses ML Program on the processor
   and GPU with a model cache; it was slower than the processor before.
+- On the timeline the trim bracket faces the pointer's side of the edit
+  point, as in Premiere: inward over the clip, outward in the empty track
+  past its edge.
+- Hardware-decoded frames are copied off the GPU only when shown, not for
+  every frame skipped on the way to one.
+- Playback that falls behind skips ahead to where the clock will be,
+  instead of making each late frame and falling further behind.
+- `A1EDIT_PERF=1` logs which decoder (GPU or CPU) each file opened.
 
 ### Fixed
 
@@ -47,6 +55,12 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
 - On macOS, a process that had used CoreML crashed when it quit.
 - Building with CMake given Qt's folder as a prefix path linked the wrong
   FFmpeg and decoded wrongly.
+- On Windows laptops with a Ryzen Vega iGPU (Ryzen 2000-5000 U and G
+  series) exports rendered on the CPU after waiting 60 s for a Direct3D 11
+  frame that never came, and after three such exports the GPU was turned
+  off for exports. They render through Vulkan now, as the interface does.
+- The packaged Windows build had no Vulkan headers, so it skipped the
+  Vulkan check the interface makes before falling back to the CPU.
 
 ## [0.0.2-beta] - 2026-12-11
 
