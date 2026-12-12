@@ -35,8 +35,8 @@ older versions can't read; say so under **Breaking** in the changelog.
 3. Merge to `master`, then tag that commit and push the tag:
 
    ```sh
-   git tag -a v0.0.2-beta -m "A1Edit v0.0.2-beta"
-   git push origin v0.0.2-beta
+   git tag -a v0.0.3-beta -m "A1Edit v0.0.3-beta"
+   git push origin v0.0.3-beta
    ```
 
 The `build` workflow builds and tests every platform, checks that the tag

@@ -6,7 +6,7 @@ Website: https://a1edit.app
 Source code: https://github.com/panelab/a1edit
 Downloads: https://github.com/panelab/a1edit/releases/latest
 License: MIT
-Current release: v0.0.2-beta (11 December 2026), the second public beta.
+Current release: v0.0.3-beta (12 December 2026), the third public beta.
 
 ## Summary
 
@@ -20,12 +20,12 @@ Current release: v0.0.2-beta (11 December 2026), the second public beta.
 
 | Platform | File | Notes |
 |---|---|---|
-| Windows 10/11 x64 | `A1Edit-0.0.2-beta-windows-x64-setup.exe` | Installer. `A1Edit-0.0.2-beta-windows-x64.zip` is the portable version. Not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway. |
-| Windows 11 ARM64 | `A1Edit-0.0.2-beta-windows-arm64-setup.exe` | Snapdragon laptops, native. `A1Edit-0.0.2-beta-windows-arm64.zip` is the portable version. |
-| macOS, Apple Silicon | `A1Edit-0.0.2-beta-arm64.dmg` | Not notarized yet: the first time, right-click the app and choose Open. |
-| macOS, Intel | `A1Edit-0.0.2-beta-x86_64.dmg` | |
-| Linux x86_64 | `A1Edit-0.0.2-beta-x86_64.AppImage` or `a1edit_0.0.2-beta_amd64.deb` | AppImage: `chmod +x A1Edit-*.AppImage`, then run it. Debian/Ubuntu: `sudo apt install ./a1edit_*.deb`. |
-| Linux ARM64 | `A1Edit-0.0.2-beta-aarch64.AppImage` or `a1edit_0.0.2-beta_arm64.deb` | |
+| Windows 10/11 x64 | `A1Edit-0.0.3-beta-windows-x64-setup.exe` | Installer. `A1Edit-0.0.3-beta-windows-x64.zip` is the portable version. Not code-signed yet, so SmartScreen may warn: choose More info, then Run anyway. |
+| Windows 11 ARM64 | `A1Edit-0.0.3-beta-windows-arm64-setup.exe` | Snapdragon laptops, native. `A1Edit-0.0.3-beta-windows-arm64.zip` is the portable version. |
+| macOS, Apple Silicon | `A1Edit-0.0.3-beta-arm64.dmg` | macOS 13.3 or later. Not notarized yet: the first time, right-click the app and choose Open. |
+| macOS, Intel | `A1Edit-0.0.3-beta-x86_64.dmg` | macOS 13.3 or later. |
+| Linux x86_64 | `A1Edit-0.0.3-beta-x86_64.AppImage` or `a1edit_0.0.3-beta_amd64.deb` | AppImage: `chmod +x A1Edit-*.AppImage`, then run it. Debian/Ubuntu: `sudo apt install ./a1edit_*.deb`. |
+| Linux ARM64 | `A1Edit-0.0.3-beta-aarch64.AppImage` or `a1edit_0.0.3-beta_arm64.deb` | |
 | Arch Linux | `pkgbuild/PKGBUILD` | `bin/install` in the source tree builds and installs it. |
 
 Every release includes `SHA256SUMS.txt`. Downloads come from GitHub Releases. The download page at https://a1edit.app/#download picks the right file for the visitor's operating system.

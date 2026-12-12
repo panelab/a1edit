@@ -19,7 +19,7 @@ C++ and Qt Quick, and runs on Windows, macOS and Linux.
 
 ## Install
 
-The current version is **0.0.2-beta**, the second public beta
+The current version is **0.0.3-beta**, the third public beta
 ([versioning](RELEASING.md)). Get it from [a1edit.app](https://a1edit.app) or the
 [Releases page](https://github.com/panelab/a1edit/releases/latest).
 
@@ -27,8 +27,8 @@ The current version is **0.0.2-beta**, the second public beta
 |---|---|---|
 | Windows 10/11 (x64) | `A1Edit-<version>-windows-x64-setup.exe` | Installer. `A1Edit-<version>-windows-x64.zip` is the portable version. |
 | Windows 11 (ARM64) | `A1Edit-<version>-windows-arm64-setup.exe` | Snapdragon laptops, native. `A1Edit-<version>-windows-arm64.zip` is the portable version. |
-| macOS, Apple Silicon | `A1Edit-<version>-arm64.dmg` | M1 and newer. |
-| macOS, Intel | `A1Edit-<version>-x86_64.dmg` | |
+| macOS, Apple Silicon | `A1Edit-<version>-arm64.dmg` | M1 and newer, macOS 13.3 or later. |
+| macOS, Intel | `A1Edit-<version>-x86_64.dmg` | macOS 13.3 or later. |
 | Linux x86_64 | `A1Edit-<version>-x86_64.AppImage` or `a1edit_<version>_amd64.deb` | |
 | Linux ARM64 | `A1Edit-<version>-aarch64.AppImage` or `a1edit_<version>_arm64.deb` | |
 
