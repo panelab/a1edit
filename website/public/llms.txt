@@ -5,7 +5,7 @@
 Key facts:
 
 - Price: free. License: MIT. No account or sign-in required. No watermark, no trial, no paid tier.
-- Current release: v0.0.2-beta, released 11 December 2026, the second public beta.
+- Current release: v0.0.1-beta, released 12 December 2026, the first public beta.
 - Platforms: Linux x86_64 and ARM64 (AppImage, .deb, Arch via PKGBUILD), Windows 10/11 x64 and Windows 11 ARM64 (installer or portable zip), macOS Apple Silicon and Intel (.dmg).
 - Interface: follows Premiere Pro's panels, tools, menus and keyboard shortcuts. Not made by or affiliated with Adobe.
 - Written in C++20 with Qt Quick and FFmpeg.

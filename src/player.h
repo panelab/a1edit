@@ -404,6 +404,10 @@ private:
     QThreadPool m_prerollPool;
     // The last few frames shown or passed, for scrubbing back over them.
     std::map<qint64, FrameLayers> m_behind;
+    // Playing slower than the clock: where the read-ahead jumped to, past
+    // the playhead, rather than making each frame the clock asks for (-1:
+    // none). Under m_mutex.
+    qint64 m_jumpTo = -1;
     // Fx Mute: each sequence as it came in and as muted, reused while its
     // clips are the same list.
     QHash<int, TimelineState> m_muteInput, m_muteOutput;

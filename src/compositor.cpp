@@ -508,7 +508,8 @@ void Compositor::preroll(const SequenceSet &scene, int clipId, qint64 frame, dou
     try {
         // The seek runs in the software twin (paused), far quicker to seek
         // than a hardware decoder; playing, the twin plays on from there
-        // while it keeps up (VideoDecoder::setPreferSoftware).
+        // while it keeps up (VideoDecoder::setPreferSoftware). Opened
+        // paused, no GPU decoder opens until playback needs one (#68).
         options.paused = true;
         options.draft = false;
         options.backgroundJobs = false;
@@ -535,7 +536,9 @@ VideoDecoder *Compositor::video(qint64 key, const QString &path)
     }
     auto it = m_video.find(key);
     if (it == m_video.end() || it->second.path != path || stale(path, &it->second.epoch)) {
-        VideoEntry entry{std::make_unique<VideoDecoder>(path, m_options.hardwareDecode), path, 0, g_fileEpoch.load()};
+        // Opened paused (a monitor at rest, a preroll), a GPU stream opens
+        // only its software twin; the hardware decoder waits for playback.
+        VideoEntry entry{std::make_unique<VideoDecoder>(path, m_options.hardwareDecode, m_options.paused), path, 0, g_fileEpoch.load()};
         it = m_video.insert_or_assign(key, std::move(entry)).first;
     }
     it->second.used = m_tick;

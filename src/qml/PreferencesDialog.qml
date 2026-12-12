@@ -366,6 +366,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "generalFocusPanelSearch"; text: qsTr("Focus a panel's search field when its shortcut opens it") } }
                     Row2 { label: ""; Check { key: "generalWorkspaceResetWarning"; text: qsTr("Show warning dialog on workspace reset") } }
                     Row2 { label: ""; Check { key: "generalCompatibilityCheck"; text: qsTr("Show system compatibility issues at startup") } }
+                    Row2 { label: ""; visible: updater.available; PCheckBox { checked: prefs.updateAutoCheck === true; onToggled: updater.setAutomatic(checked); text: qsTr("Check for updates automatically") } }
                     Row2 { label: ""; Check { key: "generalLoadErrors"; text: qsTr("Show Project Load Error dialog") } }
                     Row2 { label: ""; Check { key: "generalProjectTabLabels"; text: qsTr("Show “Project:” and “Bin:” labels in project tab names") } }
                     Row2 { label: ""; Check { key: "generalMaskTrackerPreview"; text: qsTr("Show mask tracker preview while tracking") } }

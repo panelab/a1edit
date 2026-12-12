@@ -302,22 +302,21 @@ jobs:
           mkdir -p dist
           cp build-macos/A1Edit-*.dmg dist/
 
-      # The app targets macOS 12, and it starts there only when every
-      # bundled library does too; this lists what asks for more. FFmpeg is
-      # built for 12.0 (bin/build-ffmpeg), but ONNX Runtime 1.22's official
-      # dylib needs 13.3, so it stays a warning until that is settled.
+      # The app targets macOS 13.3 (what ONNX Runtime 1.22's dylib needs),
+      # and it starts there only when every bundled library does too: any
+      # that asks for more fails the build. FFmpeg is built for 12.0
+      # (bin/build-ffmpeg), which 13.3 runs.
       - name: Minimum macOS of bundled libraries
         if: runner.os == 'macOS'
-        continue-on-error: true
         run: |
-          target="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+          target="13.3"
           bad=0
           while IFS= read -r file; do
             file -b "$file" | grep -q "Mach-O" || continue
             minos="$(otool -l "$file" | awk '/LC_BUILD_VERSION/ {b=1} b && /minos/ {print $2; exit}')"
             [ -n "$minos" ] || continue
             if [ "$(printf '%s\n%s\n' "$target" "$minos" | sort -V | tail -n 1)" != "$target" ]; then
-              echo "::warning::${file#build-macos/} needs macOS $minos (target $target)"
+              echo "::error::${file#build-macos/} needs macOS $minos (target $target)"
               bad=$((bad + 1))
             fi
           done < <(find build-macos/A1Edit.app -type f)
@@ -371,9 +370,15 @@ jobs:
       # the pull requests GitHub lists. Alpha and nightly builds are marked
       # pre-releases; betas, release candidates and releases are the latest
       # release the website and README link to.
+      # The update feeds (bin/make-appcast) need the signing key and a
+      # Markdown converter for the notes they show.
+      - name: Appcast tools
+        run: python3 -m pip install --quiet --break-system-packages markdown cryptography
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           awk -v v="$VERSION" '
             $0 ~ "^## \\[" v "\\]" { on = 1; next }
@@ -386,10 +391,13 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A re-run: keep what's published, add or replace this run's files.
             gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --skip-existing
-            rm -f dist/SHA256SUMS.txt
+            rm -f dist/SHA256SUMS.txt dist/appcast-*.xml
+            # Update feeds for every package now in the release (src/updater.h).
+            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
+            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"

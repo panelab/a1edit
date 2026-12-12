@@ -18,8 +18,29 @@
   "wait": 400
  },
  {
-  "check": "timeline.unassignedMasks(Ui.transitionClipboard.id) >= 0 && timeline.masksOf(Ui.transitionClipboard.id, timeline.unassignedMasks(Ui.transitionClipboard.id)).length === 1 && timeline.masksOf(Ui.transitionClipboard.id, -1).length === 0",
-  "note": "with no effect picked, the Ellipse Mask tool draws an unassigned mask (Opacity untouched)"
+  "check": "timeline.masksOf(Ui.transitionClipboard.id, -1).length === 1 && timeline.unassignedMasks(Ui.transitionClipboard.id) === -1",
+  "note": "with no effect picked, the Ellipse Mask tool masks the clip's Opacity: the picture is cut out at once"
+ },
+ {
+  "check": "!Ui.transitionClipboard.all(effectControlsPanel, 'ecEffectDrag', []).some(h => h.parent.effectData && h.parent.effectData.type === 'masks')",
+  "note": "no unassigned Masks card"
+ },
+ {
+  "eval": "timeline.undo(); true"
+ },
+ {
+  "check": "timeline.masksOf(Ui.transitionClipboard.id, -1).length === 0",
+  "note": "one undo takes it off Opacity"
+ },
+ {
+  "eval": "timeline.drawMask(Ui.transitionClipboard.id, -2, 45, 1, { x: 45, y: 45, width: 30, height: 30 }); true"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "timeline.unassignedMasks(Ui.transitionClipboard.id) >= 0 && timeline.masksOf(Ui.transitionClipboard.id, timeline.unassignedMasks(Ui.transitionClipboard.id)).length === 1",
+  "note": "an unassigned mask (the Masks card picked, or pasted) waits under Masks"
  },
  {
   "check": "Ui.transitionClipboard.all(effectControlsPanel, 'ecEffectDrag', []).some(h => h.parent.effectData && h.parent.effectData.type === 'masks')",

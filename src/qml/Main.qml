@@ -815,7 +815,7 @@ ApplicationWindow {
             { id: "file.projectManager", label: qsTr("Project Manager…"), category: qsTr("File"), keys: [],
               run: () => win.openFolder("collect", qsTr("Project Manager: collect the project and its media into…")) },
             { id: "file.import", label: qsTr("Import…"), category: qsTr("File"), keys: ["Ctrl+I"], run: () => win.openFiles("import", qsTr("Import"), true, qsTr("Media"), win.mediaPatterns) },
-            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => gifSearch.open() },
+            { id: "file.searchGifs", label: qsTr("Search GIFs (KLIPY)…"), category: qsTr("File"), keys: [], run: () => Ui.ensurePanel("gifs").open() },
             { id: "file.importSequence", label: qsTr("Import Image Sequence..."), category: qsTr("File"), keys: [],
               run: () => win.openFiles("importSequence", qsTr("Import Image Sequence"), false, qsTr("Numbered stills"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp", "*.exr", "*.dpx", "*.tga"]) },
             { id: "file.importFolder", label: qsTr("Import Folder…"), category: qsTr("File"), keys: ["Ctrl+Alt+I"], run: () => win.openFolder("importFolder", qsTr("Import a folder as a bin")) },
@@ -1070,7 +1070,7 @@ ApplicationWindow {
             ops.panelCommand("browser", qsTr("Media Browser Panel"), "openInSource", qsTr("Open in Source Monitor"), ["Shift+O"]),
             ops.panelCommand("browser", qsTr("Media Browser Panel"), "import", qsTr("Import from Media Browser"), ["Ctrl+Alt+I"]),
             { id: "file.importFromBrowser", label: qsTr("Import from Media Browser"), category: qsTr("File"), keys: [],
-              enabled: () => browserPanel.picked.length > 0, run: () => browserPanel.command("import") },
+              enabled: () => !!Ui.panelItems.browser && Ui.panelItems.browser.picked.length > 0, run: () => Ui.panelItems.browser.command("import") },
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "play", qsTr("Play"), ["Space"]),
             ops.panelCommand("metadata", qsTr("Metadata Panel"), "loop", qsTr("Loop"), ["Ctrl+L"]),
             { id: "window.timecode", label: qsTr("Timecode"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("timecode"); Ui.focusPanelSearch("timecode") } },
@@ -1721,7 +1721,7 @@ ApplicationWindow {
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
             { id: "window.audioAnalysis", label: qsTr("Audio Analysis"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("audioAnalysis"); Ui.focusPanelSearch("audioAnalysis") } },
             { id: "window.stockAudio", label: qsTr("Stock Audio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockAudio"); Ui.focusPanelSearch("stockAudio") } },
-            { id: "window.gifs", label: qsTr("GIFs"), category: qsTr("Window"), keys: [], run: () => gifSearch.open() },
+            { id: "window.gifs", label: qsTr("GIFs"), category: qsTr("Window"), keys: [], run: () => Ui.ensurePanel("gifs").open() },
             { id: "window.stockImages", label: qsTr("Stock Images"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("stockImages"); Ui.focusPanelSearch("stockImages") } },
             { id: "window.effects", label: qsTr("Effects"), category: qsTr("Window"), keys: ["Shift+7"], run: () => { Ui.showPanel("effects"); Ui.focusPanelSearch("effects") } },
             { id: "window.essentialGraphics", label: qsTr("Essential Graphics"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("graphics"); Ui.focusPanelSearch("graphics") } },
@@ -1935,6 +1935,7 @@ ApplicationWindow {
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
+            { id: "help.updates", label: qsTr("Check for Updates…"), category: qsTr("Help"), keys: [], enabled: () => updater.available, run: () => updater.checkNow() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
               // A zip of the report, crash guard state, encoder trials and both
@@ -2479,6 +2480,9 @@ ApplicationWindow {
         // Checked on a worker (the GPU memory read can run nvidia-smi).
         if (prefs.generalCompatibilityCheck && !scripted && !project.recoveryAvailable)
             prefs.checkCompatibility(false)
+        // Once per machine: how fast it decodes HD, timed (#115).
+        if (!scripted)
+            prefs.benchMachineLater()
         // A video plug-in that crashed the last session is switched off.
         const crashedPlugin = timeline.videoPluginCrash()
         if (crashedPlugin !== "")
@@ -3362,6 +3366,8 @@ ApplicationWindow {
             Cmd { command: "help.compatibility" }
             Cmd { command: "help.saveReport" }
             PMenuSeparator {}
+            // Packaged builds only (updater.h).
+            Cmd { command: "help.updates"; visible: updater.available; height: visible ? implicitHeight : 0 }
             Cmd { command: "help.about" }
         }
         }
@@ -3583,24 +3589,15 @@ ApplicationWindow {
         visible: false
         Monitor { id: sourcePanel; isSource: true }
         EffectControls { id: effectControlsPanel }
-        AudioMixer { id: mixerPanel }
-        AudioMixer { id: clipMixerPanel; clipMixer: true }
         LumetriPanel { id: lumetriPanel }
-        ScopesPanel { id: scopesPanel }
         Monitor { id: programPanel; isSource: false }
         ProjectPanel { id: projectPanel }
         EffectsPanel { id: effectsPanel }
         EssentialGraphics { id: graphicsPanel }
         TextPanel { id: textPanel }
-        EssentialSound { id: soundPanel }
         SequenceIndexPanel { id: sequenceIndexPanel }
         ProgressPanel { id: progressPanel }
-        MediaBrowser { id: browserPanel }
         TimecodePanel { id: timecodePanel }
-        PropertiesPanel { id: propertiesPanel }
-        MotionPanel { id: motionPanel }
-        StockImagesPanel { id: stockImagesPanel }
-        GifsPanel { id: gifSearch }
         // Made when a frame first shows them (Ui.ensurePanel), as bins are:
         // rarely opened panels whose Items nothing else reads (#26).
         Component { id: clipGridPanelComponent; ClipGrid {} }
@@ -3620,6 +3617,15 @@ ApplicationWindow {
         Component { id: stockAudioPanelComponent; StockAudioPanel {} }
         Component { id: colorManagementPanelComponent; ColorManagementPanel {} }
         Component { id: searchPanelComponent; SearchPanel {} }
+        Component { id: mixerPanelComponent; AudioMixer {} }
+        Component { id: clipMixerPanelComponent; AudioMixer { clipMixer: true } }
+        Component { id: scopesPanelComponent; ScopesPanel {} }
+        Component { id: soundPanelComponent; EssentialSound {} }
+        Component { id: browserPanelComponent; MediaBrowser {} }
+        Component { id: propertiesPanelComponent; PropertiesPanel {} }
+        Component { id: motionPanelComponent; MotionPanel {} }
+        Component { id: stockImagesPanelComponent; StockImagesPanel {} }
+        Component { id: gifsPanelComponent; GifsPanel {} }
         Component {
             id: binPanelComponent
             ProjectPanel {}
@@ -3628,14 +3634,16 @@ ApplicationWindow {
             Ui.binPanelFactory = (binId) => binPanelComponent.createObject(panelPool, { rootBin: binId })
             Ui.panelFactories = { clipGrid: clipGridPanelComponent, events: eventsPanelComponent, libraries: librariesPanelComponent,
                                   review: reviewPanelComponent, teamProject: teamPanelComponent, audioAnalysis: audioAnalysisPanelComponent,
-                                  history: historyPanelComponent, imageEditor: imageEditorPanelComponent, info: infoPanelComponent, reference: referencePanelComponent, markers: markersPanelComponent, templates: templatesPanelComponent, metadata: metadataPanelComponent, production: productionPanelComponent, stockAudio: stockAudioPanelComponent, colorManagement: colorManagementPanelComponent, search: searchPanelComponent }
+                                  history: historyPanelComponent, imageEditor: imageEditorPanelComponent, info: infoPanelComponent, reference: referencePanelComponent, markers: markersPanelComponent, templates: templatesPanelComponent, metadata: metadataPanelComponent, production: productionPanelComponent, stockAudio: stockAudioPanelComponent, colorManagement: colorManagementPanelComponent, search: searchPanelComponent,
+                                  mixer: mixerPanelComponent, clipMixer: clipMixerPanelComponent, scopes: scopesPanelComponent, sound: soundPanelComponent,
+                                  browser: browserPanelComponent, properties: propertiesPanelComponent, motion: motionPanelComponent,
+                                  stockImages: stockImagesPanelComponent, gifs: gifsPanelComponent }
             Ui.panelPool = panelPool
             Ui.mainWindow = win
-            Ui.panelItems = { source: sourcePanel, effectControls: effectControlsPanel, mixer: mixerPanel, clipMixer: clipMixerPanel, lumetri: lumetriPanel,
-                              scopes: scopesPanel, program: programPanel, project: projectPanel, effects: effectsPanel,
-                              graphics: graphicsPanel, text: textPanel, sound: soundPanel, progress: progressPanel, browser: browserPanel,
-                              timecode: timecodePanel, properties: propertiesPanel, motion: motionPanel,
-                              stockImages: stockImagesPanel, gifs: gifSearch, sequenceIndex: sequenceIndexPanel }
+            Ui.panelItems = { source: sourcePanel, effectControls: effectControlsPanel, lumetri: lumetriPanel,
+                              program: programPanel, project: projectPanel, effects: effectsPanel,
+                              graphics: graphicsPanel, text: textPanel, progress: progressPanel,
+                              timecode: timecodePanel, sequenceIndex: sequenceIndexPanel }
             // Bin tabs and windows saved in the layout come back with it.
             win.restoreBinPanels()
             // Out of the window while waiting (still hidden, so the panels'
@@ -4016,7 +4024,7 @@ ApplicationWindow {
             }
             // A machine short on RAM or GPU memory: the settings that suit
             // it are one button away, not a paragraph of advice.
-            const lowEnd = issues.some(i => i.id === "ram" || (i.id || "").startsWith("gpu-"))
+            const lowEnd = issues.some(i => i.id === "ram" || i.id === "cpu-slow" || (i.id || "").startsWith("gpu-"))
             const applyLowEnd = () => {
                 const changed = prefs.applyLowEndSettings()
                 toast.show(changed.length > 0 ? qsTr("Low-end settings applied: %1").arg(changed.join("; "))
@@ -4463,6 +4471,83 @@ ApplicationWindow {
     Connections { target: Ui; function onMarkerEditRequested(frame) { markerDialog.openFor(frame) } }
     Connections { target: Ui; function onClipMarkerEditRequested(clipId, frame) { markerDialog.openForClip(clipId, frame) } }
     ConfirmDialog { id: confirm }
+    // Linux updates (macOS and Windows show Sparkle's windows): a newer
+    // AppImage is offered, downloaded, checked and swapped in; a .deb or a
+    // source build gets the release page.
+    Connections {
+        target: updater
+        function onUpdateFound(userAsked) {
+            if (updater.state === "available")
+                updateDialog.open()
+            else if (userAsked && updater.state === "current")
+                confirm.inform(qsTr("Check for Updates"), qsTr("A1Edit %1 is the newest version.").arg(Qt.application.version))
+            else if (userAsked && updater.state === "error")
+                confirm.inform(qsTr("Check for Updates"), updater.error)
+        }
+        function onQuitRequested() { win.close() }
+    }
+    PDialog {
+        id: updateDialog
+        title: qsTr("Update A1Edit")
+        width: 460
+        Column {
+            width: parent.width
+            spacing: 10
+            Text {
+                width: parent.width
+                text: updater.state === "ready" ? qsTr("A1Edit %1 is installed. Restart to use it.").arg(updater.latestVersion)
+                    : updater.state === "downloading" ? qsTr("Downloading A1Edit %1… %2%").arg(updater.latestVersion).arg(Math.round(updater.progress * 100))
+                    : updater.state === "error" ? updater.error
+                    : qsTr("A1Edit %1 is available; you have %2.").arg(updater.latestVersion).arg(Qt.application.version)
+                color: Style.text
+                font.pixelSize: Style.body
+                wrapMode: Text.Wrap
+                renderType: Text.NativeRendering
+            }
+            Rectangle {
+                visible: updater.state === "downloading"
+                width: parent.width; height: 4; radius: 2
+                color: Style.border
+                Rectangle { width: parent.width * updater.progress; height: parent.height; radius: 2; color: Style.accent }
+            }
+            ScrollView {
+                visible: updater.notes !== "" && updater.state === "available"
+                width: parent.width
+                height: Math.min(220, notesText.implicitHeight)
+                clip: true
+                Text {
+                    id: notesText
+                    width: updateDialog.width - 48
+                    text: updater.notes
+                    textFormat: Text.RichText
+                    color: Style.textDim
+                    font.pixelSize: Style.body
+                    wrapMode: Text.Wrap
+                    onLinkActivated: (link) => Qt.openUrlExternally(link)
+                }
+            }
+        }
+        buttons: [
+            PButton { visible: updater.state === "available"; text: qsTr("Skip This Version"); onClicked: { updater.skipVersion(); updateDialog.close() } },
+            PButton { visible: updater.state === "downloading"; text: qsTr("Cancel"); onClicked: updater.cancel() },
+            PButton { visible: updater.state !== "downloading"; text: updater.state === "ready" ? qsTr("Later") : qsTr("Not Now"); onClicked: updateDialog.close() },
+            PButton {
+                visible: updater.state === "available" || updater.state === "error" || updater.state === "ready"
+                primary: true
+                text: updater.state === "ready" ? qsTr("Restart") : updater.canInstall ? qsTr("Install") : qsTr("Download")
+                onClicked: {
+                    if (updater.state === "ready")
+                        updater.restart()
+                    else if (updater.canInstall)
+                        updater.install()
+                    else {
+                        updater.openReleasePage()
+                        updateDialog.close()
+                    }
+                }
+            }
+        ]
+    }
     // A first start after an install or a driver update: the GPU driver
     // compiles the monitors' shaders, seconds during which nothing else can
     // draw. Said before it starts, so the window doesn't look frozen.

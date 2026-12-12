@@ -222,7 +222,18 @@ public:
     // (empty for 00:00:00:00) counted on at its rate; `frames` gives the
     // frame number instead.
     static QString mediaTimecode(const QString &startTimecode, double mediaFps, double seconds, bool frames);
-    static QString videoFilters(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
+    // yuvInput: the frames come in as NV12 already (BT.709, limited range;
+    // see rgbaToNv12), so the chain converts no colors.
+    static QString videoFilters(const Preset &preset, const Settings &settings, QSize output, QSize rendered, bool yuvInput = false);
+    // An 8-bit RGBA frame (even width and height) as NV12: BT.709, limited
+    // range, each chroma sample the mean of its 2x2 block. nv12.frag does
+    // the same on the GPU for exports that can go to ffmpeg as NV12 (#77).
+    static void rgbaToNv12(const uchar *rgba, QSize size, uchar *nv12);
+    // Whether an export may hand ffmpeg NV12 made on the GPU: 8-bit SDR
+    // Rec. 709 to an NV12 or 4:2:0 encoder input, with nothing that needs the
+    // RGBA frame afterwards (overlays, crop, alpha, a LUT, the limiter,
+    // scaling, fields). GPU encoders only, unless A1EDIT_GPU_NV12=1 (tests).
+    static bool nv12Fits(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
     // encoderInput false: the format the written stream decodes as, which
     // differs from the encoder's input for hardware ProRes (p210le in,
     // yuv422p10le out).

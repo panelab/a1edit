@@ -6,7 +6,7 @@
   "wait": 300
  },
  {
-  "check": "propertiesPanel.ids.length === 0",
+  "check": "Ui.ensurePanel('properties').ids.length === 0",
   "note": "nothing selected: the panel asks for a clip"
  },
  {
@@ -16,7 +16,7 @@
   "wait": 400
  },
  {
-  "check": "propertiesPanel.groups.some(g => g.type === 'motion') && propertiesPanel.groups.some(g => g.type === 'opacity' && g.params.length === 2)",
+  "check": "Ui.ensurePanel('properties').groups.some(g => g.type === 'motion') && Ui.ensurePanel('properties').groups.some(g => g.type === 'opacity' && g.params.length === 2)",
   "note": "a video clip shows Transform and Opacity (opacity and blend only)"
  },
  {
@@ -29,15 +29,15 @@
   "wait": 400
  },
  {
-  "check": "(() => { const m = propertiesPanel.groups.find(g => g.type === 'motion'); const s = m.params.find(p => p.key === 'scale'); const r = m.params.find(p => p.key === 'rotation'); return s.mixed && !r.mixed })()",
+  "check": "(() => { const m = Ui.ensurePanel('properties').groups.find(g => g.type === 'motion'); const s = m.params.find(p => p.key === 'scale'); const r = m.params.find(p => p.key === 'rotation'); return s.mixed && !r.mixed })()",
   "note": "differing values are mixed, shared ones aren't"
  },
  {
-  "check": "(() => { const f = (function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }); const h = f(propertiesPanel, 'property_motion_scale'); return h && h.mixed })()",
+  "check": "(() => { const f = (function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null }); const h = f(Ui.ensurePanel('properties'), 'property_motion_scale'); return h && h.mixed })()",
   "note": "the panel shows a dash for the mixed scale"
  },
  {
-  "eval": "timeline.setSharedProperty(propertiesPanel.ids, 'motion', 'scale', 80, 30)"
+  "eval": "timeline.setSharedProperty(Ui.ensurePanel('properties').ids, 'motion', 'scale', 80, 30)"
  },
  {
   "wait": 300
@@ -53,21 +53,21 @@
   "wait": 300
  },
  {
-  "check": "propertiesPanel.groups.find(g => g.type === 'motion').params.find(p => p.key === 'scale').mixed",
+  "check": "Ui.ensurePanel('properties').groups.find(g => g.type === 'motion').params.find(p => p.key === 'scale').mixed",
   "note": "undo brings back both values"
  },
  {
-  "eval": "propertiesPanel.setSpeed(50)"
+  "eval": "Ui.ensurePanel('properties').setSpeed(50)"
  },
  {
   "wait": 300
  },
  {
-  "check": "Math.abs(timeline.clip(Ui.transitionClipboard.a).speed - 0.5) < 1e-6 && Math.abs(timeline.clip(Ui.transitionClipboard.b).speed - 0.5) < 1e-6 && propertiesPanel.speedInfo.same",
+  "check": "Math.abs(timeline.clip(Ui.transitionClipboard.a).speed - 0.5) < 1e-6 && Math.abs(timeline.clip(Ui.transitionClipboard.b).speed - 0.5) < 1e-6 && Ui.ensurePanel('properties').speedInfo.same",
   "note": "Speed changes every selected clip"
  },
  {
-  "check": "propertiesPanel.speedInfo.any && Math.abs(propertiesPanel.speedInfo.speed - 0.5) < 1e-6 && (() => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'propertySpeed' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(propertiesPanel); return all.length === 1 })()",
+  "check": "Ui.ensurePanel('properties').speedInfo.any && Math.abs(Ui.ensurePanel('properties').speedInfo.speed - 0.5) < 1e-6 && (() => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'propertySpeed' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(Ui.ensurePanel('properties')); return all.length === 1 })()",
   "note": "the Speed row shows the clips' shared speed"
  }
 ]

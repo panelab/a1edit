@@ -6,6 +6,7 @@
 #include "layerfx.h"
 
 #include <QFile>
+#include <algorithm>
 #include <cstring>
 
 // The layer effects of layerfx.h on the GPU: each pass reads the layer's
@@ -30,6 +31,31 @@ QShader loadFxShader(const QString &name)
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader();
 }
 
+// About how many texture reads a pixel of the pass takes, for banding:
+// the loops in layerfx.frag and modernfx.glsl, rounded up; 4 for the rest.
+int readsPerPixel(const layerfx::Pass &pass)
+{
+    switch (pass.kind) {
+    case 17: return 96;                                       // Camera Blur
+    case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26: case 27: case 28:
+    case 29: case 31: case 32: return 48;                     // VR disks, Rolling Shutter, Remove Background
+    case 33: case 34: return 2 * std::clamp(int(pass.p[2] + 0.5f), 0, 80) + 2; // Glow, 2n + 1 taps
+    case 100: return 64;                                      // Bokeh Blur
+    case 101: return 99;                                      // Channel Blur, 33 a channel
+    case 102: case 103: case 104: case 105: return 33;        // Compound, Focus, Radial, Zoom Blur
+    case 120: case 121: case 126: case 131: case 141: return 40; // Echo/Edge Glow, Rays, Long Shadow, Stroke
+    default: return 4;
+    }
+}
+
+}
+
+int GpuRenderer::fxBands(QSize size, int readsPerPixel)
+{
+    const qint64 reads = qint64(size.width()) * size.height() * std::max(1, readsPerPixel);
+    const qint64 budget = std::max<qint64>(1, g_fxBandReads.load(std::memory_order_relaxed));
+    const int most = std::max(1, size.height() / 8);
+    return int(std::clamp<qint64>((reads + budget - 1) / budget, 1, most));
 }
 
 GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer)
@@ -150,6 +176,8 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
             blend.enable = false;
             pipeline->setTargetBlends({blend});
             pipeline->setTopology(warp ? QRhiGraphicsPipeline::Triangles : QRhiGraphicsPipeline::TriangleStrip);
+            if (!warp)
+                pipeline->setFlags(QRhiGraphicsPipeline::UsesScissor); // bands (#92)
             pipeline->setShaderStages({{QRhiShaderStage::Vertex, warp ? m_puppetVertex : m_fxVertex},
                                        {QRhiShaderStage::Fragment, modern ? m_fxModernFragment : m_fxFragment}});
             QRhiVertexInputLayout input;
@@ -243,7 +271,14 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         } else {
             const QRhiCommandBuffer::VertexInput vertices(m_quad, 0);
             cb->setVertexInput(0, 1, &vertices);
-            cb->draw(4);
+            // One draw per band, so a GPU that can't stop mid-draw gets a
+            // chance to between them; the bands tile the target exactly.
+            const int bands = fxBands(size, readsPerPixel(pass));
+            for (int band = 0; band < bands; ++band) {
+                const int top = size.height() * band / bands, bottom = size.height() * (band + 1) / bands;
+                cb->setScissor(QRhiScissor(0, top, size.width(), bottom - top));
+                cb->draw(4);
+            }
         }
         cb->endPass();
         previous = current;

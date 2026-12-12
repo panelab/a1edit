@@ -117,6 +117,9 @@ LOOK_FILES = $$files($$PWD/looks/*.cube)
 for (file, LOOK_FILES): RESOURCE_LINES += "<file alias=\"looks/$$basename(file)\" compression-algorithm=\"none\">$$file</file>"
 MODEL_FILES = $$files($$PWD/models/*.xml)
 for (file, MODEL_FILES): RESOURCE_LINES += "<file alias=\"models/$$basename(file)\">$$file</file>"
+# The first-start benchmark's clips (machinebench.cpp), already compressed.
+BENCH_FILES = $$files($$PWD/bench/*.mp4)
+for (file, BENCH_FILES): RESOURCE_LINES += "<file alias=\"bench/$$basename(file)\" compression-algorithm=\"none\">$$file</file>"
 RESOURCE_LINES += "<file alias=\"skill/SKILL.md\">$$PWD/skill/SKILL.md</file>"
 RESOURCE_LINES += "<file alias=\"help/README.md\">$$PWD/../README.md</file>"
 RESOURCE_LINES += "<file alias=\"icon.svg\">$$PWD/icon.svg</file>"

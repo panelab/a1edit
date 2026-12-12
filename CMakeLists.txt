@@ -25,6 +25,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(A1EDIT_TESTS "Build the unit tests" ON)
+# Packages check for updates (updater.h); bin/package-* turn it on, so a
+# development build never asks the network.
+option(A1EDIT_UPDATES "Check for updates (packaged builds)" OFF)
 
 if(MSVC)
     # Symbols for Release too (a .pdb beside each binary, nothing in the
@@ -55,14 +58,24 @@ if(TARGET PkgConfig::FFMPEG)
     add_library(a1edit_ffmpeg INTERFACE)
     target_link_libraries(a1edit_ffmpeg INTERFACE PkgConfig::FFMPEG)
 else()
-    find_path(FFMPEG_INCLUDE_DIR libavformat/avformat.h HINTS "${FFMPEG_ROOT}/include")
+    # With FFMPEG_ROOT set, only there: CMake looks in CMAKE_PREFIX_PATH
+    # before HINTS, and Qt's own folder (the usual prefix path on macOS)
+    # holds the FFmpeg its multimedia plugin uses, another major version.
+    # FFmpeg 8 headers linked against those libraries build, then decode
+    # wrongly (seen on an M3 Pro: 31 tests failed).
+    if(FFMPEG_ROOT)
+        set(FFMPEG_SEARCH NO_DEFAULT_PATH)
+    else()
+        set(FFMPEG_SEARCH)
+    endif()
+    find_path(FFMPEG_INCLUDE_DIR libavformat/avformat.h HINTS "${FFMPEG_ROOT}/include" ${FFMPEG_SEARCH})
     if(NOT FFMPEG_INCLUDE_DIR)
         message(FATAL_ERROR "FFmpeg headers not found: install FFmpeg's development files or set FFMPEG_ROOT")
     endif()
     add_library(a1edit_ffmpeg INTERFACE)
     target_include_directories(a1edit_ffmpeg INTERFACE "${FFMPEG_INCLUDE_DIR}")
     foreach(name IN LISTS FFMPEG_LIBRARIES)
-        find_library(FFMPEG_${name}_LIBRARY NAMES ${name} HINTS "${FFMPEG_ROOT}/lib")
+        find_library(FFMPEG_${name}_LIBRARY NAMES ${name} HINTS "${FFMPEG_ROOT}/lib" ${FFMPEG_SEARCH})
         if(NOT FFMPEG_${name}_LIBRARY)
             message(FATAL_ERROR "FFmpeg library ${name} not found: set FFMPEG_ROOT")
         endif()
@@ -84,6 +97,9 @@ endif()
 # Everything but main.cpp, shared by the app and the test binary.
 add_library(a1edit_core STATIC ${A1EDIT_SOURCES})
 target_include_directories(a1edit_core PUBLIC "${SRC}")
+if(A1EDIT_UPDATES)
+    target_compile_definitions(a1edit_core PRIVATE A1EDIT_UPDATES)
+endif()
 # Vulkan's headers where the system has none (the Windows build): with them
 # the interface can try Vulkan before drawing on the CPU (main.cpp).
 set(VULKAN_HEADERS_DIR "" CACHE PATH "Folder holding vulkan/vulkan.h, if not on the include path")
@@ -175,8 +191,9 @@ file(GLOB I18N_FILES CONFIGURE_DEPENDS "${SRC}/i18n/*.json")
 file(GLOB TEMPLATE_FILES CONFIGURE_DEPENDS "${SRC}/templates/*.json")
 file(GLOB LOOK_FILES CONFIGURE_DEPENDS "${SRC}/looks/*.cube")
 file(GLOB MODEL_FILES CONFIGURE_DEPENDS "${SRC}/models/*.xml") # the face cascade (facefind.cpp)
+file(GLOB BENCH_FILES CONFIGURE_DEPENDS "${SRC}/bench/*.mp4") # the first-start benchmark (machinebench.cpp)
 file(GLOB SHADER_FILES CONFIGURE_DEPENDS "${SRC}/shaders/*.vert" "${SRC}/shaders/*.frag")
-set(DATA_FILES ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
+set(DATA_FILES ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} ${BENCH_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
 set(ASSET_FILES ${QML_FILES} ${DATA_FILES})
 
 # Resources go on each executable so nothing depends on static
@@ -227,8 +244,10 @@ set_target_properties(a1edit PROPERTIES
     OUTPUT_NAME a1edit
     MACOSX_BUNDLE_BUNDLE_NAME "A1Edit"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.a1edit"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    # The whole version (0.0.3-beta): Sparkle compares it with the feed's
+    # and shows it ("you have 0.0.3-beta").
+    MACOSX_BUNDLE_BUNDLE_VERSION "${A1EDIT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${A1EDIT_VERSION}"
     # bin/package-macos.sh copies src/icon.icns (bin/make-icns) here.
     MACOSX_BUNDLE_ICON_FILE a1edit.icns
     # Ours adds the microphone's usage description for voice-overs.

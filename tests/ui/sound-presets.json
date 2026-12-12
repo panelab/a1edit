@@ -12,78 +12,78 @@
   "wait": 200
  },
  {
-  "eval": "soundPanel.setType('dialogue')"
+  "eval": "Ui.ensurePanel('sound').setType('dialogue')"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.presets.length === 9 && soundPanel.presets.every(p => p.type === 'dialogue') && soundPanel.presets.some(p => p.name === 'Underwater')",
+  "check": "Ui.ensurePanel('sound').presets.length === 9 && Ui.ensurePanel('sound').presets.every(p => p.type === 'dialogue') && Ui.ensurePanel('sound').presets.some(p => p.name === 'Underwater')",
   "note": "the Preset list holds the Dialogue presets"
  },
  {
-  "eval": "soundPanel.applyPreset(soundPanel.presets.find(p => p.name === 'Clean Up Noisy Dialogue'))"
+  "eval": "Ui.ensurePanel('sound').applyPreset(Ui.ensurePanel('sound').presets.find(p => p.name === 'Clean Up Noisy Dialogue'))"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.has('denoise') && soundPanel.has('highpass') && soundPanel.has('dehummer') && !soundPanel.has('eq')",
+  "check": "Ui.ensurePanel('sound').has('denoise') && Ui.ensurePanel('sound').has('highpass') && Ui.ensurePanel('sound').has('dehummer') && !Ui.ensurePanel('sound').has('eq')",
   "note": "a preset puts its effects on the clip"
  },
  {
-  "eval": "soundPanel.applyPreset(soundPanel.presets.find(p => p.name === 'From Telephone'))"
+  "eval": "Ui.ensurePanel('sound').applyPreset(Ui.ensurePanel('sound').presets.find(p => p.name === 'From Telephone'))"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.has('eq') && !soundPanel.has('denoise') && soundPanel.value('eq', 'highFrequency', 0) === 3400",
+  "check": "Ui.ensurePanel('sound').has('eq') && !Ui.ensurePanel('sound').has('denoise') && Ui.ensurePanel('sound').value('eq', 'highFrequency', 0) === 3400",
   "note": "the next replaces them"
  },
  {
-  "eval": "soundPanel.set('eq', { mid: 5 }); soundPanel.capturePreset('My Phone')"
+  "eval": "Ui.ensurePanel('sound').set('eq', { mid: 5 }); Ui.ensurePanel('sound').capturePreset('My Phone')"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.presets.some(p => p.name === 'My Phone' && p.fx.eq.mid === 5)",
+  "check": "Ui.ensurePanel('sound').presets.some(p => p.name === 'My Phone' && p.fx.eq.mid === 5)",
   "note": "Save Preset keeps the settings under a name"
  },
  {
-  "eval": "soundPanel.applyPreset(soundPanel.presets.find(p => p.name === 'Clean Up Noisy Dialogue')); soundPanel.applyPreset(soundPanel.presets.find(p => p.name === 'My Phone'))"
+  "eval": "Ui.ensurePanel('sound').applyPreset(Ui.ensurePanel('sound').presets.find(p => p.name === 'Clean Up Noisy Dialogue')); Ui.ensurePanel('sound').applyPreset(Ui.ensurePanel('sound').presets.find(p => p.name === 'My Phone'))"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.has('eq') && soundPanel.value('eq', 'mid', 0) === 5 && !soundPanel.has('denoise')",
+  "check": "Ui.ensurePanel('sound').has('eq') && Ui.ensurePanel('sound').value('eq', 'mid', 0) === 5 && !Ui.ensurePanel('sound').has('denoise')",
   "note": "and applies it again"
  },
  {
-  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName && o.objectName.startsWith('duckAgainst_')) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(soundPanel); return all.length === 0 || all.length === 5 })()",
+  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName && o.objectName.startsWith('duckAgainst_')) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(Ui.ensurePanel('sound')); return all.length === 0 || all.length === 5 })()",
   "note": "ducking offers five types to duck against"
  },
  {
-  "eval": "soundPanel.deletePreset('My Phone'); soundPanel.setType('music')"
+  "eval": "Ui.ensurePanel('sound').deletePreset('My Phone'); Ui.ensurePanel('sound').setType('music')"
  },
  {
   "wait": 300
  },
  {
-  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName && o.objectName.startsWith('duckAgainst_')) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(soundPanel); return all.length === 5 && all.find(b => b.objectName === 'duckAgainst_dialogue').primary })()",
+  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName && o.objectName.startsWith('duckAgainst_')) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(Ui.ensurePanel('sound')); return all.length === 5 && all.find(b => b.objectName === 'duckAgainst_dialogue').primary })()",
   "note": "Music ducks against Dialogue by default, with four other types to add"
  },
  {
-  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'soundPresetSave') all.push(o); for (const c of Array.from(o.children || [])) f(c) })(soundPanel); const b = all[0]; const p = b.mapToItem(soundPanel, 0, 0); return b.visible && b.width > 10 && p.x + b.width <= soundPanel.width })()",
+  "check": "(() => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'soundPresetSave') all.push(o); for (const c of Array.from(o.children || [])) f(c) })(Ui.ensurePanel('sound')); const b = all[0]; const p = b.mapToItem(Ui.ensurePanel('sound'), 0, 0); return b.visible && b.width > 10 && p.x + b.width <= Ui.ensurePanel('sound').width })()",
   "note": "Save Preset sits beside the Preset menu, inside the panel"
  },
  {
   "shot": "/tmp/claude-1001/-home-ubuntu--t3-projects-a1edit/2174fe2b-39d4-439f-bcd3-fe5811ede5ba/scratchpad/sound3.png"
  },
  {
-  "eval": "soundPanel.setType('')"
+  "eval": "Ui.ensurePanel('sound').setType('')"
  },
  {
   "run": "workspace.editing"

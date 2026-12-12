@@ -120,7 +120,8 @@ Item {
         onPressed: (e) => {
             if (motionTools.monitorMode === "track") {
                 const p = tools.toFrame(e.x, e.y)
-                const ok = motionTools.trackPoint(Ui.panelItems.motion.trackSource, program.position, p.x, p.y, Ui.panelItems.motion.trackTarget)
+                const motion = Ui.ensurePanel("motion")
+                const ok = motionTools.trackPoint(motion.trackSource, program.position, p.x, p.y, motion.trackTarget)
                 motionTools.monitorMode = ""
                 if (!ok)
                     Ui.toast(qsTr("Click on the footage, with it and the clip to attach selected."))

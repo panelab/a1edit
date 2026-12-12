@@ -6,43 +6,43 @@
   "wait": 300
  },
  {
-  "eval": "timeline.selectIds([timeline.clipAt(timeline.tracks.find(t => !t.video).index, 10)]); soundPanel.setType('dialogue')"
+  "eval": "timeline.selectIds([timeline.clipAt(timeline.tracks.find(t => !t.video).index, 10)]); Ui.ensurePanel('sound').setType('dialogue')"
  },
  {
   "wait": 300
  },
  {
-  "eval": "soundPanel.enhance(10)"
+  "eval": "Ui.ensurePanel('sound').enhance(10)"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.enhanced && soundPanel.value('denoise', 'amount', 0) === 80 && soundPanel.value('dereverb', 'amount', 0) === 70",
+  "check": "Ui.ensurePanel('sound').enhanced && Ui.ensurePanel('sound').value('denoise', 'amount', 0) === 80 && Ui.ensurePanel('sound').value('dereverb', 'amount', 0) === 70",
   "note": "Enhance puts the repair chain on at the Mix Amount"
  },
  {
-  "eval": "soundPanel.enhance(0)"
+  "eval": "Ui.ensurePanel('sound').enhance(0)"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.value('denoise', 'amount', 0) === 20 && soundPanel.value('eq', 'mid', 1) === 0",
+  "check": "Ui.ensurePanel('sound').value('denoise', 'amount', 0) === 20 && Ui.ensurePanel('sound').value('eq', 'mid', 1) === 0",
   "note": "a lower Mix Amount eases every part of it"
  },
  {
-  "eval": "soundPanel.enhance(8, 3.5, 4)"
+  "eval": "Ui.ensurePanel('sound').enhance(8, 3.5, 4)"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.value('dereverb', 'amount', 0) === 35 && soundPanel.value('compressor', 'makeup', 0) === 9 && soundPanel.value('denoise', 'amount', 0) === 68",
+  "check": "Ui.ensurePanel('sound').value('dereverb', 'amount', 0) === 35 && Ui.ensurePanel('sound').value('compressor', 'makeup', 0) === 9 && Ui.ensurePanel('sound').value('denoise', 'amount', 0) === 68",
   "note": "Reduce Reverb and Dialogue Volume set their own parts (Enhance Audio's controls)"
  },
  {
-  "eval": "Ui.transitionClipboard = { id: timeline.selection[0] }; timeline.selectIds([]); soundPanel.enhanceMix = 1; soundPanel.enhanceReverb = 1; soundPanel.enhanceVolume = -6; true"
+  "eval": "Ui.transitionClipboard = { id: timeline.selection[0] }; timeline.selectIds([]); Ui.ensurePanel('sound').enhanceMix = 1; Ui.ensurePanel('sound').enhanceReverb = 1; Ui.ensurePanel('sound').enhanceVolume = -6; true"
  },
  {
   "wait": 200
@@ -54,41 +54,41 @@
   "wait": 300
  },
  {
-  "check": "soundPanel.enhanced && soundPanel.shownMix === 8 && soundPanel.shownReverb === 3.5 && soundPanel.shownVolume === 4",
+  "check": "Ui.ensurePanel('sound').enhanced && Ui.ensurePanel('sound').shownMix === 8 && Ui.ensurePanel('sound').shownReverb === 3.5 && Ui.ensurePanel('sound').shownVolume === 4",
   "note": "picked again later, the enhanced clip shows its own settings, still live"
  },
  {
-  "eval": "soundPanel.enhance(soundPanel.shownMix, soundPanel.shownReverb, -3)"
+  "eval": "Ui.ensurePanel('sound').enhance(Ui.ensurePanel('sound').shownMix, Ui.ensurePanel('sound').shownReverb, -3)"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.shownVolume === -3 && soundPanel.shownMix === 8 && soundPanel.value('dereverb', 'amount', 0) === 35",
+  "check": "Ui.ensurePanel('sound').shownVolume === -3 && Ui.ensurePanel('sound').shownMix === 8 && Ui.ensurePanel('sound').value('dereverb', 'amount', 0) === 35",
   "note": "changing one control keeps the others"
  },
  {
-  "eval": "soundPanel.unenhance()"
+  "eval": "Ui.ensurePanel('sound').unenhance()"
  },
  {
   "wait": 200
  },
  {
-  "check": "!soundPanel.enhanced && !soundPanel.has('denoise') && !soundPanel.has('eq')",
+  "check": "!Ui.ensurePanel('sound').enhanced && !Ui.ensurePanel('sound').has('denoise') && !Ui.ensurePanel('sound').has('eq')",
   "note": "and Enhanced again takes it off"
  },
  {
-  "eval": "soundPanel.eqPreset = 3; soundPanel.toggle('eq', true, soundPanel.eqValues(3, 5)); soundPanel.eqAmount = 2.5; soundPanel.set('eq', soundPanel.eqValues(3, 2.5))"
+  "eval": "Ui.ensurePanel('sound').eqPreset = 3; Ui.ensurePanel('sound').toggle('eq', true, Ui.ensurePanel('sound').eqValues(3, 5)); Ui.ensurePanel('sound').eqAmount = 2.5; Ui.ensurePanel('sound').set('eq', Ui.ensurePanel('sound').eqValues(3, 2.5))"
  },
  {
   "wait": 200
  },
  {
-  "check": "soundPanel.value('eq', 'low', 0) === -12 && soundPanel.value('eq', 'mid', 0) === 3 && soundPanel.value('eq', 'highFrequency', 0) === 3400",
+  "check": "Ui.ensurePanel('sound').value('eq', 'low', 0) === -12 && Ui.ensurePanel('sound').value('eq', 'mid', 0) === 3 && Ui.ensurePanel('sound').value('eq', 'highFrequency', 0) === 3400",
   "note": "the EQ Amount scales the preset's gains"
  },
  {
-  "eval": "soundPanel.remove('eq'); soundPanel.setType('')"
+  "eval": "Ui.ensurePanel('sound').remove('eq'); Ui.ensurePanel('sound').setType('')"
  },
  {
   "run": "workspace.editing"
