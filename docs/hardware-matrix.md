@@ -24,6 +24,26 @@ renderer, decode and export paths) and the log's "First frame on screen" line.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Desktop, 2026-12-11 | Ryzen 7 5800X, 16 threads | GeForce RTX 2060 SUPER 8 GB, nvidia 615.78.08 | Linux 7.2.15 (Omarchy), Xvfb | 46 GB | NVMe SSD | OpenGL | not run | NVENC H.264 and H.265 8/10-bit pass the trial encodes; AV1 refused (no AV1 encoder on this card) | 5.2 s | pass | not run | not run | not run | not run | not run |
 | KVM virtual machine (cloud), 2026-12-11 | AMD EPYC 9J14, 14 vCPU (bench held to 2 CPUs) | No GPU: QEMU display adapter [1234:1111], bochs-drm, reported as virtual | Ubuntu 24.04.5, Linux 7.0.0, Xvfb | 62 GB (bench held to 4 GB) | Cloud block volume; the kernel reports it rotational, so the hard-disk settings apply (2 I/O threads, longer audio buffer) | Software | Software (no hardware device) | CPU: libx264, libx265; the GPU presets fall back with "GPU export unavailable, rendering on the CPU" | 3.3 s (median of 3, 2 CPUs, 4 GB) | pass | pass (2 × 20 s 3840x2160 HEVC Main10) | pass: 30.0 of 30 fps, 0 dropped, Auto resolution | pass: 301 seeks in 10 s, longest GUI gap 35 ms | pass on the CPU: 40 s of 4K in 86 s | pass on the CPU: Main10 yuv420p10le, 40 s of 4K in 114 s |
+| MacBook Pro M3 Pro (Mac15,6), 2026-12-12, v0.0.2-beta release | Apple M3 Pro, 11 cores (5P + 6E) | Apple M3 Pro, 14-core GPU, Metal 4 (13.6 GB shared) | macOS 27.2.1 (26B131) | 18 GB | Internal SSD | Metal | VideoToolbox from the CLI (a frame at 9 s: 0.42 s of CPU, 1.07 s with `A1EDIT_HWACCEL=off`). In the app the software copy played the 4K HEVC Main10 test pattern (cheap enough to decode), so the report has no Decode line | VideoToolbox H.264, H.265 and H.265 Main10 pass the trial encodes | 1.27 s (median of 3, fresh profile) | pass | pass (10 s 3840x2160 HEVC Main10) | pass: 30.0 of 30 fps, 0 dropped | not run | pass on the GPU: 10 s of 4K in 8.9 s (libx264 10.1 s) | pass on the GPU: Main10 yuv420p10le, 10 s of 4K in 8.2 s (libx265 17.9 s) |
+
+### Notes: MacBook Pro M3 Pro, 2026-12-12
+
+- Unit tests from a source build: 591 passed, 0 failed, 23 skipped offscreen. On Metal: 591 passed and 1 failed, `audioEffectsAreCheap` (pitch at 4.2 % of a core; 0.5 % when run again).
+- Tests on the GPU, VideoToolbox decode and VideoToolbox encode all pass on Metal and offscreen.
+- VideoToolbox exports run at about 73 % of ffmpeg's own speed with the same encoder (8.9 s against 5.7 s for 10 s of 4K). They use about 6 times less CPU than libx264.
+- CoreML (`A1EDIT_AI_PROVIDER=coreml`, ONNX Runtime 1.22, provider defaults) was 2 to 6 times slower than the processor:
+
+  | Model | Processor | CoreML |
+  | --- | --- | --- |
+  | MODNet | 172 ms | 332–436 ms |
+  | RVM | 286 ms | 651–800 ms |
+  | SAM | 583 ms | 7.2–8.9 s |
+  | BiRefNet | 7.8 s | never finished |
+
+  - BiRefNet waited on Apple's Neural Engine compile for more than 5 minutes.
+  - Every process that had used CoreML aborted at exit.
+  - Since then: CoreML gets ML Program, processor and GPU only, plus a model cache; sessions are let go before exit. These have not been timed on the Mac yet.
+- A CMake configure given `CMAKE_PREFIX_PATH=~/Qt/6.9.3/macos` linked Qt's FFmpeg 7.1 against FFmpeg 8.1 headers, and 31 tests failed. Since then, a set `FFMPEG_ROOT` is the only place searched.
 
 ## Still to try
 
@@ -36,7 +56,7 @@ written about, in rough order of how many people have them:
 - Radeon RX 500 series and RX 6000 series, Windows and Linux (Mesa, VA-API)
 - NVIDIA Maxwell (GTX 900) and an RTX 40 card
 - Optimus laptop (Intel + NVIDIA), Windows and Linux
-- Apple Silicon Mac and a 2015-2017 Intel Mac on macOS 12
+- A 2015-2017 Intel Mac on macOS 12, and an M1 on macOS 12 (the oldest supported)
 - Snapdragon X laptop (Windows on ARM, x64 emulation)
 - A virtual machine with a virtual GPU adapter: VMware, VirtualBox and Hyper-V (the KVM row above has none), and a remote desktop session
 - 4 GB RAM laptop with a hard disk

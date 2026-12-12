@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QLibrary>
 #include <QMutex>
+#include <QStandardPaths>
 
 #include "third_party/onnxruntime_c_api.h"
 
@@ -624,8 +625,32 @@ std::shared_ptr<Session> Session::open(const QString &path, int threads, bool ar
                 if (!s)
                     s = a->SetSessionExecutionMode(options, ORT_SEQUENTIAL);
             }
-            if (there && !s)
-                s = a->SessionOptionsAppendExecutionProvider(options, accelerator == "coreml" ? "CoreML" : "DML", nullptr, nullptr, 0);
+            if (there && !s && accelerator == "coreml") {
+                // Its defaults were 2 to 6 times slower than the processor
+                // on an M3 Pro, and BiRefNet never finished: the Neural
+                // Engine compile it starts (in Apple's ANECompilerService)
+                // ran over 20 minutes and went on after the app was gone,
+                // and nothing was kept, so every session compiled again.
+                // So: ML Program, processor and GPU only, compiled models
+                // kept. A1EDIT_COREML_UNITS picks other units (ALL,
+                // CPUAndNeuralEngine, CPUOnly) to try.
+                const QByteArray units = qEnvironmentVariableIsEmpty("A1EDIT_COREML_UNITS")
+                    ? QByteArray("CPUAndGPU") : qgetenv("A1EDIT_COREML_UNITS");
+                const QString cacheDir = QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath("coreml-models");
+                QDir().mkpath(cacheDir);
+                const QByteArray cache = QFile::encodeName(cacheDir);
+                const char *keys[] = {"ModelFormat", "MLComputeUnits", "ModelCacheDirectory"};
+                const char *values[] = {"MLProgram", units.constData(), cache.constData()};
+                s = a->SessionOptionsAppendExecutionProvider(options, "CoreML", keys, values, std::size(keys));
+                // A runtime older than these options (1.20) refuses them:
+                // its defaults, then.
+                if (s) {
+                    a->ReleaseStatus(s);
+                    s = a->SessionOptionsAppendExecutionProvider(options, "CoreML", nullptr, nullptr, 0);
+                }
+            } else if (there && !s) {
+                s = a->SessionOptionsAppendExecutionProvider(options, "DML", nullptr, nullptr, 0);
+            }
             if (s)
                 return fail(s);
             if (!there)

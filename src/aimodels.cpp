@@ -219,6 +219,19 @@ Sessions &sessions()
     return s;
 }
 
+// Every cached session let go while the application still stands. Left to
+// exit(), they were released after the runtime library had torn down its
+// own statics, and a process that had used CoreML aborted on the way out
+// ("mutex lock failed", seen on an M3 Pro).
+void releaseSessions()
+{
+    std::map<QString, Loaded> gone;
+    {
+        QMutexLocker lock(&sessions().mutex);
+        gone.swap(sessions().loaded);
+    }
+}
+
 // A check every minute while any session is loaded; none at idle.
 void queueTrim()
 {
@@ -394,6 +407,11 @@ std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads,
             return it->second.session;
         }
     }
+    static const bool hooked = [] {
+        qAddPostRoutine(releaseSessions);
+        return true;
+    }();
+    Q_UNUSED(hooked);
     if (!installed(id)) {
         if (error)
             *error = tr("The %1 model isn't installed (AI Models in Preferences downloads it).").arg(find(id) ? find(id)->name : id);
