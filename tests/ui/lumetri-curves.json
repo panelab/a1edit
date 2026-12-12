@@ -11,7 +11,7 @@
  { "eval": "lumetriPanel.resetKeys(['curveHueHue'])" },
  { "wait": 200 },
  { "check": "lumetriPanel.text('curveHueHue', '') === ''", "note": "reset puts Hue vs Hue back to neutral" },
- { "eval": "scopesPanel.shown = ['waveform', 'vectorscope', 'parade']; scopesPanel.waveformType = 'yc'; scopesPanel.paradeType = 'yuv'" },
+ { "eval": "Ui.ensurePanel('scopes').shown = ['waveform', 'vectorscope', 'parade']; Ui.ensurePanel('scopes').waveformType = 'yc'; Ui.ensurePanel('scopes').paradeType = 'yuv'" },
  { "wait": 400 },
- { "check": "scopesPanel.shown.length === 3", "note": "three scopes show at once" }
+ { "check": "Ui.ensurePanel('scopes').shown.length === 3", "note": "three scopes show at once" }
 ]

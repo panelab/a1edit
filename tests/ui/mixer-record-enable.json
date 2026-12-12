@@ -2,7 +2,7 @@
  {"wait": 1500},
  {"eval": "voiceOver.fakeInput = true; Ui.showPanel('mixer'); const t = timeline.tracks.find(t => !t.video).index; Ui.transitionClipboard = { track: t }; true"},
  {"wait": 300},
- {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const r = all(mixerPanel, o => o.objectName === 'mixerRecordEnable' && o.visible, [])[0]; const p = r.mapToItem(null, r.width / 2, r.height / 2); Ui.transitionClipboard.r = [p.x, p.y]; true"},
+ {"eval": "const all = function f(o, n, out) { if (!o) return out; if (n(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, n, out); return out }; const r = all(Ui.ensurePanel('mixer'), o => o.objectName === 'mixerRecordEnable' && o.visible, [])[0]; const p = r.mapToItem(null, r.width / 2, r.height / 2); Ui.transitionClipboard.r = [p.x, p.y]; true"},
  {"click": "Ui.transitionClipboard.r"},
  {"wait": 200},
  {"check": "voiceOver.armedTrack === Ui.transitionClipboard.track", "note": "the mixer's R arms its track for recording, as the header's R does"},

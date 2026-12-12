@@ -3,55 +3,55 @@
   "wait": 600
  },
  {
-  "eval": "const a = timeline.topVideoClipAt(30); timeline.selectIds([a]); program.seek(30); const op = timeline.clip(a).effects.find(e => e.type === 'opacity').index; timeline.setParams(a, op, { maskShape: 1, maskX: 40, maskY: 40, maskWidth: 20, maskHeight: 20 }, 30); timeline.drawMask(a, -2, 30, 2); Ui.showPanel('properties'); propertiesPanel.tab = 'video'; Ui.transitionClipboard = { a: a, op: op, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, val: (fx, k) => timeline.clip(Ui.transitionClipboard.a, 30).effects[fx].params.find(p => p.key === k).value }; true"
+  "eval": "const a = timeline.topVideoClipAt(30); timeline.selectIds([a]); program.seek(30); const op = timeline.clip(a).effects.find(e => e.type === 'opacity').index; timeline.setParams(a, op, { maskShape: 1, maskX: 40, maskY: 40, maskWidth: 20, maskHeight: 20 }, 30); timeline.drawMask(a, -2, 30, 2); Ui.showPanel('properties'); Ui.ensurePanel('properties').tab = 'video'; Ui.transitionClipboard = { a: a, op: op, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, val: (fx, k) => timeline.clip(Ui.transitionClipboard.a, 30).effects[fx].params.find(p => p.key === k).value }; true"
  },
  {
   "wait": 500
  },
  {
-  "check": "propertiesPanel.masks.length === 2 && Ui.transitionClipboard.find(propertiesPanel, 'propertiesMask_0') !== null && Ui.transitionClipboard.find(propertiesPanel, 'propertiesMask_1') !== null",
+  "check": "Ui.ensurePanel('properties').masks.length === 2 && Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMask_0') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMask_1') !== null",
   "note": "every mask gets a card in the Video tab"
  },
  {
-  "check": "propertiesPanel.masks[0].effectName === 'Opacity' && propertiesPanel.masks[1].unassigned && propertiesPanel.masks[1].effectName === 'Unassigned'",
+  "check": "Ui.ensurePanel('properties').masks[0].effectName === 'Opacity' && Ui.ensurePanel('properties').masks[1].unassigned && Ui.ensurePanel('properties').masks[1].effectName === 'Unassigned'",
   "note": "named with the effect it's on, or Unassigned"
  },
  {
-  "check": "!propertiesPanel.groups.some(g => g.type === 'masks')",
+  "check": "!Ui.ensurePanel('properties').groups.some(g => g.type === 'masks')",
   "note": "the unassigned holder isn't an effect card of its own"
  },
  {
-  "eval": "Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskFeather').edited(42); true"
+  "eval": "Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskFeather').edited(42); true"
  },
  {
   "wait": 200
  },
  {
-  "check": "Ui.transitionClipboard.val(Ui.transitionClipboard.op, 'maskFeather') === 42 && propertiesPanel.masks[0].feather === 42",
+  "check": "Ui.transitionClipboard.val(Ui.transitionClipboard.op, 'maskFeather') === 42 && Ui.ensurePanel('properties').masks[0].feather === 42",
   "note": "Feather edits the mask"
  },
  {
-  "eval": "Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskBlend').activated(2); Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskInvert').toggled(); true"
+  "eval": "Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskBlend').activated(2); Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskInvert').toggled(); true"
  },
  {
   "wait": 200
  },
  {
-  "check": "propertiesPanel.masks[0].blend === 2",
+  "check": "Ui.ensurePanel('properties').masks[0].blend === 2",
   "note": "Blend Mode picks how it joins the masks above"
  },
  {
-  "check": "Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskTrack_0') !== null && Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskOpacity') !== null && Ui.transitionClipboard.find(propertiesPanel, 'propertiesMaskExpansion') !== null",
+  "check": "Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskTrack_0') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskOpacity') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMaskExpansion') !== null",
   "note": "Tracker, Opacity and Expansion are on the card"
  },
  {
-  "eval": "Ui.transitionClipboard.find(propertiesPanel, 'propertiesMask_1').clicked(null); true"
+  "eval": "Ui.transitionClipboard.find(Ui.ensurePanel('properties'), 'propertiesMask_1').clicked(null); true"
  },
  {
   "wait": 200
  },
  {
-  "check": "propertiesPanel.collapsed['mask:' + propertiesPanel.masks[1].effect + ':1'] === true",
+  "check": "Ui.ensurePanel('properties').collapsed['mask:' + Ui.ensurePanel('properties').masks[1].effect + ':1'] === true",
   "note": "a card folds"
  },
  {
