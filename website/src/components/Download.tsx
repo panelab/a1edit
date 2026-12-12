@@ -1,12 +1,15 @@
 import { useRef } from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { RELEASE_DATE_LABEL, VERSION_TAG } from "~/lib/version";
+import { COMMANDS } from "~/lib/install";
+import { CopyCommand } from "./CopyCommand";
 import { BUILDS, PLATFORMS, PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 
 const NOTES: Record<Platform, React.ReactNode> = {
   linux: (
     <>
-      AppImage: <code className="cmd">chmod +x A1Edit-*.AppImage</code>, then run it. On Arch, run <code className="cmd">bin/install</code>.
+      AppImage: <code className="cmd">chmod +x A1Edit-*.AppImage</code>, then run it. Debian and Ubuntu:{" "}
+      <code className="cmd">sudo apt install ./a1edit_*.deb</code>.
     </>
   ),
   windows: (
@@ -134,6 +137,17 @@ export function Download({ release, detected }: { release: Release | null; detec
                 })}
               </ul>
               <p className="fine mt-5">{NOTES[p]}</p>
+              <h3 className="text-[15px] font-semibold mt-8">Or install from a terminal</h3>
+              <dl className="mt-3 grid gap-3">
+                {COMMANDS[p].map((c) => (
+                  <div key={c.label}>
+                    <dt className="fine">{c.label}</dt>
+                    <dd className="mt-1">
+                      <CopyCommand cmd={c.cmd} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           ))}
         </div>
