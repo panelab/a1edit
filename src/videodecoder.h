@@ -190,6 +190,9 @@ private:
     void closeCodec();
     void seek(qint64 us);
     bool decodeInto(AVFrame *frame, qint64 *us);
+    // A hardware frame copied to memory, in place; false when that failed
+    // and the decoder went over to software.
+    bool download(AVFrame *frame);
     // Reopens on the CPU and goes back to `us` (the frame being asked
     // for, not the last seek, which may be minutes behind).
     void fallBackToSoftware();

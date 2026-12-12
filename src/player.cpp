@@ -774,12 +774,15 @@ void Player::renderLoop()
         quint64 generation = 0;
         double scale = 0;
     } pinned;
+    // The last pass was a frame for playback at normal speed: the next
+    // request is the clock moving on, not a seek.
+    bool wasPlaying = false;
     std::unique_lock lock(m_mutex);
     auto nextPrefetch = [this] {
         qint64 next = m_frame.frame + 1;
         if (!m_ahead.empty())
             next = qMax(next, m_ahead.rbegin()->first + 1);
-        return next;
+        return qMax(next, m_jumpTo);
     };
     auto wantsPrefetch = [&] {
         return m_prefetch && m_ahead.size() < size_t(prefetchLimitLocked()) && nextPrefetch() < m_prefetchLimit;
@@ -839,10 +842,49 @@ void Player::renderLoop()
                 QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
                 continue;
             }
+            // Playing, and the frame the clock reached isn't made. Making it
+            // now, when frames cost more than they last, hands it over late,
+            // by which time the clock wants one further on, which costs
+            // more decoding to reach: each frame later than the one before
+            // (4K HEVC on a Ryzen 3700U went from 3.7 to 0.6 fps in ten
+            // seconds). Instead the newest frame made shows, and the
+            // read-ahead jumps to where the clock will be once the next one
+            // is done.
+            const TimelineState *root = m_renderScene.find(m_renderScene.root);
+            const double period = root && root->fps() > 0 ? 1000.0 / root->fps() : 0;
+            const bool continuing = m_prefetch && wasPlaying && period > 0 && m_frame.generation == generation
+                                    && m_frame.frame >= 0 && frame > m_frame.frame && frame - m_frame.frame <= qint64(4000 / period);
+            if (!continuing) {
+                m_jumpTo = -1;
+            } else if (!m_ahead.empty() && m_ahead.begin()->second.generation == generation) {
+                // The read-ahead is in front of the clock (frames behind it
+                // left above): the clock gets there.
+                continue;
+            } else if (m_renderCost > period) {
+                auto newest = m_behind.lower_bound(frame + 1);
+                while (newest != m_behind.begin()) {
+                    --newest;
+                    if (newest->first <= m_frame.frame)
+                        break;
+                    if (newest->second.generation == generation && newest->second.scale == m_wantScale) {
+                        m_frame = newest->second;
+                        m_behind.erase(newest);
+                        QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
+                        break;
+                    }
+                }
+                // A second at most: past that the cost is decoding itself,
+                // which no lead outruns.
+                const qint64 lead = qBound<qint64>(1, qint64(std::ceil(m_renderCost * 1.25 / period)), qint64(std::ceil(1000 / period)));
+                m_jumpTo = qMin(frame + lead, m_prefetchLimit - 1);
+                wasPlaying = true;
+                continue;
+            }
         }
 
         const SequenceSet scene = m_renderScene;
         const bool playing = m_prefetch;
+        wasPlaying = playing;
         const qint64 playLimit = m_prefetchLimit;
         const RenderOptions playOptions = m_renderOptions;
         const bool compare = m_renderCompare;
