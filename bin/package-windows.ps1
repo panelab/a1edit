@@ -30,7 +30,12 @@ if (Get-Command magick -ErrorAction SilentlyContinue) {
     magick -background none "$Root\src\icon.svg" -define icon:auto-resize=256,128,64,48,32,16 "$BuildDir\a1edit.ico"
 }
 
-cmake -S $Root -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF "-DFFMPEG_ROOT=$FfmpegRoot"
+# Vulkan's headers (VULKAN_HEADERS_DIR, set by CI): without them the build
+# has no Vulkan check before the interface falls back, and the export can't
+# use Vulkan on the Vega iGPUs that hang on Direct3D 11.
+$configure = @("-S", $Root, "-B", $BuildDir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DA1EDIT_TESTS=OFF", "-DFFMPEG_ROOT=$FfmpegRoot")
+if ($env:VULKAN_HEADERS_DIR) { $configure += "-DVULKAN_HEADERS_DIR=$env:VULKAN_HEADERS_DIR" }
+cmake @configure
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
 cmake --build $BuildDir --parallel
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
