@@ -19,6 +19,11 @@ PDialog {
     // nothing; the action needs a click or Tab to it.
     readonly property bool destructive: /^(delete|replace|remove|clear|reset|restore|discard|overwrite)/i.test(acceptText)
         || [qsTr("Delete"), qsTr("Replace"), qsTr("Remove"), qsTr("Clear"), qsTr("Reset"), qsTr("Restore")].includes(acceptText)
+    // Just a message and OK.
+    function inform(heading, text) {
+        ask(heading, text, qsTr("OK"), null)
+        informOnly = true
+    }
     function ask(heading, text, acceptLabel, accept, otherLabel, other) {
         title = heading
         body = text

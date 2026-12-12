@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Writes the update feeds (Sparkle appcasts) for a release.
+
+    bin/make-appcast --version 0.0.3-beta --dist dist --notes notes.md
+                     [--repo panelab/a1edit] [--base-url URL] [--out dist]
+
+One appcast-<platform>.xml per package found in --dist, each listing that
+package (src/updater.h reads them from the latest release):
+
+    macos-arm64      A1Edit-<v>-arm64.dmg                  Sparkle
+    macos-x86_64     A1Edit-<v>-x86_64.dmg                 Sparkle
+    windows-x64      A1Edit-<v>-windows-x64-setup.exe      WinSparkle
+    windows-arm64    A1Edit-<v>-windows-arm64-setup.exe    WinSparkle
+    linux-x86_64     A1Edit-<v>-x86_64.AppImage            A1Edit itself
+    linux-arm64      A1Edit-<v>-aarch64.AppImage           A1Edit itself
+
+Every enclosure is signed with the EdDSA (ed25519) key in
+SPARKLE_ED_PRIVATE_KEY (base64 of the 32-byte seed, as Sparkle's
+generate_keys exports it) and carries its SHA-256. Without the key it
+writes nothing and says so: Sparkle and WinSparkle refuse unsigned updates.
+"""
+
+import argparse
+import base64
+import datetime
+import hashlib
+import html
+import os
+import re
+import sys
+from pathlib import Path
+
+SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+A1EDIT_NS = "https://github.com/panelab/a1edit/appcast"
+MACOS_MINIMUM = "13.3"
+# Inno Setup, run by WinSparkle once A1Edit has closed: no wizard, the same
+# folder and options as before, A1Edit started again afterwards (a1edit.iss).
+WINDOWS_ARGS = "/SILENT /SP- /NOCANCEL /SUPPRESSMSGBOXES /NORESTART"
+
+
+def packages(version):
+    v = re.escape(version)
+    return [
+        ("macos-arm64", rf"A1Edit-{v}-arm64\.dmg", "macos"),
+        ("macos-x86_64", rf"A1Edit-{v}-x86_64\.dmg", "macos"),
+        ("windows-x64", rf"A1Edit-{v}-windows-x64-setup\.exe", "windows"),
+        ("windows-arm64", rf"A1Edit-{v}-windows-arm64-setup\.exe", "windows"),
+        ("linux-x86_64", rf"A1Edit-{v}-x86_64\.AppImage", "linux"),
+        ("linux-arm64", rf"A1Edit-{v}-aarch64\.AppImage", "linux"),
+    ]
+
+
+def notes_html(path):
+    text = Path(path).read_text(encoding="utf-8") if path and Path(path).exists() else ""
+    try:
+        import markdown  # pip install markdown
+
+        return markdown.markdown(text)
+    except ImportError:
+        return "<pre>" + html.escape(text) + "</pre>"
+
+
+def signer():
+    key = os.environ.get("SPARKLE_ED_PRIVATE_KEY", "").strip()
+    if not key:
+        return None
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    seed = base64.b64decode(key)
+    # Sparkle's older exports hold seed + public key (64 bytes).
+    private = Ed25519PrivateKey.from_private_bytes(seed[:32])
+    return lambda data: base64.b64encode(private.sign(data)).decode()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--dist", required=True)
+    ap.add_argument("--notes")
+    ap.add_argument("--repo", default="panelab/a1edit")
+    ap.add_argument("--base-url", help="where the packages are downloaded from (default: the release's)")
+    ap.add_argument("--out", help="folder for the appcasts (default: --dist)")
+    args = ap.parse_args()
+
+    sign = signer()
+    if not sign:
+        print("SPARKLE_ED_PRIVATE_KEY is not set: no appcasts written, so no update is offered", file=sys.stderr)
+        return 0
+    dist = Path(args.dist)
+    out = Path(args.out or args.dist)
+    out.mkdir(parents=True, exist_ok=True)
+    tag = f"v{args.version}"
+    base = (args.base_url or f"https://github.com/{args.repo}/releases/download/{tag}").rstrip("/")
+    page = f"https://github.com/{args.repo}/releases/tag/{tag}"
+    notes = notes_html(args.notes)
+    date = datetime.datetime.now(datetime.timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    names = sorted(p.name for p in dist.iterdir() if p.is_file())
+    written = 0
+    for platform, pattern, os_name in packages(args.version):
+        match = next((n for n in names if re.fullmatch(pattern, n)), None)
+        if not match:
+            continue
+        data = (dist / match).read_bytes()
+        attrs = [
+            f'url="{html.escape(base + "/" + match)}"',
+            f'length="{len(data)}"',
+            'type="application/octet-stream"',
+            f'sparkle:os="{os_name}"',
+            f'sparkle:edSignature="{sign(data)}"',
+            f'a1edit:sha256="{hashlib.sha256(data).hexdigest()}"',
+        ]
+        if os_name == "windows":
+            attrs.append(f'sparkle:installerArguments="{WINDOWS_ARGS}"')
+        extra = f"\n      <sparkle:minimumSystemVersion>{MACOS_MINIMUM}</sparkle:minimumSystemVersion>" if os_name == "macos" else ""
+        xml = f"""<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="{SPARKLE_NS}" xmlns:a1edit="{A1EDIT_NS}">
+  <channel>
+    <title>A1Edit ({platform})</title>
+    <link>https://github.com/{args.repo}</link>
+    <item>
+      <title>A1Edit {html.escape(args.version)}</title>
+      <link>{page}</link>
+      <pubDate>{date}</pubDate>
+      <sparkle:version>{html.escape(args.version)}</sparkle:version>
+      <sparkle:shortVersionString>{html.escape(args.version)}</sparkle:shortVersionString>{extra}
+      <description><![CDATA[{notes.replace("]]>", "]]&gt;")}]]></description>
+      <enclosure {" ".join(attrs)}/>
+    </item>
+  </channel>
+</rss>
+"""
+        (out / f"appcast-{platform}.xml").write_text(xml, encoding="utf-8")
+        print(f"appcast-{platform}.xml: {match}")
+        written += 1
+    if not written:
+        print("No packages found for the appcasts", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

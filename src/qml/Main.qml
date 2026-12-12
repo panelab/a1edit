@@ -1935,6 +1935,7 @@ ApplicationWindow {
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
+            { id: "help.updates", label: qsTr("Check for Updates…"), category: qsTr("Help"), keys: [], enabled: () => updater.available, run: () => updater.checkNow() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
               // A zip of the report, crash guard state, encoder trials and both
@@ -3365,6 +3366,8 @@ ApplicationWindow {
             Cmd { command: "help.compatibility" }
             Cmd { command: "help.saveReport" }
             PMenuSeparator {}
+            // Packaged builds only (updater.h).
+            Cmd { command: "help.updates"; visible: updater.available; height: visible ? implicitHeight : 0 }
             Cmd { command: "help.about" }
         }
         }
@@ -4468,6 +4471,83 @@ ApplicationWindow {
     Connections { target: Ui; function onMarkerEditRequested(frame) { markerDialog.openFor(frame) } }
     Connections { target: Ui; function onClipMarkerEditRequested(clipId, frame) { markerDialog.openForClip(clipId, frame) } }
     ConfirmDialog { id: confirm }
+    // Linux updates (macOS and Windows show Sparkle's windows): a newer
+    // AppImage is offered, downloaded, checked and swapped in; a .deb or a
+    // source build gets the release page.
+    Connections {
+        target: updater
+        function onUpdateFound(userAsked) {
+            if (updater.state === "available")
+                updateDialog.open()
+            else if (userAsked && updater.state === "current")
+                confirm.inform(qsTr("Check for Updates"), qsTr("A1Edit %1 is the newest version.").arg(Qt.application.version))
+            else if (userAsked && updater.state === "error")
+                confirm.inform(qsTr("Check for Updates"), updater.error)
+        }
+        function onQuitRequested() { win.close() }
+    }
+    PDialog {
+        id: updateDialog
+        title: qsTr("Update A1Edit")
+        width: 460
+        Column {
+            width: parent.width
+            spacing: 10
+            Text {
+                width: parent.width
+                text: updater.state === "ready" ? qsTr("A1Edit %1 is installed. Restart to use it.").arg(updater.latestVersion)
+                    : updater.state === "downloading" ? qsTr("Downloading A1Edit %1… %2%").arg(updater.latestVersion).arg(Math.round(updater.progress * 100))
+                    : updater.state === "error" ? updater.error
+                    : qsTr("A1Edit %1 is available; you have %2.").arg(updater.latestVersion).arg(Qt.application.version)
+                color: Style.text
+                font.pixelSize: Style.body
+                wrapMode: Text.Wrap
+                renderType: Text.NativeRendering
+            }
+            Rectangle {
+                visible: updater.state === "downloading"
+                width: parent.width; height: 4; radius: 2
+                color: Style.border
+                Rectangle { width: parent.width * updater.progress; height: parent.height; radius: 2; color: Style.accent }
+            }
+            ScrollView {
+                visible: updater.notes !== "" && updater.state === "available"
+                width: parent.width
+                height: Math.min(220, notesText.implicitHeight)
+                clip: true
+                Text {
+                    id: notesText
+                    width: updateDialog.width - 48
+                    text: updater.notes
+                    textFormat: Text.RichText
+                    color: Style.textDim
+                    font.pixelSize: Style.body
+                    wrapMode: Text.Wrap
+                    onLinkActivated: (link) => Qt.openUrlExternally(link)
+                }
+            }
+        }
+        buttons: [
+            PButton { visible: updater.state === "available"; text: qsTr("Skip This Version"); onClicked: { updater.skipVersion(); updateDialog.close() } },
+            PButton { visible: updater.state === "downloading"; text: qsTr("Cancel"); onClicked: updater.cancel() },
+            PButton { visible: updater.state !== "downloading"; text: updater.state === "ready" ? qsTr("Later") : qsTr("Not Now"); onClicked: updateDialog.close() },
+            PButton {
+                visible: updater.state === "available" || updater.state === "error" || updater.state === "ready"
+                primary: true
+                text: updater.state === "ready" ? qsTr("Restart") : updater.canInstall ? qsTr("Install") : qsTr("Download")
+                onClicked: {
+                    if (updater.state === "ready")
+                        updater.restart()
+                    else if (updater.canInstall)
+                        updater.install()
+                    else {
+                        updater.openReleasePage()
+                        updateDialog.close()
+                    }
+                }
+            }
+        ]
+    }
     // A first start after an install or a driver update: the GPU driver
     // compiles the monitors' shaders, seconds during which nothing else can
     // draw. Said before it starts, so the window doesn't look frozen.
