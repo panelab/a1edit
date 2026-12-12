@@ -22,7 +22,7 @@ if [ -n "${QT_ROOT:-}" ]; then
 fi
 mkdir -p "$BUILD" "$ROOT/dist"
 
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr \
+cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DA1EDIT_UPDATES=ON -DCMAKE_INSTALL_PREFIX=/usr \
     ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"}
 cmake --build "$BUILD" --parallel
 

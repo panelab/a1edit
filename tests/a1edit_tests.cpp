@@ -160,6 +160,7 @@ QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSiz
 #include "voiceover.h"
 #include "voicesession.h"
 #include "audioout.h"
+#include "updater.h"
 
 namespace {
 
@@ -14413,6 +14414,39 @@ private slots:
         qInfo("scan of a 500-clip P2 card: %lld ms", timer.elapsed());
         QCOMPARE(many.size(), 500);
         QCOMPARE(many[499].audio.size(), 4);
+    }
+
+    // Updates offer only what is newer, in Sparkle's order (updater.h).
+    void updateVersionsAndAppcast()
+    {
+        using updates::compareVersions;
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.2-beta"), 1);
+        QCOMPARE(compareVersions("0.0.2-beta", "0.0.3-beta"), -1);
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.3-beta"), 0);
+        QCOMPARE(compareVersions("0.0.3", "0.0.3-beta"), 1);
+        QCOMPARE(compareVersions("0.0.3-beta", "0.0.3"), -1);
+        QCOMPARE(compareVersions("0.0.10", "0.0.9"), 1);
+        QCOMPARE(compareVersions("1.0.1", "1.0"), 1);
+        QCOMPARE(compareVersions("0.1.0-rc.1", "0.1.0-beta"), 1);
+        const QByteArray xml =
+            "<?xml version=\"1.0\"?>\n"
+            "<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\" xmlns:a1edit=\"https://github.com/panelab/a1edit/appcast\">\n"
+            " <channel>\n"
+            "  <item><sparkle:version>0.0.4-beta</sparkle:version><link>https://example.com/v4</link>\n"
+            "   <description><![CDATA[<p>Four</p>]]></description>\n"
+            "   <enclosure url=\"https://example.com/a4.AppImage\" length=\"12\" a1edit:sha256=\"ABCDEF\"/></item>\n"
+            "  <item><enclosure url=\"https://example.com/a3.AppImage\" sparkle:version=\"0.0.3-beta\" length=\"10\"/></item>\n"
+            " </channel>\n"
+            "</rss>\n";
+        const updates::Item item = updates::parseAppcast(xml);
+        QCOMPARE(item.version, QString("0.0.4-beta"));
+        QCOMPARE(item.url, QUrl("https://example.com/a4.AppImage"));
+        QCOMPARE(item.length, 12);
+        QCOMPARE(item.sha256, QString("abcdef"));
+        QCOMPARE(item.notes, QString("<p>Four</p>"));
+        QCOMPARE(item.page, QUrl("https://example.com/v4"));
+        QVERIFY(updates::parseAppcast("not xml").version.isEmpty());
+        QVERIFY(updates::platformId().contains('-'));
     }
 
     void compatibilityReportGpuAndOs()

@@ -33,7 +33,7 @@ if (Get-Command magick -ErrorAction SilentlyContinue) {
 # Vulkan's headers (VULKAN_HEADERS_DIR, set by CI): without them the build
 # has no Vulkan check before the interface falls back, and the export can't
 # use Vulkan on the Vega iGPUs that hang on Direct3D 11.
-$configure = @("-S", $Root, "-B", $BuildDir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DA1EDIT_TESTS=OFF", "-DFFMPEG_ROOT=$FfmpegRoot")
+$configure = @("-S", $Root, "-B", $BuildDir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DA1EDIT_TESTS=OFF", "-DA1EDIT_UPDATES=ON", "-DFFMPEG_ROOT=$FfmpegRoot")
 if ($env:VULKAN_HEADERS_DIR) { $configure += "-DVULKAN_HEADERS_DIR=$env:VULKAN_HEADERS_DIR" }
 cmake @configure
 if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
@@ -81,6 +81,23 @@ Expand-Archive $OrtZip -DestinationPath $OrtCache
 Copy-Item "$OrtCache\$OrtName\lib\onnxruntime.dll", "$OrtCache\$OrtName\lib\onnxruntime_providers_shared.dll" $Dist
 Copy-Item "$OrtCache\$OrtName\LICENSE" "$Dist\ONNXRUNTIME-LICENSE.txt"
 Copy-Item "$OrtCache\$OrtName\ThirdPartyNotices.txt" "$Dist\ONNXRUNTIME-ThirdPartyNotices.txt"
+
+# WinSparkle, which checks for updates and runs the new installer
+# (src\updater.h): its DLL beside a1edit.exe, loaded at run time.
+$WsVersion = "0.9.4"
+$WsSum = "6037DF37FC263BD1650A1C4949681A9D40FFE991D01F35892A406CB5D103C976"
+$WsZip = Join-Path $BuildDir "WinSparkle-$WsVersion.zip"
+if (-not (Test-Path $WsZip) -or (Get-FileHash $WsZip -Algorithm SHA256).Hash -ne $WsSum) {
+    Invoke-WebRequest "https://github.com/vslavik/winsparkle/releases/download/v$WsVersion/WinSparkle-$WsVersion.zip" -OutFile $WsZip
+    $got = (Get-FileHash $WsZip -Algorithm SHA256).Hash
+    if ($got -ne $WsSum) { Remove-Item $WsZip; throw "WinSparkle-$WsVersion.zip: SHA-256 is $got, expected $WsSum" }
+}
+$WsDir = Join-Path $BuildDir "winsparkle"
+if (Test-Path $WsDir) { Remove-Item -Recurse -Force $WsDir }
+Expand-Archive $WsZip -DestinationPath $WsDir
+$WsArch = if ($Arch -eq "arm64") { "ARM64" } else { "x64" }
+Copy-Item "$WsDir\WinSparkle-$WsVersion\$WsArch\Release\WinSparkle.dll" $Dist
+Copy-Item "$WsDir\WinSparkle-$WsVersion\COPYING" "$Dist\WINSPARKLE-LICENSE.txt"
 
 $Zip = Join-Path $Root "dist\A1Edit-$Version-windows-$Arch.zip"
 if (Test-Path $Zip) { Remove-Item $Zip }

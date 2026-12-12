@@ -24,7 +24,7 @@ fi
 # src/icon.icns is made from src/icon.svg by bin/make-icns.
 cp "$ROOT/src/icon.icns" "$BUILD/a1edit.icns"
 
-cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF \
+cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DA1EDIT_UPDATES=ON \
       ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"} \
       -DCMAKE_OSX_DEPLOYMENT_TARGET="${A1EDIT_MACOS_MINIMUM:-13.3}"
 cmake --build "$BUILD" --parallel
@@ -69,6 +69,33 @@ lipo "$ORT"/lib/libonnxruntime.1.*.dylib -thin "$(uname -m)" \
     -output "$APP/Contents/Frameworks/libonnxruntime.dylib"
 install_name_tool -id @rpath/libonnxruntime.dylib "$APP/Contents/Frameworks/libonnxruntime.dylib"
 cp "$ORT/LICENSE" "$ORT/ThirdPartyNotices.txt" "$APP/Contents/Resources/onnxruntime/"
+
+# Sparkle 2, which checks for updates and installs them (src/updater.h):
+# the framework in Contents/Frameworks, loaded at run time, and the key
+# releases are signed with in Info.plist (bin/make-appcast signs them).
+SPARKLE_VERSION=2.10.1
+SPARKLE_SHA256=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+SPARKLE_DIR="$BUILD/sparkle-$SPARKLE_VERSION"
+if [ ! -d "$SPARKLE_DIR/Sparkle.framework" ]; then
+    mkdir -p "$SPARKLE_DIR"
+    curl -fsSL -o "$SPARKLE_DIR.tar.xz" \
+        "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+    echo "$SPARKLE_SHA256  $SPARKLE_DIR.tar.xz" | shasum -a 256 -c - >/dev/null \
+        || { echo "Sparkle-$SPARKLE_VERSION.tar.xz: checksum mismatch" >&2; exit 1; }
+    tar -xJf "$SPARKLE_DIR.tar.xz" -C "$SPARKLE_DIR" ./Sparkle.framework ./LICENSE
+fi
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$APP/Contents/Resources/sparkle"
+cp "$SPARKLE_DIR/LICENSE" "$APP/Contents/Resources/sparkle/LICENSE"
+ditto "$SPARKLE_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+plist="$APP/Contents/Info.plist"
+for entry in "SUPublicEDKey string $(cat "$ROOT/assets/sparkle-public-key.txt")" \
+             "SUEnableAutomaticChecks bool true" \
+             "SUFeedURL string https://github.com/panelab/a1edit/releases/latest/download/appcast-macos-$(uname -m).xml"; do
+    set -- $entry
+    /usr/libexec/PlistBuddy -c "Delete :$1" "$plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$plist"
+done
 
 # A1Edit's own licence and the notices for what it bundles, as the Linux
 # and Windows packages ship them. Before signing: a file added after

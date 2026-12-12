@@ -108,6 +108,7 @@
 #include "translator.h"
 #include "transitions.h"
 #include "trimcursors.h"
+#include "updater.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -1266,6 +1267,8 @@ int main(int argc, char *argv[])
     prefs.watch(&app, applyCursorSize);
     QObject::connect(&desktopAccess, &DesktopAccess::changed, &app, applyCursorSize);
     context->setContextProperty("trimCursors", &trimCursors);
+    static Updater updater(&prefs);
+    context->setContextProperty("updater", &updater);
     context->setContextProperty("previews", PreviewCache::instance());
     context->setContextProperty("audioTap", AudioTap::instance());
     context->setContextProperty("voiceOver", &voiceOver);
@@ -1395,6 +1398,10 @@ int main(int argc, char *argv[])
 #endif
     engine.load(QUrl("qrc:/qml/Main.qml"));
     windowFilters->installOnAll();
+    // Updates (packaged builds): Sparkle, WinSparkle or the AppImage's own
+    // check start once the window is up; scripted runs never check.
+    if (qEnvironmentVariableIsEmpty("A1EDIT_SCRIPT"))
+        QTimer::singleShot(5000, &app, [] { updater.start(); });
 #ifdef Q_OS_MACOS
     // A1EDIT_BENCH_IMPORT=<folder>: opens Import on that folder and reports
     // how long the panel took to show and how long the main thread was held

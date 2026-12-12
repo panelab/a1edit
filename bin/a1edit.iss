@@ -37,6 +37,8 @@ ChangesAssociations=yes
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Closes a running A1Edit (an update asks it to quit first anyway).
+CloseApplications=yes
 LicenseFile={#SourceDir}\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=A1Edit-{#AppVersion}-windows-{#Arch}-setup
@@ -71,3 +73,7 @@ Root: HKA; Subkey: "Software\Classes\A1Edit.Project\shell\open\command"; ValueTy
 ; harmless.
 Filename: "{app}\vc_redist.{#Arch}.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Microsoft Visual C++ runtime..."; Flags: waituntilterminated skipifdoesntexist
 Filename: "{app}\a1edit.exe"; Description: "{cm:LaunchProgram,A1Edit}"; Flags: nowait postinstall skipifsilent
+; An update (WinSparkle runs this installer with /SILENT once A1Edit has
+; closed, src\updater.h) starts A1Edit again, as the person, not as the
+; administrator the install ran as.
+Filename: "{app}\a1edit.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent

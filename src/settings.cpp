@@ -491,6 +491,11 @@ static QVariantMap buildDefaults(const QString &cache)
         {"generalRichTooltips", true},
         {"generalWorkspaceResetWarning", true},
         {"generalCompatibilityCheck", true},
+        // Updates (updater.h): a daily check, the version "Skip" passed over,
+        // and when the AppImage last asked (seconds since 1970).
+        {"updateAutoCheck", true},
+        {"updateSkipped", ""},
+        {"updateLastCheck", 0},
         {"generalCompatibilityDismissed", QStringList{}},
         // The first-start benchmark (machinebench.h): its version, 0 until it ran.
         {"machineBenchVersion", 0},

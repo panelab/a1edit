@@ -25,6 +25,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(A1EDIT_TESTS "Build the unit tests" ON)
+# Packages check for updates (updater.h); bin/package-* turn it on, so a
+# development build never asks the network.
+option(A1EDIT_UPDATES "Check for updates (packaged builds)" OFF)
 
 if(MSVC)
     # Symbols for Release too (a .pdb beside each binary, nothing in the
@@ -94,6 +97,9 @@ endif()
 # Everything but main.cpp, shared by the app and the test binary.
 add_library(a1edit_core STATIC ${A1EDIT_SOURCES})
 target_include_directories(a1edit_core PUBLIC "${SRC}")
+if(A1EDIT_UPDATES)
+    target_compile_definitions(a1edit_core PRIVATE A1EDIT_UPDATES)
+endif()
 # Vulkan's headers where the system has none (the Windows build): with them
 # the interface can try Vulkan before drawing on the CPU (main.cpp).
 set(VULKAN_HEADERS_DIR "" CACHE PATH "Folder holding vulkan/vulkan.h, if not on the include path")
@@ -238,7 +244,8 @@ set_target_properties(a1edit PROPERTIES
     OUTPUT_NAME a1edit
     MACOSX_BUNDLE_BUNDLE_NAME "A1Edit"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.a1edit"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    # The whole version (0.0.3-beta): Sparkle compares it with the feed's.
+    MACOSX_BUNDLE_BUNDLE_VERSION "${A1EDIT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     # bin/package-macos.sh copies src/icon.icns (bin/make-icns) here.
     MACOSX_BUNDLE_ICON_FILE a1edit.icns

@@ -22,6 +22,16 @@ compiles, lighter GPU exports, and low-end machines found by timing them.
   HD clips are decoded in the background. A processor too slow for HD is
   rated low-end, and the low-end settings are offered. The System Report
   shows the result.
+- Updates: Help > Check for Updates, and a daily check (Preferences >
+  General). macOS updates through Sparkle and Windows through WinSparkle,
+  each with its own window, downloading the new .dmg or installer and
+  restarting A1Edit. The Linux AppImage downloads its successor, checks
+  its SHA-256 and replaces itself; a .deb is pointed at the release page.
+  Every update is signed (EdDSA) and only signed ones install.
+- The pointer over a mask's bounding box now says what a drag does, as
+  in Premiere: two-way arrows on the side and corner handles (turned with
+  the mask), the curved rotate arrow just past a corner, the move arrow on
+  a vertex or inside.
 
 ### Changed
 

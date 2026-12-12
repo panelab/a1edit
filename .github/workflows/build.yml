@@ -370,9 +370,15 @@ jobs:
       # the pull requests GitHub lists. Alpha and nightly builds are marked
       # pre-releases; betas, release candidates and releases are the latest
       # release the website and README link to.
+      # The update feeds (bin/make-appcast) need the signing key and a
+      # Markdown converter for the notes they show.
+      - name: Appcast tools
+        run: python3 -m pip install --quiet --break-system-packages markdown cryptography
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           awk -v v="$VERSION" '
             $0 ~ "^## \\[" v "\\]" { on = 1; next }
@@ -385,10 +391,13 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A re-run: keep what's published, add or replace this run's files.
             gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --skip-existing
-            rm -f dist/SHA256SUMS.txt
+            rm -f dist/SHA256SUMS.txt dist/appcast-*.xml
+            # Update feeds for every package now in the release (src/updater.h).
+            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
+            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"
