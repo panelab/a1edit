@@ -2092,13 +2092,40 @@ Item {
         readonly property string fxType: fx.type
         readonly property bool clipLocked: clipData.locked === true
         // Hands each row its entry when that entry is a different object.
+        // Remove Background splits its rows around its setup and its
+        // colors: the mask tools and Method above the brushes (Method
+        // decides what they are), Background Color, Gradient End and
+        // Background Image right under the Background choice.
+        readonly property int lead: leadOf(rows)
+        readonly property int mid: midOf(rows)
+        function leadOf(list) {
+            if (fxType !== "bgRemove")
+                return 0
+            let n = 0
+            while (n < list.length && (list[n].kind === "maskTools" || (list[n].param && list[n].param.key === "method")))
+                ++n
+            return n
+        }
+        function midOf(list) {
+            if (fxType !== "bgRemove")
+                return list.length
+            const at = list.findIndex(r => r.param && r.param.key === "background")
+            return at < 0 ? list.length : Math.max(leadOf(list), at + 1)
+        }
         function syncRows() {
-            for (let i = 0; i < rowRepeater.count; ++i) {
-                const item = rowRepeater.itemAt(i)
-                const next = rows[i] || ({})
-                if (item && item.rowData !== next)
-                    item.rowData = next
+            const sync = (repeater, offset) => {
+                for (let i = 0; i < repeater.count; ++i) {
+                    const item = repeater.itemAt(i)
+                    const next = rows[offset + i] || ({})
+                    if (item && item.rowData !== next)
+                        item.rowData = next
+                }
             }
+            // Worked out here, not read from lead and mid: their bindings
+            // may not have caught up with rows yet.
+            sync(leadRepeater, 0)
+            sync(rowRepeater, leadOf(rows))
+            sync(tailRepeater, midOf(rows))
         }
         onRowsChanged: syncRows()
         // Rows made yet (controls.takeRows): then for good.
@@ -2334,8 +2361,8 @@ Item {
                     width: controls.leftWidth
                     height: 26
                     spacing: 6
-                    Item { Layout.preferredWidth: 40 }
-                    Text { Layout.preferredWidth: 108; text: qsTr("Presets"); color: Style.text; font.pixelSize: Style.body }
+                    Item { Layout.preferredWidth: 46 }
+                    Text { Layout.preferredWidth: 106; text: qsTr("Presets"); color: Style.text; font.pixelSize: Style.body + 1 }
                     PComboBox {
                         objectName: "effectPresetBox"
                         Layout.preferredWidth: 180
@@ -2346,6 +2373,16 @@ Item {
                     Item { Layout.fillWidth: true }
                 }
 
+                // Remove Background's mask tools and Method, above its setup.
+                Column {
+                    id: leadHost
+                    width: parent.width
+                    Repeater {
+                        id: leadRepeater
+                        model: block.made && block.open ? block.lead : 0
+                        delegate: rowDelegate
+                    }
+                }
                 // Remove Background: the subject brushes, clean plate and analysis.
                 Loader {
                     active: block.fx.type === "bgRemove"
@@ -2379,8 +2416,8 @@ Item {
                         width: controls.leftWidth
                         height: 26
                         spacing: 6
-                        Item { Layout.preferredWidth: 40 }
-                        Text { Layout.preferredWidth: 108; text: qsTr("Status"); color: Style.text; font.pixelSize: Style.body }
+                        Item { Layout.preferredWidth: 46 }
+                        Text { Layout.preferredWidth: 106; text: qsTr("Status"); color: Style.text; font.pixelSize: Style.body + 1 }
                         Text {
                             objectName: "pixelBlurState"
                             Layout.fillWidth: true
@@ -2407,96 +2444,125 @@ Item {
                     }
                 }
 
-                // Text, colors and choices (titles, tints, keys).
-                Repeater {
-                    id: stringRows
-                    // Lumetri's curves and looks have their own editors in Lumetri
-                    // Color; other effects' curves (Luma Curve, RGB Curves) show here.
-                    readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")
-                                                                                  && (block.fx.type !== "particles" || s.key !== "sprite" || controls.particleRowShown("sprite", controls.paramsByKey(block.fx)))) : []
-                    model: shown.length
-                    // As the property rows: a row gets its entry only when that
-                    // entry is a different object (shareClip keeps unchanged ones).
-                    onShownChanged: {
-                        for (let i = 0; i < count; ++i) {
-                            const item = itemAt(i)
-                            const next = shown[i] || ({})
-                            if (item && item.entry !== next)
-                                item.entry = next
-                        }
-                    }
-                    Item {
-                        id: stringRow
-                        required property int index
-                        property var entry: ({})
-                        Component.onCompleted: entry = stringRows.shown[index] || ({})
-                        width: controls.leftWidth + controls.laneWidth
-                        height: entry.kind === "text" ? Math.max(40, (stringEditor.item ? stringEditor.item.implicitHeight : 34) + 6) : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
-                        // A keyframed color's keys in the lane, as a number's:
-                        // its stopwatch used to key it with nothing to see,
-                        // pick or drag on the right.
-                        ColorKeyLane {
-                            visible: stringRow.entry.kind === "color" && stringRow.entry.animated === true && controls.lanesShown
-                            x: controls.leftWidth
-                            width: controls.laneWidth
-                            height: parent.height
-                            clipId: block.clipId
-                            effectIndex: block.fx.index
-                            effectType: block.fx.type
-                            entry: stringRow.entry
-                        }
-                    RowLayout {
-                        width: controls.leftWidth
-                        height: parent.height
-                        spacing: 6
-                        Item {
-                            Layout.preferredWidth: 44
-                            Layout.preferredHeight: 22
-                            Layout.alignment: Qt.AlignTop
-                            // A color's stopwatch, as a number's: keys it over time.
-                            IconButton {
-                                objectName: "ecColorStopwatch"
-                                x: 18
-                                width: 24
-                                visible: entry.kind === "color"
-                                icon: entry.animated === true ? "stopwatchOn" : "stopwatch"
-                                iconSize: 17
-                                checked: entry.animated === true
-                                tint: Style.text
-                                tip: qsTr("Toggle animation")
-                                onClicked: timeline.setColorAnimated(block.clipId, block.fx.index, entry.key, entry.animated !== true, program.position)
+                // Text, colors and choices (titles, tints, keys): before the
+                // numbers, or for Remove Background under its Background choice.
+                Component {
+                    id: stringSection
+                    Column {
+                        width: parent ? parent.width : 0
+                        Repeater {
+                            id: stringRows
+                            // Lumetri's curves and looks have their own editors in Lumetri
+                            // Color; other effects' curves (Luma Curve, RGB Curves) show here.
+                            readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")
+                                                                                          && (block.fx.type !== "particles" || s.key !== "sprite" || controls.particleRowShown("sprite", controls.paramsByKey(block.fx)))) : []
+                            model: shown.length
+                            // As the property rows: a row gets its entry only when that
+                            // entry is a different object (shareClip keeps unchanged ones).
+                            onShownChanged: {
+                                for (let i = 0; i < count; ++i) {
+                                    const item = itemAt(i)
+                                    const next = shown[i] || ({})
+                                    if (item && item.entry !== next)
+                                        item.entry = next
+                                }
+                            }
+                            Item {
+                                id: stringRow
+                                required property int index
+                                property var entry: ({})
+                                Component.onCompleted: entry = stringRows.shown[index] || ({})
+                                readonly property bool tall: entry.kind === "text" || entry.kind === "curve" || entry.kind === "gradient"
+                                width: controls.leftWidth + controls.laneWidth
+                                height: entry.kind === "text" ? Math.max(40, (stringEditor.item ? stringEditor.item.implicitHeight : 34) + 6) : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
+                                // A keyframed color's keys in the lane, as a number's:
+                                // its stopwatch used to key it with nothing to see,
+                                // pick or drag on the right.
+                                // Ruled as the properties are.
+                                Rectangle { anchors.bottom: parent.bottom; width: controls.leftWidth; height: 1; color: Style.line; opacity: 0.55 }
+                                ColorKeyLane {
+                                    visible: stringRow.entry.kind === "color" && stringRow.entry.animated === true && controls.lanesShown
+                                    x: controls.leftWidth
+                                    width: controls.laneWidth
+                                    height: parent.height
+                                    clipId: block.clipId
+                                    effectIndex: block.fx.index
+                                    effectType: block.fx.type
+                                    entry: stringRow.entry
+                                }
+                            RowLayout {
+                                width: controls.leftWidth
+                                height: parent.height
+                                spacing: 6
+                                Item {
+                                    Layout.preferredWidth: 46
+                                    Layout.preferredHeight: 22
+                                    Layout.alignment: stringRow.tall ? Qt.AlignTop : Qt.AlignVCenter
+                                    // A color's stopwatch, as a number's: keys it over time.
+                                    IconButton {
+                                        objectName: "ecColorStopwatch"
+                                        x: 25
+                                        width: 24
+                                        visible: entry.kind === "color"
+                                        icon: entry.animated === true ? "stopwatchOn" : "stopwatch"
+                                        iconSize: 17
+                                        checked: entry.animated === true
+                                        tint: Style.text
+                                        tip: qsTr("Toggle animation")
+                                        onClicked: timeline.setColorAnimated(block.clipId, block.fx.index, entry.key, entry.animated !== true, program.position)
+                                    }
+                                }
+                                Text {
+                                    Layout.preferredWidth: 106
+                                    // Beside a one-line editor (color, file, font, choice) as a
+                                    // property's name; at the top of a tall one.
+                                    Layout.alignment: stringRow.tall ? Qt.AlignTop : Qt.AlignVCenter
+                                    Layout.topMargin: stringRow.tall ? 5 : 0
+                                    text: entry.label || ""
+                                    color: Style.text
+                                    font.pixelSize: Style.body + 1
+                                    elide: Text.ElideRight
+                                }
+                                Loader {
+                                    id: stringEditor
+                                    Layout.fillWidth: true
+                                    Layout.rightMargin: 10
+                                    Layout.preferredHeight: item ? Math.max(item.implicitHeight, item.height) : 0
+                                    Layout.alignment: stringRow.tall ? Qt.AlignTop : Qt.AlignVCenter
+                                    sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
+                                                   : entry.kind === "file" ? fileEditor
+                                                   : entry.kind === "noiseProfile" ? noiseProfileEditor
+                                                   : entry.kind === "gradient" ? gradientEditor
+                                                   : entry.kind === "curve" ? curveEditor : choiceEditor
+                                    onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fxIndex) }
+                                }
+                            }
                             }
                         }
-                        Text { Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6; text: entry.label || ""; color: Style.text; font.pixelSize: Style.body }
-                        Loader {
-                            id: stringEditor
-                            Layout.fillWidth: true
-                            Layout.rightMargin: 10
-                            Layout.preferredHeight: item ? item.implicitHeight : 0
-                            sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
-                                           : entry.kind === "file" ? fileEditor
-                                           : entry.kind === "noiseProfile" ? noiseProfileEditor
-                                           : entry.kind === "gradient" ? gradientEditor
-                                           : entry.kind === "curve" ? curveEditor : choiceEditor
-                            onLoaded: { item.entry = Qt.binding(() => stringRow.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fxIndex) }
-                        }
-                    }
                     }
                 }
+                Loader {
+                    active: block.fxType !== "bgRemove"
+                    visible: active
+                    width: parent.width
+                    sourceComponent: stringSection
+                }
 
-                Repeater {
-                    id: rowRepeater
-                    model: block.made && block.open ? block.rows.length : 0
+                Component {
+                    id: rowDelegate
                     Column {
                         id: rowColumn
                         required property int index
+                        // Where its entry is in block.rows: each repeater shows a stretch.
+                        readonly property int at: index + (parent === leadHost ? 0 : parent === tailHost ? block.mid : block.lead)
                         // A row may belong to another effect (colorModeRows).
                         // Set by the block, and only when this row's object
                         // changed (block.syncRows): bound to block.rows, every
                         // row re-ran its bindings on each edit of any one value
                         // (46 rows of a text layer, most of a graphic edit).
                         property var rowData: ({})
-                        Component.onCompleted: rowData = block.rows[index] || ({})
+                        Component.onCompleted: rowData = block.rows[at] || ({})
+                        onAtChanged: rowData = block.rows[at] || ({})
                         readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fxIndex
                         width: parent ? parent.width : 0
                         PropertyRow {
@@ -2548,6 +2614,26 @@ Item {
                                 locked: propertyRow.locked
                             }
                         }
+                    }
+                }
+                Repeater {
+                    id: rowRepeater
+                    model: block.made && block.open ? block.mid - block.lead : 0
+                    delegate: rowDelegate
+                }
+                Loader {
+                    active: block.fxType === "bgRemove"
+                    visible: active
+                    width: parent.width
+                    sourceComponent: stringSection
+                }
+                Column {
+                    id: tailHost
+                    width: parent.width
+                    Repeater {
+                        id: tailRepeater
+                        model: block.made && block.open ? block.rows.length - block.mid : 0
+                        delegate: rowDelegate
                     }
                 }
                 // The rows' room until they're made.
@@ -3154,7 +3240,9 @@ Item {
                 active: propertyRow.row.kind === "choice"
                 visible: active
                 sourceComponent: PComboBox {
-                    width: Math.min(150, controls.leftWidth - 158 - 92)
+                    // To the reset (or the keyframe navigator): "Normal" and
+                    // "Subject (click)" whole at the narrowest pane, not "Nor…".
+                    width: Math.min(180, controls.leftWidth - 164 - (propertyRow.animated ? 96 : 36))
                     sections: propertyRow.row.param && propertyRow.row.param.key === "blend" ? [2, 7, 12, 19, 23] : []
                     model: propertyRow.row.param ? propertyRow.row.param.choices : []
                     currentIndex: propertyRow.row.param ? Math.round(propertyRow.row.param.value) : 0
