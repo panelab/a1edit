@@ -48,10 +48,12 @@ Column {
     topPadding: 2
     bottomPadding: 2
 
+    // The columns of every other Effect Controls row: names at 52,
+    // values at 164.
     component Label: Text {
-        Layout.preferredWidth: 110
+        Layout.preferredWidth: 106
         color: Style.text
-        font.pixelSize: Style.body
+        font.pixelSize: Style.body + 1
         elide: Text.ElideRight
     }
 
@@ -59,7 +61,7 @@ Column {
         width: setup.leftWidth
         height: 26
         spacing: 6
-        Item { Layout.preferredWidth: 44 }
+        Item { Layout.preferredWidth: 46 }
         Label { text: setup.picks ? qsTr("Subject") : setup.method === 1 ? qsTr("Clean Plate") : qsTr("Model") }
         IconButton {
             objectName: "matteInclude"
@@ -136,11 +138,12 @@ Column {
         width: setup.leftWidth
         height: 26
         spacing: 6
-        Item { Layout.preferredWidth: 44 }
+        Item { Layout.preferredWidth: 46 }
         Label { text: qsTr("Analysis") }
         Text {
             objectName: "matteStatus"
             Layout.fillWidth: true
+            Layout.rightMargin: 10
             color: Style.textDim
             font.pixelSize: Style.small
             elide: Text.ElideRight
@@ -150,6 +153,15 @@ Column {
                 : setup.method === 1 ? (setup.hasPlate ? qsTr("Clean plate set") : qsTr("Go to a frame without the subject and set it"))
                 : qsTr("Cut out by AI, analyzed in the background")
         }
+    }
+
+    // Its actions under the name column, wrapping in a narrow pane rather
+    // than running into the keyframe lanes.
+    Flow {
+        x: 52
+        width: setup.leftWidth - 52 - 10
+        spacing: 6
+        bottomPadding: 2
         PButton {
             objectName: "matteSmartKey"
             compact: true
@@ -196,6 +208,7 @@ Column {
         }
         IconButton {
             visible: setup.picks && setup.hasSubject
+            height: 20
             icon: "trash"
             iconSize: 12
             tip: qsTr("Clear the subject on every frame")
