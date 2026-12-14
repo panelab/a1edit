@@ -1,0 +1,75 @@
+# Issue triage:
+#   - a new issue gets `needs-triage`, and a platform label from the bug
+#     form's "Operating system" answer;
+#   - when the reporter answers an issue marked `needs-info`, the label
+#     comes off and `needs-triage` goes back on, so a maintainer sees it;
+#   - once a maintainer labels it `confirmed` (or closes it), `needs-triage`
+#     comes off.
+name: triage
+
+on:
+  issues:
+    types: [opened, labeled, closed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: triage-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: Triage
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const issue_number = issue.number;
+            const labels = new Set((issue.labels || []).map((l) => l.name));
+            const add = async (...names) => {
+              const missing = names.filter((n) => !labels.has(n));
+              if (missing.length) await github.rest.issues.addLabels({ owner, repo, issue_number, labels: missing });
+            };
+            const remove = async (name) => {
+              if (!labels.has(name)) return;
+              try { await github.rest.issues.removeLabel({ owner, repo, issue_number, name }); } catch (e) { if (e.status !== 404) throw e; }
+            };
+
+            if (context.eventName === "issues" && context.payload.action === "opened") {
+              const wanted = ["needs-triage"];
+              // The bug form's "Operating system" answer, e.g. "Linux (AppImage)".
+              const os = /### Operating system\s+([^\n]+)/.exec(issue.body || "");
+              if (os) {
+                const answer = os[1].toLowerCase();
+                if (answer.includes("linux")) wanted.push("platform: linux");
+                else if (answer.includes("macos")) wanted.push("platform: macos");
+                else if (answer.includes("windows")) wanted.push("platform: windows");
+              }
+              await add(...wanted);
+              return;
+            }
+
+            if (context.eventName === "issues" && context.payload.action === "labeled") {
+              if (context.payload.label.name === "confirmed") await remove("needs-triage");
+              return;
+            }
+
+            if (context.eventName === "issues" && context.payload.action === "closed") {
+              await remove("needs-triage");
+              return;
+            }
+
+            // A reply from the reporter to a `needs-info` issue.
+            const comment = context.payload.comment;
+            if (labels.has("needs-info") && comment.user.login === issue.user.login && issue.state === "open") {
+              await remove("needs-info");
+              await add("needs-triage");
+            }

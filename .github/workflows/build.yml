@@ -439,3 +439,23 @@ jobs:
             echo "Updated a1edit-bin to $VERSION"
           fi
           rm -f ~/.ssh/aur
+
+      # winget (microsoft/winget-pkgs) gets a pull request with this release's
+      # manifests (bin/package-manifests, bin/winget-submit), opened from the
+      # fork of the account whose token is in WINGET_TOKEN (a classic token
+      # with public_repo; skipped while it isn't set). Microsoft's bot checks
+      # the installer and a moderator merges it. Pre-releases are skipped.
+      - name: winget
+        if: ${{ !contains(env.VERSION, '-alpha') && !contains(env.VERSION, '-nightly') && !contains(env.VERSION, '-dev') }}
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo "::notice::WINGET_TOKEN isn't set; no winget pull request was opened"
+            exit 0
+          fi
+          if ! bin/package-manifests --version "$VERSION" --sums dist/SHA256SUMS.txt --out winget-out; then
+            echo "::warning::Some packages are missing from the release; no winget pull request was opened"
+            exit 0
+          fi
+          GH_TOKEN="$WINGET_TOKEN" bin/winget-submit "winget-out/winget/manifests/p/PaneLabs/A1Edit/$VERSION" "$VERSION"

@@ -1,0 +1,31 @@
+# Sections of the release notes GitHub writes from merged pull requests
+# (`gh release create --generate-notes` in .github/workflows/build.yml).
+# A pull request goes under the first section whose label it has.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: ⚠️ Breaking changes
+      labels: [breaking]
+    - title: ✨ New features
+      labels: [enhancement]
+    - title: 🐛 Fixes
+      labels: [bug]
+    - title: ⚡ Performance
+      labels: [perf]
+    - title: ♿ Accessibility
+      labels: [accessibility]
+    - title: 📦 Packaging and installers
+      labels: ["area: packaging"]
+    - title: 📝 Documentation
+      labels: [documentation]
+    - title: ⬆️ Dependencies
+      labels: [dependencies, github_actions]
+    - title: 🔧 CI and repository
+      labels: ["area: ci"]
+    - title: Other changes
+      labels: ["*"]
