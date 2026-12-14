@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews every pull request (free for public repositories once
+# the CodeRabbit GitHub App is installed on panelab/a1edit). Its review is
+# advice: a maintainer approves and merges.
+language: en-US
+tone_instructions: "Be direct and brief. Point at the line, say what breaks and how to fix it."
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches: ["master"]
+    ignore_title_keywords: ["wip", "do not review"]
+  path_filters:
+    - "!dist/**"
+    - "!build*/**"
+    - "!third_party/**"
+    - "!src/third_party/**"
+    - "!assets/**"
+    - "!website/**/*.min.*"
+    - "!**/*.png"
+    - "!**/*.svg"
+    - "!src/i18n/*.json"
+  path_instructions:
+    - path: "src/**/*.{cpp,h,mm}"
+      instructions: |
+        C++20 with Qt 6. Check for:
+        - Timeline changes that skip edit()/editWith() (they must be undoable) or multi-step drags without beginGesture()/endGesture().
+        - Work on the GUI thread that can take longer than a frame (file I/O, decoding, scans over every clip per mouse move), and O(n^2) loops over clips, keyframes or rows.
+        - Object lifetime across threads (QPointer, deleteLater), races on shared state, and statics torn down at exit.
+        - User-facing strings not wrapped in tr().
+        - Platform code (#ifdef Q_OS_*) that breaks the other platforms; windows.h defines `small`, so don't use it as a name.
+    - path: "src/qml/**/*.qml"
+      instructions: |
+        Qt Quick. Check for:
+        - Bindings or Canvas repaints that run per frame or per mouse move over every clip/row, and Canvas items that repaint while hidden.
+        - Overlay geometry kept in screen pixels instead of mapped from view.frameRect (it breaks when the monitor zooms).
+        - Menus that read shared globals (Ui.*) when triggered instead of the target they opened on.
+        - Keyboard shortcuts that fire while a text field has focus.
+        - User-facing strings not wrapped in qsTr().
+    - path: "tests/**"
+      instructions: "Tests should check behaviour, not implementation details, and must not depend on timing or on files outside tests/data."
+    - path: ".github/workflows/**"
+      instructions: "Workflows on pull_request_target must never check out or run code from the pull request. Keep permissions minimal."
+    - path: "bin/package-*"
+      instructions: "Packaging must keep the file names RELEASING.md documents; bin/package-manifests and the update feeds depend on them."
+
+chat:
+  auto_reply: true
+
+knowledge_base:
+  learnings:
+    scope: local

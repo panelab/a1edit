@@ -1,0 +1,58 @@
+# Builds the Flatpak (flatpak/io.github.panelab.a1edit.yml) in the same KDE
+# SDK container Flathub uses, so a change that would break the Flathub
+# build shows up here first. The bundle is kept as a workflow artifact:
+#   flatpak install --user A1Edit-x86_64.flatpak
+# Flathub itself builds from flathub/io.github.panelab.a1edit (see
+# flatpak/README.md); its bot follows new tags here by itself.
+name: flatpak
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+    paths:
+      - flatpak/**
+      - CMakeLists.txt
+      - pkgbuild/**
+      - .github/workflows/flatpak.yml
+  pull_request:
+    paths:
+      - flatpak/**
+      - CMakeLists.txt
+      - pkgbuild/**
+      - .github/workflows/flatpak.yml
+  workflow_dispatch:
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    name: Flatpak (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.9
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: A1Edit-${{ matrix.arch }}.flatpak
+          manifest-path: flatpak/io.github.panelab.a1edit.yml
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('flatpak/io.github.panelab.a1edit.yml') }}
+          upload-artifact: true

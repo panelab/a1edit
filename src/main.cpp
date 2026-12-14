@@ -496,8 +496,9 @@ int main(int argc, char *argv[])
     }
 
     // Matches the window to a1edit.desktop, so the compositor and the
-    // launcher pick up the installed icon.
-    app.setDesktopFileName("a1edit");
+    // launcher pick up the installed icon. Flatpak renames the desktop file
+    // to the app id (io.github.panelab.a1edit), which it puts in FLATPAK_ID.
+    app.setDesktopFileName(qEnvironmentVariable("FLATPAK_ID", QStringLiteral("a1edit")));
     app.setWindowIcon(QIcon::fromTheme("a1edit", QIcon(":/icon.svg")));
     // Basic controls, styled by A1Edit's own components, and native text
     // rendering: hinted glyphs stay sharp at small sizes, where Qt Quick's
