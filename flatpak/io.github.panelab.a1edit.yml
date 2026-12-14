@@ -1,0 +1,130 @@
+# Flatpak build of A1Edit, for Flathub (flathub.org) and local builds.
+#
+#   flatpak-builder --user --install --force-clean build-flatpak flatpak/io.github.panelab.a1edit.yml
+#   flatpak run io.github.panelab.a1edit
+#
+# This file builds the checkout it sits in (the `dir` source below), which
+# is what CI (.github/workflows/flatpak.yml) and local builds want. The copy
+# submitted to Flathub builds a release tag instead: bin/flathub-manifest
+# writes it. See flatpak/README.md.
+#
+# FFmpeg is built here, with the same codecs as the macOS and Windows
+# packages (x264, x265 and the rest from the KDE SDK), because the runtime's
+# own FFmpeg leaves out encoders an editor needs.
+id: io.github.panelab.a1edit
+runtime: org.kde.Platform
+runtime-version: "6.11"
+sdk: org.kde.Sdk
+command: a1edit
+rename-desktop-file: a1edit.desktop
+rename-icon: a1edit
+rename-mime-file: a1edit.xml
+rename-mime-icons:
+  - application-x-a1edit-project
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  # AI tools download ONNX Runtime and their models on request.
+  - --share=network
+  # Projects refer to their media by path, so media and projects anywhere
+  # in the home folder and on removable drives stay linked between sessions.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - "*.a"
+  - "*.la"
+
+modules:
+  - name: x264
+    config-opts:
+      - --enable-shared
+      - --enable-pic
+      - --disable-cli
+    sources:
+      - type: archive
+        url: https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2
+        sha256: 6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224
+
+  - name: x265
+    buildsystem: cmake-ninja
+    subdir: source
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_SHARED=ON
+      - -DENABLE_CLI=OFF
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    sources:
+      - type: archive
+        url: https://download.videolan.org/videolan/x265/x265_4.1.tar.gz
+        sha256: a31699c6a89806b74b0151e5e6a7df65de4b49050482fe5ebf8a4379d7af8f29
+      # CMake 4 (in the KDE 6.11 SDK) refuses to set these two policies to
+      # OLD; the NEW behaviour builds x265 the same on Linux.
+      - type: shell
+        commands:
+          - sed -i '/cmake_policy(SET CMP0025 OLD)/d; /cmake_policy(SET CMP0054 OLD)/d' source/CMakeLists.txt
+
+  - name: ffmpeg
+    config-opts:
+      - --enable-gpl
+      - --enable-version3
+      - --enable-shared
+      - --disable-static
+      - --disable-doc
+      - --disable-debug
+      - --disable-ffplay
+      - --enable-libx264
+      - --enable-libx265
+      - --enable-libmp3lame
+      - --enable-libopus
+      - --enable-libvorbis
+      - --enable-libvpx
+      - --enable-libdav1d
+      - --enable-libaom
+      - --enable-libsvtav1
+      - --enable-libwebp
+      - --enable-libdrm
+      - --enable-vaapi
+      # The KDE 6.11 SDK's nv-codec-headers are newer than FFmpeg 8.1's NVENC
+      # code builds against. NVDEC decoding stays on; exports use x264/x265
+      # or VAAPI.
+      - --disable-nvenc
+    sources:
+      - type: archive
+        url: https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz
+        sha256: b072aed6871998cce9b36e7774033105ca29e33632be5b6347f3206898e0756a
+
+  - name: a1edit
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DA1EDIT_TESTS=OFF
+      # Flatpak updates the app; it never checks for releases itself.
+      - -DA1EDIT_UPDATES=OFF
+    post-install:
+      - install -Dm644 ../flatpak/io.github.panelab.a1edit.metainfo.xml /app/share/metainfo/io.github.panelab.a1edit.metainfo.xml
+    sources:
+      # a1edit-source: the checkout this file is in (bin/flathub-manifest
+      # swaps it for the release tag).
+      - type: dir
+        path: ..
+        skip:
+          - build
+          - build-cmake
+          - build-flatpak
+          - .flatpak-builder
+          - dist
+          - website/node_modules
+      # a1edit-source-end

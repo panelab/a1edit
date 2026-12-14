@@ -4,6 +4,8 @@
   <out>/homebrew/Casks/a1edit.rb    panelab/homebrew-tap
   <out>/scoop/bucket/a1edit.json    panelab/scoop-bucket
   <out>/aur/PKGBUILD, .SRCINFO      aur.archlinux.org/a1edit-bin
+  <out>/winget/manifests/p/PaneLabs/A1Edit/<version>/*.yaml
+                                    microsoft/winget-pkgs (bin/winget-submit)
 
   bin/package-manifests --version 0.0.1-beta --sums SHA256SUMS.txt --out dir
 
@@ -128,6 +130,58 @@ OPTDEPENDS = ["pipewire: audio playback and recording through PipeWire",
               "noto-fonts: the interface font"]
 
 
+WINGET_ID = "PaneLabs.A1Edit"
+WINGET_SCHEMA = "1.9.0"
+# The Inno Setup AppId (bin/a1edit.iss) with Inno's uninstall-key suffix.
+WINGET_PRODUCT_CODE = "{6F1C2A9E-4B7D-4E1A-9A1E-A1ED17000001}_is1"
+
+
+def winget(v, sums):
+    """The three winget manifests (version, installer, default locale)."""
+    head = lambda kind: (f"# yaml-language-server: $schema=https://aka.ms/winget-manifest.{kind}.{WINGET_SCHEMA}.schema.json\n"
+                         f"# Written by bin/package-manifests in {REPO}.\n\n"
+                         f"PackageIdentifier: {WINGET_ID}\nPackageVersion: {v}\n")
+    tail = lambda kind: f"ManifestType: {kind}\nManifestVersion: {WINGET_SCHEMA}\n"
+    version = head("version") + "DefaultLocale: en-US\n" + tail("version")
+    entries = []
+    for arch in ("x64", "arm64"):
+        name = f"A1Edit-{v}-windows-{arch}-setup.exe"
+        sha = need(sums, name).upper()
+        # The installer can go per user or per machine
+        # (PrivilegesRequiredOverridesAllowed=dialog): one entry for each.
+        for scope, switch in (("user", "/CURRENTUSER"), ("machine", "/ALLUSERS")):
+            entries.append(f"""- Architecture: {arch}
+  Scope: {scope}
+  InstallerUrl: {REPO}/releases/download/v{v}/{name}
+  InstallerSha256: {sha}
+  InstallerSwitches:
+    Custom: {switch}
+""")
+    installer = (head("installer") +
+                 "InstallerType: inno\n"
+                 "UpgradeBehavior: install\n"
+                 f"ProductCode: '{WINGET_PRODUCT_CODE}'\n"
+                 "FileExtensions:\n- a1edit\n"
+                 "Installers:\n" + "".join(entries) + tail("installer"))
+    locale = (head("defaultLocale") +
+              "PackageLocale: en-US\n"
+              "Publisher: Pane Labs\n"
+              f"PublisherUrl: {REPO}\n"
+              f"PublisherSupportUrl: {REPO}/issues\n"
+              "PackageName: A1Edit\n"
+              f"PackageUrl: {REPO}\n"
+              "License: MIT\n"
+              f"LicenseUrl: {REPO}/blob/master/LICENSE\n"
+              f"ShortDescription: {CASK_DESC}\n"
+              f"Description: {DESC}. Laid out the way Premiere Pro users expect.\n"
+              "Moniker: a1edit\n"
+              "Tags:\n- video-editor\n- video-editing\n- nle\n- timeline\n- color-grading\n- open-source\n"
+              f"ReleaseNotesUrl: {REPO}/releases/tag/v{v}\n" + tail("defaultLocale"))
+    return {f"{WINGET_ID}.yaml": version,
+            f"{WINGET_ID}.installer.yaml": installer,
+            f"{WINGET_ID}.locale.en-US.yaml": locale}
+
+
 def pkgver(v):
     # pacman's versions can't hold "-"; 0.0.1beta sorts before 0.0.1.
     return v.replace("-", "")
@@ -204,13 +258,32 @@ def main():
     ap.add_argument("--version", required=True, help="release version, e.g. 0.0.1-beta")
     ap.add_argument("--sums", required=True, help="the release's SHA256SUMS.txt")
     ap.add_argument("--out", required=True, help="directory to write into")
+    ap.add_argument("--only", choices=["homebrew", "scoop", "aur", "winget"],
+                    help="one package manager, needing only its own packages in the checksums")
     a = ap.parse_args()
     v = a.version.lstrip("v")
     sums = read_sums(a.sums)
-    write(os.path.join(a.out, "homebrew", "Casks", "a1edit.rb"), cask(v, sums))
-    write(os.path.join(a.out, "scoop", "bucket", "a1edit.json"), scoop(v, sums))
-    write(os.path.join(a.out, "aur", "PKGBUILD"), pkgbuild(v, sums))
-    write(os.path.join(a.out, "aur", ".SRCINFO"), srcinfo(v, sums))
+    want = lambda name: a.only in (None, name)
+    if want("homebrew"):
+        write(os.path.join(a.out, "homebrew", "Casks", "a1edit.rb"), cask(v, sums))
+    if want("scoop"):
+        write(os.path.join(a.out, "scoop", "bucket", "a1edit.json"), scoop(v, sums))
+    if want("aur"):
+        write(os.path.join(a.out, "aur", "PKGBUILD"), pkgbuild(v, sums))
+        write(os.path.join(a.out, "aur", ".SRCINFO"), srcinfo(v, sums))
+    if want("winget"):
+        # Without --only it comes last and on its own: a release without both
+        # Windows installers still updates Homebrew, Scoop and the AUR.
+        try:
+            manifests = winget(v, sums)
+        except SystemExit as e:
+            if a.only:
+                raise
+            print(f"{e} (no winget manifests written)", file=sys.stderr)
+            return
+        folder = os.path.join(a.out, "winget", "manifests", "p", *WINGET_ID.split("."), v)
+        for name, text in manifests.items():
+            write(os.path.join(folder, name), text)
 
 
 if __name__ == "__main__":

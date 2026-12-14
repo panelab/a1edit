@@ -2,6 +2,8 @@
 
 <!-- What the change does and why. Link the issue it fixes, e.g. "Fixes #12". -->
 
+<!-- Branch names starting fix/, feat/, perf/, docs/ or ci/ label the pull request for the release notes. -->
+
 ## How it was tested
 
 <!-- Unit tests, UI tests (tests/ui/*.json), or manual steps on real footage. -->
@@ -12,3 +14,4 @@
 - [ ] New behaviour has a unit or UI test
 - [ ] User-facing strings are wrapped in `qsTr()` / `tr()`
 - [ ] `docs/todo.md` or `docs/premiere-features.md` updated, if a feature changed
+- [ ] The title says what changed for users (it becomes the line in the release notes)
