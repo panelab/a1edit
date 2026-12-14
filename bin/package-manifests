@@ -265,8 +265,15 @@ def main():
     write(os.path.join(a.out, "scoop", "bucket", "a1edit.json"), scoop(v, sums))
     write(os.path.join(a.out, "aur", "PKGBUILD"), pkgbuild(v, sums))
     write(os.path.join(a.out, "aur", ".SRCINFO"), srcinfo(v, sums))
+    # Last, and on its own: a release without both Windows installers still
+    # updates Homebrew, Scoop and the AUR, and only winget is left out.
+    try:
+        manifests = winget(v, sums)
+    except SystemExit as e:
+        print(f"{e} (no winget manifests written)", file=sys.stderr)
+        return
     folder = os.path.join(a.out, "winget", "manifests", "p", *WINGET_ID.split("."), v)
-    for name, text in winget(v, sums).items():
+    for name, text in manifests.items():
         write(os.path.join(folder, name), text)
 
 

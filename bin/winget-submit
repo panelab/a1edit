@@ -7,8 +7,8 @@
 #   e.g. bin/winget-submit manifests/winget/manifests/p/PaneLabs/A1Edit/0.0.3-beta 0.0.3-beta
 #
 # GH_TOKEN must be a token of the account that submits: a classic token
-# with the public_repo scope (or a fine-grained one with contents and pull
-# requests write on its fork of winget-pkgs). The fork is made on first use.
+# with the public_repo scope. (Fine-grained tokens can't open pull requests
+# on repositories the account isn't a member of.) The fork is made on first use.
 # Everything goes through the GitHub API, so the large winget-pkgs
 # repository is never cloned. Microsoft's validation bot then checks the
 # installer and a moderator merges it.
@@ -49,7 +49,7 @@ for file in "$DIR"/*.yaml; do
     target="$PKG_PATH/$VERSION/$name"
     sha="$(gh api "repos/$fork/contents/$target?ref=$branch" --jq .sha 2>/dev/null || true)"
     args=(-X PUT "repos/$fork/contents/$target" -f message="$title" -f branch="$branch"
-          -f content="$(base64 -w0 "$file")")
+          -f content="$(base64 < "$file" | tr -d '\n')")
     [ -n "$sha" ] && args+=(-f sha="$sha")
     gh api "${args[@]}" >/dev/null
     echo "Wrote $target"

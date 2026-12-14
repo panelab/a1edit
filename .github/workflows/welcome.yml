@@ -36,9 +36,8 @@ jobs:
               q: `repo:${owner}/${repo} type:${kind} author:${user}`,
               per_page: 2,
             });
-            const first = isPr
-              ? ["FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"].includes(item.author_association) || found.data.total_count <= 1
-              : found.data.total_count <= 1;
+            // At most this one (search can lag, so possibly not even this one).
+            const first = found.data.total_count <= 1;
             if (!first) return;
 
             const body = isPr
@@ -46,7 +45,7 @@ jobs:
                   `Thanks for your first pull request to A1Edit, @${user}! 🎉`,
                   "",
                   "What happens next:",
-                  "- CI builds and tests it on Linux, Windows and macOS. If a check fails, the log says why; push a fix to the same branch.",
+                  "- CI builds and tests it on the systems it can affect. If a check fails, the log says why; push a fix to the same branch.",
                   "- CodeRabbit leaves an automatic review within a few minutes. Treat it as suggestions; a maintainer makes the call.",
                   "- A maintainer reviews it, usually within a few days.",
                   "",
