@@ -43,8 +43,11 @@ testing on real footage all move A1Edit forward.
    - label it by size (`size: XS` to `size: XL`; split anything `XL` if you
      can) and by the areas it touches;
    - welcome you and add `first-time-contributor` on your first one;
-   - build and test it on Linux, Windows and macOS (`build`), and build the
-     Flatpak when packaging files change (`flatpak`);
+   - build and test it on the systems it can affect (`build`): one machine
+     each for Linux, Windows and macOS when shared code changes, only macOS
+     for `.mm` files, nothing for website or docs changes. `Build result`
+     sums that up. master then builds all six machines (with ARM64 and
+     Intel Mac), and the Flatpak builds when its files change (`flatpak`);
    - run [CodeRabbit](https://coderabbit.ai), an automated reviewer, which
      leaves a summary and comments. Treat them as suggestions: reply
      `@coderabbitai` to discuss one, or resolve it if it doesn't apply.
@@ -96,7 +99,7 @@ Packaging scripts: `bin/package-linux.sh` (AppImage and .deb),
    goes in a scripted UI test in `tests/ui/` (see the existing JSON files).
 4. Run the unit tests and the UI tests that touch your area.
 5. Open a pull request and fill in the template. CI builds and tests on
-   Linux, Windows and macOS.
+   the systems your change can affect.
 
 ## Code style
 

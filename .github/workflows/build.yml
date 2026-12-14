@@ -16,6 +16,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      all-platforms:
+        description: All six machines (unticked, one per OS)
+        type: boolean
+        default: true
 
 concurrency:
   group: build-${{ github.ref }}
@@ -28,8 +33,96 @@ env:
   QT_VERSION: "6.9.3"
 
 jobs:
+  # Decides which platforms this run builds, from the files it changes:
+  #
+  #   website/, docs/, Markdown, issue templates, other workflows   nothing
+  #   *_mac.mm, *.mm, bin/package-macos.sh                          macOS
+  #   *.ps1, bin/package-windows.ps1                                Windows
+  #   bin/package-linux.sh, install.sh, pkgbuild/                   Linux
+  #   flatpak/ (the flatpak workflow builds it)                     nothing
+  #   anything else (src/, tests/, CMakeLists.txt, this file...)    every OS
+  #
+  # A pull request builds one machine per OS it needs (Linux x86_64,
+  # Windows x64, macOS Apple Silicon), which catches nearly every break in
+  # a third of the runner time. master builds all six for those OSes, so
+  # ARM64 and Intel Mac problems show up right after merging; tags always
+  # build all six. To build all six on a pull request, run this workflow by
+  # hand (Actions > build > Run workflow) on its branch.
+  changes:
+    name: Platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        uses: actions/github-script@v8
+        with:
+          script: |
+            // 22.04 (glibc 2.35): the AppImage and .deb then start on Ubuntu
+            // 22.04 and Debian 12 too, with BtbN's FFmpeg (its 4.4 is too old).
+            // Qt's own ARM64 binaries need glibc 2.38, so Linux ARM64 stays on
+            // 24.04 (glibc 2.39). Windows ARM64 is for Snapdragon laptops:
+            // native, not x64 emulation (which Windows 10 on ARM lacks for
+            // 64-bit apps). `pr` marks the one machine a pull request builds.
+            const ALL = [
+              { os_family: 'linux', pr: true, name: 'Linux x86_64', os: 'ubuntu-22.04', artifact: 'a1edit-linux-x86_64', 'ffmpeg-arch': 'linux64' },
+              { os_family: 'linux', name: 'Linux ARM64', os: 'ubuntu-24.04-arm', artifact: 'a1edit-linux-arm64', 'qt-arch': 'linux_gcc_arm64', 'ffmpeg-arch': 'linuxarm64', glibc: '2.39' },
+              { os_family: 'windows', pr: true, name: 'Windows x64', os: 'windows-2022', artifact: 'a1edit-windows-x64' },
+              { os_family: 'windows', name: 'Windows ARM64', os: 'windows-11-arm', artifact: 'a1edit-windows-arm64', 'qt-arch': 'win64_msvc2022_arm64', 'ffmpeg-arch': 'winarm64', 'msvc-arch': 'arm64' },
+              { os_family: 'macos', pr: true, name: 'macOS Apple Silicon', os: 'macos-15', artifact: 'a1edit-macos-arm64' },
+              { os_family: 'macos', name: 'macOS Intel', os: 'macos-15-intel', artifact: 'a1edit-macos-x86_64' },
+            ];
+            const EVERY = new Set(['linux', 'windows', 'macos']);
+            const ev = context.eventName;
+            const pick = (families, prOnly) => {
+              const m = ALL.filter(e => families.has(e.os_family) && (!prOnly || e.pr));
+              core.info(`Building: ${m.map(e => e.name).join(', ') || 'nothing'}`);
+              core.setOutput('matrix', JSON.stringify(m));
+            };
+            if (ev === 'workflow_dispatch') return pick(EVERY, String(context.payload.inputs?.['all-platforms']) === 'false');
+            if (ev === 'push' && context.ref.startsWith('refs/tags/')) return pick(EVERY, false);
+
+            let files;
+            try {
+              if (ev === 'pull_request') {
+                files = (await github.paginate(github.rest.pulls.listFiles, {
+                  ...context.repo, pull_number: context.payload.pull_request.number, per_page: 100,
+                })).map(f => [f.filename, f.previous_filename]).flat().filter(Boolean);
+              } else if (ev === 'push' && !/^0+$/.test(context.payload.before)) {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  ...context.repo, basehead: `${context.payload.before}...${context.payload.after}`,
+                });
+                // The compare API lists at most 300 files; past that, build everything.
+                files = data.files.length < 300 ? data.files.map(f => [f.filename, f.previous_filename]).flat().filter(Boolean) : null;
+              }
+            } catch (e) {
+              core.warning(`Couldn't list changed files (${e.message}); building everything`);
+            }
+            if (!files) return pick(EVERY, ev === 'pull_request');
+
+            const families = new Set();
+            for (const f of files) {
+              if (/^(website|docs)\//.test(f) || /\.md$/i.test(f) || /^\.github\/(ISSUE_TEMPLATE|labels\.json|release\.yml|dependabot\.yml|pull_request_template)/.test(f)
+                  || (/^\.github\/workflows\//.test(f) && f !== '.github/workflows/build.yml')
+                  || /^(\.coderabbit\.yaml|\.editorconfig|\.clangd|\.gitignore|LICENSE|a1\.todo)$/.test(f)
+                  || /^bin\/(winget-submit|flathub-manifest)$/.test(f) || /^flatpak\//.test(f)) continue;
+              if (/\.mm$/.test(f) || f === 'bin/package-macos.sh') { families.add('macos'); continue; }
+              if (/\.ps1$/.test(f)) { families.add('windows'); continue; }
+              if (/^pkgbuild\//.test(f) || f === 'bin/package-linux.sh' || f === 'install.sh') { families.add('linux'); continue; }
+              core.info(`${f} affects every platform`);
+              EVERY.forEach(x => families.add(x));
+              break;
+            }
+            pick(families, ev === 'pull_request');
+
   build:
     name: ${{ matrix.name }}
+    needs: changes
+    if: ${{ needs.changes.outputs.matrix != '[]' }}
     runs-on: ${{ matrix.os }}
     # A hung step (brew once sat 6 hours on macOS Intel) holds the
     # concurrency group and queues every later master build behind it.
@@ -37,38 +130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # 22.04 (glibc 2.35), so the AppImage and .deb start on Ubuntu
-          # 22.04 and Debian 12 too, with BtbN's FFmpeg (its 4.4 is too old).
-          - name: Linux x86_64
-            os: ubuntu-22.04
-            artifact: a1edit-linux-x86_64
-            ffmpeg-arch: linux64
-          # Qt's own ARM64 binaries need glibc 2.38, so this one stays on
-          # 24.04 (glibc 2.39).
-          - name: Linux ARM64
-            os: ubuntu-24.04-arm
-            artifact: a1edit-linux-arm64
-            qt-arch: linux_gcc_arm64
-            ffmpeg-arch: linuxarm64
-            glibc: "2.39"
-          - name: Windows x64
-            os: windows-2022
-            artifact: a1edit-windows-x64
-          # Snapdragon laptops: native, not under x64 emulation (which
-          # Windows 10 on ARM doesn't have for 64-bit apps at all).
-          - name: Windows ARM64
-            os: windows-11-arm
-            artifact: a1edit-windows-arm64
-            qt-arch: win64_msvc2022_arm64
-            ffmpeg-arch: winarm64
-            msvc-arch: arm64
-          - name: macOS Apple Silicon
-            os: macos-15
-            artifact: a1edit-macos-arm64
-          - name: macOS Intel
-            os: macos-15-intel
-            artifact: a1edit-macos-x86_64
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -339,6 +401,20 @@ jobs:
   # runner (GitHub's Apple Silicon Macs often are) doesn't hold the rest
   # back. Re-running that platform's job later adds its packages to the
   # release and refreshes SHA256SUMS.txt.
+  # One check that branch protection can require: it passes when every
+  # build this run needed passed, including when none was needed.
+  result:
+    name: Build result
+    needs: [changes, build]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "platforms: ${{ needs.changes.result }}, builds: ${{ needs.build.result }}"
+          [ "${{ needs.changes.result }}" = success ] || exit 1
+          case "${{ needs.build.result }}" in success|skipped) ;; *) exit 1 ;; esac
+
   release:
     name: Release
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
