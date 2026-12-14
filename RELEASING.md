@@ -53,7 +53,10 @@ If a platform's job fails or never gets a runner (GitHub's Apple Silicon
 Macs are often short), the release is still published with the other
 platforms. Re-run the failed jobs from the workflow run's page (or
 `gh run rerun <run-id> --failed`): the missing packages are added to the
-same release and `SHA256SUMS.txt` is refreshed.
+same release and `SHA256SUMS.txt` is refreshed. Files already in the release
+are kept as they are, even when a re-run rebuilt them, because winget,
+Homebrew, Scoop and the AUR have pinned their checksums. To replace a broken
+file, delete it from the release before re-running.
 
 ## Updates
 
