@@ -1,0 +1,1096 @@
+-------------------------------------
+Translated Report (Full Report Below)
+-------------------------------------
+Process:             a1edit [30218]
+Path:                /Applications/A1Edit.app/Contents/MacOS/a1edit
+Identifier:          io.github.a1edit
+Version:             0.0.1-beta (0.0.1-beta)
+Code Type:           ARM-64 (Native)
+Role:                Foreground
+Parent Process:      launchd [1]
+Coalition:           io.github.a1edit [26808]
+User ID:             501
+
+Date/Time:           2026-12-14 19:30:23.6631 +0545
+Launch Time:         2026-12-14 18:49:31.3673 +0545
+Hardware Model:      Mac15,6
+OS Version:          macOS 27.2.1 (26B131)
+Release Type:        User
+
+
+
+Time Awake Since Boot: 140000 seconds
+Time Since Wake:       4232 seconds
+
+System Integrity Protection: enabled
+
+Triggered by Thread: 0, Dispatch Queue: com.apple.main-thread
+
+Exception Type:    EXC_CRASH (SIGABRT)
+Exception Codes:   0x0000000000000000, 0x0000000000000000
+
+Termination Reason:  Namespace SIGNAL, Code 6, Abort trap: 6
+Terminating Process: a1edit [30218]
+
+
+Application Specific Information:
+abort() called
+
+
+Thread 0 Crashed::  Dispatch queue: com.apple.main-thread
+0   libsystem_kernel.dylib        	       0x1884a0650 __pthread_kill + 8
+1   libsystem_pthread.dylib       	       0x1884dc960 pthread_kill + 296
+2   libsystem_c.dylib             	       0x188570480 abort + 148
+3   libc++abi.dylib               	       0x18cc05304 __abort_message + 132
+4   libc++abi.dylib               	       0x18cbf2660 demangling_terminate_handler() + 272
+5   libobjc.A.dylib               	       0x1883761a0 _objc_terminate() + 172
+6   libc++abi.dylib               	       0x18cc022b0 std::__terminate(void (*)()) + 16
+7   libc++abi.dylib               	       0x18cc02264 std::terminate() + 108
+8   libsystem_c.dylib             	       0x18851dbc0 __cxa_finalize_ranges + 436
+9   libsystem_c.dylib             	       0x18851d9ac exit + 44
+10  libdyld.dylib                 	       0x1883b79ec dyld4::LibSystemHelpers::exit(int) const + 20
+11  dyld                          	       0x188409250 dyld4::LibSystemHelpersWrapper::exit(int) const + 164
+12  dyld                          	       0x188408dac start + 6700
+
+Thread 1:: com.apple.NSEventThread
+0   libsystem_kernel.dylib        	       0x188497c20 mach_msg2_trap + 8
+1   libsystem_kernel.dylib        	       0x1884aa8e0 mach_msg2_internal + 76
+2   libsystem_kernel.dylib        	       0x1884a0a28 mach_msg_overwrite + 480
+3   libsystem_kernel.dylib        	       0x188497fac mach_msg + 24
+4   CoreFoundation                	       0x18c6a1ac8 __CFRunLoopServiceMachPort + 160
+5   CoreFoundation                	       0x18c6a0310 __CFRunLoopRun + 1172
+6   CoreFoundation                	       0x18c77ac10 _CFRunLoopRunSpecificWithOptions + 536
+7   AppKit                        	       0x19246f554 _NSEventThread + 152
+8   libsystem_pthread.dylib       	       0x1884dcce4 _pthread_start + 136
+9   libsystem_pthread.dylib       	       0x1884d7cd0 thread_start + 8
+
+Thread 2:: com.apple.CFSocket.private
+0   libsystem_kernel.dylib        	       0x1884a2ef0 __select + 8
+1   CoreFoundation                	       0x18c6c7e90 __CFSocketManager + 740
+2   libsystem_pthread.dylib       	       0x1884dcce4 _pthread_start + 136
+3   libsystem_pthread.dylib       	       0x1884d7cd0 thread_start + 8
+
+Thread 3:
+
+Thread 4:
+
+Thread 5:
+
+Thread 6:
+
+Thread 7:
+
+
+Thread 0 crashed with ARM Thread State (64-bit):
+    x0: 0x0000000000000000   x1: 0x0000000000000000   x2: 0x0000000000000000   x3: 0x0000000000000000
+    x4: 0x000000018cc05500   x5: 0x000000016f37b2b0   x6: 0x0000000000000074   x7: 0xffffffffb00007ff
+    x8: 0xdef8b84a29fd8e2d   x9: 0xdef8b84bdc85dd2d  x10: 0x0000000000000002  x11: 0x00000000fffffffd
+   x12: 0x0000000000000000  x13: 0x0000000000000000  x14: 0x0000000000000000  x15: 0x0000000000000000
+   x16: 0x0000000000000148  x17: 0x00000001ea057380  x18: 0x0000000000000000  x19: 0x0000000000000006
+   x20: 0x0000000000000103  x21: 0x00000001f57853e0  x22: 0x0000007a52b50690  x23: 0x0000007a52b50500
+   x24: 0x0000000000000002  x25: 0x00000001f5796000  x26: 0x000000000000000d  x27: 0x0000007a52b50510
+   x28: 0x000000000000000c   fp: 0x000000016f37b220   lr: 0x00000001884dc960
+    sp: 0x000000016f37b200   pc: 0x00000001884a0650 cpsr: 0x40001000
+   far: 0x0000000000000000  esr: 0x56000080 (Syscall)
+
+Binary Images:
+       0x100a84000 -        0x102593fff io.github.a1edit (0.0.1-beta) <e4ed8bf6-089b-3300-ba8d-b01d00c327d1> /Applications/A1Edit.app/Contents/MacOS/a1edit
+       0x102714000 -        0x102727fff org.qt-project.QtQuickControls2 (6.9) <717d6465-dc16-33ce-9726-7cc72e32afda> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2.framework/Versions/A/QtQuickControls2
+       0x1026f0000 -        0x1026f3fff org.qt-project.QtConcurrent (6.9) <4e17bbcb-5bf0-326a-92fb-6f1c9decb711> /Applications/A1Edit.app/Contents/Frameworks/QtConcurrent.framework/Versions/A/QtConcurrent
+       0x102b80000 -        0x102d9ffff libavformat.62.dylib (*) <15326833-f887-33e9-ab7e-44c37ed96abe> /Applications/A1Edit.app/Contents/Frameworks/libavformat.62.dylib
+       0x10459c000 -        0x105c7bfff libavcodec.62.dylib (*) <5e15e1b6-1c19-3e5e-844b-9cc274379d87> /Applications/A1Edit.app/Contents/Frameworks/libavcodec.62.dylib
+       0x102910000 -        0x10299bfff libavutil.60.dylib (*) <4ac53bb8-7054-3d9b-baa2-fe84e07a8335> /Applications/A1Edit.app/Contents/Frameworks/libavutil.60.dylib
+       0x102df4000 -        0x102efffff libswscale.9.dylib (*) <d72b0dce-6623-305b-bb99-c8244b5e3f26> /Applications/A1Edit.app/Contents/Frameworks/libswscale.9.dylib
+       0x10273c000 -        0x10274ffff libswresample.6.dylib (*) <75f703b0-33b0-30c4-98f1-822b97725143> /Applications/A1Edit.app/Contents/Frameworks/libswresample.6.dylib
+       0x103b20000 -        0x103f47fff org.qt-project.QtQuick (6.9) <c25f73d2-4d5f-3e59-9d0e-20fa2962e200> /Applications/A1Edit.app/Contents/Frameworks/QtQuick.framework/Versions/A/QtQuick
+       0x102ad4000 -        0x102b3bfff org.qt-project.QtOpenGL (6.9) <7d4e6be8-37b6-3270-98ad-2444cdf7fdc6> /Applications/A1Edit.app/Contents/Frameworks/QtOpenGL.framework/Versions/A/QtOpenGL
+       0x1027bc000 -        0x1027d3fff org.qt-project.QtQmlMeta (6.9) <166f40f3-ea9d-3fdb-9daf-962217f3f026> /Applications/A1Edit.app/Contents/Frameworks/QtQmlMeta.framework/Versions/A/QtQmlMeta
+       0x1030d0000 -        0x103153fff org.qt-project.QtQmlModels (6.9) <2eeb4b57-3114-373e-86b1-7bec16ac5258> /Applications/A1Edit.app/Contents/Frameworks/QtQmlModels.framework/Versions/A/QtQmlModels
+       0x1026c8000 -        0x1026d3fff org.qt-project.QtQmlWorkerScript (6.9) <97e2751c-3e1c-3161-adc7-5ca4010b06f8> /Applications/A1Edit.app/Contents/Frameworks/QtQmlWorkerScript.framework/Versions/A/QtQmlWorkerScript
+       0x103184000 -        0x10353ffff org.qt-project.QtQml (6.9) <76476174-d97b-3152-805e-499984fc2218> /Applications/A1Edit.app/Contents/Frameworks/QtQml.framework/Versions/A/QtQml
+       0x102f5c000 -        0x103027fff org.qt-project.QtMultimedia (6.9) <b6f57416-a253-36c4-a460-e747a90647f8> /Applications/A1Edit.app/Contents/Frameworks/QtMultimedia.framework/Versions/A/QtMultimedia
+       0x103954000 -        0x103a87fff org.qt-project.QtNetwork (6.9) <4f29b80b-3b8a-35de-ac6e-3d06f8b6fbf4> /Applications/A1Edit.app/Contents/Frameworks/QtNetwork.framework/Versions/A/QtNetwork
+       0x107724000 -        0x107dcbfff org.qt-project.QtGui (6.9) <63babd80-f410-33e1-9d28-999b0009465c> /Applications/A1Edit.app/Contents/Frameworks/QtGui.framework/Versions/A/QtGui
+       0x107f14000 -        0x1083c7fff org.qt-project.QtCore (6.9) <6206914c-d1a3-38b6-b38c-a470608a0b15> /Applications/A1Edit.app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore
+       0x103610000 -        0x103733fff org.qt-project.QtQuickTemplates2 (6.9) <a799db4c-b597-34c8-9a22-b966efe7a336> /Applications/A1Edit.app/Contents/Frameworks/QtQuickTemplates2.framework/Versions/A/QtQuickTemplates2
+       0x1027ec000 -        0x10286ffff org.qt-project.QtDBus (6.9) <7c73faee-4572-3608-ad94-822a03dc2d92> /Applications/A1Edit.app/Contents/Frameworks/QtDBus.framework/Versions/A/QtDBus
+       0x103074000 -        0x10308ffff com.apple.security.csparser (3.0) <32f6783e-2225-3484-9ccc-91134f612db1> /System/Library/Frameworks/Security.framework/Versions/A/PlugIns/csparser.bundle/Contents/MacOS/csparser
+       0x106db8000 -        0x106e5ffff libqcocoa.dylib (*) <8f15d38e-b6ee-3b49-bb29-dfc8e6b55b1e> /Applications/A1Edit.app/Contents/PlugIns/platforms/libqcocoa.dylib
+       0x10454c000 -        0x104557fff libobjc-trampolines.dylib (*) <c7d2186b-cec3-36af-b45b-666f3843b773> /usr/lib/libobjc-trampolines.dylib
+       0x10765c000 -        0x1076c7fff libffmpegmediaplugin.dylib (*) <d2e396c7-e36f-33a1-81b8-4a946879c621> /Applications/A1Edit.app/Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib
+       0x118ed8000 -        0x1190dbfff libavformat.61.dylib (*) <86c42946-8288-340e-a979-ce90854c606e> /Applications/A1Edit.app/Contents/Frameworks/libavformat.61.dylib
+       0x11ac68000 -        0x11b7f7fff libavcodec.61.dylib (*) <8e6b6be6-47e4-3ff3-bc18-da559a1f283e> /Applications/A1Edit.app/Contents/Frameworks/libavcodec.61.dylib
+       0x106d94000 -        0x106da7fff libswresample.5.dylib (*) <7785d668-a128-36db-92a6-175e792431b7> /Applications/A1Edit.app/Contents/Frameworks/libswresample.5.dylib
+       0x118bf0000 -        0x118c97fff libswscale.8.dylib (*) <2d2c0a94-4e14-3692-bab1-e076a3ef85fa> /Applications/A1Edit.app/Contents/Frameworks/libswscale.8.dylib
+       0x119130000 -        0x1191bbfff libavutil.59.dylib (*) <332d19c9-01cd-3a7f-9248-49b6ffb1bb73> /Applications/A1Edit.app/Contents/Frameworks/libavutil.59.dylib
+       0x107700000 -        0x10770bfff libqsvgicon.dylib (*) <f479377a-1e96-36cb-9113-05c3d48b55dd> /Applications/A1Edit.app/Contents/PlugIns/iconengines/libqsvgicon.dylib
+       0x118b54000 -        0x118babfff org.qt-project.QtSvg (6.9) <cad7be39-45cd-3e31-8087-9a4d37c91d94> /Applications/A1Edit.app/Contents/Frameworks/QtSvg.framework/Versions/A/QtSvg
+       0x118ae4000 -        0x118aebfff libqtquickcontrols2basicstyleplugin.dylib (*) <46453c4c-f961-3e74-9d69-296b66a1e6c6> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtquickcontrols2basicstyleplugin.dylib
+       0x11dc1c000 -        0x11dd6bfff org.qt-project.QtQuickControls2Basic (6.9) <9d128976-2652-3b1e-8e0d-7f5739f903a5> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2Basic.framework/Versions/A/QtQuickControls2Basic
+       0x118ab8000 -        0x118ac3fff org.qt-project.QtQuickControls2BasicStyleImpl (6.9) <b72201be-4b92-3ad6-8283-081c52e5648f> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2BasicStyleImpl.framework/Versions/A/QtQuickControls2BasicStyleImpl
+       0x118afc000 -        0x118b27fff org.qt-project.QtQuickControls2Impl (6.9) <860e633f-19e2-351a-b99e-4301beca9bfe> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2Impl.framework/Versions/A/QtQuickControls2Impl
+       0x118ebc000 -        0x118ec3fff libqtquickdialogsplugin.dylib (*) <c5f9758b-87b8-3299-863a-354aa9aaa4a4> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtquickdialogsplugin.dylib
+       0x11abe8000 -        0x11ac03fff org.qt-project.QtQuickDialogs2 (6.9) <8375fb00-fd96-3ab7-a0b2-b58fe292a9fa> /Applications/A1Edit.app/Contents/Frameworks/QtQuickDialogs2.framework/Versions/A/QtQuickDialogs2
+       0x11d90c000 -        0x11db37fff org.qt-project.QtQuickDialogs2QuickImpl (6.9) <77974a4a-c4c2-3812-917e-bb8d836c6f4f> /Applications/A1Edit.app/Contents/Frameworks/QtQuickDialogs2QuickImpl.framework/Versions/A/QtQuickDialogs2QuickImpl
+       0x11abac000 -        0x11abb3fff org.qt-project.QtQuickDialogs2Utils (6.9) <b49f6471-9a08-35bc-ba41-ae0f4698b1d2> /Applications/A1Edit.app/Contents/Frameworks/QtQuickDialogs2Utils.framework/Versions/A/QtQuickDialogs2Utils
+       0x11abc4000 -        0x11abcbfff libqquicklayoutsplugin.dylib (*) <5e4b5fdf-c712-340c-ac9c-93d492d75f04> /Applications/A1Edit.app/Contents/PlugIns/quick/libqquicklayoutsplugin.dylib
+       0x11ac1c000 -        0x11ac3ffff org.qt-project.QtQuickLayouts (6.9) <7a98f434-e485-36bf-b641-a4663dba905d> /Applications/A1Edit.app/Contents/Frameworks/QtQuickLayouts.framework/Versions/A/QtQuickLayouts
+       0x11dba0000 -        0x11dba7fff libqtquicktemplates2plugin.dylib (*) <3c3a2238-c5bb-34f9-8a12-7e675b95c9fc> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtquicktemplates2plugin.dylib
+       0x118bdc000 -        0x118bdffff libquickwindowplugin.dylib (*) <21670969-0e3b-3aaf-ae61-a403c05720ae> /Applications/A1Edit.app/Contents/PlugIns/quick/libquickwindowplugin.dylib
+       0x11ab80000 -        0x11ab8bfff libqtquickcontrols2plugin.dylib (*) <37b9ced8-f6ac-338b-8d47-584bb9d21911> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtquickcontrols2plugin.dylib
+       0x11dbe4000 -        0x11dbebfff libqmlshapesplugin.dylib (*) <6d13b977-9b81-3db6-9a14-956c0bf77a4d> /Applications/A1Edit.app/Contents/PlugIns/quick/libqmlshapesplugin.dylib
+       0x11de48000 -        0x11de7ffff org.qt-project.QtQuickShapes (6.9) <5bff68fe-45ec-3372-8491-75b8bb2e3921> /Applications/A1Edit.app/Contents/Frameworks/QtQuickShapes.framework/Versions/A/QtQuickShapes
+       0x11dbfc000 -        0x11dbfffff libqtqmlcoreplugin.dylib (*) <32002a94-2690-3ce4-9d96-9d37bd983d06> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtqmlcoreplugin.dylib
+       0x11dbb8000 -        0x11dbcbfff org.qt-project.QtQmlCore (6.9) <4157a44e-82dc-39e3-b3e4-0938659af842> /Applications/A1Edit.app/Contents/Frameworks/QtQmlCore.framework/Versions/A/QtQmlCore
+       0x11ddc4000 -        0x11ddcbfff libquickmultimediaplugin.dylib (*) <0e02baeb-1173-3387-b4f1-e4390d1ea1d6> /Applications/A1Edit.app/Contents/PlugIns/quick/libquickmultimediaplugin.dylib
+       0x11dddc000 -        0x11de0bfff org.qt-project.QtMultimediaQuick (6.9) <14b69274-3226-3075-9183-a224670a9ca9> /Applications/A1Edit.app/Contents/Frameworks/QtMultimediaQuick.framework/Versions/A/QtMultimediaQuick
+       0x11de28000 -        0x11de2bfff libqmlfolderlistmodelplugin.dylib (*) <b98b9ab1-bb3b-35b2-a57a-c6e465b36efc> /Applications/A1Edit.app/Contents/PlugIns/quick/libqmlfolderlistmodelplugin.dylib
+       0x11dd98000 -        0x11ddabfff org.qt-project.QtLabsFolderListModel (6.9) <68825c29-e55f-3366-b590-d3c0e0e2dcec> /Applications/A1Edit.app/Contents/Frameworks/QtLabsFolderListModel.framework/Versions/A/QtLabsFolderListModel
+       0x11decc000 -        0x11ded3fff libqtquickcontrols2materialstyleplugin.dylib (*) <5438c27a-7c97-31a4-8f10-ddc4eff9d892> /Applications/A1Edit.app/Contents/PlugIns/quick/libqtquickcontrols2materialstyleplugin.dylib
+       0x11e20c000 -        0x11e367fff org.qt-project.QtQuickControls2Material (6.9) <b91e6563-a682-3be1-819d-e06b00cf332c> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2Material.framework/Versions/A/QtQuickControls2Material
+       0x11df88000 -        0x11dfbffff org.qt-project.QtQuickControls2MaterialStyleImpl (6.9) <02ada091-62ff-3930-a8a3-30fabec2034b> /Applications/A1Edit.app/Contents/Frameworks/QtQuickControls2MaterialStyleImpl.framework/Versions/A/QtQuickControls2MaterialStyleImpl
+       0x11dee4000 -        0x11deebfff libeffectsplugin.dylib (*) <841b6359-1456-3719-bdb8-4e2be912d8e7> /Applications/A1Edit.app/Contents/PlugIns/quick/libeffectsplugin.dylib
+       0x11defc000 -        0x11df43fff org.qt-project.QtQuickEffects (6.9) <7146e97a-5e0e-3e26-b539-ed7ec2a0f571> /Applications/A1Edit.app/Contents/Frameworks/QtQuickEffects.framework/Versions/A/QtQuickEffects
+       0x128094000 -        0x12809bfff libqgif.dylib (*) <976d206f-b0be-324b-93d9-78da3c1e96d8> /Applications/A1Edit.app/Contents/PlugIns/imageformats/libqgif.dylib
+       0x1280ac000 -        0x1280b3fff libqico.dylib (*) <102a500a-338e-323a-bcb5-4dcf972bc868> /Applications/A1Edit.app/Contents/PlugIns/imageformats/libqico.dylib
+       0x1281e4000 -        0x12824ffff libqjpeg.dylib (*) <23255c89-dfd3-354a-87df-fbbf82ee3c16> /Applications/A1Edit.app/Contents/PlugIns/imageformats/libqjpeg.dylib
+       0x1280c4000 -        0x1280cbfff libqsvg.dylib (*) <2574cbc8-4aa5-3712-92b4-18a66882a387> /Applications/A1Edit.app/Contents/PlugIns/imageformats/libqsvg.dylib
+       0x13aeb0000 -        0x13aecbfff libMetalMetricsInterpose.dylib (*) <e47d8ba0-a113-3d7c-8437-266c2f5986d3> /Volumes/VOLUME/*/libMetalMetricsInterpose.dylib
+       0x13ec34000 -        0x13ec87fff org.sparkle-project.Sparkle (2.10.1) <ffcd2ce3-8b43-377c-9dd1-3054cff84758> /Applications/A1Edit.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
+       0x13f1c8000 -        0x13f30ffff com.apple.audio.units.Components (1.14) <600be4d3-2a6b-3658-a696-c69b67d9cee0> /System/Library/Components/CoreAudio.component/Contents/MacOS/CoreAudio
+       0x1426e8000 -        0x143b47fff libonnxruntime.dylib (*) <68a9b8c5-3327-3d5d-b76e-f5d8daf524e6> /Applications/A1Edit.app/Contents/Frameworks/libonnxruntime.dylib
+       0x188497000 -        0x1884d5a5b libsystem_kernel.dylib (*) <f2bceb9a-0fec-3c92-b6ea-8e37157050a8> /usr/lib/system/libsystem_kernel.dylib
+       0x1884d6000 -        0x1884e28ab libsystem_pthread.dylib (*) <d5e656b3-84b5-368d-a6e7-ccc1a736fb75> /usr/lib/system/libsystem_pthread.dylib
+       0x1884f5000 -        0x188577cd3 libsystem_c.dylib (*) <4bf47ebb-4cd0-3f4a-995a-717b8550cb12> /usr/lib/system/libsystem_c.dylib
+       0x18cbef000 -        0x18cc08eff libc++abi.dylib (*) <e7646a85-5f12-349c-b17f-5df0797f24a0> /usr/lib/libc++abi.dylib
+       0x188354000 -        0x1883a3657 libobjc.A.dylib (*) <1ff743de-675d-30f9-82ec-a3b6801513d7> /usr/lib/libobjc.A.dylib
+       0x1883af000 -        0x1883d6d23 libdyld.dylib (*) <7addd814-2c61-3d07-b047-e6fdd97ba360> /usr/lib/system/libdyld.dylib
+       0x1883d7000 -        0x188496c83 dyld (*) <d8104ed6-185e-3a2f-ad71-b91eddbe2598> /usr/lib/dyld
+               0x0 - 0xffffffffffffffff ??? (*) <00000000-0000-0000-0000-000000000000> ???
+       0x18c620000 -        0x18cab332f com.apple.CoreFoundation (6.9) <0e72be04-5c19-3f5d-9809-94553e6a31f0> /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+       0x192312000 -        0x1939d66ef com.apple.AppKit (6.9) <84d3429a-075d-366d-95d1-36b2d44e8b5d> /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+
+External Modification Summary:
+  Calls made by other processes targeting this process:
+    task_for_pid: 0
+    thread_create: 0
+    thread_set_state: 0
+  Calls made by this process:
+    task_for_pid: 0
+    thread_create: 0
+    thread_set_state: 0
+  Calls made by all processes on this machine:
+    task_for_pid: 2
+    thread_create: 0
+    thread_set_state: 1162
+
+VM Region Summary:
+ReadOnly portion of Libraries: Total=3.1G resident=0K(0%) swapped_out_or_unallocated=3.1G(100%)
+Writable regions: Total=1.1G written=1714K(0%) resident=1586K(0%) swapped_out=128K(0%) unallocated=1.1G(100%)
+
+                                VIRTUAL   REGION 
+REGION TYPE                        SIZE    COUNT (non-coalesced) 
+===========                     =======  ======= 
+Accelerate Framework               128K        1 
+Activity Tracing                   256K        1 
+ColorSync                           16K        1 
+CoreAnimation                     1328K       70 
+CoreGraphics                        32K        2 
+CoreUI Image Data                 1312K       10 
+Deferred Reclaim                  64.0M        1 
+Dyld Private Memory                128K        1 
+Foundation                          48K        2 
+Guard                            385.0G        1 
+Image IO                           288K       18 
+Malloc                             1.0G      272 
+Malloc Guard Page                 4016K        4 
+OS Alloc Once                       32K        1 
+Stack                             11.7M        9 
+Stack Guard                       56.1M        8 
+Untagged                           384K       19 
+Untagged (reserved)                512K        1         reserved VM address space (unallocated)
+__AUTH                            5766K      549 
+__AUTH_CONST                     101.5M     1073 
+__CTF                               824        1 
+__DATA                            72.3M     1106 
+__DATA_CONST                      42.5M     1142 
+__DATA_DIRTY                      16.7M     1018 
+__FONT_DATA                        2352        1 
+__LINKEDIT                         1.6G       66 
+__OBJC_RO                        118.5M        1 
+__OBJC_RW                         2740K        1 
+__TEXT                             1.5G     1229 
+__TPRO_CONST                       132K        4 
+mapped file                      780.8M       97 
+page table in kernel              1586K        1 
+shared memory                     1392K       15 
+===========                     =======  ======= 
+TOTAL                            390.3G     6726 
+TOTAL, minus reserved VM space   390.3G     6726 
+
+
+-----------
+Full Report
+-----------
+
+{
+  "uptime" : 140000,
+  "procRole" : "Foreground",
+  "version" : 2,
+  "userID" : 501,
+  "deployVersion" : 210,
+  "modelCode" : "Mac15,6",
+  "coalitionID" : 26808,
+  "osVersion" : {
+    "train" : "macOS 27.2.1",
+    "build" : "26B131",
+    "releaseType" : "User"
+  },
+  "captureTime" : "2026-12-14 19:30:23.6631 +0545",
+  "codeSigningMonitor" : 2,
+  "pid" : 30218,
+  "translated" : false,
+  "cpuType" : "ARM-64",
+  "procLaunch" : "2026-12-14 18:49:31.3673 +0545",
+  "procStartAbsTime" : 3540846067075,
+  "procExitAbsTime" : 3599699685793,
+  "procName" : "a1edit",
+  "procPath" : "\/Applications\/A1Edit.app\/Contents\/MacOS\/a1edit",
+  "bundleInfo" : {"CFBundleShortVersionString":"0.0.1-beta","CFBundleVersion":"0.0.1-beta","CFBundleIdentifier":"io.github.a1edit"},
+  "storeInfo" : {"deviceIdentifierForVendor":"27B7C03A-BEC2-5CFF-AAE6-36489A53EE6E","thirdParty":true},
+  "parentProc" : "launchd",
+  "parentPid" : 1,
+  "coalitionName" : "io.github.a1edit",
+  "developerMode" : 1,
+  "codeSigningID" : "io.github.a1edit",
+  "codeSigningTeamID" : "",
+  "codeSigningFlags" : 570425857,
+  "codeSigningValidationCategory" : 10,
+  "codeSigningTrustLevel" : 4294967295,
+  "codeSigningAuxiliaryInfo" : 0,
+  "instructionByteStream" : {"beforePC":"fyMD1f17v6n9AwCR69\/\/l78DAJH9e8Go\/w9f1sADX9YQKYDSARAA1A==","atPC":"AwEAVH8jA9X9e7+p\/QMAkeDf\/5e\/AwCR\/XvBqP8PX9bAA1\/WcAqA0g=="},
+  "bootSessionUUID" : "0C7B33AC-0DC9-4A1E-9151-836B6FDF4909",
+  "wakeTime" : 4232,
+  "sip" : "enabled",
+  "exception" : {"codes":"0x0000000000000000, 0x0000000000000000","rawCodes":[0,0],"type":"EXC_CRASH","signal":"SIGABRT"},
+  "termination" : {"flags":0,"code":6,"namespace":"SIGNAL","indicator":"Abort trap: 6","byProc":"a1edit","byPid":30218},
+  "asi" : {"libsystem_c.dylib":["abort() called"]},
+  "extMods" : {"caller":{"thread_create":0,"thread_set_state":0,"task_for_pid":0},"system":{"thread_create":0,"thread_set_state":1162,"task_for_pid":2},"targeted":{"thread_create":0,"thread_set_state":0,"task_for_pid":0},"warnings":0},
+  "faultingThread" : 0,
+  "threads" : [{"triggered":true,"id":6398320,"threadState":{"x":[{"value":0},{"value":0},{"value":0},{"value":0},{"value":6656382208},{"value":6160888496},{"value":116},{"value":18446744072367376383},{"value":16066794299315818029},{"value":16066794306606062893},{"value":2},{"value":4294967293},{"value":0},{"value":0},{"value":0},{"value":0},{"value":328},{"value":8221193088},{"value":0},{"value":6},{"value":259},{"value":8413271008,"symbolLocation":224,"symbol":"_main_thread"},{"value":525373605520},{"value":525373605120},{"value":2},{"value":8413339648,"symbolLocation":2648,"symbol":"usual_extra"},{"value":13},{"value":525373605136},{"value":12}],"flavor":"ARM_THREAD_STATE64","lr":{"value":6581766496},"cpsr":{"value":1073745920},"fp":{"value":6160888352},"sp":{"value":6160888320},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581519952,"matchesCrashFrame":1},"far":{"value":0}},"queue":"com.apple.main-thread","frames":[{"imageOffset":38480,"symbol":"__pthread_kill","symbolLocation":8,"imageIndex":65},{"imageOffset":26976,"symbol":"pthread_kill","symbolLocation":296,"imageIndex":66},{"imageOffset":504960,"symbol":"abort","symbolLocation":148,"imageIndex":67},{"imageOffset":90884,"symbol":"__abort_message","symbolLocation":132,"imageIndex":68},{"imageOffset":13920,"symbol":"demangling_terminate_handler()","symbolLocation":272,"imageIndex":68},{"imageOffset":139680,"symbol":"_objc_terminate()","symbolLocation":172,"imageIndex":69},{"imageOffset":78512,"symbol":"std::__terminate(void (*)())","symbolLocation":16,"imageIndex":68},{"imageOffset":78436,"symbol":"std::terminate()","symbolLocation":108,"imageIndex":68},{"imageOffset":166848,"symbol":"__cxa_finalize_ranges","symbolLocation":436,"imageIndex":67},{"imageOffset":166316,"symbol":"exit","symbolLocation":44,"imageIndex":67},{"imageOffset":35308,"symbol":"dyld4::LibSystemHelpers::exit(int) const","symbolLocation":20,"imageIndex":70},{"imageOffset":205392,"symbol":"dyld4::LibSystemHelpersWrapper::exit(int) const","symbolLocation":164,"imageIndex":71},{"imageOffset":204204,"symbol":"start","symbolLocation":6700,"imageIndex":71}]},{"id":6398345,"name":"com.apple.NSEventThread","threadState":{"x":[{"value":268451845},{"value":21592279046},{"value":8589934592,"objc-selector":",V_innerConfiguration"},{"value":126456722096128},{"value":0},{"value":126456722096128},{"value":2},{"value":4294967295},{"value":0},{"value":17179869184},{"value":0},{"value":2},{"value":0},{"value":0},{"value":29443},{"value":0},{"value":18446744073709551569},{"value":8221194808},{"value":0},{"value":4294967295},{"value":2},{"value":126456722096128},{"value":0},{"value":126456722096128},{"value":21592279046},{"value":6164308120},{"value":8589934592,"objc-selector":",V_innerConfiguration"},{"value":18446744073709550527},{"value":4412409862}],"flavor":"ARM_THREAD_STATE64","lr":{"value":6581561568},"cpsr":{"value":4096},"fp":{"value":6164307968},"sp":{"value":6164307888},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581484576},"far":{"value":0}},"frames":[{"imageOffset":3104,"symbol":"mach_msg2_trap","symbolLocation":8,"imageIndex":65},{"imageOffset":80096,"symbol":"mach_msg2_internal","symbolLocation":76,"imageIndex":65},{"imageOffset":39464,"symbol":"mach_msg_overwrite","symbolLocation":480,"imageIndex":65},{"imageOffset":4012,"symbol":"mach_msg","symbolLocation":24,"imageIndex":65},{"imageOffset":531144,"symbol":"__CFRunLoopServiceMachPort","symbolLocation":160,"imageIndex":73},{"imageOffset":525072,"symbol":"__CFRunLoopRun","symbolLocation":1172,"imageIndex":73},{"imageOffset":1420304,"symbol":"_CFRunLoopRunSpecificWithOptions","symbolLocation":536,"imageIndex":73},{"imageOffset":1430868,"symbol":"_NSEventThread","symbolLocation":152,"imageIndex":74},{"imageOffset":27876,"symbol":"_pthread_start","symbolLocation":136,"imageIndex":66},{"imageOffset":7376,"symbol":"thread_start","symbolLocation":8,"imageIndex":66}]},{"id":6398427,"name":"com.apple.CFSocket.private","threadState":{"x":[{"value":4},{"value":0},{"value":502779932048},{"value":0},{"value":0},{"value":0},{"value":0},{"value":18446744072367376383},{"value":6177337568},{"value":140737488355320},{"value":36028797018963960},{"value":15},{"value":8},{"value":525251652464},{"value":72057602451539457,"symbolLocation":72057594037927937,"symbol":"OBJC_CLASS_$___NSCFArray"},{"value":8413611520,"symbolLocation":0,"symbol":"OBJC_CLASS_$___NSCFArray"},{"value":93},{"value":8221197136},{"value":0},{"value":524934685360},{"value":8372490240,"symbolLocation":7155,"symbol":"__last_exception_backtrace__"},{"value":32},{"value":0},{"value":8372493512,"symbolLocation":0,"symbol":"__CFActiveSocketsLock"},{"value":502779932048},{"value":524941713712},{"value":502779932016},{"value":0},{"value":524941712128}],"flavor":"ARM_THREAD_STATE64","lr":{"value":6650887824},"cpsr":{"value":1610616832},"fp":{"value":6177337280},"sp":{"value":6177303488},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581530352},"far":{"value":0}},"frames":[{"imageOffset":48880,"symbol":"__select","symbolLocation":8,"imageIndex":65},{"imageOffset":687760,"symbol":"__CFSocketManager","symbolLocation":740,"imageIndex":73},{"imageOffset":27876,"symbol":"_pthread_start","symbolLocation":136,"imageIndex":66},{"imageOffset":7376,"symbol":"thread_start","symbolLocation":8,"imageIndex":66}]},{"id":6813896,"frames":[],"threadState":{"x":[{"value":6167752704},{"value":90551},{"value":6167216128},{"value":0},{"value":409604},{"value":18446744073709551615},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0}],"flavor":"ARM_THREAD_STATE64","lr":{"value":0},"cpsr":{"value":4096},"fp":{"value":0},"sp":{"value":6167752704},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581746876},"far":{"value":0}}},{"id":6813905,"frames":[],"threadState":{"x":[{"value":6178484224},{"value":126675},{"value":6177947648},{"value":0},{"value":409604},{"value":18446744073709551615},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0}],"flavor":"ARM_THREAD_STATE64","lr":{"value":0},"cpsr":{"value":4096},"fp":{"value":0},"sp":{"value":6178484224},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581746876},"far":{"value":0}}},{"id":6813908,"frames":[],"threadState":{"x":[{"value":6181924864},{"value":133999},{"value":6181388288},{"value":0},{"value":409604},{"value":18446744073709551615},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0}],"flavor":"ARM_THREAD_STATE64","lr":{"value":0},"cpsr":{"value":4096},"fp":{"value":0},"sp":{"value":6181924864},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581746876},"far":{"value":0}}},{"id":6813909,"frames":[],"threadState":{"x":[{"value":6183071744},{"value":91683},{"value":6182535168},{"value":0},{"value":409604},{"value":18446744073709551615},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0}],"flavor":"ARM_THREAD_STATE64","lr":{"value":0},"cpsr":{"value":4096},"fp":{"value":0},"sp":{"value":6183071744},"esr":{"value":1442840704,"description":"(Syscall)"},"pc":{"value":6581746876},"far":{"value":0}}},{"id":6813911,"frames":[],"threadState":{"x":[{"value":6184792064},{"value":0},{"value":6184255488},{"value":0},{"value":278532},{"value":18446744073709551615},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0},{"value":0}],"flavor":"ARM_THREAD_STATE64","lr":{"value":0},"cpsr":{"value":4096},"fp":{"value":0},"sp":{"value":6184792064},"esr":{"value":0},"pc":{"value":6581746876},"far":{"value":0}}}],
+  "usedImages" : [
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4305993728,
+    "CFBundleShortVersionString" : "0.0.1-beta",
+    "CFBundleIdentifier" : "io.github.a1edit",
+    "size" : 28377088,
+    "uuid" : "e4ed8bf6-089b-3300-ba8d-b01d00c327d1",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/MacOS\/a1edit",
+    "name" : "a1edit",
+    "CFBundleVersion" : "0.0.1-beta"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4335943680,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2",
+    "size" : 81920,
+    "uuid" : "717d6465-dc16-33ce-9726-7cc72e32afda",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2.framework\/Versions\/A\/QtQuickControls2",
+    "name" : "QtQuickControls2",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4335796224,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtConcurrent",
+    "size" : 16384,
+    "uuid" : "4e17bbcb-5bf0-326a-92fb-6f1c9decb711",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtConcurrent.framework\/Versions\/A\/QtConcurrent",
+    "name" : "QtConcurrent",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4340580352,
+    "size" : 2228224,
+    "uuid" : "15326833-f887-33e9-ab7e-44c37ed96abe",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavformat.62.dylib",
+    "name" : "libavformat.62.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4367958016,
+    "size" : 23986176,
+    "uuid" : "5e15e1b6-1c19-3e5e-844b-9cc274379d87",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavcodec.62.dylib",
+    "name" : "libavcodec.62.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4338024448,
+    "size" : 573440,
+    "uuid" : "4ac53bb8-7054-3d9b-baa2-fe84e07a8335",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavutil.60.dylib",
+    "name" : "libavutil.60.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4343152640,
+    "size" : 1097728,
+    "uuid" : "d72b0dce-6623-305b-bb99-c8244b5e3f26",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libswscale.9.dylib",
+    "name" : "libswscale.9.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4336107520,
+    "size" : 81920,
+    "uuid" : "75f703b0-33b0-30c4-98f1-822b97725143",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libswresample.6.dylib",
+    "name" : "libswresample.6.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4356964352,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuick",
+    "size" : 4358144,
+    "uuid" : "c25f73d2-4d5f-3e59-9d0e-20fa2962e200",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuick.framework\/Versions\/A\/QtQuick",
+    "name" : "QtQuick",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4339875840,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtOpenGL",
+    "size" : 425984,
+    "uuid" : "7d4e6be8-37b6-3270-98ad-2444cdf7fdc6",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtOpenGL.framework\/Versions\/A\/QtOpenGL",
+    "name" : "QtOpenGL",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4336631808,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQmlMeta",
+    "size" : 98304,
+    "uuid" : "166f40f3-ea9d-3fdb-9daf-962217f3f026",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQmlMeta.framework\/Versions\/A\/QtQmlMeta",
+    "name" : "QtQmlMeta",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4346150912,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQmlModels",
+    "size" : 540672,
+    "uuid" : "2eeb4b57-3114-373e-86b1-7bec16ac5258",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQmlModels.framework\/Versions\/A\/QtQmlModels",
+    "name" : "QtQmlModels",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4335632384,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQmlWorkerScript",
+    "size" : 49152,
+    "uuid" : "97e2751c-3e1c-3161-adc7-5ca4010b06f8",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQmlWorkerScript.framework\/Versions\/A\/QtQmlWorkerScript",
+    "name" : "QtQmlWorkerScript",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4346888192,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQml",
+    "size" : 3915776,
+    "uuid" : "76476174-d97b-3152-805e-499984fc2218",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQml.framework\/Versions\/A\/QtQml",
+    "name" : "QtQml",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4344627200,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtMultimedia",
+    "size" : 835584,
+    "uuid" : "b6f57416-a253-36c4-a460-e747a90647f8",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtMultimedia.framework\/Versions\/A\/QtMultimedia",
+    "name" : "QtMultimedia",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4355080192,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtNetwork",
+    "size" : 1261568,
+    "uuid" : "4f29b80b-3b8a-35de-ac6e-3d06f8b6fbf4",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtNetwork.framework\/Versions\/A\/QtNetwork",
+    "name" : "QtNetwork",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4419895296,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtGui",
+    "size" : 6979584,
+    "uuid" : "63babd80-f410-33e1-9d28-999b0009465c",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtGui.framework\/Versions\/A\/QtGui",
+    "name" : "QtGui",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4428218368,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtCore",
+    "size" : 4931584,
+    "uuid" : "6206914c-d1a3-38b6-b38c-a470608a0b15",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtCore.framework\/Versions\/A\/QtCore",
+    "name" : "QtCore",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4351655936,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickTemplates2",
+    "size" : 1196032,
+    "uuid" : "a799db4c-b597-34c8-9a22-b966efe7a336",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickTemplates2.framework\/Versions\/A\/QtQuickTemplates2",
+    "name" : "QtQuickTemplates2",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4336828416,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtDBus",
+    "size" : 540672,
+    "uuid" : "7c73faee-4572-3608-ad94-822a03dc2d92",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtDBus.framework\/Versions\/A\/QtDBus",
+    "name" : "QtDBus",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 4345774080,
+    "CFBundleShortVersionString" : "3.0",
+    "CFBundleIdentifier" : "com.apple.security.csparser",
+    "size" : 114688,
+    "uuid" : "32f6783e-2225-3484-9ccc-91134f612db1",
+    "path" : "\/System\/Library\/Frameworks\/Security.framework\/Versions\/A\/PlugIns\/csparser.bundle\/Contents\/MacOS\/csparser",
+    "name" : "csparser",
+    "CFBundleVersion" : "62460.40.78"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4410015744,
+    "size" : 688128,
+    "uuid" : "8f15d38e-b6ee-3b49-bb29-dfc8e6b55b1e",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/platforms\/libqcocoa.dylib",
+    "name" : "libqcocoa.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 4367630336,
+    "size" : 49152,
+    "uuid" : "c7d2186b-cec3-36af-b45b-666f3843b773",
+    "path" : "\/usr\/lib\/libobjc-trampolines.dylib",
+    "name" : "libobjc-trampolines.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4419076096,
+    "size" : 442368,
+    "uuid" : "d2e396c7-e36f-33a1-81b8-4a946879c621",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/multimedia\/libffmpegmediaplugin.dylib",
+    "name" : "libffmpegmediaplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4713185280,
+    "size" : 2113536,
+    "uuid" : "86c42946-8288-340e-a979-ce90854c606e",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavformat.61.dylib",
+    "name" : "libavformat.61.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4744183808,
+    "size" : 12124160,
+    "uuid" : "8e6b6be6-47e4-3ff3-bc18-da559a1f283e",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavcodec.61.dylib",
+    "name" : "libavcodec.61.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4409868288,
+    "size" : 81920,
+    "uuid" : "7785d668-a128-36db-92a6-175e792431b7",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libswresample.5.dylib",
+    "name" : "libswresample.5.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4710137856,
+    "size" : 688128,
+    "uuid" : "2d2c0a94-4e14-3692-bab1-e076a3ef85fa",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libswscale.8.dylib",
+    "name" : "libswscale.8.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4715642880,
+    "size" : 573440,
+    "uuid" : "332d19c9-01cd-3a7f-9248-49b6ffb1bb73",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libavutil.59.dylib",
+    "name" : "libavutil.59.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4419747840,
+    "size" : 49152,
+    "uuid" : "f479377a-1e96-36cb-9113-05c3d48b55dd",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/iconengines\/libqsvgicon.dylib",
+    "name" : "libqsvgicon.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4709498880,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtSvg",
+    "size" : 360448,
+    "uuid" : "cad7be39-45cd-3e31-8087-9a4d37c91d94",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtSvg.framework\/Versions\/A\/QtSvg",
+    "name" : "QtSvg",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4709040128,
+    "size" : 32768,
+    "uuid" : "46453c4c-f961-3e74-9d69-296b66a1e6c6",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtquickcontrols2basicstyleplugin.dylib",
+    "name" : "libqtquickcontrols2basicstyleplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4794204160,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2Basic",
+    "size" : 1376256,
+    "uuid" : "9d128976-2652-3b1e-8e0d-7f5739f903a5",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2Basic.framework\/Versions\/A\/QtQuickControls2Basic",
+    "name" : "QtQuickControls2Basic",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4708859904,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2BasicStyleImpl",
+    "size" : 49152,
+    "uuid" : "b72201be-4b92-3ad6-8283-081c52e5648f",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2BasicStyleImpl.framework\/Versions\/A\/QtQuickControls2BasicStyleImpl",
+    "name" : "QtQuickControls2BasicStyleImpl",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4709138432,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2Impl",
+    "size" : 180224,
+    "uuid" : "860e633f-19e2-351a-b99e-4301beca9bfe",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2Impl.framework\/Versions\/A\/QtQuickControls2Impl",
+    "name" : "QtQuickControls2Impl",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4713070592,
+    "size" : 32768,
+    "uuid" : "c5f9758b-87b8-3299-863a-354aa9aaa4a4",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtquickdialogsplugin.dylib",
+    "name" : "libqtquickdialogsplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4743659520,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickDialogs2",
+    "size" : 114688,
+    "uuid" : "8375fb00-fd96-3ab7-a0b2-b58fe292a9fa",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickDialogs2.framework\/Versions\/A\/QtQuickDialogs2",
+    "name" : "QtQuickDialogs2",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4790992896,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickDialogs2QuickImpl",
+    "size" : 2277376,
+    "uuid" : "77974a4a-c4c2-3812-917e-bb8d836c6f4f",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickDialogs2QuickImpl.framework\/Versions\/A\/QtQuickDialogs2QuickImpl",
+    "name" : "QtQuickDialogs2QuickImpl",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4743413760,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickDialogs2Utils",
+    "size" : 32768,
+    "uuid" : "b49f6471-9a08-35bc-ba41-ae0f4698b1d2",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickDialogs2Utils.framework\/Versions\/A\/QtQuickDialogs2Utils",
+    "name" : "QtQuickDialogs2Utils",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4743512064,
+    "size" : 32768,
+    "uuid" : "5e4b5fdf-c712-340c-ac9c-93d492d75f04",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqquicklayoutsplugin.dylib",
+    "name" : "libqquicklayoutsplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4743872512,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickLayouts",
+    "size" : 147456,
+    "uuid" : "7a98f434-e485-36bf-b641-a4663dba905d",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickLayouts.framework\/Versions\/A\/QtQuickLayouts",
+    "name" : "QtQuickLayouts",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4793696256,
+    "size" : 32768,
+    "uuid" : "3c3a2238-c5bb-34f9-8a12-7e675b95c9fc",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtquicktemplates2plugin.dylib",
+    "name" : "libqtquicktemplates2plugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4710055936,
+    "size" : 16384,
+    "uuid" : "21670969-0e3b-3aaf-ae61-a403c05720ae",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libquickwindowplugin.dylib",
+    "name" : "libquickwindowplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4743233536,
+    "size" : 49152,
+    "uuid" : "37b9ced8-f6ac-338b-8d47-584bb9d21911",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtquickcontrols2plugin.dylib",
+    "name" : "libqtquickcontrols2plugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4793974784,
+    "size" : 32768,
+    "uuid" : "6d13b977-9b81-3db6-9a14-956c0bf77a4d",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqmlshapesplugin.dylib",
+    "name" : "libqmlshapesplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4796481536,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickShapes",
+    "size" : 229376,
+    "uuid" : "5bff68fe-45ec-3372-8491-75b8bb2e3921",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickShapes.framework\/Versions\/A\/QtQuickShapes",
+    "name" : "QtQuickShapes",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4794073088,
+    "size" : 16384,
+    "uuid" : "32002a94-2690-3ce4-9d96-9d37bd983d06",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtqmlcoreplugin.dylib",
+    "name" : "libqtqmlcoreplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4793794560,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQmlCore",
+    "size" : 81920,
+    "uuid" : "4157a44e-82dc-39e3-b3e4-0938659af842",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQmlCore.framework\/Versions\/A\/QtQmlCore",
+    "name" : "QtQmlCore",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4795940864,
+    "size" : 32768,
+    "uuid" : "0e02baeb-1173-3387-b4f1-e4390d1ea1d6",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libquickmultimediaplugin.dylib",
+    "name" : "libquickmultimediaplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4796039168,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtMultimediaQuick",
+    "size" : 196608,
+    "uuid" : "14b69274-3226-3075-9183-a224670a9ca9",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtMultimediaQuick.framework\/Versions\/A\/QtMultimediaQuick",
+    "name" : "QtMultimediaQuick",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4796350464,
+    "size" : 16384,
+    "uuid" : "b98b9ab1-bb3b-35b2-a57a-c6e465b36efc",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqmlfolderlistmodelplugin.dylib",
+    "name" : "libqmlfolderlistmodelplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4795760640,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtLabsFolderListModel",
+    "size" : 81920,
+    "uuid" : "68825c29-e55f-3366-b590-d3c0e0e2dcec",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtLabsFolderListModel.framework\/Versions\/A\/QtLabsFolderListModel",
+    "name" : "QtLabsFolderListModel",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4797022208,
+    "size" : 32768,
+    "uuid" : "5438c27a-7c97-31a4-8f10-ddc4eff9d892",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libqtquickcontrols2materialstyleplugin.dylib",
+    "name" : "libqtquickcontrols2materialstyleplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4800430080,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2Material",
+    "size" : 1425408,
+    "uuid" : "b91e6563-a682-3be1-819d-e06b00cf332c",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2Material.framework\/Versions\/A\/QtQuickControls2Material",
+    "name" : "QtQuickControls2Material",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4797792256,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickControls2MaterialStyleImpl",
+    "size" : 229376,
+    "uuid" : "02ada091-62ff-3930-a8a3-30fabec2034b",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickControls2MaterialStyleImpl.framework\/Versions\/A\/QtQuickControls2MaterialStyleImpl",
+    "name" : "QtQuickControls2MaterialStyleImpl",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4797120512,
+    "size" : 32768,
+    "uuid" : "841b6359-1456-3719-bdb8-4e2be912d8e7",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/quick\/libeffectsplugin.dylib",
+    "name" : "libeffectsplugin.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4797218816,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "org.qt-project.QtQuickEffects",
+    "size" : 294912,
+    "uuid" : "7146e97a-5e0e-3e26-b539-ed7ec2a0f571",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/QtQuickEffects.framework\/Versions\/A\/QtQuickEffects",
+    "name" : "QtQuickEffects",
+    "CFBundleVersion" : "6.9.3"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4966662144,
+    "size" : 32768,
+    "uuid" : "976d206f-b0be-324b-93d9-78da3c1e96d8",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/imageformats\/libqgif.dylib",
+    "name" : "libqgif.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4966760448,
+    "size" : 32768,
+    "uuid" : "102a500a-338e-323a-bcb5-4dcf972bc868",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/imageformats\/libqico.dylib",
+    "name" : "libqico.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4968038400,
+    "size" : 442368,
+    "uuid" : "23255c89-dfd3-354a-87df-fbbf82ee3c16",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/imageformats\/libqjpeg.dylib",
+    "name" : "libqjpeg.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 4966858752,
+    "size" : 32768,
+    "uuid" : "2574cbc8-4aa5-3712-92b4-18a66882a387",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/PlugIns\/imageformats\/libqsvg.dylib",
+    "name" : "libqsvg.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 5283446784,
+    "size" : 114688,
+    "uuid" : "e47d8ba0-a113-3d7c-8437-266c2f5986d3",
+    "path" : "\/Volumes\/VOLUME\/*\/libMetalMetricsInterpose.dylib",
+    "name" : "libMetalMetricsInterpose.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 5347950592,
+    "CFBundleShortVersionString" : "2.10.1",
+    "CFBundleIdentifier" : "org.sparkle-project.Sparkle",
+    "size" : 344064,
+    "uuid" : "ffcd2ce3-8b43-377c-9dd1-3054cff84758",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/Sparkle.framework\/Versions\/B\/Sparkle",
+    "name" : "Sparkle",
+    "CFBundleVersion" : "2065"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 5353799680,
+    "CFBundleShortVersionString" : "1.14",
+    "CFBundleIdentifier" : "com.apple.audio.units.Components",
+    "size" : 1343488,
+    "uuid" : "600be4d3-2a6b-3658-a696-c69b67d9cee0",
+    "path" : "\/System\/Library\/Components\/CoreAudio.component\/Contents\/MacOS\/CoreAudio",
+    "name" : "CoreAudio",
+    "CFBundleVersion" : "1.14"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64",
+    "base" : 5409505280,
+    "size" : 21364736,
+    "uuid" : "68a9b8c5-3327-3d5d-b76e-f5d8daf524e6",
+    "path" : "\/Applications\/A1Edit.app\/Contents\/Frameworks\/libonnxruntime.dylib",
+    "name" : "libonnxruntime.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6581481472,
+    "size" : 256604,
+    "uuid" : "f2bceb9a-0fec-3c92-b6ea-8e37157050a8",
+    "path" : "\/usr\/lib\/system\/libsystem_kernel.dylib",
+    "name" : "libsystem_kernel.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6581739520,
+    "size" : 51372,
+    "uuid" : "d5e656b3-84b5-368d-a6e7-ccc1a736fb75",
+    "path" : "\/usr\/lib\/system\/libsystem_pthread.dylib",
+    "name" : "libsystem_pthread.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6581866496,
+    "size" : 535764,
+    "uuid" : "4bf47ebb-4cd0-3f4a-995a-717b8550cb12",
+    "path" : "\/usr\/lib\/system\/libsystem_c.dylib",
+    "name" : "libsystem_c.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6656290816,
+    "size" : 106240,
+    "uuid" : "e7646a85-5f12-349c-b17f-5df0797f24a0",
+    "path" : "\/usr\/lib\/libc++abi.dylib",
+    "name" : "libc++abi.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6580158464,
+    "size" : 325208,
+    "uuid" : "1ff743de-675d-30f9-82ec-a3b6801513d7",
+    "path" : "\/usr\/lib\/libobjc.A.dylib",
+    "name" : "libobjc.A.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6580531200,
+    "size" : 163108,
+    "uuid" : "7addd814-2c61-3d07-b047-e6fdd97ba360",
+    "path" : "\/usr\/lib\/system\/libdyld.dylib",
+    "name" : "libdyld.dylib"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6580695040,
+    "size" : 785540,
+    "uuid" : "d8104ed6-185e-3a2f-ad71-b91eddbe2598",
+    "path" : "\/usr\/lib\/dyld",
+    "name" : "dyld"
+  },
+  {
+    "size" : 0,
+    "source" : "A",
+    "base" : 0,
+    "uuid" : "00000000-0000-0000-0000-000000000000"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6650200064,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "com.apple.CoreFoundation",
+    "size" : 4797232,
+    "uuid" : "0e72be04-5c19-3f5d-9809-94553e6a31f0",
+    "path" : "\/System\/Library\/Frameworks\/CoreFoundation.framework\/Versions\/A\/CoreFoundation",
+    "name" : "CoreFoundation",
+    "CFBundleVersion" : "5027.1.8"
+  },
+  {
+    "source" : "P",
+    "arch" : "arm64e",
+    "base" : 6747660288,
+    "CFBundleShortVersionString" : "6.9",
+    "CFBundleIdentifier" : "com.apple.AppKit",
+    "size" : 23873264,
+    "uuid" : "84d3429a-075d-366d-95d1-36b2d44e8b5d",
+    "path" : "\/System\/Library\/Frameworks\/AppKit.framework\/Versions\/C\/AppKit",
+    "name" : "AppKit",
+    "CFBundleVersion" : "2775.20.133"
+  }
+],
+  "sharedCache" : {
+  "base" : 6575947776,
+  "size" : 7712440320,
+  "uuid" : "c208f2eb-29b0-3d9e-ba56-45fd90e37b16"
+},
+  "vmSummary" : "ReadOnly portion of Libraries: Total=3.1G resident=0K(0%) swapped_out_or_unallocated=3.1G(100%)\nWritable regions: Total=1.1G written=1714K(0%) resident=1586K(0%) swapped_out=128K(0%) unallocated=1.1G(100%)\n\n                                VIRTUAL   REGION \nREGION TYPE                        SIZE    COUNT (non-coalesced) \n===========                     =======  ======= \nAccelerate Framework               128K        1 \nActivity Tracing                   256K        1 \nColorSync                           16K        1 \nCoreAnimation                     1328K       70 \nCoreGraphics                        32K        2 \nCoreUI Image Data                 1312K       10 \nDeferred Reclaim                  64.0M        1 \nDyld Private Memory                128K        1 \nFoundation                          48K        2 \nGuard                            385.0G        1 \nImage IO                           288K       18 \nMalloc                             1.0G      272 \nMalloc Guard Page                 4016K        4 \nOS Alloc Once                       32K        1 \nStack                             11.7M        9 \nStack Guard                       56.1M        8 \nUntagged                           384K       19 \nUntagged (reserved)                512K        1         reserved VM address space (unallocated)\n__AUTH                            5766K      549 \n__AUTH_CONST                     101.5M     1073 \n__CTF                               824        1 \n__DATA                            72.3M     1106 \n__DATA_CONST                      42.5M     1142 \n__DATA_DIRTY                      16.7M     1018 \n__FONT_DATA                        2352        1 \n__LINKEDIT                         1.6G       66 \n__OBJC_RO                        118.5M        1 \n__OBJC_RW                         2740K        1 \n__TEXT                             1.5G     1229 \n__TPRO_CONST                       132K        4 \nmapped file                      780.8M       97 \npage table in kernel              1586K        1 \nshared memory                     1392K       15 \n===========                     =======  ======= \nTOTAL                            390.3G     6726 \nTOTAL, minus reserved VM space   390.3G     6726 \n",
+  "legacyInfo" : {
+  "threadTriggered" : {
+    "queue" : "com.apple.main-thread"
+  }
+},
+  "logWritingSignature" : "c87f3869a4ebdca9e0596deb0c0e1e5e41fa1886",
+  "roots_installed" : 0,
+  "trmStatus" : 1,
+  "trialInfo" : {
+  "rollouts" : [
+    {
+      "rolloutId" : "61675b89201f677a9a4cbd65",
+      "factorPackIds" : [
+        "65a855f5f087695cfac03d1f"
+      ],
+      "deploymentId" : 240000297
+    },
+    {
+      "rolloutId" : "682ef9612c2ae30e2f38d3a4",
+      "factorPackIds" : [
+
+      ],
+      "deploymentId" : 240000006
+    }
+  ],
+  "experiments" : [
+
+  ]
+}
+}
+
