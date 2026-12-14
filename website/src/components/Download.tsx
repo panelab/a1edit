@@ -48,8 +48,10 @@ export function Download({ release, detected }: { release: Release | null; detec
 
   return (
     <section id="download" className="section" aria-labelledby="dl-title">
+      {/* min-w-0: grid items otherwise grow to their widest line (the
+          install commands), which widened the whole page on phones. */}
       <div className="grid gap-10">
-        <div>
+        <div className="min-w-0">
           <p className="eyebrow">Download</p>
           <h2 id="dl-title" className="h2">
             Get A1Edit
@@ -82,7 +84,7 @@ export function Download({ release, detected }: { release: Release | null; detec
           </p>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <div className="tabs" role="tablist" aria-label="Platform">
             {PLATFORMS.map((p, i) => (
               <button
@@ -140,7 +142,7 @@ export function Download({ release, detected }: { release: Release | null; detec
               <h3 className="text-[15px] font-semibold mt-8">Or install from a terminal</h3>
               <dl className="mt-3 grid gap-3">
                 {COMMANDS[p].map((c) => (
-                  <div key={c.label}>
+                  <div key={c.label} className="min-w-0">
                     <dt className="fine">{c.label}</dt>
                     <dd className="mt-1">
                       <CopyCommand cmd={c.cmd} />
