@@ -21,9 +21,9 @@ export function Nav() {
           <a className="nav-icon" href={GITHUB_URL} aria-label="A1Edit on GitHub">
             <Icon icon={GithubIcon} size={18} />
           </a>
-          <a className="nav-pill" href={SPONSOR_URL}>
+          <a className="nav-pill" href={SPONSOR_URL} aria-label="Sponsor A1Edit">
             <Icon icon={FavouriteIcon} size={15} className="text-rose" />
-            Sponsor
+            <span className="nav-pill-label">Sponsor</span>
           </a>
         </div>
       </div>
