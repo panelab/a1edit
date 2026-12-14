@@ -1,9 +1,10 @@
 # Issue triage:
 #   - a new issue gets `needs-triage`, and a platform label from the bug
 #     form's "Operating system" answer;
-#   - `needs-info` takes `needs-triage` off; when the reporter answers,
-#     `needs-info` (and `stale`) come off and `needs-triage` goes back on,
-#     so a maintainer sees it;
+#   - when the reporter answers an issue marked `needs-info`, that label
+#     (and `stale`) comes off and `needs-triage` goes (back) on, so a
+#     maintainer sees it. Filter `-label:needs-info` to skip the ones still
+#     waiting on their reporter;
 #   - once a maintainer labels it `confirmed` (or closes it), `needs-triage`
 #     comes off.
 name: triage
@@ -63,13 +64,10 @@ jobs:
             }
 
             if (context.eventName === "issues" && context.payload.action === "labeled") {
-              // Confirmed, or waiting on the reporter: either way not a maintainer's
-              // to triage now. (The stale bot closes needs-info issues without a
-              // closed event this workflow would see.)
-              // Only while that label is still on: a reporter's reply may already
-              // have taken `needs-info` off and put `needs-triage` back.
-              const name = context.payload.label.name;
-              if (["confirmed", "needs-info"].includes(name) && labels.has(name)) await remove("needs-triage");
+              // `needs-info` leaves `needs-triage` alone: a reporter's reply landing
+              // at the same moment could otherwise lose it. The stale bot takes
+              // `needs-triage` off when it marks an issue stale (stale.yml).
+              if (context.payload.label.name === "confirmed" && labels.has("confirmed")) await remove("needs-triage");
               return;
             }
 

@@ -503,7 +503,10 @@ jobs:
               grep -qxF "$(basename "$f")" <<<"$published" || new+=("$f")
             done
             [ ${#new[@]} -eq 0 ] || gh release upload "$GITHUB_REF_NAME" "${new[@]}" --repo "$GITHUB_REPOSITORY"
-            gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt dist/appcast-*.xml --repo "$GITHUB_REPOSITORY" --clobber
+            # No appcasts when SPARKLE_ED_PRIVATE_KEY isn't set; upload what exists.
+            lists=(dist/SHA256SUMS.txt)
+            for f in dist/appcast-*.xml; do [ -e "$f" ] && lists+=("$f"); done
+            gh release upload "$GITHUB_REF_NAME" "${lists[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
             bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
