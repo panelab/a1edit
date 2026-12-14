@@ -76,6 +76,8 @@
   .nav-pill { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 99px; font-size: 13px; font-weight: 500; background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .15s; }
   .nav-pill:hover { background: var(--color-surface-2); }
   @media (max-width: 520px) { .nav-pill { padding: 0 10px; } }
+  /* Under 360px the label pushes the header past the screen edge; the heart alone stays. */
+  @media (max-width: 359px) { .nav-pill { padding: 0 8px; } .nav-pill-label { display: none; } }
 
   /* Hero */
   .hero { max-width: 900px; margin: 0 auto; padding: clamp(56px, 10vh, 96px) var(--gutter) 0; display: flex; flex-direction: column; align-items: center; text-align: center; box-sizing: content-box; }
