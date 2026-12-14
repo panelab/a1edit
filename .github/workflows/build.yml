@@ -55,6 +55,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
@@ -95,8 +96,17 @@ jobs:
                 // The list stops at 3000 files without saying so; past that, build everything.
                 if (files.length >= 3000) files = null;
               } else if (ev === 'push' && !/^0+$/.test(context.payload.before)) {
+                // Everything since the last master build that passed, not just
+                // this push: a queued run that GitHub replaced (or one that
+                // failed) leaves its changes to this one.
+                const { data: runs } = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id: 'build.yml', branch: context.ref.replace('refs/heads/', ''),
+                  event: 'push', status: 'success', per_page: 1,
+                });
+                const base = runs.workflow_runs[0]?.head_sha ?? context.payload.before;
+                core.info(`Changes since ${base}`);
                 const { data } = await github.rest.repos.compareCommitsWithBasehead({
-                  ...context.repo, basehead: `${context.payload.before}...${context.payload.after}`,
+                  ...context.repo, basehead: `${base}...${context.payload.after}`,
                 });
                 // The compare API lists at most 300 files; past that, build everything.
                 files = data.files.length < 300 ? data.files.map(f => [f.filename, f.previous_filename]).flat().filter(Boolean) : null;
@@ -426,8 +436,8 @@ jobs:
   # runner (GitHub's Apple Silicon Macs often are) doesn't hold the rest
   # back. Re-running that platform's job later adds its packages to the
   # release and refreshes SHA256SUMS.txt. Files already published are never
-  # replaced: winget, Homebrew, Scoop and the AUR pin their checksums. To
-  # ship a rebuilt file, delete it from the release first.
+  # deleted or replaced: winget, Homebrew, Scoop and the AUR pin their
+  # checksums, so a broken package is fixed with a new version.
   release:
     name: Release
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
@@ -479,13 +489,21 @@ jobs:
           case "$VERSION" in *-alpha* | *-nightly* | *-dev*) channel=--prerelease ;; esac
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A re-run: what's published wins over this run's rebuilt copies
-            # (package managers pinned its checksums); new files are added.
+            # (package managers pinned its checksums) and is never deleted or
+            # re-uploaded; only new packages and the regenerated lists go up.
             gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --clobber
+            published="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
             rm -f dist/SHA256SUMS.txt dist/appcast-*.xml
             # Update feeds for every package now in the release (src/updater.h).
             bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            new=()
+            for f in dist/*; do
+              case "$(basename "$f")" in SHA256SUMS.txt | appcast-*.xml) continue ;; esac
+              grep -qxF "$(basename "$f")" <<<"$published" || new+=("$f")
+            done
+            [ ${#new[@]} -eq 0 ] || gh release upload "$GITHUB_REF_NAME" "${new[@]}" --repo "$GITHUB_REPOSITORY"
+            gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt dist/appcast-*.xml --repo "$GITHUB_REPOSITORY" --clobber
           else
             bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
             (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt

@@ -54,9 +54,10 @@ Macs are often short), the release is still published with the other
 platforms. Re-run the failed jobs from the workflow run's page (or
 `gh run rerun <run-id> --failed`): the missing packages are added to the
 same release and `SHA256SUMS.txt` is refreshed. Files already in the release
-are kept as they are, even when a re-run rebuilt them, because winget,
-Homebrew, Scoop and the AUR have pinned their checksums. To replace a broken
-file, delete it from the release before re-running.
+are never deleted or replaced, even when a re-run rebuilt them, because
+winget, Homebrew, Scoop and the AUR have pinned their checksums. A broken
+package is fixed with a new version, not by swapping the file: winget keeps
+the checksum it accepted, so a swapped installer would fail to install.
 
 ## Updates
 

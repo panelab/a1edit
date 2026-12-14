@@ -34,7 +34,11 @@ jobs:
             const { owner, repo } = context.repo;
             const issue = context.payload.issue;
             const issue_number = issue.number;
-            const labels = new Set((issue.labels || []).map((l) => l.name));
+            // The labels as they are now, not as the event saw them: another
+            // run (a reply, a label) may have changed them since.
+            const current = async () => new Set((await github.paginate(github.rest.issues.listLabelsOnIssue,
+              { owner, repo, issue_number, per_page: 100 })).map((l) => l.name));
+            let labels = await current();
             const add = async (...names) => {
               const missing = names.filter((n) => !labels.has(n));
               if (missing.length) await github.rest.issues.addLabels({ owner, repo, issue_number, labels: missing });
@@ -62,7 +66,10 @@ jobs:
               // Confirmed, or waiting on the reporter: either way not a maintainer's
               // to triage now. (The stale bot closes needs-info issues without a
               // closed event this workflow would see.)
-              if (["confirmed", "needs-info"].includes(context.payload.label.name)) await remove("needs-triage");
+              // Only while that label is still on: a reporter's reply may already
+              // have taken `needs-info` off and put `needs-triage` back.
+              const name = context.payload.label.name;
+              if (["confirmed", "needs-info"].includes(name) && labels.has(name)) await remove("needs-triage");
               return;
             }
 
