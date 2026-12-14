@@ -47,7 +47,7 @@ testing on real footage all move A1Edit forward.
      each for Linux, Windows and macOS when shared code changes, only macOS
      for `.mm` files, nothing for website or docs changes. `Build result`
      sums that up. master then builds all six machines (with ARM64 and
-     Intel Mac), and the Flatpak builds when its files change (`flatpak`);
+     Intel Mac), and the Flatpak builds when it or the app's source changes (`flatpak`);
    - run [CodeRabbit](https://coderabbit.ai), an automated reviewer, which
      leaves a summary and comments. Treat them as suggestions: reply
      `@coderabbitai` to discuss one, or resolve it if it doesn't apply.

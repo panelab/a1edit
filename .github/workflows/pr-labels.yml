@@ -53,14 +53,14 @@ jobs:
 
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: issue_number, per_page: 100 });
             const counted = files.filter((f) => !IGNORED.test(f.filename));
-            const lines = (counted.length ? counted : files).reduce((n, f) => n + f.additions + f.deletions, 0);
+            const lines = counted.reduce((n, f) => n + f.additions + f.deletions, 0);
             const size = SIZES.find(([, max]) => lines < max)[0];
 
             const wanted = new Set([size]);
             for (const [label, re] of AREAS)
               if (files.some((f) => re.test(f.filename))) wanted.add(label);
             // fix/..., t3/fix-..., feat_...: the first word of any path part.
-            const prefix = pr.head.ref.split("/").map((part) => part.split(/[-_]/)[0].toLowerCase()).find((word) => TYPES[word]);
+            const prefix = pr.head.ref.split("/").map((part) => part.split(/[-_]/)[0].toLowerCase()).find((word) => Object.hasOwn(TYPES, word));
             if (prefix) wanted.add(TYPES[prefix]);
 
             // Labels this workflow owns: sizes and areas (type labels are only ever added).

@@ -12,12 +12,18 @@ on:
     tags: ["v*"]
     paths:
       - flatpak/**
+      - src/**
+      - assets/**
+      - VERSION
       - CMakeLists.txt
       - pkgbuild/**
       - .github/workflows/flatpak.yml
   pull_request:
     paths:
       - flatpak/**
+      - src/**
+      - assets/**
+      - VERSION
       - CMakeLists.txt
       - pkgbuild/**
       - .github/workflows/flatpak.yml

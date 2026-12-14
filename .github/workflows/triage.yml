@@ -1,8 +1,9 @@
 # Issue triage:
 #   - a new issue gets `needs-triage`, and a platform label from the bug
 #     form's "Operating system" answer;
-#   - when the reporter answers an issue marked `needs-info`, the label
-#     comes off and `needs-triage` goes back on, so a maintainer sees it;
+#   - `needs-info` takes `needs-triage` off; when the reporter answers,
+#     `needs-info` (and `stale`) come off and `needs-triage` goes back on,
+#     so a maintainer sees it;
 #   - once a maintainer labels it `confirmed` (or closes it), `needs-triage`
 #     comes off.
 name: triage
@@ -15,9 +16,9 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: triage-${{ github.event.issue.number }}
-  cancel-in-progress: false
+# No concurrency group: a queued reporter reply could be replaced by a
+# later event and lost. Every step only adds or removes labels, so runs
+# that overlap end in the same state.
 
 jobs:
   triage:
@@ -58,7 +59,10 @@ jobs:
             }
 
             if (context.eventName === "issues" && context.payload.action === "labeled") {
-              if (context.payload.label.name === "confirmed") await remove("needs-triage");
+              // Confirmed, or waiting on the reporter: either way not a maintainer's
+              // to triage now. (The stale bot closes needs-info issues without a
+              // closed event this workflow would see.)
+              if (["confirmed", "needs-info"].includes(context.payload.label.name)) await remove("needs-triage");
               return;
             }
 
@@ -70,6 +74,7 @@ jobs:
             // A reply from the reporter to a `needs-info` issue.
             const comment = context.payload.comment;
             if (labels.has("needs-info") && comment.user.login === issue.user.login && issue.state === "open") {
+              await remove("stale");
               await remove("needs-info");
               await add("needs-triage");
             }

@@ -92,6 +92,8 @@ jobs:
                 files = (await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: context.payload.pull_request.number, per_page: 100,
                 })).map(f => [f.filename, f.previous_filename]).flat().filter(Boolean);
+                // The list stops at 3000 files without saying so; past that, build everything.
+                if (files.length >= 3000) files = null;
               } else if (ev === 'push' && !/^0+$/.test(context.payload.before)) {
                 const { data } = await github.rest.repos.compareCommitsWithBasehead({
                   ...context.repo, basehead: `${context.payload.before}...${context.payload.after}`,
@@ -105,12 +107,21 @@ jobs:
             if (!files) return pick(EVERY, ev === 'pull_request');
 
             const families = new Set();
+            // Build inputs that look like docs: src/ and tests/ are always code
+            // (src/skill/SKILL.md is compiled in), README.md is the offline
+            // help, and LICENSE and THIRD-PARTY-NOTICES.md are packaged.
+            const NATIVE = /^(src|tests)\/|^(README\.md|LICENSE|THIRD-PARTY-NOTICES\.md)$/;
             for (const f of files) {
+              if (/\.mm$/.test(f) || f === 'bin/package-macos.sh') { families.add('macos'); continue; }
+              if (NATIVE.test(f)) {
+                core.info(`${f} affects every platform`);
+                EVERY.forEach(x => families.add(x));
+                break;
+              }
               if (/^(website|docs)\//.test(f) || /\.md$/i.test(f) || /^\.github\/(ISSUE_TEMPLATE|labels\.json|release\.yml|dependabot\.yml|pull_request_template)/.test(f)
                   || (/^\.github\/workflows\//.test(f) && f !== '.github/workflows/build.yml')
-                  || /^(\.coderabbit\.yaml|\.editorconfig|\.clangd|\.gitignore|LICENSE|a1\.todo)$/.test(f)
+                  || /^(\.coderabbit\.yaml|\.editorconfig|\.clangd|\.gitignore|a1\.todo)$/.test(f)
                   || /^bin\/(winget-submit|flathub-manifest)$/.test(f) || /^flatpak\//.test(f)) continue;
-              if (/\.mm$/.test(f) || f === 'bin/package-macos.sh') { families.add('macos'); continue; }
               if (/\.ps1$/.test(f)) { families.add('windows'); continue; }
               if (/^pkgbuild\//.test(f) || f === 'bin/package-linux.sh' || f === 'install.sh') { families.add('linux'); continue; }
               core.info(`${f} affects every platform`);
@@ -532,6 +543,10 @@ jobs:
           fi
           if ! bin/package-manifests --version "$VERSION" --sums dist/SHA256SUMS.txt --out winget-out; then
             echo "::warning::Some packages are missing from the release; no winget pull request was opened"
+            exit 0
+          fi
+          if [ ! -d "winget-out/winget/manifests/p/PaneLabs/A1Edit/$VERSION" ]; then
+            echo "::warning::The release has no Windows installers; no winget pull request was opened"
             exit 0
           fi
           GH_TOKEN="$WINGET_TOKEN" bin/winget-submit "winget-out/winget/manifests/p/PaneLabs/A1Edit/$VERSION" "$VERSION"

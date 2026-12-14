@@ -35,7 +35,7 @@ def main():
         commit: {commit}
         x-checker-data:
           type: git
-          tag-pattern: ^v([\\d.]+(?:-[\\w.]+)?)$
+          tag-pattern: ^v(\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)(?:\\.\\d+)?)?)$
 """
     new, n = re.subn(r"      # a1edit-source:.*?# a1edit-source-end\n", lambda _: source, text, flags=re.S)
     if n != 1:
