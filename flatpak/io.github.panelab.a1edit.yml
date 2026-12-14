@@ -13,7 +13,7 @@
 # own FFmpeg leaves out encoders an editor needs.
 id: io.github.panelab.a1edit
 runtime: org.kde.Platform
-runtime-version: "6.9"
+runtime-version: "6.11"
 sdk: org.kde.Sdk
 command: a1edit
 rename-desktop-file: a1edit.desktop
@@ -69,6 +69,11 @@ modules:
       - type: archive
         url: https://download.videolan.org/videolan/x265/x265_4.1.tar.gz
         sha256: a31699c6a89806b74b0151e5e6a7df65de4b49050482fe5ebf8a4379d7af8f29
+      # CMake 4 (in the KDE 6.11 SDK) refuses to set these two policies to
+      # OLD; the NEW behaviour builds x265 the same on Linux.
+      - type: shell
+        commands:
+          - sed -i '/cmake_policy(SET CMP0025 OLD)/d; /cmake_policy(SET CMP0054 OLD)/d' source/CMakeLists.txt
 
   - name: ffmpeg
     config-opts:
@@ -91,6 +96,10 @@ modules:
       - --enable-libwebp
       - --enable-libdrm
       - --enable-vaapi
+      # The KDE 6.11 SDK's nv-codec-headers are newer than FFmpeg 8.1's NVENC
+      # code builds against. NVDEC decoding stays on; exports use x264/x265
+      # or VAAPI.
+      - --disable-nvenc
     sources:
       - type: archive
         url: https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz

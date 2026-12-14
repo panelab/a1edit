@@ -1,6 +1,6 @@
 # Flatpak
 
-`io.github.panelab.a1edit.yml` builds A1Edit as a Flatpak on the KDE 6.9
+`io.github.panelab.a1edit.yml` builds A1Edit as a Flatpak on the KDE 6.11
 runtime, with FFmpeg 8.1 (x264, x265, and the SDK's AV1, VP9, Opus and other
 codecs) built in. `io.github.panelab.a1edit.metainfo.xml` is what Flathub,
 GNOME Software and KDE Discover show. `screenshots/` holds its pictures.
@@ -8,7 +8,7 @@ GNOME Software and KDE Discover show. `screenshots/` holds its pictures.
 ## Build and run locally
 
 ```sh
-flatpak install --user flathub org.kde.Sdk//6.9 org.kde.Platform//6.9
+flatpak install --user flathub org.kde.Sdk//6.11 org.kde.Platform//6.11
 flatpak-builder --user --install --force-clean build-flatpak flatpak/io.github.panelab.a1edit.yml
 flatpak run io.github.panelab.a1edit
 ```
