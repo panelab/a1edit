@@ -53,3 +53,7 @@ Nothing to do. The `x-checker-data` that `bin/flathub-manifest` adds lets
 Flathub's update bot open a pull request in `flathub/io.github.panelab.a1edit`
 for each new `v*` tag; merging it publishes the update. Add a `<release>`
 entry to the metainfo for each version so the store shows what changed.
+
+The bot only moves the source to the new tag. A change to the manifest
+itself (permissions in `finish-args`, modules, the runtime version) has to be
+made by hand in `flathub/io.github.panelab.a1edit` too.
