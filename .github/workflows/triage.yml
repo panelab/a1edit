@@ -78,8 +78,13 @@ jobs:
 
             // A reply from the reporter to a `needs-info` issue.
             const comment = context.payload.comment;
-            if (labels.has("needs-info") && comment.user.login === issue.user.login && issue.state === "open") {
+            // needs-info must have been on when they wrote it too, so an older
+            // comment processed late doesn't answer a newer request.
+            const hadInfo = (issue.labels || []).some((l) => l.name === "needs-info");
+            if (hadInfo && labels.has("needs-info") && comment.user.login === issue.user.login && issue.state === "open") {
+              // needs-triage first: if the run stops partway, the issue is still
+              // in a queue and needs-info (kept until last) lets a re-run finish.
+              await add("needs-triage");
               await remove("stale");
               await remove("needs-info");
-              await add("needs-triage");
             }
