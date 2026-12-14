@@ -532,9 +532,17 @@ jobs:
         if: ${{ !cancelled() && steps.publish.outcome == 'success' && !contains(env.VERSION, '-alpha') && !contains(env.VERSION, '-nightly') && !contains(env.VERSION, '-dev') }}
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
             echo "::notice::AUR_SSH_PRIVATE_KEY isn't set; a1edit-bin wasn't updated"
+            exit 0
+          fi
+          # A re-run of an older release (filling in a platform) must not move
+          # a1edit-bin back from a newer one.
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [ "$latest" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::$GITHUB_REF_NAME isn't the latest release ($latest); a1edit-bin wasn't changed"
             exit 0
           fi
           if ! bin/package-manifests --only aur --version "$VERSION" --sums dist/SHA256SUMS.txt --out manifests; then
