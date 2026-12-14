@@ -1,0 +1,90 @@
+# Issue triage:
+#   - a new issue gets `needs-triage`, and a platform label from the bug
+#     form's "Operating system" answer;
+#   - when the reporter answers an issue marked `needs-info`, that label
+#     (and `stale`) comes off and `needs-triage` goes (back) on, so a
+#     maintainer sees it. Filter `-label:needs-info` to skip the ones still
+#     waiting on their reporter;
+#   - once a maintainer labels it `confirmed` (or closes it), `needs-triage`
+#     comes off.
+name: triage
+
+on:
+  issues:
+    types: [opened, labeled, closed]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+# No concurrency group: a queued reporter reply could be replaced by a
+# later event and lost. Every step only adds or removes labels, so runs
+# that overlap end in the same state.
+
+jobs:
+  triage:
+    name: Triage
+    if: ${{ !github.event.issue.pull_request }}
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const issue_number = issue.number;
+            // The labels as they are now, not as the event saw them: another
+            // run (a reply, a label) may have changed them since.
+            const current = async () => new Set((await github.paginate(github.rest.issues.listLabelsOnIssue,
+              { owner, repo, issue_number, per_page: 100 })).map((l) => l.name));
+            let labels = await current();
+            const add = async (...names) => {
+              const missing = names.filter((n) => !labels.has(n));
+              if (missing.length) await github.rest.issues.addLabels({ owner, repo, issue_number, labels: missing });
+            };
+            const remove = async (name) => {
+              if (!labels.has(name)) return;
+              try { await github.rest.issues.removeLabel({ owner, repo, issue_number, name }); } catch (e) { if (e.status !== 404) throw e; }
+            };
+
+            if (context.eventName === "issues" && context.payload.action === "opened") {
+              const wanted = ["needs-triage"];
+              // The bug form's "Operating system" answer, e.g. "Linux (AppImage)".
+              const os = /### Operating system\s+([^\n]+)/.exec(issue.body || "");
+              if (os) {
+                const answer = os[1].toLowerCase();
+                if (answer.includes("linux")) wanted.push("platform: linux");
+                else if (answer.includes("macos")) wanted.push("platform: macos");
+                else if (answer.includes("windows")) wanted.push("platform: windows");
+              }
+              await add(...wanted);
+              return;
+            }
+
+            if (context.eventName === "issues" && context.payload.action === "labeled") {
+              // `needs-info` leaves `needs-triage` alone: a reporter's reply landing
+              // at the same moment could otherwise lose it. The stale bot takes
+              // `needs-triage` off when it marks an issue stale (stale.yml).
+              if (context.payload.label.name === "confirmed" && labels.has("confirmed")) await remove("needs-triage");
+              return;
+            }
+
+            if (context.eventName === "issues" && context.payload.action === "closed") {
+              await remove("needs-triage");
+              return;
+            }
+
+            // A reply from the reporter to a `needs-info` issue.
+            const comment = context.payload.comment;
+            // needs-info must have been on when they wrote it too, so an older
+            // comment processed late doesn't answer a newer request.
+            const hadInfo = (issue.labels || []).some((l) => l.name === "needs-info");
+            if (hadInfo && labels.has("needs-info") && comment.user.login === issue.user.login && issue.state === "open") {
+              // needs-triage first: if the run stops partway, the issue is still
+              // in a queue and needs-info (kept until last) lets a re-run finish.
+              await add("needs-triage");
+              await remove("stale");
+              await remove("needs-info");
+            }
