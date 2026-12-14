@@ -54,7 +54,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
       actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
@@ -90,11 +89,14 @@ jobs:
             let files;
             try {
               if (ev === 'pull_request') {
-                files = (await github.paginate(github.rest.pulls.listFiles, {
-                  ...context.repo, pull_number: context.payload.pull_request.number, per_page: 100,
-                })).map(f => [f.filename, f.previous_filename]).flat().filter(Boolean);
-                // The list stops at 3000 files without saying so; past that, build everything.
-                if (files.length >= 3000) files = null;
+                // The revisions this run checks (a re-run of an older push keeps
+                // its own), not the pull request as it is now.
+                const pr = context.payload.pull_request;
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  ...context.repo, basehead: `${pr.base.sha}...${pr.head.sha}`,
+                });
+                // The compare API lists at most 300 files; past that, build everything.
+                files = data.files.length < 300 ? data.files.map(f => [f.filename, f.previous_filename]).flat().filter(Boolean) : null;
               } else if (ev === 'push' && !/^0+$/.test(context.payload.before)) {
                 // Everything since the last master build that passed, not just
                 // this push: a queued run that GitHub replaced (or one that
@@ -535,8 +537,8 @@ jobs:
             echo "::notice::AUR_SSH_PRIVATE_KEY isn't set; a1edit-bin wasn't updated"
             exit 0
           fi
-          if ! bin/package-manifests --version "$VERSION" --sums dist/SHA256SUMS.txt --out manifests; then
-            echo "::warning::Some packages are missing from the release; a1edit-bin wasn't updated"
+          if ! bin/package-manifests --only aur --version "$VERSION" --sums dist/SHA256SUMS.txt --out manifests; then
+            echo "::warning::The Linux packages are missing from the release; a1edit-bin wasn't updated"
             exit 0
           fi
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -571,12 +573,8 @@ jobs:
             echo "::notice::WINGET_TOKEN isn't set; no winget pull request was opened"
             exit 0
           fi
-          if ! bin/package-manifests --version "$VERSION" --sums dist/SHA256SUMS.txt --out winget-out; then
-            echo "::warning::Some packages are missing from the release; no winget pull request was opened"
-            exit 0
-          fi
-          if [ ! -d "winget-out/winget/manifests/p/PaneLabs/A1Edit/$VERSION" ]; then
-            echo "::warning::The release has no Windows installers; no winget pull request was opened"
+          if ! bin/package-manifests --only winget --version "$VERSION" --sums dist/SHA256SUMS.txt --out winget-out; then
+            echo "::warning::The Windows installers are missing from the release; no winget pull request was opened"
             exit 0
           fi
           GH_TOKEN="$WINGET_TOKEN" bin/winget-submit "winget-out/winget/manifests/p/PaneLabs/A1Edit/$VERSION" "$VERSION"

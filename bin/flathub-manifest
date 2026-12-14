@@ -22,6 +22,10 @@ def main():
     if len(sys.argv) != 2 or not sys.argv[1].startswith("v"):
         sys.exit("usage: bin/flathub-manifest <tag, e.g. v0.0.3-beta>")
     tag = sys.argv[1]
+    # The same rule as the tag-pattern below: releases and betas, never
+    # -alpha, -nightly or -dev.
+    if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-(?:beta|rc)(?:\.\d+)?)?", tag):
+        sys.exit(f"flathub-manifest: {tag} isn't a release or beta tag; Flathub only gets those")
     try:
         commit = subprocess.check_output(["git", "-C", ROOT, "rev-list", "-n1", tag], text=True).strip()
     except subprocess.CalledProcessError:

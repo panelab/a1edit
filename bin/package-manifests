@@ -258,23 +258,32 @@ def main():
     ap.add_argument("--version", required=True, help="release version, e.g. 0.0.1-beta")
     ap.add_argument("--sums", required=True, help="the release's SHA256SUMS.txt")
     ap.add_argument("--out", required=True, help="directory to write into")
+    ap.add_argument("--only", choices=["homebrew", "scoop", "aur", "winget"],
+                    help="one package manager, needing only its own packages in the checksums")
     a = ap.parse_args()
     v = a.version.lstrip("v")
     sums = read_sums(a.sums)
-    write(os.path.join(a.out, "homebrew", "Casks", "a1edit.rb"), cask(v, sums))
-    write(os.path.join(a.out, "scoop", "bucket", "a1edit.json"), scoop(v, sums))
-    write(os.path.join(a.out, "aur", "PKGBUILD"), pkgbuild(v, sums))
-    write(os.path.join(a.out, "aur", ".SRCINFO"), srcinfo(v, sums))
-    # Last, and on its own: a release without both Windows installers still
-    # updates Homebrew, Scoop and the AUR, and only winget is left out.
-    try:
-        manifests = winget(v, sums)
-    except SystemExit as e:
-        print(f"{e} (no winget manifests written)", file=sys.stderr)
-        return
-    folder = os.path.join(a.out, "winget", "manifests", "p", *WINGET_ID.split("."), v)
-    for name, text in manifests.items():
-        write(os.path.join(folder, name), text)
+    want = lambda name: a.only in (None, name)
+    if want("homebrew"):
+        write(os.path.join(a.out, "homebrew", "Casks", "a1edit.rb"), cask(v, sums))
+    if want("scoop"):
+        write(os.path.join(a.out, "scoop", "bucket", "a1edit.json"), scoop(v, sums))
+    if want("aur"):
+        write(os.path.join(a.out, "aur", "PKGBUILD"), pkgbuild(v, sums))
+        write(os.path.join(a.out, "aur", ".SRCINFO"), srcinfo(v, sums))
+    if want("winget"):
+        # Without --only it comes last and on its own: a release without both
+        # Windows installers still updates Homebrew, Scoop and the AUR.
+        try:
+            manifests = winget(v, sums)
+        except SystemExit as e:
+            if a.only:
+                raise
+            print(f"{e} (no winget manifests written)", file=sys.stderr)
+            return
+        folder = os.path.join(a.out, "winget", "manifests", "p", *WINGET_ID.split("."), v)
+        for name, text in manifests.items():
+            write(os.path.join(folder, name), text)
 
 
 if __name__ == "__main__":
