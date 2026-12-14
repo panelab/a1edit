@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Writes the manifest submitted to Flathub for one release:
+
+  bin/flathub-manifest v0.0.3-beta > io.github.panelab.a1edit.yml
+
+It is flatpak/io.github.panelab.a1edit.yml with the source that builds the
+local checkout swapped for the release tag (and its commit, which Flathub
+requires). x-checker-data lets Flathub's update bot open a pull request in
+the flathub/io.github.panelab.a1edit repository whenever a newer tag is
+pushed here, so later releases reach Flathub without running this again.
+"""
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MANIFEST = os.path.join(ROOT, "flatpak", "io.github.panelab.a1edit.yml")
+
+
+def main():
+    if len(sys.argv) != 2 or not sys.argv[1].startswith("v"):
+        sys.exit("usage: bin/flathub-manifest <tag, e.g. v0.0.3-beta>")
+    tag = sys.argv[1]
+    # The same rule as the tag-pattern below: releases and betas, never
+    # -alpha, -nightly or -dev.
+    if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-(?:beta|rc)(?:\.\d+)?)?", tag):
+        sys.exit(f"flathub-manifest: {tag} isn't a release or beta tag; Flathub only gets those")
+    try:
+        commit = subprocess.check_output(["git", "-C", ROOT, "rev-list", "-n1", tag], text=True).strip()
+    except subprocess.CalledProcessError:
+        sys.exit(f"flathub-manifest: no tag {tag} here (git fetch --tags?)")
+    with open(MANIFEST, encoding="utf-8") as f:
+        text = f.read()
+    source = f"""      # The release this manifest builds; Flathub's bot moves it to newer tags.
+      - type: git
+        url: https://github.com/panelab/a1edit.git
+        tag: {tag}
+        commit: {commit}
+        x-checker-data:
+          type: git
+          tag-pattern: ^v(\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)(?:\\.\\d+)?)?)$
+"""
+    new, n = re.subn(r"      # a1edit-source:.*?# a1edit-source-end\n", lambda _: source, text, flags=re.S)
+    if n != 1:
+        sys.exit("flathub-manifest: the a1edit-source block is missing from the manifest")
+    header = ("# Flathub manifest for A1Edit " + tag + ", written by bin/flathub-manifest\n"
+              "# from flatpak/io.github.panelab.a1edit.yml in https://github.com/panelab/a1edit.\n")
+    # Drop the local-build notes at the top; keep the rest as is.
+    body = new[new.index("id: io.github.panelab.a1edit"):]
+    sys.stdout.write(header + body)
+
+
+if __name__ == "__main__":
+    main()

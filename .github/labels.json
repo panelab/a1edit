@@ -1,0 +1,45 @@
+[
+  { "name": "bug", "color": "d73a4a", "description": "Something is broken or behaves incorrectly" },
+  { "name": "enhancement", "color": "a2eeef", "description": "New feature or improvement" },
+  { "name": "perf", "color": "e99695", "description": "Speed, smoothness, memory or battery" },
+  { "name": "documentation", "color": "0075ca", "description": "Docs, README or comments" },
+  { "name": "question", "color": "d876e3", "description": "Further information is requested" },
+  { "name": "accessibility", "color": "f143ab", "description": "Barrier affecting people with disabilities" },
+  { "name": "duplicate", "color": "cfd3d7", "description": "This issue or pull request already exists" },
+  { "name": "invalid", "color": "e4e669", "description": "This doesn't seem right" },
+  { "name": "wontfix", "color": "ffffff", "description": "This will not be worked on" },
+
+  { "name": "needs-triage", "color": "fbca04", "description": "New: waiting for a maintainer to look at it" },
+  { "name": "needs-info", "color": "d4c5f9", "description": "Waiting on the reporter; closed after 14 days without a reply" },
+  { "name": "confirmed", "color": "0e8a16", "description": "Reproduced by a maintainer" },
+  { "name": "good first issue", "color": "7057ff", "description": "Small and well described: a good place to start" },
+  { "name": "help wanted", "color": "008672", "description": "Maintainers would welcome a pull request" },
+  { "name": "first-time-contributor", "color": "c2e0c6", "description": "Opened by someone new to A1Edit: be welcoming" },
+
+  { "name": "platform: linux", "color": "fcc624", "description": "Linux only" },
+  { "name": "platform: macos", "color": "999999", "description": "macOS only" },
+  { "name": "platform: windows", "color": "0078d4", "description": "Windows only" },
+
+  { "name": "area: timeline", "color": "1d76db", "description": "Timeline, tracks, clips and editing tools" },
+  { "name": "area: monitor", "color": "1d76db", "description": "Source and Program Monitor, overlays" },
+  { "name": "area: audio", "color": "1d76db", "description": "Audio playback, mixer, effects and recording" },
+  { "name": "area: effects", "color": "1d76db", "description": "Video effects, transitions and Effect Controls" },
+  { "name": "area: color", "color": "1d76db", "description": "Lumetri, scopes and color management" },
+  { "name": "area: graphics", "color": "1d76db", "description": "Titles, shapes, text and captions" },
+  { "name": "area: export", "color": "1d76db", "description": "Export, encoding and render queue" },
+  { "name": "area: project", "color": "1d76db", "description": "Project panel, bins, import and media management" },
+  { "name": "area: ui", "color": "1d76db", "description": "Panels, menus, dialogs, workspaces and shortcuts" },
+  { "name": "area: packaging", "color": "5319e7", "description": "Installers, Flatpak, Homebrew, winget, AUR, Scoop" },
+  { "name": "area: ci", "color": "5319e7", "description": "GitHub Actions and repository automation" },
+
+  { "name": "breaking", "color": "b60205", "description": "Changes project files, settings or behaviour people rely on" },
+  { "name": "skip-changelog", "color": "ededed", "description": "Left out of the release notes" },
+  { "name": "dependencies", "color": "0366d6", "description": "Pull requests that update a dependency file" },
+  { "name": "github_actions", "color": "000000", "description": "Pull requests that update GitHub Actions code" },
+
+  { "name": "size: XS", "color": "0e8a16", "description": "Under 10 changed lines" },
+  { "name": "size: S", "color": "5ebd3e", "description": "10-49 changed lines" },
+  { "name": "size: M", "color": "fbca04", "description": "50-249 changed lines" },
+  { "name": "size: L", "color": "fe7d37", "description": "250-999 changed lines" },
+  { "name": "size: XL", "color": "d93f0b", "description": "1,000 or more changed lines: consider splitting it" }
+]

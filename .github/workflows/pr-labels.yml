@@ -1,0 +1,74 @@
+# Labels pull requests so reviewers and the release notes can sort them:
+#   - size: XS..XL from the changed lines (tests and generated files don't count);
+#   - area: ... from the files touched (AREAS below);
+#   - a type label from the branch name: fix/... -> bug, feat/... -> enhancement,
+#     perf/... -> perf, docs/... -> documentation, ci/... -> area: ci.
+# Only labels this workflow manages are added or removed; anything a
+# maintainer adds by hand stays. Nothing from the pull request is checked out
+# or run, so pull_request_target is safe here.
+name: pr-labels
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-labels-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Label
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const issue_number = pr.number;
+
+            const AREAS = [
+              ["area: timeline", /^src\/(timeline|clipops|clipstrip|trim|ripple|sequence)|^src\/qml\/(Timeline|TimeRuler|Track)/i],
+              ["area: monitor", /^src\/(programview|monitor)|^src\/qml\/(Monitor|MotionMonitor|EffectPoints|SafeZone|Zoom)/i],
+              ["area: audio", /^src\/(audio|mixer|player)|^src\/qml\/(Audio|Mixer|EssentialSound)/i],
+              ["area: effects", /^src\/(effect|transition|shader)|^src\/qml\/(Effect|Transition)|\.(frag|vert|comp)$/i],
+              ["area: color", /^src\/(color|lumetri|scope|lut)|^src\/qml\/(Color|Lumetri|Scope|MonitorScopes)/i],
+              ["area: graphics", /^src\/(graphic|caption|text|shape)|^src\/qml\/(Graphic|Caption|Text|Emoji|Properties)/i],
+              ["area: export", /^src\/(export|encode|render)|^src\/qml\/(Export|Render)/i],
+              ["area: project", /^src\/(project|bin|import|media)|^src\/qml\/(Project|MediaBrowser|Bin)/i],
+              ["area: packaging", /^(bin\/(package|make-appcast|a1edit\.iss|winget)|pkgbuild\/|flatpak\/)/],
+              ["area: ci", /^\.github\//],
+              ["documentation", /(^docs\/|\.md$)/],
+            ];
+            const IGNORED = /(^tests\/|_tests?\.|\/third_party\/|^dist\/|\.(png|jpg|svg|ico|icns|json)$)/;
+            const SIZES = [["size: XS", 10], ["size: S", 50], ["size: M", 250], ["size: L", 1000], ["size: XL", Infinity]];
+            const TYPES = { fix: "bug", bug: "bug", feat: "enhancement", feature: "enhancement", perf: "perf", docs: "documentation", ci: "area: ci" };
+
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: issue_number, per_page: 100 });
+            const counted = files.filter((f) => !IGNORED.test(f.filename));
+            const lines = counted.reduce((n, f) => n + f.additions + f.deletions, 0);
+            const size = SIZES.find(([, max]) => lines < max)[0];
+
+            const wanted = new Set([size]);
+            for (const [label, re] of AREAS)
+              if (files.some((f) => re.test(f.filename))) wanted.add(label);
+            // fix/..., t3/fix-..., feat_...: the first word of any path part.
+            const prefix = pr.head.ref.split("/").map((part) => part.split(/[-_]/)[0].toLowerCase()).find((word) => Object.hasOwn(TYPES, word));
+            if (prefix) wanted.add(TYPES[prefix]);
+
+            // Labels this workflow owns: sizes and areas (type labels are only ever added).
+            const managed = new Set([...SIZES.map(([l]) => l), ...AREAS.map(([l]) => l).filter((l) => l.startsWith("area: "))]);
+            const current = new Set(pr.labels.map((l) => l.name));
+            for (const name of current)
+              if (managed.has(name) && !wanted.has(name))
+                await github.rest.issues.removeLabel({ owner, repo, issue_number, name }).catch((e) => { if (e.status !== 404) throw e; });
+            const add = [...wanted].filter((l) => !current.has(l));
+            if (add.length) await github.rest.issues.addLabels({ owner, repo, issue_number, labels: add });
+            core.info(`${lines} lines -> ${size}; added ${add.join(", ") || "nothing"}`);
