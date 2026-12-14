@@ -31,6 +31,7 @@ older versions can't read; say so under **Breaking** in the changelog.
 
 1. Move the entries under `## [Unreleased]` in `CHANGELOG.md` to a new
    `## [<version>] - <date>` section, and update the links at the bottom.
+   Add a `<release>` for it to `flatpak/io.github.panelab.a1edit.metainfo.xml`.
 2. Set `VERSION` (and `pkgbuild/PKGBUILD`'s `pkgver`).
 3. Merge to `master`, then tag that commit and push the tag:
 
@@ -42,7 +43,9 @@ older versions can't read; say so under **Breaking** in the changelog.
 The `build` workflow builds and tests every platform, checks that the tag
 matches `VERSION`, and publishes a GitHub release titled `A1Edit v<version>`
 with every package, `SHA256SUMS.txt`, and notes taken from the changelog
-section followed by the merged pull requests. Betas, release candidates and
+section followed by the merged pull requests, grouped by their labels
+(`.github/release.yml`: breaking changes, features, fixes, performance and
+so on; `skip-changelog` leaves one out). Betas, release candidates and
 releases become the latest release (the website and README download links
 follow it); `-alpha`, `-nightly` and `-dev` versions are marked pre-releases.
 
@@ -50,7 +53,11 @@ If a platform's job fails or never gets a runner (GitHub's Apple Silicon
 Macs are often short), the release is still published with the other
 platforms. Re-run the failed jobs from the workflow run's page (or
 `gh run rerun <run-id> --failed`): the missing packages are added to the
-same release and `SHA256SUMS.txt` is refreshed.
+same release and `SHA256SUMS.txt` is refreshed. Files already in the release
+are never deleted or replaced, even when a re-run rebuilt them, because
+winget, Homebrew, Scoop and the AUR have pinned their checksums. A broken
+package is fixed with a new version, not by swapping the file: winget keeps
+the checksum it accepted, so a swapped installer would fail to install.
 
 ## Updates
 
@@ -70,9 +77,9 @@ download in `src/aimodels.cpp`; change both together.
 
 ## Package managers
 
-`bin/package-manifests` writes the Homebrew cask, the Scoop manifest and the
-AUR `PKGBUILD` and `.SRCINFO` for a version from the release's
-`SHA256SUMS.txt`:
+`bin/package-manifests` writes the Homebrew cask, the Scoop manifest, the
+AUR `PKGBUILD` and `.SRCINFO`, and the winget manifests for a version from
+the release's `SHA256SUMS.txt`:
 
 - **Homebrew** ([panelab/homebrew-tap](https://github.com/panelab/homebrew-tap))
   and **Scoop** ([panelab/scoop-bucket](https://github.com/panelab/scoop-bucket))
@@ -90,6 +97,27 @@ AUR `PKGBUILD` and `.SRCINFO` for a version from the release's
   cp m/aur/PKGBUILD m/aur/.SRCINFO a1edit-bin/
   git -C a1edit-bin commit -am "a1edit-bin <version>" && git -C a1edit-bin push
   ```
+
+- **winget** (`PaneLabs.A1Edit` in
+  [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)): the
+  release job runs `bin/winget-submit`, which opens a pull request there
+  from the fork of the account whose token is in the `WINGET_TOKEN` secret
+  (a classic token with the `public_repo` scope). Microsoft's bot installs
+  it in a VM, and a moderator merges it within a few days. The first pull
+  request asks that account to sign Microsoft's CLA once. Without the
+  secret, submit by hand:
+
+  ```sh
+  bin/package-manifests --version <version> --sums SHA256SUMS.txt --out m
+  bin/winget-submit m/winget/manifests/p/PaneLabs/A1Edit/<version> <version>
+  ```
+
+- **Flathub** (`io.github.panelab.a1edit`): Flathub builds from source, from
+  its own `flathub/io.github.panelab.a1edit` repository, and its bot opens a
+  pull request there for every new tag. Merge it to publish. Setting it up
+  the first time is in [flatpak/README.md](flatpak/README.md). Add a
+  `<release>` entry to `flatpak/io.github.panelab.a1edit.metainfo.xml` with
+  each version.
 
 Pre-releases (`-alpha`, `-nightly`, `-dev`) aren't the latest release, so none
 of them reach a package manager. `install.sh` and `install.ps1` always fetch

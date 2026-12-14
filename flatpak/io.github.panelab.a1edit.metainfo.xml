@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what Flathub, GNOME Software and KDE Discover show. -->
+<component type="desktop-application">
+  <id>io.github.panelab.a1edit</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>A1Edit</name>
+  <summary>Edit video on a GPU-rendered multitrack timeline</summary>
+  <developer id="io.github.panelab">
+    <name>Pane Labs</name>
+  </developer>
+
+  <description>
+    <p>
+      A1Edit is a non-linear video editor laid out the way Premiere Pro users expect:
+      Source and Program monitors, Effect Controls, a Project panel with bins, and a
+      multitrack timeline with the familiar tools and keyboard shortcuts.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>GPU decoding and compositing for smooth playback of large projects</li>
+      <li>Ripple, roll, slip and slide editing, nests, multicam and markers</li>
+      <li>Keyframed effects and transitions, masks, titles, shapes and captions</li>
+      <li>Color grading with Lumetri-style controls, scopes and color management</li>
+      <li>An audio track mixer, Essential Sound and a full set of audio effects</li>
+      <li>Export to H.264, HEVC, AV1, ProRes and more, with a render queue</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.panelab.a1edit.desktop</launchable>
+  <provides>
+    <binary>a1edit</binary>
+  </provides>
+
+  <url type="homepage">https://a1edit.app</url>
+  <url type="bugtracker">https://github.com/panelab/a1edit/issues</url>
+  <url type="vcs-browser">https://github.com/panelab/a1edit</url>
+  <url type="contribute">https://github.com/panelab/a1edit/blob/master/CONTRIBUTING.md</url>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>AudioVideoEditing</category>
+  </categories>
+  <keywords>
+    <keyword>video editor</keyword>
+    <keyword>video editing</keyword>
+    <keyword>nle</keyword>
+    <keyword>timeline</keyword>
+    <keyword>color grading</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#9ec9ff</color>
+    <color type="primary" scheme_preference="dark">#1f2937</color>
+  </branding>
+
+  <recommends>
+    <display_length compare="ge">1280</display_length>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </recommends>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/panelab/a1edit/master/flatpak/screenshots/hero.png</image>
+      <caption>Editing a sequence: monitors, Effect Controls, the Project panel and the timeline</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/panelab/a1edit/master/flatpak/screenshots/color.png</image>
+      <caption>Color workspace with grading controls and color management</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/panelab/a1edit/master/flatpak/screenshots/audio.png</image>
+      <caption>Audio Track Mixer and Essential Sound</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/panelab/a1edit/master/flatpak/screenshots/effects.png</image>
+      <caption>Effects panel with presets</caption>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.0.2~beta" date="2026-12-12" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.2-beta</url>
+      <description>
+        <p>Fixes a crash on quit on macOS after the AI tools were used, and improves background renders.</p>
+      </description>
+    </release>
+    <release version="0.0.1~beta" date="2026-12-12" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta</url>
+      <description>
+        <p>First public beta.</p>
+      </description>
+    </release>
+  </releases>
+</component>
