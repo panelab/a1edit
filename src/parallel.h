@@ -89,6 +89,18 @@ void parallelFor(int count, qint64 work, F &&f)
 }
 
 // Background work (thumbnails, waveforms, conforming audio): it runs at a
+// Global cooperative shutdown flag (#89): set on aboutToQuit so long-running
+// background workers exit promptly within the < 1 s quit budget.
+inline std::atomic<bool> &shutdownFlag()
+{
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+inline void requestShutdown() { shutdownFlag().store(true, std::memory_order_release); }
+inline void resetShutdown() { shutdownFlag().store(false, std::memory_order_release); }
+inline bool shuttingDown() { return shutdownFlag().load(std::memory_order_acquire); }
+
+// Background work (thumbnails, waveforms, conforming audio): it runs at a
 // lower priority so that on a two-core machine playback and the interface
 // come first. Not idle priority, which a busy machine never gets around
 // to; a job holding a lock the interface wants would then hang it. On

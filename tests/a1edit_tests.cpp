@@ -32531,6 +32531,142 @@ private slots:
         QVERIFY(std::abs(r2.center().y() - 150.0) < 0.5);
     }
 
+    // Wave 3: #98/#99 Link Media folder relink keeps duplicate filenames ambiguous
+    // and fires fewerAudioChannels warning instead of silently orphaning clips.
+    void wave3_relinkAmbiguousAndFewerChannels()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // Create two distinct folders with the same filename C0001.png (readable stills).
+        QDir().mkpath(dir.filePath("cardA"));
+        QDir().mkpath(dir.filePath("cardB"));
+        QImage red(32, 32, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QImage blue(32, 32, QImage::Format_RGB32);
+        blue.fill(Qt::blue);
+        const QString takeA = dir.filePath("cardA/C0001.png");
+        const QString takeB = dir.filePath("cardB/C0001.png");
+        QVERIFY(red.save(takeA));
+        QVERIFY(blue.save(takeB));
+
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        const QString missing = dir.filePath("original/C0001.png");
+        MediaInfo orig = fakeMedia(missing, 1, true, false);
+        orig.isStill = true;
+        pool.addProbed(orig, 0);
+        pool.makeOffline({missing});
+        QVERIFY(pool.offlinePaths().contains(missing));
+
+        // Search Folder must NOT guess between takeA and takeB (#98).
+        const int linked = project.relinkFromFolder(dir.path());
+        QCOMPARE(linked, 0);
+        QVERIFY(pool.offlinePaths().contains(missing));
+        QCOMPARE(project.ambiguousRelinks().size(), 1);
+        const QVariantMap amb = project.ambiguousRelinks().first().toMap();
+        QCOMPARE(amb.value("offlinePath").toString(), missing);
+        QCOMPARE(amb.value("candidates").toList().size(), 2);
+        QVERIFY(project.pathHistory(takeA).isEmpty());
+        QVERIFY(project.pathHistory(takeB).isEmpty());
+
+        // Choosing takeB explicitly resolves it and clears the ambiguous entry.
+        QVERIFY(project.relinkFile(missing, takeB));
+        QVERIFY(!pool.offlinePaths().contains(missing));
+        QVERIFY(project.ambiguousRelinks().isEmpty());
+
+        // #99: Folder relinking must fire fewerAudioChannels when replacement has fewer channels.
+        QTemporaryDir dir2;
+        QVERIFY(dir2.isValid());
+        const QString stereoWav = dir2.filePath("boom.wav");
+        // Write a tiny valid 2-channel 48kHz PCM WAV file.
+        {
+            QFile f(stereoWav);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            const int sr = 48000, ch = 2, frames = 4800, dataBytes = frames * ch * 2;
+            QByteArray hdr;
+            hdr.append("RIFF");
+            auto u32 = [&](quint32 v) { char b[4]; qToLittleEndian(v, reinterpret_cast<uchar *>(b)); hdr.append(b, 4); };
+            auto u16 = [&](quint16 v) { char b[2]; qToLittleEndian(v, reinterpret_cast<uchar *>(b)); hdr.append(b, 2); };
+            u32(36 + dataBytes);
+            hdr.append("WAVEfmt ");
+            u32(16); u16(1); u16(ch); u32(sr); u32(sr * ch * 2); u16(ch * 2); u16(16);
+            hdr.append("data"); u32(dataBytes);
+            f.write(hdr);
+            f.write(QByteArray(dataBytes, 0));
+        }
+        MediaPool pool2;
+        Timeline timeline2(&pool2);
+        Project project2(&pool2, &timeline2, dir2.filePath("state2"));
+        const QString orig4ch = dir2.filePath("orig/boom.wav");
+        MediaInfo m4 = fakeMedia(orig4ch, 1, false, true);
+        m4.channels = 4;
+        pool2.addProbed(m4, 0);
+        TimelineState st = TimelineState::makeDefault(1, 2);
+        const int cid = st.place(m4, -1, -1, 0, -1, 1, false).value(0);
+        QVERIFY(cid > 0);
+        st.find(cid)->channels = Clip::PairChannel + 1; // channel pair 3/4 (orphaned when reduced to 2ch)
+        st.find(cid)->sourceChannels = 4;
+        timeline2.reset(st);
+        pool2.makeOffline({orig4ch});
+
+        QSignalSpy warnSpy(&project2, &Project::fewerAudioChannels);
+        const int linked2 = project2.relinkFromFolder(dir2.path());
+        QCOMPARE(linked2, 0);
+        QCOMPARE(warnSpy.count(), 1);
+        QVERIFY(pool2.offlinePaths().contains(orig4ch)); // untouched until confirmed
+    }
+
+    // Wave 3: #100 Media cache low-space check uses configured volume and flags unmounted path.
+    void wave3_cacheDiskWarningUsesConfiguredVolume()
+    {
+        // Simulated external SSD with 2 GiB free -> warns naming the SSD volume.
+        const QVariantMap low = Settings::cacheDiskIssue(QStringLiteral("/Volumes/EditSSD/Cache"), true, true, qint64(2) * 1024 * 1024 * 1024, QStringLiteral("/Volumes/EditSSD"));
+        QCOMPARE(low.value("id").toString(), QStringLiteral("cache-disk"));
+        QVERIFY(low.value("detail").toString().contains(QStringLiteral("/Volumes/EditSSD")));
+
+        // Reversed: ample space on configured SSD -> no warning.
+        const QVariantMap ok = Settings::cacheDiskIssue(QStringLiteral("/Volumes/EditSSD/Cache"), true, true, qint64(100) * 1024 * 1024 * 1024, QStringLiteral("/Volumes/EditSSD"));
+        QVERIFY(ok.isEmpty());
+
+        // Missing / unmounted configured location -> actionable warning, never silently reports system disk.
+        const QVariantMap missing = Settings::checkCacheDiskAt(QStringLiteral("/Volumes/UnmountedDrive_XYZ_999/Cache"), true);
+        QCOMPARE(missing.value("id").toString(), QStringLiteral("cache-disk"));
+        QVERIFY(missing.value("detail").toString().contains(QStringLiteral("/Volumes/UnmountedDrive_XYZ_999/Cache")));
+    }
+
+    // Wave 4: #90 Live audio device hot-switching decision logic.
+    void wave4_audioDeviceHotSwitchLogic()
+    {
+        const QByteArray spk = QByteArrayLiteral("speakers");
+        const QByteArray bt = QByteArrayLiteral("airpods");
+        const QByteArray usb = QByteArrayLiteral("usb-dac");
+
+        // System Default follows OS default changes immediately.
+        QVERIFY(!Player::shouldRebuildOutput({}, spk, spk, {spk, bt}));
+        QVERIFY(Player::shouldRebuildOutput({}, spk, bt, {spk, bt}));
+
+        // Explicit device stays put when another device appears or becomes default.
+        QVERIFY(!Player::shouldRebuildOutput(usb, usb, bt, {spk, bt, usb}));
+        // Explicit device unplugged -> rebuild to fall back to default.
+        QVERIFY(Player::shouldRebuildOutput(usb, usb, spk, {spk, bt}));
+        // Explicit device re-plugged while running on fallback -> switch back!
+        QVERIFY(Player::shouldRebuildOutput(usb, spk, spk, {spk, usb}));
+        // Active device vanished even if configured is default -> rebuild.
+        QVERIFY(Player::shouldRebuildOutput({}, bt, spk, {spk}));
+    }
+
+    // Wave 4: #89 Cooperative shutdown flag toggles cleanly and fast.
+    void wave4_shutdownFlagCancelsFast()
+    {
+        resetShutdown();
+        QVERIFY(!shuttingDown());
+        requestShutdown();
+        QVERIFY(shuttingDown());
+        resetShutdown();
+        QVERIFY(!shuttingDown());
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

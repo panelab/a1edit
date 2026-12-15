@@ -1120,21 +1120,23 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 Text {
+                    visible: tl.width >= 660
                     text: timeline.formatText
                     color: Style.textFaint
                     font.pixelSize: Style.small
                 }
-                Item { width: 10; height: 1 }
-                IconButton { text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
+                Item { visible: tl.width >= 660; width: 10; height: 1 }
+                IconButton { objectName: "timelineZoomOut"; text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
-                    Layout.preferredWidth: 120
+                    objectName: "timelineZoomSlider"
+                    Layout.preferredWidth: tl.width < 560 ? 48 : tl.width < 700 ? 84 : 120
                     from: Math.log(tl.minPpf)
                     to: Math.log(80)
                     value: Math.log(Ui.pxPerFrame)
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
-                IconButton { text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
-                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence"); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
+                IconButton { objectName: "timelineZoomIn"; text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { objectName: "timelineZoomFit"; text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (%1)").arg(timeline.formatText); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
         }

@@ -352,7 +352,8 @@ void request(const QString &path, int rate)
 
 void waitForAll()
 {
-    pool()->waitForDone();
+    pool()->clear();
+    pool()->waitForDone(300);
 }
 
 } // namespace conform
