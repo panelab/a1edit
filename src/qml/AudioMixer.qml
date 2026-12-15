@@ -140,7 +140,7 @@ Item {
     Connections {
         target: timeline
         function onChanged() { mixer.edited = true; if (!refreshTimer.running) refreshTimer.start() }
-        function onTracksChanged() { mixer.edited = true; mixer.refresh() }
+        function onTracksChanged() { mixer.edited = true; if (mixer.visible) mixer.refresh(); else mixer.stale = true }
     }
     Connections {
         target: program
@@ -693,7 +693,7 @@ Item {
         }
         PMenuItem {
             text: qsTr("Paste Effect Chain to Selected Clips")
-            enabled: !!Ui.effectChainClipboard && timeline.selection.length > 0
+            enabled: !!Ui.effectChainClipboard && timeline.selectionCount > 0
             onTriggered: timeline.applyEffects(timeline.selection, Ui.effectChainClipboard, qsTr("Paste Effect Chain"))
         }
         PMenuSeparator {}

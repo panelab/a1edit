@@ -265,14 +265,405 @@ MediaInfo sequenceMedia(const SequenceEntry &entry)
 
 }
 
+// Slot-recycled viewport-filtered proxy model over Timeline: keeps only clips
+// inside the horizontal/vertical cull bounds (plus active drag/trim pins)
+// instantiated as QML delegates, recycling parked slots in place so zoom and
+// scroll avoid QML object churn while Select All / Add Track / Track Height
+// scale with O(visible) instead of O(total).
+class Timeline::VisibleClipsModel final : public QAbstractListModel {
+public:
+    static constexpr int kMaxWarmSlots = 256;
+
+    explicit VisibleClipsModel(Timeline *timeline)
+        : QAbstractListModel(timeline), m_tl(timeline)
+    {
+        connect(m_tl, &QAbstractItemModel::rowsRemoved, this, [this](const QModelIndex &, int first, int last) {
+            const int removed = last - first + 1;
+            QVector<int> parked;
+            for (int s = 0; s < m_slotToRow.size(); ++s) {
+                const int r = m_slotToRow[s];
+                if (r < 0)
+                    continue;
+                if (r >= first && r <= last) {
+                    m_clipIdToSlot.remove(m_slotToId[s]);
+                    m_warmSlots.removeOne(s);
+                    m_slotToId[s] = 0;
+                    m_slotToRow[s] = -1;
+                    m_slotInView[s] = false;
+                    m_slotDirty[s] = false;
+                    m_freeSlots.append(s);
+                    parked.append(s);
+                } else if (r > last) {
+                    m_slotToRow[s] = r - removed;
+                }
+            }
+            emitRuns(parked, {Timeline::IdRole, Timeline::InViewRole});
+        });
+        connect(m_tl, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex &, int first, int last) {
+            const int added = last - first + 1;
+            for (int &r : m_slotToRow)
+                if (r >= first)
+                    r += added;
+            sync();
+        });
+        connect(m_tl, &QAbstractItemModel::modelReset, this, [this] {
+            // A new sequence/project may reuse clip IDs (e.g. id 1): force full rebind.
+            m_clipIdToSlot.clear();
+            m_warmSlots.clear();
+            m_freeSlots.clear();
+            for (int s = 0; s < m_slotToRow.size(); ++s) {
+                m_slotToRow[s] = -1;
+                m_slotToId[s] = 0;
+                m_slotInView[s] = false;
+                m_slotDirty[s] = false;
+                m_freeSlots.append(s);
+            }
+            sync(true);
+        });
+        connect(m_tl, &QAbstractItemModel::dataChanged, this,
+                [this](const QModelIndex &tlIdx, const QModelIndex &brIdx, const QList<int> &roles) {
+                    if (roles.size() == 1 && roles.first() == Timeline::InViewRole)
+                        return; // setViewRange() calls sync() directly right after
+                    const int first = tlIdx.row(), last = brIdx.row();
+                    const bool mayChangeVis = roles.isEmpty() || roles.contains(Timeline::StartRole)
+                                           || roles.contains(Timeline::DurationRole) || roles.contains(Timeline::TrackRole)
+                                           || roles.contains(Timeline::RowRole);
+                    if (mayChangeVis)
+                        sync();
+                    notifySourceRange(first, last, roles);
+                });
+    }
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_slotToRow.size()); }
+    QHash<int, QByteArray> roleNames() const override { return m_tl->roleNames(); }
+
+    QVariant data(const QModelIndex &idx, int role) const override
+    {
+        if (!idx.isValid() || idx.row() < 0 || idx.row() >= m_slotToRow.size())
+            return {};
+        const int slot = idx.row();
+        if (role == Timeline::InViewRole)
+            return m_slotInView[slot];
+        const int srcRow = m_slotToRow[slot];
+        if (srcRow >= 0 && srcRow < m_tl->m_state.clips.size())
+            return m_tl->data(m_tl->index(srcRow), role);
+        // Safe typed defaults for parked (recycled) slots so QML required properties never warn.
+        switch (role) {
+        case Timeline::IdRole:
+        case Timeline::TrackRole:
+        case Timeline::RowRole:
+        case Timeline::LinkRole:
+        case Timeline::EffectCountRole:
+        case Timeline::SequenceIdRole:
+        case Timeline::SyncOffsetRole:
+        case Timeline::LayoutRole:
+        case Timeline::ChannelModeRole:
+        case Timeline::FxStateRole:
+        case Timeline::TransInLeadRole:
+        case Timeline::TransOutLeadRole:
+            return 0;
+        case Timeline::LabelRole:
+        case Timeline::TransInEaseRole:
+        case Timeline::TransOutEaseRole:
+            return -1;
+        case Timeline::StartRole:
+        case Timeline::InRole:
+        case Timeline::TransInRole:
+        case Timeline::TransOutRole:
+        case Timeline::SourceUsRole:
+        case Timeline::InUsRole:
+        case Timeline::VolumeRole:
+            return 0.0;
+        case Timeline::DurationRole:
+        case Timeline::SpeedRole:
+            return 1.0;
+        case Timeline::HoldRole:
+        case Timeline::GapBeforeRole:
+        case Timeline::GapAfterRole:
+            return -1.0;
+        case Timeline::VideoRole:
+        case Timeline::SelectedRole:
+        case Timeline::PrevRole:
+        case Timeline::NextRole:
+        case Timeline::ReverseRole:
+        case Timeline::KeyframedRole:
+        case Timeline::ThroughRole:
+        case Timeline::InViewRole:
+        case Timeline::OfflineRole:
+            return false;
+        case Timeline::EnabledRole:
+            return true;
+        case Timeline::NameRole:
+        case Timeline::PathRole:
+        case Timeline::KindRole:
+        case Timeline::TransInTypeRole:
+        case Timeline::TransOutTypeRole:
+        case Timeline::SoundTypeRole:
+        case Timeline::SourceNameRole:
+            return QString();
+        case Timeline::BandRole:
+        case Timeline::ShortfallInRole:
+        case Timeline::ShortfallOutRole:
+            return QVariantMap();
+        case Timeline::DuplicatesRole:
+        case Timeline::ClipMarkersRole:
+            return QVariantList();
+        }
+        return {};
+    }
+
+    bool shouldShow(const Clip &c) const
+    {
+        if (m_tl->m_pinnedClipIds.contains(c.id))
+            return true;
+        if (m_tl->m_pinnedTrimLink != 0 && c.link == m_tl->m_pinnedTrimLink && m_tl->m_linkedSelection)
+            return true;
+        if (!m_tl->m_view.contains(c))
+            return false;
+        if (!m_tl->m_rowsShown.isEmpty()) {
+            const int r = m_tl->rowOfTrack(c.track);
+            if (r >= 0 && r < m_tl->m_rowsShown.size() && m_tl->m_rowsShown.at(r) == QLatin1Char('0'))
+                return false;
+        }
+        return true;
+    }
+
+    void sync(bool resetAll = false)
+    {
+        const QVector<Clip> &clips = m_tl->m_state.clips;
+        const int n = int(clips.size());
+        const bool unbounded = m_tl->m_view.from <= -1e17 && m_tl->m_view.to >= 1e17;
+        const int cap = unbounded && n > kMaxWarmSlots ? kMaxWarmSlots : n;
+        QHash<int, int> wantIdToRow;
+        wantIdToRow.reserve(qMin(cap, 256));
+        QVector<int> wantOrder;
+        wantOrder.reserve(qMin(cap, 256));
+        for (int r = 0; r < n && wantOrder.size() < cap; ++r) {
+            const Clip &c = clips.at(r);
+            if (shouldShow(c)) {
+                wantIdToRow.insert(c.id, r);
+                wantOrder.append(r);
+            }
+        }
+        // If pool is massively oversized (e.g. first real setViewRange after unbounded load),
+        // compact immediately so we never keep thousands of idle QML delegates alive.
+        if (m_slotToRow.size() > kMaxWarmSlots + 64 && wantOrder.size() <= kMaxWarmSlots) {
+            beginResetModel();
+            m_slotToRow.clear();
+            m_slotToId.clear();
+            m_slotInView.clear();
+            m_slotDirty.clear();
+            m_clipIdToSlot.clear();
+            m_warmSlots.clear();
+            m_freeSlots.clear();
+            m_slotToRow.reserve(wantOrder.size());
+            m_slotToId.reserve(wantOrder.size());
+            m_slotInView.reserve(wantOrder.size());
+            m_slotDirty.reserve(wantOrder.size());
+            for (int i = 0; i < wantOrder.size(); ++i) {
+                const int r = wantOrder[i];
+                const int id = clips.at(r).id;
+                m_slotToRow.append(r);
+                m_slotToId.append(id);
+                m_slotInView.append(true);
+                m_slotDirty.append(false);
+                m_clipIdToSlot.insert(id, i);
+            }
+            endResetModel();
+            return;
+        }
+        // 1. Reconcile existing slots: clips leaving view stay warm in their exact slot
+        //    (flipping ONLY InViewRole, zero 45-role rebind on back-and-forth scroll/zoom!).
+        QVector<int> flippedInView;
+        QVector<int> reused;
+        for (int s = 0; s < m_slotToRow.size(); ++s) {
+            const int id = m_slotToId[s];
+            if (id <= 0)
+                continue;
+            const auto it = wantIdToRow.constFind(id);
+            if (it != wantIdToRow.constEnd()) {
+                m_slotToRow[s] = *it;
+                if (!m_slotInView[s]) {
+                    m_slotInView[s] = true;
+                    m_warmSlots.removeOne(s);
+                    if (m_slotDirty[s]) {
+                        m_slotDirty[s] = false;
+                        reused.append(s);
+                    } else {
+                        flippedInView.append(s);
+                    }
+                }
+                wantIdToRow.erase(it);
+            } else if (m_slotInView[s]) {
+                m_slotInView[s] = false;
+                m_warmSlots.append(s);
+                flippedInView.append(s);
+            }
+        }
+        // 2. Assign newly visible clips: free slots first, else append up to kMaxWarmSlots,
+        //    else evict the oldest warm LRU slot.
+        QVector<QPair<int, int>> toAppend;
+        if (!wantIdToRow.isEmpty()) {
+            for (const int r : wantOrder) {
+                const int id = clips.at(r).id;
+                if (!wantIdToRow.contains(id))
+                    continue;
+                int s = -1;
+                if (!m_freeSlots.isEmpty()) {
+                    s = m_freeSlots.takeLast();
+                } else if (int(m_slotToRow.size()) + int(toAppend.size()) >= kMaxWarmSlots && !m_warmSlots.isEmpty()) {
+                    s = m_warmSlots.takeFirst();
+                    m_clipIdToSlot.remove(m_slotToId[s]);
+                }
+                if (s >= 0) {
+                    m_slotToRow[s] = r;
+                    m_slotToId[s] = id;
+                    m_slotInView[s] = true;
+                    m_slotDirty[s] = false;
+                    m_clipIdToSlot.insert(id, s);
+                    reused.append(s);
+                } else {
+                    toAppend.append({r, id});
+                }
+            }
+        }
+        if (!flippedInView.isEmpty()) {
+            // Exclude any slot that got evicted+reused in the same sync.
+            if (!reused.isEmpty()) {
+                QSet<int> reusedSet(reused.cbegin(), reused.cend());
+                flippedInView.removeIf([&](int s) { return reusedSet.contains(s); });
+            }
+            emitRuns(flippedInView, {Timeline::InViewRole});
+        }
+        // After modelReset, any slot that stayed parked must still notify QML to hide old clip.
+        if (resetAll && !m_freeSlots.isEmpty()) {
+            QVector<int> freeSorted = m_freeSlots;
+            std::sort(freeSorted.begin(), freeSorted.end());
+            emitRuns(freeSorted, {Timeline::IdRole, Timeline::InViewRole});
+        }
+        if (!reused.isEmpty()) {
+            std::sort(reused.begin(), reused.end());
+            emitRuns(reused, {});
+        }
+        if (!toAppend.isEmpty()) {
+            const int oldN = int(m_slotToRow.size());
+            beginInsertRows({}, oldN, oldN + int(toAppend.size()) - 1);
+            for (int i = 0; i < toAppend.size(); ++i) {
+                const int s = oldN + i;
+                m_slotToRow.append(toAppend[i].first);
+                m_slotToId.append(toAppend[i].second);
+                m_slotInView.append(true);
+                m_slotDirty.append(false);
+                m_clipIdToSlot.insert(toAppend[i].second, s);
+            }
+            endInsertRows();
+        }
+    }
+
+    void trimPool()
+    {
+        // Once the view rests, demote oldest warm slots beyond 64 to free and trim trailing free slots.
+        QVector<int> parked;
+        while (m_warmSlots.size() > 64) {
+            const int s = m_warmSlots.takeFirst();
+            m_clipIdToSlot.remove(m_slotToId[s]);
+            m_slotToId[s] = 0;
+            m_slotToRow[s] = -1;
+            m_slotInView[s] = false;
+            m_slotDirty[s] = false;
+            m_freeSlots.append(s);
+            parked.append(s);
+        }
+        if (!parked.isEmpty()) {
+            std::sort(parked.begin(), parked.end());
+            emitRuns(parked, {Timeline::IdRole, Timeline::InViewRole});
+        }
+        int keep = int(m_slotToRow.size());
+        const int targetFree = 32;
+        int excess = int(m_freeSlots.size()) - targetFree;
+        while (excess > 0 && keep > 0 && m_slotToRow[keep - 1] < 0) {
+            --keep;
+            --excess;
+        }
+        if (keep < m_slotToRow.size()) {
+            beginRemoveRows({}, keep, int(m_slotToRow.size()) - 1);
+            m_slotToRow.resize(keep);
+            m_slotToId.resize(keep);
+            m_slotInView.resize(keep);
+            m_slotDirty.resize(keep);
+            m_freeSlots.removeIf([keep](int s) { return s >= keep; });
+            endRemoveRows();
+        }
+    }
+
+private:
+    void notifySourceRange(int first, int last, const QList<int> &roles)
+    {
+        if (m_slotToRow.isEmpty() || first > last)
+            return;
+        const int span = last - first + 1;
+        QVector<int> hits;
+        if (span <= m_slotToRow.size() && last < m_tl->m_state.clips.size()) {
+            const auto &clips = m_tl->m_state.clips;
+            for (int r = first; r <= last; ++r) {
+                const auto it = m_clipIdToSlot.constFind(clips.at(r).id);
+                if (it != m_clipIdToSlot.constEnd()) {
+                    if (m_slotInView[*it])
+                        hits.append(*it);
+                    else
+                        m_slotDirty[*it] = true;
+                }
+            }
+            if (hits.size() > 1)
+                std::sort(hits.begin(), hits.end());
+        } else {
+            for (int s = 0; s < m_slotToRow.size(); ++s) {
+                const int r = m_slotToRow[s];
+                if (r >= first && r <= last) {
+                    if (m_slotInView[s])
+                        hits.append(s);
+                    else
+                        m_slotDirty[s] = true;
+                }
+            }
+        }
+        emitRuns(hits, roles);
+    }
+
+    void emitRuns(const QVector<int> &slotsList, const QList<int> &roles)
+    {
+        if (slotsList.isEmpty())
+            return;
+        int a = slotsList.first(), b = a;
+        for (int i = 1; i < slotsList.size(); ++i) {
+            if (slotsList[i] == b + 1) {
+                b = slotsList[i];
+            } else {
+                emit dataChanged(index(a), index(b), roles);
+                a = b = slotsList[i];
+            }
+        }
+        emit dataChanged(index(a), index(b), roles);
+    }
+
+    Timeline *m_tl;
+    QVector<int> m_slotToRow;
+    QVector<int> m_slotToId;
+    QVector<bool> m_slotInView;
+    QVector<bool> m_slotDirty;
+    QHash<int, int> m_clipIdToSlot;
+    QList<int> m_warmSlots;
+    QVector<int> m_freeSlots;
+};
+
 Timeline::Timeline(MediaPool *pool, QObject *parent)
-    : QAbstractListModel(parent), m_pool(pool), m_state(TimelineState::makeDefault())
+    : QAbstractListModel(parent), m_pool(pool), m_state(TimelineState::makeDefault()), m_visibleModel(new VisibleClipsModel(this))
 {
     m_sequences.append({1, tr("Sequence 01"), m_state});
     m_open = {1};
     // selection() is read by hundreds of bindings: built once per change.
     // Connected first, so it's cleared before any of them reads it.
-    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; });
+    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; m_selectionSummaryValid = false; });
     // What the panels' per-frame reads (propertiesKey, clipParts) can reuse
     // until something they show may have changed.
     const auto bump = [this] { ++m_revision; };
@@ -403,6 +794,41 @@ QHash<int, QByteArray> Timeline::roleNames() const
             {GapBeforeRole, "gapBefore"}, {GapAfterRole, "gapAfter"}};
 }
 
+QAbstractItemModel *Timeline::visibleClips() const
+{
+    return m_visibleModel;
+}
+
+void Timeline::setRowsShown(const QString &rowsShown)
+{
+    if (m_rowsShown == rowsShown)
+        return;
+    m_rowsShown = rowsShown;
+    if (m_visibleModel)
+        m_visibleModel->sync();
+}
+
+void Timeline::setPinnedClips(const QVariantList &ids, int trimLink)
+{
+    QSet<int> next;
+    next.reserve(ids.size());
+    for (const QVariant &v : ids)
+        if (const int id = v.toInt(); id > 0)
+            next.insert(id);
+    if (next == m_pinnedClipIds && trimLink == m_pinnedTrimLink)
+        return;
+    m_pinnedClipIds = std::move(next);
+    m_pinnedTrimLink = trimLink;
+    if (m_visibleModel)
+        m_visibleModel->sync();
+}
+
+void Timeline::trimVisiblePool()
+{
+    if (m_visibleModel)
+        m_visibleModel->trimPool();
+}
+
 void Timeline::setViewRange(double from, double to, double minFrames, double wideFrames)
 {
     const ViewRange was = m_view;
@@ -422,6 +848,8 @@ void Timeline::setViewRange(double from, double to, double minFrames, double wid
             first = -1;
         }
     }
+    if (m_visibleModel)
+        m_visibleModel->sync();
 }
 
 void Timeline::setDuplicateMarkers(bool on)
@@ -1101,12 +1529,15 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                         || next.settings.workingColorSpace != m_state.settings.workingColorSpace
                         || next.settings.colorFromClip != m_state.settings.colorFromClip;
     const bool tracksDiffer = next.tracks != m_state.tracks || next.submixes != m_state.submixes;
+    const bool clipsShared = next.clips.isSharedWith(m_state.clips);
 
     // Most edits (a value, a trim, a drag step) keep every clip in its row:
     // then rows match by position, without hashing every clip's id.
-    bool sameRows = next.clips.size() == m_state.clips.size();
-    for (int i = 0; sameRows && i < next.clips.size(); ++i)
-        sameRows = next.clips.at(i).id == m_state.clips.at(i).id;
+    bool sameRows = clipsShared || next.clips.size() == m_state.clips.size();
+    if (!clipsShared) {
+        for (int i = 0; sameRows && i < next.clips.size(); ++i)
+            sameRows = next.clips.at(i).id == m_state.clips.at(i).id;
+    }
     QHash<int, int> nextRows;
     if (!sameRows)
         for (int i = 0; i < next.clips.size(); ++i)
@@ -1120,14 +1551,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     }
     m_applying = true;
     // An edit that leaves every clip where it was (a value, an effect, a
-    // label) can't change neighbours, through edits or duplicates: the
-    // derived pass was a third of each such edit on a 2,040-clip sequence.
-    // A new frame rate changes every clip's room in its media too.
-    bool placementChanged = tracksDiffer || format;
-    // What a placement change can reach: clips on the tracks it touched,
-    // its linked partners and (duplicate markers) clips of the same file.
-    // Removed or added clips, a track or format change: everything.
-    bool everyDerived = tracksDiffer || format;
+    // label, or an empty track added without touching clips) can't change
+    // neighbours, through edits or duplicates.
+    bool placementChanged = format || (tracksDiffer && !clipsShared);
+    bool everyDerived = format || (tracksDiffer && !clipsShared);
     QSet<int> touchedTracks, touchedLinks;
     QSet<QString> touchedPaths;
     const auto touch = [&](const Clip &c) {
@@ -1230,6 +1657,32 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         runFirst = runLast = row;
         runRoles = roles;
     };
+    if (clipsShared) {
+        if (tracksDiffer) {
+            // Clips are untouched (shared CoW buffer): precompute per-track roles in O(tracks)
+            // instead of comparing all N clips element-by-element.
+            QVector<QList<int>> trackRoles(tracksBefore.size());
+            bool anyTrackRole = false;
+            for (int t = 0; t < tracksBefore.size(); ++t) {
+                QList<int> roles;
+                if (rowsBefore.at(t) != rowOfTrack(t))
+                    roles << RowRole;
+                if (keyframesOf(tracksBefore, t) != keyframesOf(m_state.tracks, t))
+                    roles << BandRole;
+                if (!roles.isEmpty()) {
+                    trackRoles[t] = std::move(roles);
+                    anyTrackRole = true;
+                }
+            }
+            if (anyTrackRole) {
+                for (int row = 0; row < m_state.clips.size(); ++row) {
+                    const int t = m_state.clips.at(row).track;
+                    if (t >= 0 && t < trackRoles.size() && !trackRoles.at(t).isEmpty())
+                        announce(row, trackRoles.at(t));
+                }
+            }
+        }
+    } else {
     for (int row = 0; row < m_state.clips.size(); ++row) {
         const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(m_state.clips.at(row).id));
         if (!sameRows)
@@ -1261,6 +1714,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             m_state.clips[row] = updated;
             announce(row, roles);
         }
+    }
     }
     flushRun();
     QVector<Clip> added;
@@ -1317,9 +1771,20 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 m_derived.insert(it.key(), std::move(it.value()));
         }
         m_applying = false;
-        for (int row : moved)
-            emit dataChanged(index(row), index(row), {PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
-                                                           ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole});
+        if (!moved.isEmpty()) {
+            static const QList<int> derivedRoles{PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
+                                                 ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole};
+            int a = moved.first(), b = a;
+            for (int i = 1; i < moved.size(); ++i) {
+                if (moved[i] == b + 1)
+                    b = moved[i];
+                else {
+                    emit dataChanged(index(a), index(b), derivedRoles);
+                    a = b = moved[i];
+                }
+            }
+            emit dataChanged(index(a), index(b), derivedRoles);
+        }
     }
 
     QSet<int> selection = m_selection;
@@ -1376,16 +1841,21 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     TimelineState next = m_state;
     apply(next);
     keepLockedClips(next);
-    // Guarantee no edit can leave a zero-length clip behind (#71).
-    next.clips.removeIf([](const Clip &c) { return c.duration <= 0; });
+    // Guarantee no edit can leave a zero-length clip behind (#71) without
+    // detaching a shared CoW clips buffer on track/marker-only edits.
+    const bool clipsShared = next.clips.isSharedWith(m_state.clips);
+    if (!clipsShared && std::any_of(next.clips.cbegin(), next.clips.cend(), [](const Clip &c) { return c.duration <= 0; }))
+        next.clips.removeIf([](const Clip &c) { return c.duration <= 0; });
     next.assignMarkerIds();
-    next.applyRove(m_state);
+    if (!clipsShared)
+        next.applyRove(m_state);
     const bool same = next == m_state;
     if (same && !m_forceDuck)
         return false;
     // Compared again only when ducking may have changed something (it was
     // a second full compare of every clip on every drag step).
-    const bool ducked = !m_skipAutoDuck && updateAutoDuck(next);
+    const bool needDuck = !m_skipAutoDuck && (!clipsShared || m_hasAutoDuck || m_forceDuck);
+    const bool ducked = needDuck && updateAutoDuck(next);
     m_forceDuck = false;
     if (ducked ? next == m_state : same)
         return false;
@@ -6775,6 +7245,7 @@ bool Timeline::updateAutoDuck(TimelineState &next)
             if (const auto it = volume->strings.constFind(kAutoDuck); it != volume->strings.constEnd())
                 groups[it->toString()].append(clip.id);
     }
+    m_hasAutoDuck = !groups.isEmpty();
     if (groups.isEmpty())
         return false;
     // Settings strings parsed once each (every edit parsed every group's).
@@ -11741,6 +12212,37 @@ QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 }
 
 // ---- Selection --------------------------------------------------------------------
+
+void Timeline::ensureSelectionSummary() const
+{
+    if (m_selectionSummaryValid)
+        return;
+    m_selectionSummaryValid = true;
+    m_firstSelVideo = 0;
+    m_firstSelAudio = 0;
+    m_singleSelTitle = 0;
+    if (m_selection.isEmpty())
+        return;
+    int titleCount = 0;
+    for (const Clip &clip : m_state.clips) {
+        if (!m_selection.contains(clip.id))
+            continue;
+        if (clip.video && m_firstSelVideo == 0)
+            m_firstSelVideo = clip.id;
+        else if (!clip.video && m_firstSelAudio == 0)
+            m_firstSelAudio = clip.id;
+        if (clip.kind == QLatin1String("title")) {
+            ++titleCount;
+            m_singleSelTitle = titleCount == 1 ? clip.id : 0;
+        }
+        if (m_firstSelVideo && m_firstSelAudio && titleCount >= 2)
+            break;
+    }
+}
+
+int Timeline::firstSelectedVideo() const { ensureSelectionSummary(); return m_firstSelVideo; }
+int Timeline::firstSelectedAudio() const { ensureSelectionSummary(); return m_firstSelAudio; }
+int Timeline::singleSelectedTitle() const { ensureSelectionSummary(); return m_singleSelTitle; }
 
 void Timeline::setSelection(QSet<int> ids)
 {

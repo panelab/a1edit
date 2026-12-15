@@ -829,25 +829,27 @@ void Exporter::rgbaToNv12(const uchar *rgba, QSize size, uchar *nv12)
     const int w = size.width(), h = size.height();
     const qsizetype stride = qsizetype(w) * 4;
     uchar *chroma = nv12 + qsizetype(w) * h;
-    // The same sums as nv12.frag, in floats, rounded to the nearest code.
-    const auto code = [](float v) { return uchar(std::clamp(int(v * 255.0f + 0.5f), 0, 255)); };
+    // Exact 16-bit integer fixed-point BT.709 studio swing (matches nv12.frag to +/-1 LSB,
+    // zero floating-point ops, auto-vectorizes cleanly across rows).
     parallelFor(h / 2, qint64(w) * h, [&](int from, int to) {
         for (int r = from; r < to; ++r) {
             for (int y = 2 * r; y < 2 * r + 2; ++y) {
-                const uchar *in = rgba + y * stride;
+                const uchar *in = rgba + qsizetype(y) * stride;
                 uchar *out = nv12 + qsizetype(y) * w;
                 for (int x = 0; x < w; ++x, in += 4)
-                    out[x] = code((16.0f + 219.0f * (0.2126f * in[0] + 0.7152f * in[1] + 0.0722f * in[2]) / 255.0f) / 255.0f);
+                    out[x] = uchar((11966 * in[0] + 40254 * in[1] + 4064 * in[2] + (16 << 16) + 32768) >> 16);
             }
             const uchar *top = rgba + qsizetype(2 * r) * stride, *bottom = top + stride;
             uchar *out = chroma + qsizetype(r) * w;
             for (int x = 0; x < w; x += 2) {
-                float c[3];
-                for (int k = 0; k < 3; ++k)
-                    c[k] = (top[x * 4 + k] + top[x * 4 + 4 + k] + bottom[x * 4 + k] + bottom[x * 4 + 4 + k]) / (4.0f * 255.0f);
-                const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-                out[x] = code((128.0f + 224.0f * (c[2] - luma) / 1.8556f) / 255.0f);
-                out[x + 1] = code((128.0f + 224.0f * (c[0] - luma) / 1.5748f) / 255.0f);
+                const int o = x * 4;
+                const int r4 = top[o] + top[o + 4] + bottom[o] + bottom[o + 4];
+                const int g4 = top[o + 1] + top[o + 5] + bottom[o + 1] + bottom[o + 5];
+                const int b4 = top[o + 2] + top[o + 6] + bottom[o + 2] + bottom[o + 6];
+                const int u = 128 + ((-1649 * r4 - 5549 * g4 + 7198 * b4 + 32768) >> 16);
+                const int v = 128 + ((7198 * r4 - 6538 * g4 - 660 * b4 + 32768) >> 16);
+                out[x] = uchar(std::clamp(u, 0, 255));
+                out[x + 1] = uchar(std::clamp(v, 0, 255));
             }
         }
     });
@@ -4016,7 +4018,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         };
         if (!audioOnly) {
             Compositor compositor(renderOptions);
-            QByteArray rgba;
+            QByteArray rgba, nv12Buf;
             const int bytesPerPixel = deep ? 8 : 4;
             // The sequence frame on screen at an output frame's time.
             const auto frameAt = [&](qint64 index) {
@@ -4150,13 +4152,16 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 if (ffmpeg.state() != QProcess::Running)
                     return stopped();
                 if (nv12) {
-                    // A frame the CPU drew is converted here, as the GPU would have.
+                    const qsizetype nv12Bytes = qsizetype(rendered.width()) * rendered.height() * 3 / 2;
+                    // A frame the CPU drew is converted into a reused buffer, as the GPU would have.
                     if (!drawn) {
-                        QByteArray converted(qsizetype(rendered.width()) * rendered.height() * 3 / 2, Qt::Uninitialized);
-                        rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(converted.data()));
-                        rgba = std::move(converted);
+                        if (nv12Buf.size() != nv12Bytes)
+                            nv12Buf.resize(nv12Bytes);
+                        rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(nv12Buf.data()));
+                        ffmpeg.write(nv12Buf.constData(), nv12Bytes);
+                    } else {
+                        ffmpeg.write(rgba.constData(), nv12Bytes);
                     }
-                    ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * 3 / 2);
                 } else {
                     ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * bytesPerPixel);
                 }

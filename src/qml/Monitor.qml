@@ -96,8 +96,7 @@ Item {
         Ui.directManipulation = mode
         if (mode !== "crop" || isSource)
             return
-        const picked = timeline.selection.filter(id => timeline.clipIsVideo(id))
-        const id = picked.length > 0 ? picked[0] : timeline.topVideoClipAt(program.position)
+        const id = timeline.firstSelectedVideo || timeline.topVideoClipAt(program.position)
         if (!id)
             return
         const c = timeline.clip(id)
@@ -228,8 +227,7 @@ Item {
     // Controls or unassigned, drawn right in the picture. Ellipse and Rectangle
     // drag out the box (a click makes a centered one); the Pen clicks points.
     function opacityMaskTarget() {
-        const picked = timeline.selection.filter(id => timeline.clipIsVideo(id))
-        return picked.length > 0 ? picked[0] : timeline.topVideoClipAt(program.position)
+        return timeline.firstSelectedVideo || timeline.topVideoClipAt(program.position)
     }
     // A point in this item to the layer's fractions (maskOverlay.toLayer's
     // maths, for a clip that isn't the overlay's).
@@ -2255,8 +2253,7 @@ Item {
                 // the pointer reaches the bar, -1 until then.
                 property real share: -1
                 function update() {
-                    const ids = monitor.isSource ? [] : timeline.selection.filter(id => timeline.clipKind(id) === "title")
-                    clipId = ids.length === 1 ? ids[0] : 0
+                    clipId = monitor.isSource ? 0 : timeline.singleSelectedTitle
                     range = clipId ? timeline.rollRange(clipId) : ({})
                     share = -1
                 }
@@ -2528,7 +2525,7 @@ Item {
                     }
                     return false
                 }
-                visible: !monitor.isSource && !program.playing && !Ui.trimMode && clipId > 0 && (drawing || (info.shape > 0 && (timeline.selection.indexOf(clipId) >= 0 || clipId === timeline.styleClipId)))
+                visible: !monitor.isSource && !program.playing && !Ui.trimMode && clipId > 0 && (drawing || (info.shape > 0 && ((timeline.selectionCount, timeline.isSelected(clipId)) || clipId === timeline.styleClipId)))
                 function refresh() {
                     if (program.playing && !drawing)
                         return // hidden while playing; refreshed when it stops
@@ -3352,7 +3349,7 @@ Item {
                 objectName: "monitorAlignBar"
                 readonly property var graphics: Ui.panelItems ? Ui.panelItems.graphics : null
                 visible: !monitor.isSource && !program.playing && graphics !== null && graphics !== undefined
-                         && graphics.graphicId !== 0 && timeline.selection.indexOf(graphics.graphicId) >= 0
+                         && graphics.graphicId !== 0 && (timeline.selectionCount, timeline.isSelected(graphics.graphicId))
                 anchors.horizontalCenter: view.horizontalCenter
                 anchors.top: view.top
                 anchors.topMargin: 8
@@ -3453,7 +3450,7 @@ Item {
                 id: overlay
                 objectName: monitor.isSource ? "" : "transformOverlay"
                 readonly property bool wanted: !monitor.isSource && Ui.tool === "select" && !program.playing
-                                               && timeline.selection.length > 0 && timeline.selection.length <= 2
+                                               && timeline.selectionCount > 0 && timeline.selectionCount <= 2
                 property int clipId: 0
                 property var bounds: ({})
                 function refresh() {

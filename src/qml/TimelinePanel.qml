@@ -58,7 +58,7 @@ Item {
     readonly property var hostWindow: Window.window
     // Once the view rests, clips that left it drop their content.
     signal sweepContent()
-    Timer { id: sweepTimer; interval: 700; onTriggered: tl.sweepContent() }
+    Timer { id: sweepTimer; interval: 700; onTriggered: { tl.sweepContent(); timeline.trimVisiblePool() } }
     onPpfChanged: {
         sweepTimer.restart()
         pushViewRange()
@@ -94,9 +94,16 @@ Item {
     // Track rows keyed by track: a mute, solo or volume change updates the
     // headers and lanes in place instead of rebuilding every one.
     KeyedListModel { id: trackModel; keyProperty: "index"; values: tl.tracks }
-    // Marker lines and caption blocks, keyed the same way: one marker or
-    // caption edit touches its own item only.
-    KeyedListModel { id: markerLineModel; keyProperty: "frame"; values: timeline.markers }
+    // Marker lines filtered to the cull span (as captionBlockModel does), so zooming
+    // or scrolling with 150+ markers only moves the few markers in view.
+    KeyedListModel {
+        id: markerLineModel
+        keyProperty: "frame"
+        values: {
+            const from = tl.cullLeft / tl.ppf, to = tl.cullRight / tl.ppf
+            return timeline.markers.filter(m => m.frame >= from && m.frame <= to)
+        }
+    }
     // Only the caption blocks in view (with the clips' cull margin, moved in
     // 256 px steps): a transcript's caption track is thousands of blocks,
     // each re-placed on every zoom step. Nothing while the track is hidden.
@@ -188,6 +195,7 @@ Item {
         }
         return s
     }
+    onRowsShownChanged: timeline.setRowsShown(rowsShown)
     // The caption track's top, above the video tracks.
     readonly property real captionY: splitY + videoLift - videoStack
     // Where the audio tracks end: the submixes and the Mix follow.
@@ -222,7 +230,10 @@ Item {
             timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
         })
     }
-    Component.onCompleted: timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+    Component.onCompleted: {
+        timeline.setRowsShown(rowsShown)
+        timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+    }
     Connections {
         target: timeline
         function onModelReset() { tl.pushViewRange() }
@@ -292,6 +303,20 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    function syncPinnedClips() {
+        const ids = []
+        if (dragIds && dragIds.length)
+            for (const id of dragIds) ids.push(id)
+        if (trimId > 0)
+            ids.push(trimId)
+        for (const k in rippleFollowers)
+            if (rippleFollowers[k]) ids.push(Number(k))
+        timeline.setPinnedClips(ids, trimLink)
+    }
+    onDragIdsChanged: syncPinnedClips()
+    onTrimIdChanged: syncPinnedClips()
+    onTrimLinkChanged: syncPinnedClips()
+    onRippleFollowersChanged: syncPinnedClips()
     // Clip ids being dragged, as a set: each clip asks whether it's one.
     readonly property var dragSet: { const m = {}; for (const id of dragIds) m[id] = true; return m }
     // Escape during a drag cancels it: the release that follows is ignored.
@@ -1071,9 +1096,11 @@ Item {
                     }
                 }
                 RowLayout {
-                spacing: 4
+                Layout.fillWidth: true
+                spacing: tl.width < 560 ? 2 : 4
                 IconButton {
                     objectName: "nestSequencesButton"
+                    visible: tl.width >= 540
                     chip: true; icon: "insertNest"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
                     tip: timeline.nestSequences ? qsTr("Insert and overwrite sequences as nests (click for individual clips)")
                                                 : qsTr("Insert and overwrite sequences as individual clips (click for nests)")
@@ -1095,6 +1122,7 @@ Item {
                 // Caption track options: show them, pick the active track, add one.
                 IconButton {
                     objectName: "captionOptionsButton"
+                    visible: tl.width >= 520
                     text: "CC"; tint: Style.textDim; implicitHeight: 22
                     tip: qsTr("Caption Track Options")
                     onClicked: captionOptionsMenu.popup(this, 0, height)
@@ -1143,7 +1171,7 @@ Item {
                 IconButton { objectName: "timelineZoomOut"; text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
                     objectName: "timelineZoomSlider"
-                    Layout.preferredWidth: tl.width < 560 ? 48 : tl.width < 700 ? 84 : 120
+                    Layout.preferredWidth: tl.width < 540 ? 32 : tl.width < 600 ? 48 : tl.width < 700 ? 84 : 120
                     from: Math.log(tl.minPpf)
                     to: Math.log(80)
                     value: Math.log(Ui.pxPerFrame)
@@ -1888,7 +1916,7 @@ Item {
                     }
 
                     Instantiator {
-                        model: timeline
+                        model: timeline.visibleClips
                         // Each clip sits in its half, which clips it.
                         delegate: TimelineClip { panel: tl; parent: !near ? null : isVideo ? videoFront.inner : audioFront.inner }
                     }
@@ -2835,6 +2863,142 @@ Item {
         PMenuItem { command: "clip.removeTransitions" }
         PMenuItem { command: "sequence.renderSelection" }
         PMenuItem { command: "window.effectControls" }
+    }
+    // Shared track header menus (one instance for all tracks instead of two
+    // per TrackHeader, cutting addTrack() and track-height updates dramatically).
+    function openTrackMenu(hdr) {
+        trackHeaderMenu.headerItem = hdr
+        trackHeaderMenu.track = hdr ? hdr.track : ({})
+        trackHeaderMenu.popup()
+    }
+    function openTrackKeyframeMenu(hdr) {
+        trackKeyframeMenu.headerItem = hdr
+        trackKeyframeMenu.track = hdr ? hdr.track : ({})
+        trackKeyframeMenu.keyframeMode = hdr ? hdr.keyframeMode : ""
+        trackKeyframeMenu.popup()
+    }
+    PMenu {
+        id: trackHeaderMenu
+        property Item headerItem: null
+        property var track: ({})
+        PMenuItem { text: qsTr("Rename"); onTriggered: if (trackHeaderMenu.headerItem) trackHeaderMenu.headerItem.editName() }
+        PMenuSeparator {}
+        PMenuItem { text: qsTr("Select All on Track"); onTriggered: { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectTrack(trackHeaderMenu.track.index) } }
+        PMenuItem { text: qsTr("Select Transitions on Track"); onTriggered: { const list = timeline.transitionsOnTrack(trackHeaderMenu.track.index); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null } }
+        PMenuItem { text: qsTr("Close Gaps on This Track"); onTriggered: timeline.closeGapsOnTrack(trackHeaderMenu.track.index) }
+        PMenuSeparator {}
+        PMenuItem { text: qsTr("Add Track"); onTriggered: timeline.addTrack(trackHeaderMenu.track.video) }
+        PMenuItem { command: "sequence.addTracks" }
+        PMenuItem { text: qsTr("Delete Track"); onTriggered: timeline.deleteTracks([trackHeaderMenu.track.index]) }
+        PMenuItem { command: "sequence.deleteTracks" }
+        PMenuItem { command: "sequence.deleteEmptyTracks" }
+        PMenuItem { command: "sequence.addSubmix"; visible: trackHeaderMenu.track.video === false; height: visible ? implicitHeight : 0 }
+        PMenuSeparator {}
+        PMenuItem { objectName: "toggleTargetedOutput"; visible: trackHeaderMenu.track.video === true; height: visible ? implicitHeight : 0; text: qsTr("Toggle Track Output for All Targeted Video Tracks"); onTriggered: timeline.toggleTargetedFlag(true, "hidden") }
+        PMenuItem { objectName: "toggleTargetedMute"; visible: trackHeaderMenu.track.video === false; height: visible ? implicitHeight : 0; text: qsTr("Toggle Mute for All Targeted Audio Tracks"); onTriggered: timeline.toggleTargetedFlag(false, "muted") }
+        PMenuItem { objectName: "toggleTargetedSolo"; visible: trackHeaderMenu.track.video === false; height: visible ? implicitHeight : 0; text: qsTr("Toggle Solo for All Targeted Audio Tracks"); onTriggered: timeline.toggleTargetedFlag(false, "solo") }
+        PMenuSeparator {}
+        PMenuItem { text: trackHeaderMenu.track.locked ? qsTr("Unlock Track") : qsTr("Lock Track"); onTriggered: timeline.setTrackFlag(trackHeaderMenu.track.index, "locked", !trackHeaderMenu.track.locked) }
+        PMenuItem {
+            objectName: "styleOmitItem"
+            visible: trackHeaderMenu.track.video === true; height: visible ? implicitHeight : 0
+            text: qsTr("Omit from Sequence Style")
+            checkable: true
+            checked: trackHeaderMenu.track.styleOmit === true
+            onTriggered: timeline.setTrackFlag(trackHeaderMenu.track.index, "styleOmit", checked)
+        }
+        PMenuItem {
+            objectName: "freezeTrackItem"
+            visible: trackHeaderMenu.track.video === false
+            height: visible ? implicitHeight : 0
+            enabled: trackHeaderMenu.track.frozen === true || (!clipOps.busy && trackHeaderMenu.track.kind !== "5.1" && trackHeaderMenu.track.kind !== "adaptive" && trackHeaderMenu.track.empty === false)
+            text: trackHeaderMenu.track.frozen === true ? qsTr("Unfreeze Track") : qsTr("Freeze Track")
+            onTriggered: {
+                if (trackHeaderMenu.track.frozen === true) {
+                    clipOps.unfreezeTrack(trackHeaderMenu.track.index)
+                    return
+                }
+                const base = typeof project !== "undefined" && project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/"))
+                           : typeof prefs !== "undefined" ? prefs.cacheDirectory : ""
+                clipOps.freezeTrackLater(trackHeaderMenu.track.index, base + "/Frozen Tracks")
+            }
+        }
+        PMenuItem {
+            objectName: "audioDescriptionTrack"
+            visible: trackHeaderMenu.track.video === false
+            height: visible ? implicitHeight : 0
+            text: qsTr("Audio Description Track")
+            checkable: true
+            checked: trackHeaderMenu.opened ? trackHeaderMenu.track.description === true : tl.tracks.some(t => t.description === true)
+            onTriggered: timeline.setTrackFlag(trackHeaderMenu.track.index, "description", checked)
+        }
+        PMenuItem { text: qsTr("Sync Lock"); checkable: true; checked: trackHeaderMenu.track.syncLock !== false; onTriggered: timeline.setTrackFlag(trackHeaderMenu.track.index, "syncLock", checked) }
+        PMenuItem { text: qsTr("Target for Edits"); onTriggered: timeline.setTarget(trackHeaderMenu.track.index) }
+        PMenuSeparator {}
+        PMenuItem { text: trackHeaderMenu.track.height > 0 ? qsTr("Collapse Track") : qsTr("Expand Track"); onTriggered: timeline.setTrackHeight(trackHeaderMenu.track.index, trackHeaderMenu.track.height > 0 ? 0 : Math.round(tl.trackHeight * 2.4)) }
+        PMenuItem { command: "sequence.expandTracks" }
+        PMenuItem { command: "sequence.minimizeTracks" }
+        PMenuSeparator {}
+        PMenuItem { text: trackHeaderMenu.track.video ? qsTr("Customize Video Header…") : qsTr("Customize Audio Header…"); onTriggered: Ui.run(trackHeaderMenu.track.video ? "timeline.customizeVideoHeader" : "timeline.customizeAudioHeader") }
+    }
+    PMenu {
+        id: trackKeyframeMenu
+        objectName: "trackKeyframeMenu"
+        property Item headerItem: null
+        property var track: ({})
+        property string keyframeMode: ""
+        property var choices: []
+        onAboutToShow: choices = track.index !== undefined ? timeline.trackBandChoices(track.index) : []
+        onClosed: choices = []
+        PMenuItem {
+            text: trackKeyframeMenu.track.video ? qsTr("Clip Keyframes (Opacity)") : qsTr("Clip Keyframes (Volume)")
+            checkable: true
+            checked: trackKeyframeMenu.keyframeMode === ""
+            onTriggered: timeline.setTrackKeyframes(trackKeyframeMenu.track.index, "")
+        }
+        Instantiator {
+            model: trackKeyframeMenu.choices
+            delegate: PMenu {
+                id: trackEffectMenu
+                required property var modelData
+                title: modelData.name
+                Repeater {
+                    model: trackEffectMenu.modelData.params
+                    PMenuItem {
+                        required property var modelData
+                        objectName: "trackBand:" + modelData.spec
+                        text: modelData.label
+                        checkable: true
+                        checked: modelData.shown
+                        onTriggered: timeline.setTrackKeyframes(trackKeyframeMenu.track.index, modelData.spec)
+                    }
+                }
+            }
+            onObjectAdded: (index, object) => trackKeyframeMenu.insertMenu(1 + index, object)
+            onObjectRemoved: (index, object) => trackKeyframeMenu.removeMenu(object)
+        }
+        PMenuItem {
+            visible: trackKeyframeMenu.track.video === false
+            height: visible ? implicitHeight : 0
+            text: qsTr("Track Keyframes (Volume)")
+            checkable: true
+            checked: trackKeyframeMenu.keyframeMode === "track"
+            onTriggered: timeline.setTrackKeyframes(trackKeyframeMenu.track.index, "track")
+        }
+        PMenuItem {
+            visible: trackKeyframeMenu.track.video === false
+            height: visible ? implicitHeight : 0
+            text: qsTr("Track Keyframes (Panner: Balance)")
+            checkable: true
+            checked: trackKeyframeMenu.keyframeMode === "trackPan"
+            onTriggered: timeline.setTrackKeyframes(trackKeyframeMenu.track.index, "trackPan")
+        }
+        PMenuItem {
+            text: qsTr("Hide Keyframes")
+            checkable: true
+            checked: trackKeyframeMenu.keyframeMode === "none"
+            onTriggered: timeline.setTrackKeyframes(trackKeyframeMenu.track.index, "none")
+        }
     }
     // Show Clip Keyframes for one clip (its fx badge, as Premiere's): the
     // track's own choice, or any keyframable number of its effects.
