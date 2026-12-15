@@ -1,17 +1,9 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// Premiere's Marker dialog: name, In and duration as timecode, comments and
-// the marker color. Previous and Next step through the markers without
-// closing, saving the one being left.
 PDialog {
-    id: dialog
-    title: clipId > 0 ? qsTr("Clip Marker @ %1").arg(timeline.timecode(clipAt)) : qsTr("Marker @ %1").arg(timeline.timecode(frame))
-    width: 500
+    id: dialog; title: clipId > 0 ? qsTr("Clip Marker @ %1").arg(timeline.timecode(clipAt)) : qsTr("Marker @ %1").arg(timeline.timecode(frame)); width: 500
     property real frame: -1
-    // A clip marker: its clip (0 for a sequence marker), where it sits in
-    // the sequence, and `frame` is its source frame.
     property int clipId: 0
     property real clipAt: 0
     property int color: 0
@@ -20,11 +12,9 @@ PDialog {
         return { "Comment": qsTr("Comment Marker"), "Chapter": qsTr("Chapter Marker"), "Segmentation": qsTr("Segmentation Marker"),
                  "Web Link": qsTr("Web Link"), "Flash Cue": qsTr("Flash Cue Point"), "Color Reference": qsTr("Color Reference Marker") }[type] || type
     }
-
     function openFor(at) {
         const marker = timeline.markers.find(m => m.frame === at)
-        if (!marker)
-            return
+        if (!marker) return
         clipId = 0
         load(marker)
         open()
@@ -44,8 +34,7 @@ PDialog {
     }
     function openForClip(id, sourceFrame) {
         const marker = timeline.clipMarkerList(id).find(m => m.frame === sourceFrame)
-        if (!marker)
-            return
+        if (!marker) return
         clipId = id
         clipAt = marker.at
         frame = marker.frame
@@ -56,7 +45,6 @@ PDialog {
         nameField.forceActiveFocus()
         nameField.selectAll()
     }
-    // Writes the fields back; returns the frame the marker now sits on.
     function save() {
         if (clipId > 0) {
             timeline.editClipMarker(clipId, frame, nameField.text, commentField.text, color)
@@ -77,18 +65,13 @@ PDialog {
             program.seek(next)
         }
     }
-
     GridLayout {
-        width: parent.width
-        columns: 2
-        rowSpacing: 10
-        columnSpacing: 12
+        width: parent.width; columns: 2; rowSpacing: 10; columnSpacing: 12
         Label { text: qsTr("Name") }
         PTextField { id: nameField; Layout.fillWidth: true; implicitHeight: 26; placeholderText: qsTr("Marker name") }
         Label { text: qsTr("In"); visible: dialog.clipId === 0 }
         RowLayout {
-            visible: dialog.clipId === 0
-            spacing: 18
+            visible: dialog.clipId === 0; spacing: 18
             PTextField { id: inField; Layout.preferredWidth: 104; implicitHeight: 26; font.features: { "tnum": 1 } }
             Label { text: qsTr("Duration"); Layout.preferredWidth: -1 }
             PTextField { id: durationField; Layout.preferredWidth: 104; implicitHeight: 26; font.features: { "tnum": 1 } }
@@ -96,41 +79,23 @@ PDialog {
         }
         Label { text: qsTr("Comments"); Layout.alignment: Qt.AlignRight | Qt.AlignTop; Layout.topMargin: 6 }
         Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 84
-            color: Style.field
-            radius: Style.radius
+            Layout.fillWidth: true; Layout.preferredHeight: 84; color: Style.field; radius: Style.radius
             border.color: commentField.activeFocus ? Style.focus : Style.fieldBorder
             ScrollView {
                 WheelScroller {}
-                anchors.fill: parent
-                anchors.margins: 1
+                anchors.fill: parent; anchors.margins: 1
                 TextArea {
-                    id: commentField
-                    // The app's own context menu, not Qt's default (Ui.openTextMenu).
-                    ContextMenu.menu: null
+                    id: commentField; ContextMenu.menu: null
                     ContextMenu.onRequested: (position) => Ui.openTextMenu(commentField, position)
-                    wrapMode: TextEdit.Wrap
-                    color: Style.text
-                    selectionColor: Style.selection
-                    font.family: Style.font
-                    font.pixelSize: Style.body
-                    leftPadding: 7
-                    rightPadding: 7
-                    topPadding: 5
-                    background: null
-                    placeholderText: qsTr("Notes for this marker")
-                    placeholderTextColor: Style.textFaint
+                    wrapMode: TextEdit.Wrap; color: Style.text; selectionColor: Style.selection; font.family: Style.font; font.pixelSize: Style.body; leftPadding: 7
+                    rightPadding: 7; topPadding: 5; background: null; placeholderText: qsTr("Notes for this marker"); placeholderTextColor: Style.textFaint
                     Keys.onEscapePressed: dialog.close()
                 }
             }
         }
         Label { text: qsTr("Marker Type"); visible: dialog.clipId === 0 }
         PComboBox {
-            id: typeBox
-            visible: dialog.clipId === 0
-            objectName: "markerType"
-            Layout.preferredWidth: 200
+            id: typeBox; visible: dialog.clipId === 0; objectName: "markerType"; Layout.preferredWidth: 200
             model: dialog.types.map(t => dialog.typeName(t))
         }
         Label { text: qsTr("URL"); visible: typeBox.currentIndex === 3 && dialog.clipId === 0 }
@@ -146,30 +111,15 @@ PDialog {
                     id: swatchItem
                     required property int index
                     readonly property bool chosen: dialog.color === index
-                    width: 24
-                    height: 24
-                    // Ring around the chosen color, inset swatch inside it.
+                    width: 24; height: 24
                     Rectangle {
-                        anchors.fill: parent
-                        radius: 5
-                        color: "transparent"
-                        border.width: 2
+                        anchors.fill: parent; radius: 5; color: "transparent"; border.width: 2
                         border.color: swatchItem.chosen ? Style.text : swatch.containsMouse || swatchItem.activeFocus ? Style.textFaint : "transparent"
                     }
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 16
-                        height: 16
-                        radius: 3
-                        color: Style.markerColor(swatchItem.index)
-                    }
+                    Rectangle { anchors.centerIn: parent; width: 16; height: 16; radius: 3; color: Style.markerColor(swatchItem.index) }
                     PTip { text: Ui.markerNames()[swatchItem.index]; visible: swatch.containsMouse }
                     MouseArea { id: swatch; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: dialog.color = swatchItem.index }
-                    // Tab to it, Left/Right through the colours, named for
-                    // screen readers.
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.RadioButton
-                    Accessible.name: Ui.markerNames()[swatchItem.index]
+                    activeFocusOnTab: true; Accessible.role: Accessible.RadioButton; Accessible.name: Ui.markerNames()[swatchItem.index]
                     Accessible.checked: swatchItem.chosen
                     Accessible.onPressAction: dialog.color = swatchItem.index
                     Keys.onSpacePressed: dialog.color = swatchItem.index
@@ -179,7 +129,6 @@ PDialog {
             }
         }
     }
-
     footerLeft: [
         PButton {
             text: qsTr("Delete")
@@ -198,14 +147,8 @@ PDialog {
         PButton { text: qsTr("Cancel"); onClicked: dialog.close() },
         PButton { text: qsTr("OK"); primary: true; onClicked: { dialog.save(); dialog.close() } }
     ]
-
     component Label: Text {
-        font.family: Style.font
-        font.pixelSize: Style.body
-        renderType: Text.NativeRendering
-        color: Style.textDim
-        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-        Layout.preferredWidth: 72
-        horizontalAlignment: Text.AlignRight
+        font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering; color: Style.textDim
+        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter; Layout.preferredWidth: 72; horizontalAlignment: Text.AlignRight
     }
 }

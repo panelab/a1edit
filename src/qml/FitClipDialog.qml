@@ -1,12 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Fit Clip: a four-point edit whose source and sequence marks disagree.
-// The answer can stick (Preferences > Timeline resets it).
 PDialog {
-    id: dialog
-    title: qsTr("Fit Clip")
-    width: 440
+    id: dialog; title: qsTr("Fit Clip"); width: 440
     property bool overwrite: true
     property int sourceFrames: 0
     property int sequenceFrames: 0
@@ -27,35 +22,23 @@ PDialog {
         open()
     }
     function accept() {
-        if (always.checked)
-            prefs.set("timelineFitClip", choice)
+        if (always.checked) prefs.set("timelineFitClip", choice)
         close()
         session.editSourceFit(overwrite, choice)
     }
     ColumnLayout {
-        width: parent.width
-        spacing: 6
+        width: parent.width; spacing: 6
         Text {
-            Layout.fillWidth: true
-            text: qsTr("The source clip is %1 and the sequence range is %2. Choose how to fit it:")
+            Layout.fillWidth: true; text: qsTr("The source clip is %1 and the sequence range is %2. Choose how to fit it:")
                   .arg(timeline.timecode(dialog.sourceFrames)).arg(timeline.timecode(dialog.sequenceFrames))
-            color: Style.text
-            font.pixelSize: Style.body
-            wrapMode: Text.Wrap
-            renderType: Text.NativeRendering
+            color: Style.text; font.pixelSize: Style.body; wrapMode: Text.Wrap; renderType: Text.NativeRendering
         }
         Repeater {
             model: dialog.options
             Item {
                 required property var modelData
                 required property int index
-                Layout.fillWidth: true
-                implicitHeight: 22
-                // Radio buttons from the keyboard: Tab to them, Up/Down to
-                // move the choice, Enter to fit.
-                activeFocusOnTab: true
-                Accessible.role: Accessible.RadioButton
-                Accessible.name: modelData[1]
+                Layout.fillWidth: true; implicitHeight: 22; activeFocusOnTab: true; Accessible.role: Accessible.RadioButton; Accessible.name: modelData[1]
                 Accessible.checked: dialog.choice === modelData[0]
                 Accessible.onPressAction: dialog.choice = modelData[0]
                 Keys.onSpacePressed: dialog.choice = modelData[0]
@@ -63,24 +46,13 @@ PDialog {
                 Keys.onDownPressed: { const i = Math.min(dialog.options.length - 1, index + 1); dialog.choice = dialog.options[i][0] }
                 Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; radius: 3; visible: parent.activeFocus }
                 Rectangle {
-                    id: dot
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: 8
-                    width: 13
-                    height: 13
-                    radius: 7
-                    color: Style.field
+                    id: dot; anchors.verticalCenter: parent.verticalCenter; x: 8; width: 13; height: 13; radius: 7; color: Style.field
                     border.color: dialog.choice === modelData[0] ? Style.accent : Style.fieldBorder
                     Rectangle { anchors.centerIn: parent; width: 7; height: 7; radius: 4; color: Style.accent; visible: dialog.choice === modelData[0] }
                 }
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.left: dot.right
-                    anchors.leftMargin: 8
-                    text: modelData[1]
-                    color: Style.text
-                    font.pixelSize: Style.body
-                    renderType: Text.NativeRendering
+                    anchors.verticalCenter: parent.verticalCenter; anchors.left: dot.right; anchors.leftMargin: 8; text: modelData[1]; color: Style.text
+                    font.pixelSize: Style.body; renderType: Text.NativeRendering
                 }
                 MouseArea { anchors.fill: parent; onClicked: dialog.choice = modelData[0]; onDoubleClicked: { dialog.choice = modelData[0]; dialog.accept() } }
             }

@@ -1,18 +1,10 @@
 #pragma once
-
 #include <QDir>
 #include <QStandardPaths>
-
-// QStandardPaths::writableLocation, unless $A1EDIT_HOME is set: then every
-// location lives under that folder instead. The UI tests use it so they
-// never touch the user's settings, autosaves or caches (on macOS
-// QStandardPaths ignores $HOME, so moving HOME alone isn't enough).
 namespace apppaths {
-inline QString writable(QStandardPaths::StandardLocation type)
-{
+inline QString writable(QStandardPaths::StandardLocation type) {
     const QString root = qEnvironmentVariable("A1EDIT_HOME");
-    if (root.isEmpty())
-        return QStandardPaths::writableLocation(type);
+    if (root.isEmpty()) return QStandardPaths::writableLocation(type);
     QString name;
     switch (type) {
     case QStandardPaths::GenericConfigLocation: name = "config"; break;
@@ -28,4 +20,4 @@ inline QString writable(QStandardPaths::StandardLocation type)
     QDir().mkpath(path);
     return path;
 }
-} // namespace apppaths
+}

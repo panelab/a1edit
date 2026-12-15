@@ -1,9 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// The Progress panel: everything working in the background, with a bar and
-// a way to stop it where it can stop.
 Item {
     id: progressPanel
     readonly property var jobs: [
@@ -16,27 +13,15 @@ Item {
         { name: qsTr("Voice-over"), active: voiceOver.recording, progress: -1, detail: qsTr("Recording"), cancel: () => voiceOver.stop() }
     ]
     readonly property var running: jobs.filter(j => j.active)
-    Text {
-        anchors.centerIn: parent
-        visible: parent.running.length === 0
-        text: qsTr("Nothing running.")
-        color: Style.textFaint
-        font.pixelSize: Style.body
-    }
+    Text { anchors.centerIn: parent; visible: parent.running.length === 0; text: qsTr("Nothing running."); color: Style.textFaint; font.pixelSize: Style.body }
     Column {
-        anchors.fill: parent
-        anchors.margins: 8
-        spacing: 10
-        // Keyed by the jobs' count, not the fresh list: an import's every
-        // file rebuilt the rows before.
+        anchors.fill: parent; anchors.margins: 8; spacing: 10
         Repeater {
             model: progressPanel.jobs.length
             ColumnLayout {
                 required property int index
                 readonly property var modelData: progressPanel.jobs[index] || ({})
-                visible: modelData.active === true
-                width: parent.width
-                spacing: 4
+                visible: modelData.active === true; width: parent.width; spacing: 4
                 RowLayout {
                     Layout.fillWidth: true
                     Text { Layout.fillWidth: true; text: modelData.name; color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
@@ -44,19 +29,11 @@ Item {
                     IconButton { visible: modelData.cancel !== null; icon: "close"; iconSize: 10; tip: qsTr("Stop"); onClicked: modelData.cancel() }
                 }
                 Rectangle {
-                    Layout.fillWidth: true
-                    height: 4
-                    radius: 2
-                    color: Style.line
+                    Layout.fillWidth: true; height: 4; radius: 2; color: Style.line
                     Rectangle {
-                        width: modelData.progress >= 0 ? parent.width * modelData.progress : parent.width * 0.3
-                        height: parent.height
-                        radius: 2
+                        width: modelData.progress >= 0 ? parent.width * modelData.progress : parent.width * 0.3; height: parent.height; radius: 2
                         color: Style.accent
                         SequentialAnimation on x {
-                            // Only while it shows: hidden rows (and a hidden
-                            // panel) kept it ticking every frame.
-                            // Reduce Motion: a still bar instead.
                             running: modelData.progress < 0 && parent.visible && !Style.reduceMotion
                             loops: Animation.Infinite
                             NumberAnimation { from: 0; to: parent.width * 0.7; duration: 900 }

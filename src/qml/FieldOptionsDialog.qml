@@ -1,14 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Clip > Video Options > Field Options: Reverse Field Dominance, and what
-// to do with the fields: nothing, always deinterlace (keeping the leading
-// field and rebuilding the other from it) or flicker removal (a slight
-// vertical blur that steadies thin horizontal lines).
 PDialog {
-    id: dialog
-    title: qsTr("Field Options")
-    width: 380
+    id: dialog; title: qsTr("Field Options"); width: 380
     property var ids: []
     function openFor(selection) {
         ids = selection.filter(id => timeline.clipIsVideo(id))
@@ -22,21 +15,10 @@ PDialog {
         open()
     }
     ColumnLayout {
-        width: parent.width
-        spacing: 10
+        width: parent.width; spacing: 10
         PCheckBox { id: reverseBox; objectName: "reverseFields"; text: qsTr("Reverse Field Dominance") }
-        Text {
-            text: qsTr("Processing Options")
-            color: Style.text
-            font.pixelSize: Style.body
-            renderType: Text.NativeRendering
-        }
-        PComboBox {
-            id: modeBox
-            objectName: "fieldMode"
-            Layout.preferredWidth: 220
-            model: [qsTr("None"), qsTr("Always Deinterlace"), qsTr("Flicker Removal")]
-        }
+        Text { text: qsTr("Processing Options"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+        PComboBox { id: modeBox; objectName: "fieldMode"; Layout.preferredWidth: 220; model: [qsTr("None"), qsTr("Always Deinterlace"), qsTr("Flicker Removal")] }
     }
     function apply() {
         timeline.setClipValue(ids, "fieldOptions", { mode: modeBox.currentIndex, reverse: reverseBox.checked })

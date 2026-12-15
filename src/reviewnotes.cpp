@@ -1,8 +1,6 @@
 #include "reviewnotes.h"
-
 #include "project.h"
 #include "timeline.h"
-
 #include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
@@ -10,23 +8,16 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QUuid>
-
 #include <algorithm>
-
 namespace {
-
 QString newId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString now() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODate); }
-
-QString csvField(QString text)
-{
-    if (text.contains(QRegularExpression(QStringLiteral("[\",\\n\\r]"))))
-        return '"' + text.replace('"', "\"\"") + '"';
+QString csvField(QString text) {
+    if (text.contains(QRegularExpression(QStringLiteral("[\",\\n\\r]")))) return '"' + text.replace('"', "\"\"") + '"';
     return text;
 }
 
-QList<QStringList> parseCsv(const QString &text)
-{
+QList<QStringList> parseCsv(const QString &text) {
     QList<QStringList> rows;
     QStringList row;
     QString field;
@@ -35,286 +26,176 @@ QList<QStringList> parseCsv(const QString &text)
         const QChar c = text[i];
         if (quoted) {
             if (c == '"' && i + 1 < text.size() && text[i + 1] == '"') {
-                field += '"';
-                ++i;
+                field += '"'; ++i;
             } else if (c == '"') {
                 quoted = false;
-            } else {
-                field += c;
-            }
+            } else { field += c; }
             continue;
         }
         if (c == '"') {
-            quoted = true;
-            any = true;
+            quoted = true; any = true;
         } else if (c == ',' || c == ';' || c == '\t') {
-            // Frame.io writes commas; spreadsheets in some locales semicolons.
             if (c == ';' && !text.left(text.indexOf('\n')).contains(';'))
                 field += c;
-            else {
-                row.append(field);
-                field.clear();
-                any = true;
-            }
+            else { row.append(field); field.clear(); any = true; }
         } else if (c == '\n' || c == '\r') {
-            if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
-                ++i;
-            if (any || !field.isEmpty()) {
-                row.append(field);
-                rows.append(row);
-            }
-            row.clear();
-            field.clear();
-            any = false;
-        } else {
-            field += c;
-            any = true;
-        }
+            if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+            if (any || !field.isEmpty()) { row.append(field); rows.append(row); }
+            row.clear(); field.clear(); any = false;
+        } else { field += c; any = true; }
     }
-    if (any || !field.isEmpty()) {
-        row.append(field);
-        rows.append(row);
-    }
+    if (any || !field.isEmpty()) { row.append(field); rows.append(row); }
     return rows;
 }
-
-} // namespace
+}
 
 ReviewNotes::ReviewNotes(Project *project, Timeline *timeline, QObject *parent)
-    : QObject(parent), m_project(project), m_timeline(timeline)
-{
+    : QObject(parent), m_project(project), m_timeline(timeline) {
     if (m_project)
-        m_project->addSection(
-            "reviewNotes",
-            [this]() -> QJsonValue {
-                if (m_notes.isEmpty())
-                    return QJsonValue::Undefined;
+        m_project->addSection("reviewNotes", [this]() -> QJsonValue {
+                if (m_notes.isEmpty()) return QJsonValue::Undefined;
                 return QJsonArray::fromVariantList(m_notes);
             },
             [this](const QJsonValue &value) {
-                m_notes = value.toArray().toVariantList();
-                m_selected.clear();
-                emit selectedChanged();
-                emit changed();
+                m_notes = value.toArray().toVariantList(); m_selected.clear(); emit selectedChanged(); emit changed();
             });
-    // The notes shown follow the open sequence: announced when it changes,
-    // not on every sequence-list update (a rename, a length, each edit's).
     if (m_timeline)
         connect(m_timeline, &Timeline::sequencesChanged, this, [this] {
-            if (m_timeline->activeSequence() != m_announcedSequence) {
-                m_announcedSequence = m_timeline->activeSequence();
-                emit changed();
-            }
+            if (m_timeline->activeSequence() != m_announcedSequence) { m_announcedSequence = m_timeline->activeSequence(); emit changed(); }
         });
 }
 
-QString ReviewNotes::author() const
-{
-    if (!m_author.trimmed().isEmpty())
-        return m_author.trimmed();
+QString ReviewNotes::author() const {
+    if (!m_author.trimmed().isEmpty()) return m_author.trimmed();
     const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME"));
     return user.isEmpty() ? tr("Editor") : user;
 }
 
-void ReviewNotes::setAuthor(const QString &author)
-{
-    if (author == m_author)
-        return;
-    m_author = author;
-    emit authorChanged();
+void ReviewNotes::setAuthor(const QString &author) {
+    if (author == m_author) return;
+    m_author = author; emit authorChanged();
 }
 
-void ReviewNotes::setShowResolved(bool on)
-{
-    if (on == m_showResolved)
-        return;
-    m_showResolved = on;
-    emit changed();
+void ReviewNotes::setShowResolved(bool on) {
+    if (on == m_showResolved) return;
+    m_showResolved = on; emit changed();
 }
 
-void ReviewNotes::setSelected(const QString &id)
-{
-    if (id == m_selected)
-        return;
-    m_selected = id;
-    emit selectedChanged();
+void ReviewNotes::setSelected(const QString &id) {
+    if (id == m_selected) return;
+    m_selected = id; emit selectedChanged();
 }
 
-QVariantList ReviewNotes::current() const
-{
+QVariantList ReviewNotes::current() const {
     const int sequence = m_timeline ? m_timeline->activeSequence() : 1;
-    // Made once per change of the notes, the sequence or the filter (every
-    // read filtered and sorted all notes again).
-    if (m_currentValid && m_currentFor.isSharedWith(m_notes) && m_currentSequence == sequence && m_currentResolved == m_showResolved)
-        return m_current;
+    if (m_currentValid && m_currentFor.isSharedWith(m_notes) && m_currentSequence == sequence && m_currentResolved == m_showResolved) return m_current;
     QVariantList list;
     for (const QVariant &v : m_notes) {
         const QVariantMap n = v.toMap();
-        if (n.value("sequence").toInt() == sequence && (m_showResolved || !n.value("resolved").toBool()))
-            list.append(n);
+        if (n.value("sequence").toInt() == sequence && (m_showResolved || !n.value("resolved").toBool())) list.append(n);
     }
     std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("frame").toLongLong() < b.toMap().value("frame").toLongLong();
     });
-    m_current = list;
-    m_currentFor = m_notes;
-    m_currentSequence = sequence;
-    m_currentResolved = m_showResolved;
-    m_currentValid = true;
+    m_current = list; m_currentFor = m_notes; m_currentSequence = sequence; m_currentResolved = m_showResolved; m_currentValid = true;
     return list;
 }
 
-int ReviewNotes::indexOf(const QString &id) const
-{
+int ReviewNotes::indexOf(const QString &id) const {
     for (int i = 0; i < m_notes.size(); ++i)
-        if (m_notes[i].toMap().value("id").toString() == id)
-            return i;
+        if (m_notes[i].toMap().value("id").toString() == id) return i;
     return -1;
 }
 
-QVariantMap ReviewNotes::note(const QString &id) const
-{
-    const int i = indexOf(id);
-    return i < 0 ? QVariantMap() : m_notes[i].toMap();
-}
+QVariantMap ReviewNotes::note(const QString &id) const { const int i = indexOf(id); return i < 0 ? QVariantMap() : m_notes[i].toMap(); }
 
-void ReviewNotes::edited()
-{
-    if (m_project)
-        m_project->markChanged();
+void ReviewNotes::edited() {
+    if (m_project) m_project->markChanged();
     emit changed();
 }
 
-QString ReviewNotes::add(const QString &text, qint64 frame, qint64 end)
-{
+QString ReviewNotes::add(const QString &text, qint64 frame, qint64 end) {
     const QString id = newId();
     m_notes.append(QVariantMap{{"id", id},
-                               {"sequence", m_timeline ? m_timeline->activeSequence() : 1},
-                               {"frame", qMax<qint64>(0, frame)},
-                               {"end", end > frame ? end : -1},
-                               {"author", author()},
-                               {"text", text.trimmed()},
-                               {"created", now()},
-                               {"resolved", false},
-                               {"replies", QVariantList()}});
-    m_selected = id;
-    edited();
-    emit selectedChanged();
+                               {"sequence", m_timeline ? m_timeline->activeSequence() : 1}, {"frame", qMax<qint64>(0, frame)},
+                               {"end", end > frame ? end : -1}, {"author", author()}, {"text", text.trimmed()}, {"created", now()},
+                               {"resolved", false}, {"replies", QVariantList()}});
+    m_selected = id; edited(); emit selectedChanged();
     return id;
 }
 
-bool ReviewNotes::setText(const QString &id, const QString &text)
-{
+bool ReviewNotes::setText(const QString &id, const QString &text) {
     const int i = indexOf(id);
-    if (i < 0)
-        return false;
+    if (i < 0) return false;
     QVariantMap n = m_notes[i].toMap();
-    if (n.value("text").toString() == text.trimmed())
-        return false;
-    n.insert("text", text.trimmed());
-    n.insert("edited", now());
-    m_notes[i] = n;
-    edited();
+    if (n.value("text").toString() == text.trimmed()) return false;
+    n.insert("text", text.trimmed()); n.insert("edited", now()); m_notes[i] = n; edited();
     return true;
 }
 
-bool ReviewNotes::setResolved(const QString &id, bool resolved)
-{
+bool ReviewNotes::setResolved(const QString &id, bool resolved) {
     const int i = indexOf(id);
-    if (i < 0)
-        return false;
+    if (i < 0) return false;
     QVariantMap n = m_notes[i].toMap();
-    if (n.value("resolved").toBool() == resolved)
-        return false;
-    n.insert("resolved", resolved);
-    n.insert("resolvedBy", resolved ? author() : QString());
-    m_notes[i] = n;
-    edited();
+    if (n.value("resolved").toBool() == resolved) return false;
+    n.insert("resolved", resolved); n.insert("resolvedBy", resolved ? author() : QString()); m_notes[i] = n; edited();
     return true;
 }
 
-bool ReviewNotes::setRange(const QString &id, qint64 frame, qint64 end)
-{
+bool ReviewNotes::setRange(const QString &id, qint64 frame, qint64 end) {
     const int i = indexOf(id);
-    if (i < 0)
-        return false;
+    if (i < 0) return false;
     QVariantMap n = m_notes[i].toMap();
-    n.insert("frame", qMax<qint64>(0, frame));
-    n.insert("end", end > frame ? end : -1);
-    m_notes[i] = n;
-    edited();
+    n.insert("frame", qMax<qint64>(0, frame)); n.insert("end", end > frame ? end : -1); m_notes[i] = n; edited();
     return true;
 }
 
-bool ReviewNotes::remove(const QString &id)
-{
+bool ReviewNotes::remove(const QString &id) {
     const int i = indexOf(id);
-    if (i < 0)
-        return false;
+    if (i < 0) return false;
     m_notes.removeAt(i);
-    if (m_selected == id) {
-        m_selected.clear();
-        emit selectedChanged();
-    }
+    if (m_selected == id) { m_selected.clear(); emit selectedChanged(); }
     edited();
     return true;
 }
 
-bool ReviewNotes::reply(const QString &id, const QString &text)
-{
+bool ReviewNotes::reply(const QString &id, const QString &text) {
     const int i = indexOf(id);
-    if (i < 0 || text.trimmed().isEmpty())
-        return false;
+    if (i < 0 || text.trimmed().isEmpty()) return false;
     QVariantMap n = m_notes[i].toMap();
     QVariantList replies = n.value("replies").toList();
-    replies.append(QVariantMap{{"id", newId()}, {"author", author()}, {"text", text.trimmed()}, {"created", now()}});
-    n.insert("replies", replies);
-    m_notes[i] = n;
-    edited();
+    replies.append(QVariantMap{{"id", newId()}, {"author", author()}, {"text", text.trimmed()}, {"created", now()}}); n.insert("replies", replies);
+    m_notes[i] = n; edited();
     return true;
 }
 
-qint64 ReviewNotes::nextNote(qint64 frame, bool forward) const
-{
+qint64 ReviewNotes::nextNote(qint64 frame, bool forward) const {
     qint64 best = -1;
-    const QVariantList &shown = current(); // cached: no filter and copy per jump
+    const QVariantList &shown = current();
     for (const QVariant &v : shown) {
         const qint64 f = v.toMap().value("frame").toLongLong();
-        if (forward ? (f > frame && (best < 0 || f < best)) : (f < frame && (best < 0 || f > best)))
-            best = f;
+        if (forward ? (f > frame && (best < 0 || f < best)) : (f < frame && (best < 0 || f > best))) best = f;
     }
     return best;
 }
 
-QString ReviewNotes::timecode(qint64 frame) const
-{
-    return m_timeline ? m_timeline->state().timecode(frame) : QString::number(frame);
-}
+QString ReviewNotes::timecode(qint64 frame) const { return m_timeline ? m_timeline->state().timecode(frame) : QString::number(frame); }
 
-qint64 ReviewNotes::parseTimecode(const QString &text, const TimelineState &state)
-{
+qint64 ReviewNotes::parseTimecode(const QString &text, const TimelineState &state) {
     const QString t = text.trimmed();
     bool ok = false;
     const qint64 plain = t.toLongLong(&ok);
-    if (ok)
-        return plain; // a bare frame number
-    const QRegularExpressionMatch m =
-        QRegularExpression(QStringLiteral("^(\\d+)[:;.](\\d+)[:;.](\\d+)([:;.])(\\d+)$")).match(t);
-    if (!m.hasMatch())
-        return -1;
+    if (ok) return plain;
+    const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("^(\\d+)[:;.](\\d+)[:;.](\\d+)([:;.])(\\d+)$")).match(t);
+    if (!m.hasMatch()) return -1;
     const qint64 nominal = qMax<qint64>(1, std::llround(state.fps()));
-    const qint64 h = m.captured(1).toLongLong(), mi = m.captured(2).toLongLong(), s = m.captured(3).toLongLong(),
-                 f = m.captured(5).toLongLong();
+    const qint64 h = m.captured(1).toLongLong(), mi = m.captured(2).toLongLong(), s = m.captured(3).toLongLong(), f = m.captured(5).toLongLong();
     qint64 frame = ((h * 3600 + mi * 60 + s) * nominal) + f;
-    if (state.usesDropFrame()) {
-        const qint64 drop = nominal / 15, minutes = h * 60 + mi;
-        frame -= drop * (minutes - minutes / 10);
-    }
+    if (state.usesDropFrame()) { const qint64 drop = nominal / 15, minutes = h * 60 + mi; frame -= drop * (minutes - minutes / 10); }
     return frame;
 }
 
-QString ReviewNotes::toCsv(const QVariantList &notes, const TimelineState &state)
-{
+QString ReviewNotes::toCsv(const QVariantList &notes, const TimelineState &state) {
     QStringList lines{QStringLiteral("#,Timecode,Timecode Out,Commenter,Comment,Resolved,Replies,Created")};
     int number = 0;
     for (const QVariant &v : notes) {
@@ -332,17 +213,13 @@ QString ReviewNotes::toCsv(const QVariantList &notes, const TimelineState &state
     return lines.join("\r\n") + "\r\n";
 }
 
-QVariantList ReviewNotes::fromCsv(const QString &text, const TimelineState &state)
-{
+QVariantList ReviewNotes::fromCsv(const QString &text, const TimelineState &state) {
     const QList<QStringList> rows = parseCsv(text);
-    if (rows.isEmpty())
-        return {};
-    // Columns by name, as Frame.io and other review tools title them.
+    if (rows.isEmpty()) return {};
     const QStringList header = rows.first();
     auto column = [&header](const QStringList &names) {
         for (int i = 0; i < header.size(); ++i)
-            if (names.contains(header[i].trimmed().toLower()))
-                return i;
+            if (names.contains(header[i].trimmed().toLower())) return i;
         return -1;
     };
     const int tc = column({"timecode", "timecode in", "time", "tc", "in", "frame"});
@@ -351,15 +228,13 @@ QVariantList ReviewNotes::fromCsv(const QString &text, const TimelineState &stat
     const int body = column({"comment", "text", "note", "notes", "comments"});
     const int done = column({"resolved", "completed", "complete", "status", "done"});
     const int replies = column({"replies", "reply"});
-    if (tc < 0 || body < 0)
-        return {};
+    if (tc < 0 || body < 0) return {};
     QVariantList notes;
     for (int r = 1; r < rows.size(); ++r) {
         const QStringList &row = rows[r];
         const qint64 frame = parseTimecode(row.value(tc), state);
         const QString comment = row.value(body).trimmed();
-        if (frame < 0 || comment.isEmpty())
-            continue;
+        if (frame < 0 || comment.isEmpty()) continue;
         const qint64 end = out >= 0 ? parseTimecode(row.value(out), state) : -1;
         const QString status = row.value(done).trimmed().toLower();
         QVariantList replyList;
@@ -367,50 +242,38 @@ QVariantList ReviewNotes::fromCsv(const QString &text, const TimelineState &stat
             for (const QString &line : row.value(replies).split('\n', Qt::SkipEmptyParts)) {
                 const int colon = line.indexOf(": ");
                 replyList.append(QVariantMap{{"id", newId()},
-                                             {"author", colon > 0 ? line.left(colon) : QString()},
-                                             {"text", colon > 0 ? line.mid(colon + 2) : line},
+                                             {"author", colon > 0 ? line.left(colon) : QString()}, {"text", colon > 0 ? line.mid(colon + 2) : line},
                                              {"created", now()}});
             }
         notes.append(QVariantMap{{"id", newId()},
-                                 {"frame", frame},
-                                 {"end", end > frame ? end : -1},
-                                 {"author", who >= 0 ? row.value(who).trimmed() : QString()},
-                                 {"text", comment},
-                                 {"created", now()},
-                                 {"resolved", status == "yes" || status == "true" || status == "1" || status == "resolved"
+                                 {"frame", frame}, {"end", end > frame ? end : -1}, {"author", who >= 0 ? row.value(who).trimmed() : QString()}, {"text", comment},
+                                 {"created", now()}, {"resolved", status == "yes" || status == "true" || status == "1" || status == "resolved"
                                                   || status == "completed" || status == "done"},
                                  {"replies", replyList}});
     }
     return notes;
 }
 
-bool ReviewNotes::exportJson(const QString &path) const
-{
+bool ReviewNotes::exportJson(const QString &path) const {
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
+    if (!file.open(QIODevice::WriteOnly)) return false;
     QVariantList list = current();
-    if (!m_showResolved) // export everything on the sequence, hidden or not
+    if (!m_showResolved)
         for (const QVariant &v : m_notes)
-            if (v.toMap().value("resolved").toBool() && v.toMap().value("sequence").toInt() == m_timeline->activeSequence())
-                list.append(v);
+            if (v.toMap().value("resolved").toBool() && v.toMap().value("sequence").toInt() == m_timeline->activeSequence()) list.append(v);
     const QJsonObject root{{"app", "a1edit-review"},
-                           {"sequence", m_timeline ? m_timeline->activeName() : QString()},
-                           {"fps", m_timeline ? m_timeline->fps() : 30.0},
+                           {"sequence", m_timeline ? m_timeline->activeName() : QString()}, {"fps", m_timeline ? m_timeline->fps() : 30.0},
                            {"notes", QJsonArray::fromVariantList(list)}};
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
     return file.commit();
 }
 
-bool ReviewNotes::exportCsv(const QString &path) const
-{
+bool ReviewNotes::exportCsv(const QString &path) const {
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
+    if (!file.open(QIODevice::WriteOnly)) return false;
     QVariantList list;
     for (const QVariant &v : m_notes)
-        if (!m_timeline || v.toMap().value("sequence").toInt() == m_timeline->activeSequence())
-            list.append(v);
+        if (!m_timeline || v.toMap().value("sequence").toInt() == m_timeline->activeSequence()) list.append(v);
     std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
         return a.toMap().value("frame").toLongLong() < b.toMap().value("frame").toLongLong();
     });
@@ -418,53 +281,36 @@ bool ReviewNotes::exportCsv(const QString &path) const
     return file.commit();
 }
 
-int ReviewNotes::merge(const QVariantList &incoming)
-{
+int ReviewNotes::merge(const QVariantList &incoming) {
     const int sequence = m_timeline ? m_timeline->activeSequence() : 1;
     int count = 0;
     QHash<QString, int> positions;
     bool indexed = false;
     for (const QVariant &v : incoming) {
         QVariantMap n = v.toMap();
-        if (n.value("text").toString().isEmpty())
-            continue;
-        if (n.value("id").toString().isEmpty())
-            n.insert("id", newId());
+        if (n.value("text").toString().isEmpty()) continue;
+        if (n.value("id").toString().isEmpty()) n.insert("id", newId());
         n.insert("sequence", sequence);
-        if (n.value("author").toString().isEmpty())
-            n.insert("author", author());
-        if (!n.contains("end"))
-            n.insert("end", -1);
-        if (!n.contains("replies"))
-            n.insert("replies", QVariantList());
-        // An id -> position index made once for the whole merge (a scan of
-        // every note per incoming one before).
+        if (n.value("author").toString().isEmpty()) n.insert("author", author());
+        if (!n.contains("end")) n.insert("end", -1);
+        if (!n.contains("replies")) n.insert("replies", QVariantList());
         if (!indexed) {
-            for (int k = 0; k < m_notes.size(); ++k)
-                positions.insert(m_notes[k].toMap().value("id").toString(), k);
+            for (int k = 0; k < m_notes.size(); ++k) positions.insert(m_notes[k].toMap().value("id").toString(), k);
             indexed = true;
         }
         const QString id = n.value("id").toString();
         if (const auto at = positions.constFind(id); at != positions.constEnd()) {
             m_notes[*at] = n;
-        } else {
-            positions.insert(id, int(m_notes.size()));
-            m_notes.append(n);
-        }
+        } else { positions.insert(id, int(m_notes.size())); m_notes.append(n); }
         ++count;
     }
-    if (count)
-        edited();
+    if (count) edited();
     return count;
 }
 
-int ReviewNotes::importFile(const QString &path)
-{
+int ReviewNotes::importFile(const QString &path) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        emit message(tr("Couldn't read %1").arg(path));
-        return -1;
-    }
+    if (!file.open(QIODevice::ReadOnly)) { emit message(tr("Couldn't read %1").arg(path)); return -1; }
     const QByteArray data = file.readAll();
     QVariantList incoming;
     QJsonParseError error{};
@@ -473,10 +319,7 @@ int ReviewNotes::importFile(const QString &path)
         incoming = json.isArray() ? json.array().toVariantList() : json.object().value("notes").toArray().toVariantList();
     } else {
         incoming = fromCsv(QString::fromUtf8(data), m_timeline ? m_timeline->state() : TimelineState());
-        if (incoming.isEmpty()) {
-            emit message(tr("No notes found in %1 (a CSV needs Timecode and Comment columns).").arg(path));
-            return -1;
-        }
+        if (incoming.isEmpty()) { emit message(tr("No notes found in %1 (a CSV needs Timecode and Comment columns).").arg(path)); return -1; }
     }
     const int count = merge(incoming);
     emit message(tr("Imported %n review note(s).", "", count));

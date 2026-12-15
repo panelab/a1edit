@@ -1,23 +1,13 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// Preferences, laid out like Premiere's: categories on the left, settings
-// on the right, in Premiere's order. Every control writes straight to
-// `prefs`, which saves and reaches the engine at once; Cancel puts back
-// every key changed while the window was open.
 PDialog {
-    id: dialog
-    title: qsTr("Preferences")
-    categoryList: categoryList
-    width: 900
-    bodyHeight: 560
+    id: dialog; title: qsTr("Preferences"); categoryList: categoryList; width: 900; bodyHeight: 560
     property int category: 0
     readonly property var categories: [qsTr("General"), qsTr("Appearance"), qsTr("Audio"), qsTr("Audio Hardware"),
         qsTr("Auto Save"), qsTr("Collaboration"), qsTr("Color"), qsTr("Graphics"), qsTr("Labels"), qsTr("Media"),
         qsTr("Media Analysis & Transcription"), qsTr("Media Cache"), qsTr("Memory"), qsTr("Playback"),
         qsTr("Timeline"), qsTr("Trim")]
-    // Untranslated names, for openNamed() from code.
     readonly property var keys: ["General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Collaboration", "Color", "Graphics",
         "Labels", "Media", "Media Analysis & Transcription", "Media Cache", "Memory", "Playback", "Timeline", "Trim"]
     function open(index) {
@@ -25,17 +15,13 @@ PDialog {
         visible = true
     }
     function openNamed(name) { open(Math.max(0, keys.indexOf(name))) }
-
-    // Values as they were when the window opened, and the keys changed
-    // since.
     property var snapshot: ({})
     property var touched: ({})
     function takeSnapshot() {
         const snap = {}
         for (const k of Object.keys(prefs)) {
             const v = prefs[k]
-            if (typeof v !== "function")
-                snap[k] = v !== null && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v
+            if (typeof v !== "function") snap[k] = v !== null && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v
         }
         snapshot = snap
         touched = {}
@@ -44,34 +30,20 @@ PDialog {
         const keys = Object.keys(touched)
         touched = {}
         for (const k of keys)
-            if (k in snapshot)
-                prefs.set(k, snapshot[k])
+            if (k in snapshot) prefs.set(k, snapshot[k])
     }
     Connections {
-        target: prefs
-        enabled: dialog.visible
-        // (Layouts, recents and windows are written as you work, not here.)
+        target: prefs; enabled: dialog.visible
         function onChanged(key) { if (!/^(workspace|recent|window|last)/.test(key)) dialog.touched[key] = true }
     }
-
-    // Units shown for audio times (Project Settings > General > Audio
-    // Display Format).
     readonly property bool audioInMs: timeline.audioDisplayFormat === "ms"
-
     component Row2: RowLayout {
         property string label
         default property alias control: holder.data
-        Layout.fillWidth: true
-        spacing: 12
+        Layout.fillWidth: true; spacing: 12
         Text {
-            Layout.preferredWidth: 220
-            horizontalAlignment: Text.AlignRight
-            text: parent.label
-            color: parent.enabled ? Style.text : Style.textFaint
-            font.family: Style.font
-            font.pixelSize: Style.body
-            wrapMode: Text.Wrap
-            renderType: Text.NativeRendering
+            Layout.preferredWidth: 220; horizontalAlignment: Text.AlignRight; text: parent.label; color: parent.enabled ? Style.text : Style.textFaint
+            font.family: Style.font; font.pixelSize: Style.body; wrapMode: Text.Wrap; renderType: Text.NativeRendering
         }
         RowLayout { id: holder; Layout.fillWidth: true; spacing: 8 }
     }
@@ -89,11 +61,7 @@ PDialog {
         property string suffix
         spacing: 6
         PTextField {
-            Layout.preferredWidth: 80
-            text: Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals)
-            // Any number is taken and kept in range (a ranged validator held
-            // an out-of-range entry back: the field showed it, the pref kept
-            // its old value).
+            Layout.preferredWidth: 80; text: Number(prefs[numberRoot.key]).toFixed(numberRoot.decimals)
             validator: DoubleValidator {}
             onEditingFinished: {
                 const v = Math.min(numberRoot.to, Math.max(numberRoot.from, Number(text.replace(",", "."))))
@@ -107,45 +75,26 @@ PDialog {
         property string key
         property var values: []
         property var labels: []
-        Layout.preferredWidth: 240
-        model: labels
+        Layout.preferredWidth: 240; model: labels
         currentIndex: Math.max(0, values.findIndex(v => String(v) === String(prefs[key])))
         onActivated: (index) => prefs.set(key, values[index])
     }
-    // A font family from those installed.
     component FontChoice: PComboBox {
         property string key
         readonly property var families: Ui.fontFamilies()
-        Layout.preferredWidth: 240
-        model: families
-        currentIndex: Math.max(0, families.indexOf(prefs[key]))
+        Layout.preferredWidth: 240; model: families; currentIndex: Math.max(0, families.indexOf(prefs[key]))
         onActivated: (index) => prefs.set(key, families[index])
     }
     component Heading: Text {
-        Layout.topMargin: 8
-        color: Style.strong
-        font.family: Style.font
-        font.pixelSize: Style.title
-        font.weight: Font.DemiBold
-        renderType: Text.NativeRendering
+        Layout.topMargin: 8; color: Style.strong; font.family: Style.font; font.pixelSize: Style.title; font.weight: Font.DemiBold; renderType: Text.NativeRendering
     }
     component Note: Text {
-        Layout.fillWidth: true
-        Layout.leftMargin: 232
-        color: Style.textDim
-        font.family: Style.font
-        font.pixelSize: Style.small
-        wrapMode: Text.Wrap
+        Layout.fillWidth: true; Layout.leftMargin: 232; color: Style.textDim; font.family: Style.font; font.pixelSize: Style.small; wrapMode: Text.Wrap
         renderType: Text.NativeRendering
     }
     component Value: Text {
-        color: Style.text
-        font.family: Style.font
-        font.pixelSize: Style.body
-        renderType: Text.NativeRendering
+        color: Style.text; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering
     }
-    // A duration in frames or seconds (Timeline's unit combos). Switching
-    // the unit converts the number so the duration stays the same.
     component UnitDuration: RowLayout {
         id: unitRoot
         property string key
@@ -154,14 +103,10 @@ PDialog {
         readonly property bool seconds: prefs[unitKey] === "seconds"
         NumberField { key: unitRoot.key; from: unitRoot.seconds ? 0.04 : 1; to: unitRoot.seconds ? 600 : 18000; decimals: unitRoot.seconds ? 2 : 0 }
         PComboBox {
-            objectName: unitRoot.unitKey
-            Layout.preferredWidth: 110
-            model: [qsTr("Frames"), qsTr("Seconds")]
-            currentIndex: unitRoot.seconds ? 1 : 0
+            objectName: unitRoot.unitKey; Layout.preferredWidth: 110; model: [qsTr("Frames"), qsTr("Seconds")]; currentIndex: unitRoot.seconds ? 1 : 0
             onActivated: (index) => {
                 const toSeconds = index === 1
-                if (toSeconds === unitRoot.seconds)
-                    return
+                if (toSeconds === unitRoot.seconds) return
                 const fps = Math.max(1, timeline.fps)
                 const v = Number(prefs[unitRoot.key])
                 prefs.set(unitRoot.key, toSeconds ? Math.round(v / fps * 100) / 100 : Math.max(1, Math.round(v * fps)))
@@ -169,22 +114,14 @@ PDialog {
             }
         }
     }
-
-    // Search: every page's labels (built once a visit; the pages all exist
-    // in the stack), the categories narrowed to those with a match and the
-    // first match scrolled into view. The field has the keyboard on opening.
     property string query: ""
     property var pageTexts: []
     function indexPages() {
         const out = []
         const walk = (o, acc) => {
-            if (!o)
-                return
-            // Every page, shown or not (the stack hides all but one).
-            if (typeof o.text === "string" && o.text.length > 1)
-                acc.push(o.text.toLowerCase())
-            for (const c of Array.from(o.children || []))
-                walk(c, acc)
+            if (!o) return
+            if (typeof o.text === "string" && o.text.length > 1) acc.push(o.text.toLowerCase())
+            for (const c of Array.from(o.children || [])) walk(c, acc)
         }
         for (let i = 0; i < pages.children.length; ++i) {
             const acc = [dialog.categories[i] ? dialog.categories[i].toLowerCase() : ""]
@@ -200,21 +137,16 @@ PDialog {
     }
     onShownCategoriesChanged: if (query !== "" && shownCategories.length > 0 && !shownCategories.some(c => c.index === category)) category = shownCategories[0].index
     onQueryChanged: Qt.callLater(scrollToMatch)
-    // The first item on the shown page whose text matches, brought into view.
     function scrollToMatch() {
         const q = query.trim().toLowerCase()
         const page = pages.children[category]
-        if (q === "" || !page)
-            return
+        if (q === "" || !page) return
         const find = (o) => {
-            if (!o || o.visible === false)
-                return null
-            if (typeof o.text === "string" && o.text.toLowerCase().indexOf(q) >= 0)
-                return o
+            if (!o || o.visible === false) return null
+            if (typeof o.text === "string" && o.text.toLowerCase().indexOf(q) >= 0) return o
             for (const c of Array.from(o.children || [])) {
                 const r = find(c)
-                if (r)
-                    return r
+                if (r) return r
             }
             return null
         }
@@ -235,79 +167,44 @@ PDialog {
             Qt.callLater(() => prefSearch.forceActiveFocus())
         }
     }
-
     RowLayout {
-        anchors.fill: parent
-        spacing: 12
+        anchors.fill: parent; spacing: 12
         ColumnLayout {
-            Layout.preferredWidth: 210
-            Layout.maximumWidth: 210
-            Layout.fillHeight: true
-            spacing: 6
+            Layout.preferredWidth: 210; Layout.maximumWidth: 210; Layout.fillHeight: true; spacing: 6
         PTextField {
-            id: prefSearch
-            objectName: "preferencesSearch"
-            Layout.fillWidth: true
-            placeholderText: qsTr("Search settings")
+            id: prefSearch; objectName: "preferencesSearch"; Layout.fillWidth: true; placeholderText: qsTr("Search settings")
             onTextChanged: dialog.query = text
             Keys.onReturnPressed: dialog.scrollToMatch()
             Keys.onEnterPressed: dialog.scrollToMatch()
             Keys.onDownPressed: {
                 const at = dialog.shownCategories.findIndex(c => c.index === dialog.category)
-                if (at >= 0 && at + 1 < dialog.shownCategories.length)
-                    dialog.category = dialog.shownCategories[at + 1].index
+                if (at >= 0 && at + 1 < dialog.shownCategories.length) dialog.category = dialog.shownCategories[at + 1].index
             }
             Keys.onUpPressed: {
                 const at = dialog.shownCategories.findIndex(c => c.index === dialog.category)
-                if (at > 0)
-                    dialog.category = dialog.shownCategories[at - 1].index
+                if (at > 0) dialog.category = dialog.shownCategories[at - 1].index
             }
         }
         Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            color: Style.field
-            border.color: categoryList.activeFocus ? Style.focus : Style.fieldBorder
-            // A keyboard focus ring when Ctrl+Tab (or Tab) lands on the list.
+            Layout.fillWidth: true; Layout.fillHeight: true; color: Style.field; border.color: categoryList.activeFocus ? Style.focus : Style.fieldBorder
             border.width: categoryList.activeFocus ? 2 : 1
-            Text {
-                visible: dialog.shownCategories.length === 0
-                anchors.centerIn: parent
-                text: qsTr("No settings match")
-                color: Style.textDim
-                font.pixelSize: Style.body
-            }
+            Text { visible: dialog.shownCategories.length === 0; anchors.centerIn: parent; text: qsTr("No settings match"); color: Style.textDim; font.pixelSize: Style.body }
             ListView {
                 id: categoryList
                 WheelScroller {}
-                objectName: "preferenceCategories"
-                anchors.fill: parent
-                anchors.margins: 1
-                model: dialog.shownCategories.length
-                // Up and Down pick a category while the list has the focus
-                // (rows are the categories the search leaves).
-                activeFocusOnTab: true
+                objectName: "preferenceCategories"; anchors.fill: parent; anchors.margins: 1; model: dialog.shownCategories.length; activeFocusOnTab: true
                 keyNavigationEnabled: true
                 currentIndex: dialog.shownCategories.findIndex(c => c.index === dialog.category)
                 onCurrentIndexChanged: if (activeFocus && currentIndex >= 0 && dialog.shownCategories[currentIndex]) dialog.category = dialog.shownCategories[currentIndex].index
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Preference categories")
+                Accessible.role: Accessible.List; Accessible.name: qsTr("Preference categories")
                 delegate: Rectangle {
                     required property int index
                     readonly property int pageIndex: dialog.shownCategories[index] ? dialog.shownCategories[index].index : -1
                     readonly property string modelData: dialog.shownCategories[index] ? dialog.shownCategories[index].name : ""
-                    width: ListView.view.width
-                    height: 26
-                    color: pageIndex === dialog.category ? Style.accent : mouse.containsMouse ? Style.hover : "transparent"
+                    width: ListView.view.width; height: 26; color: pageIndex === dialog.category ? Style.accent : mouse.containsMouse ? Style.hover : "transparent"
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 10
-                        width: parent.width - 16
-                        elide: Text.ElideRight
-                        text: modelData
-                        color: pageIndex === dialog.category ? Style.accentText : Style.text
-                        font.family: Style.font
-                        font.pixelSize: Style.body
+                        anchors.verticalCenter: parent.verticalCenter; x: 10; width: parent.width - 16; elide: Text.ElideRight; text: modelData
+                        color: pageIndex === dialog.category ? Style.accentText : Style.text; font.family: Style.font; font.pixelSize: Style.body
                         renderType: Text.NativeRendering
                     }
                     MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: { dialog.category = pageIndex; Qt.callLater(dialog.scrollToMatch) } }
@@ -316,33 +213,22 @@ PDialog {
         }
         }
         ScrollView {
-            id: pageScroll
-            objectName: "prefPageScroll"
+            id: pageScroll; objectName: "prefPageScroll"
             WheelScroller {}
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            contentWidth: availableWidth
-            // Only the shown page sets the scroll height (StackLayout alone
-            // takes the tallest page's), and each page opens at its top.
+            Layout.fillWidth: true; Layout.fillHeight: true; contentWidth: availableWidth
             contentHeight: pages.children[pages.currentIndex] ? pages.children[pages.currentIndex].implicitHeight : 0
             Connections {
                 target: dialog
                 function onCategoryChanged() { pageScroll.contentItem.contentY = 0 }
             }
             StackLayout {
-                id: pages
-                width: parent.width
-                height: pageScroll.contentHeight
-                currentIndex: dialog.category
-
-                ColumnLayout { // General
+                id: pages; width: parent.width; height: pageScroll.contentHeight; currentIndex: dialog.category
+                ColumnLayout {
                     spacing: 10
                     Row2 {
                         label: qsTr("Language:")
-                        // Each language in its own name; the first follows Omarchy and the system.
                         PComboBox {
-                            objectName: "languageChoice"
-                            Layout.preferredWidth: 240
+                            objectName: "languageChoice"; Layout.preferredWidth: 240
                             readonly property var codes: [""].concat(translator.languages.map(l => l.code))
                             model: [qsTr("Use System Language")].concat(translator.languages.map(l => l.name))
                             currentIndex: Math.max(0, codes.indexOf(prefs.generalLanguage))
@@ -371,12 +257,11 @@ PDialog {
                     Row2 { label: ""; Check { key: "generalProjectTabLabels"; text: qsTr("Show “Project:” and “Bin:” labels in project tab names") } }
                     Row2 { label: ""; Check { key: "generalMaskTrackerPreview"; text: qsTr("Show mask tracker preview while tracking") } }
                 }
-                ColumnLayout { // Appearance
+                ColumnLayout {
                     spacing: 10
                     Heading { text: qsTr("Color Theme") }
                     RowLayout {
-                        Layout.leftMargin: 20
-                        spacing: 16
+                        Layout.leftMargin: 20; spacing: 16
                         Repeater {
                             model: [["darkest", qsTr("Darkest"), "#0f0f0f", "#1d1d1d", "#e6e6e6"],
                                     ["dark", qsTr("Dark"), "#121212", "#232323", "#ececec"],
@@ -385,14 +270,9 @@ PDialog {
                                 required property var modelData
                                 spacing: 6
                                 Rectangle {
-                                    objectName: "theme_" + parent.modelData[0]
-                                    implicitWidth: 150
-                                    implicitHeight: 92
-                                    radius: 6
-                                    color: parent.modelData[2]
+                                    objectName: "theme_" + parent.modelData[0]; implicitWidth: 150; implicitHeight: 92; radius: 6; color: parent.modelData[2]
                                     border.width: prefs.appearanceTheme === parent.modelData[0] ? 2 : 1
                                     border.color: prefs.appearanceTheme === parent.modelData[0] ? Style.accent : Style.fieldBorder
-                                    // A miniature of the panels in that theme.
                                     Rectangle { x: 10; y: 10; width: 60; height: parent.height - 20; radius: 3; color: parent.parent.modelData[3] }
                                     Rectangle { x: 76; y: 10; width: parent.width - 86; height: 34; radius: 3; color: parent.parent.modelData[3] }
                                     Rectangle { x: 76; y: 50; width: parent.width - 86; height: parent.height - 60; radius: 3; color: parent.parent.modelData[3] }
@@ -409,24 +289,16 @@ PDialog {
                         }
                     }
                     Row2 {
-                        label: qsTr("Brightness:")
-                        enabled: prefs.appearanceTheme !== "light"
+                        label: qsTr("Brightness:"); enabled: prefs.appearanceTheme !== "light"
                         PSlider { Layout.preferredWidth: 220; from: -1; to: 2; stepSize: 1; value: prefs.appearanceBrightness; onMoved: prefs.set("appearanceBrightness", value) }
                         Text { text: [qsTr("Darker"), qsTr("Default"), qsTr("Lighter"), qsTr("Lightest")][prefs.appearanceBrightness + 1]; color: Style.textDim; renderType: Text.NativeRendering }
                     }
                     Row2 { label: qsTr("Interactive controls:"); Choice { key: "appearanceHighlight"; values: ["blue", "accent"]; labels: [qsTr("Premiere Blue"), qsTr("Omarchy Accent")] } }
-                    // Highlight Color: a sample in the two colours, and how
-                    // light each is.
                     Row2 {
                         label: qsTr("Highlight color:")
                         Rectangle {
-                            objectName: "highlightSample"
-                            implicitWidth: 120
-                            implicitHeight: 26
-                            radius: Style.radius
-                            color: Qt.alpha(Style.accent, 0.16)
-                            border.color: Style.focus
-                            border.width: 1
+                            objectName: "highlightSample"; implicitWidth: 120; implicitHeight: 26; radius: Style.radius; color: Qt.alpha(Style.accent, 0.16)
+                            border.color: Style.focus; border.width: 1
                             Text { anchors.centerIn: parent; text: qsTr("Sample"); color: Style.accent; font.family: Style.font; font.pixelSize: Style.body; font.bold: true; renderType: Text.NativeRendering }
                         }
                     }
@@ -439,10 +311,7 @@ PDialog {
                             label: modelData.label
                             Text { text: qsTr("Darker"); color: Style.textDim; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering }
                             PSlider {
-                                objectName: levelRow.modelData.key
-                                Layout.preferredWidth: 200
-                                from: 0; to: 100; stepSize: 1
-                                value: prefs[levelRow.modelData.key]
+                                objectName: levelRow.modelData.key; Layout.preferredWidth: 200; from: 0; to: 100; stepSize: 1; value: prefs[levelRow.modelData.key]
                                 onMoved: prefs.set(levelRow.modelData.key, value)
                             }
                             Text { text: qsTr("Lighter"); color: Style.textDim; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering }
@@ -452,9 +321,7 @@ PDialog {
                     Row2 {
                         label: ""
                         PCheckBox {
-                            objectName: "accessibleContrast"
-                            text: qsTr("Accessible color contrast")
-                            checked: prefs.appearanceContrast === "high"
+                            objectName: "accessibleContrast"; text: qsTr("Accessible color contrast"); checked: prefs.appearanceContrast === "high"
                             onToggled: prefs.set("appearanceContrast", checked ? "high" : "normal")
                         }
                     }
@@ -466,10 +333,7 @@ PDialog {
                         RowLayout {
                             spacing: 8
                             PSlider {
-                                objectName: "prefPanelRadius"
-                                Layout.preferredWidth: 160
-                                from: 0; to: 16; stepSize: 1
-                                value: prefs.appearancePanelRadius
+                                objectName: "prefPanelRadius"; Layout.preferredWidth: 160; from: 0; to: 16; stepSize: 1; value: prefs.appearancePanelRadius
                                 onMoved: prefs.set("appearancePanelRadius", Math.round(value))
                             }
                             NumberField { key: "appearancePanelRadius"; from: 0; to: 16; suffix: qsTr("px") }
@@ -479,16 +343,14 @@ PDialog {
                     Row2 { label: ""; Check { objectName: "prefFollowDesktop"; key: "appearanceFollowDesktop"; text: qsTr("Follow the desktop's high contrast, text size and cursor size") } }
                     Row2 { label: ""; Check { objectName: "prefReduceMotion"; key: "appearanceReduceMotion"; text: qsTr("Reduce motion (also on when the desktop asks for it)") } }
                 }
-                ColumnLayout { // Audio
+                ColumnLayout {
                     spacing: 10
                     Row2 { label: qsTr("Automatch Time:"); NumberField { key: "audioAutomatchSeconds"; from: 0; to: 10; decimals: 1; suffix: qsTr("seconds") } }
                     Note { text: qsTr("How long a Touch fader takes to glide back to the recorded automation once you let go.") }
                     Row2 {
                         label: qsTr("5.1 Mixdown Type:")
                         Choice {
-                            objectName: "mixdownChoice"
-                            key: "audioMixdown"
-                            values: ["front", "frontRear", "frontLfe", "all"]
+                            objectName: "mixdownChoice"; key: "audioMixdown"; values: ["front", "frontRear", "frontLfe", "all"]
                             labels: [qsTr("Front Only"), qsTr("Front + Rear Surround"), qsTr("Front + LFE"), qsTr("Front + Rear Surround + LFE")]
                         }
                     }
@@ -521,8 +383,6 @@ PDialog {
                         label: qsTr("Audio editor:")
                         PTextField {
                             Layout.preferredWidth: 240
-                            // PATH is searched only once the Audio page shows (it ran
-                            // when the dialog was built, at launch).
                             placeholderText: (dialog.visible && dialog.category === 2 ? prefs.findProgram(["audacity", "tenacity", "ocenaudio"]) : "") || qsTr("System default for WAV")
                             text: prefs.audioEditorCommand
                             onEditingFinished: prefs.set("audioEditorCommand", text.trim())
@@ -535,29 +395,19 @@ PDialog {
                     }
                     AudioPluginManager { id: pluginManager; objectName: "pluginManager" }
                 }
-                ColumnLayout { // Audio Hardware
-                    id: hardware
-                    spacing: 10
-                    // What the chosen output can do: its channels and rates.
-                    // ALSA's plug layer resamples and remaps anything; JACK runs at its server's rate.
-                    // Asked of the device only while Preferences is open.
+                ColumnLayout {
+                    id: hardware; spacing: 10
                     readonly property var info: nativeClass ? {"channels": 8, "minRate": 44100, "maxRate": 192000, "name": ""}
                                               : !(dialog.visible && hardware.visible) ? {"channels": 2, "minRate": 44100, "maxRate": 48000, "name": ""}
                                               : prefs.audioOutputInfo(prefs.audioDevice)
                     readonly property var rates: [44100, 48000, 88200, 96000, 176400, 192000].filter(r => r >= info.minRate && r <= info.maxRate)
-                    // The rate the buffer size is counted in.
                     readonly property int rate: prefs.audioForceDocumentRate ? 48000 : prefs.audioSampleRate
-                    // pulse goes through Qt Multimedia; alsa and jack are driven directly.
                     readonly property string deviceClass: prefs.audioClass || "pulse"
                     readonly property bool nativeClass: deviceClass === "alsa" || deviceClass === "jack"
                     Row2 {
                         label: qsTr("Device Class:")
                         PComboBox {
-                            objectName: "deviceClassChoice"
-                            Layout.preferredWidth: 340
-                            // Device lists are asked of the system only while
-                            // this page shows: enumerating them takes seconds,
-                            // and every open of Preferences did it twice.
+                            objectName: "deviceClassChoice"; Layout.preferredWidth: 340
                             readonly property var classes: dialog.visible && hardware.visible ? program.audioDeviceClasses() : []
                             model: classes.map(c => c.available ? c.name : qsTr("%1 (not installed)").arg(c.name))
                             currentIndex: Math.max(0, classes.findIndex(c => c.id === hardware.deviceClass))
@@ -566,7 +416,6 @@ PDialog {
                                     currentIndex = Qt.binding(() => Math.max(0, classes.findIndex(c => c.id === hardware.deviceClass)))
                                     return
                                 }
-                                // Device ids belong to a class: start from its default.
                                 prefs.set("audioDevice", "")
                                 prefs.set("audioClass", classes[index].id)
                             }
@@ -580,8 +429,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Default Input:")
                         PComboBox {
-                            objectName: "inputChoice"
-                            Layout.preferredWidth: 340
+                            objectName: "inputChoice"; Layout.preferredWidth: 340
                             readonly property var inputs: dialog.visible && hardware.visible ? (prefs.audioDevicesRevision, prefs.audioInputs()) : []
                             model: inputs.map(o => o.name)
                             currentIndex: Math.max(0, inputs.findIndex(o => o.id === prefs.audioInputDevice))
@@ -591,8 +439,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Default Output:")
                         PComboBox {
-                            objectName: "outputChoice"
-                            Layout.preferredWidth: 340
+                            objectName: "outputChoice"; Layout.preferredWidth: 340
                             readonly property var outputs: !(dialog.visible && hardware.visible) ? [] : hardware.nativeClass ? program.audioDevices(hardware.deviceClass) : (prefs.audioDevicesRevision, prefs.audioOutputs())
                             model: outputs.map(o => o.name)
                             currentIndex: Math.max(0, outputs.findIndex(o => o.id === prefs.audioDevice))
@@ -607,12 +454,10 @@ PDialog {
                     Row2 {
                         label: qsTr("I/O Buffer Size:")
                         PComboBox {
-                            objectName: "bufferChoice"
-                            Layout.preferredWidth: 160
+                            objectName: "bufferChoice"; Layout.preferredWidth: 160
                             readonly property var sizes: [256, 512, 1024, 2048, 4096, 8192, 16384]
                             readonly property int current: Math.round(prefs.audioBufferMs * hardware.rate / 1000)
                             model: sizes.map(s => qsTr("%1 Samples").arg(s))
-                            // The nearest size to the stored latency.
                             currentIndex: { let best = 0; for (let i = 1; i < sizes.length; ++i) if (Math.abs(sizes[i] - current) < Math.abs(sizes[best] - current)) best = i; return best }
                             onActivated: (index) => prefs.set("audioBufferMs", Math.max(5, Math.round(sizes[index] * 1000 / hardware.rate)))
                         }
@@ -620,11 +465,9 @@ PDialog {
                     }
                     Note { text: qsTr("Smaller buffers keep picture and sound tighter; raise it if playback crackles.") }
                     Row2 {
-                        label: qsTr("Sample Rate:")
-                        enabled: !prefs.audioForceDocumentRate
+                        label: qsTr("Sample Rate:"); enabled: !prefs.audioForceDocumentRate
                         PComboBox {
-                            objectName: "sampleRateChoice"
-                            Layout.preferredWidth: 160
+                            objectName: "sampleRateChoice"; Layout.preferredWidth: 160
                             readonly property var rates: hardware.rates.length ? hardware.rates : [48000]
                             model: rates.map(r => qsTr("%1 Hz").arg(r))
                             currentIndex: Math.max(0, rates.indexOf(prefs.audioSampleRate))
@@ -642,8 +485,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Device channels:")
                         PComboBox {
-                            objectName: "channelsChoice"
-                            Layout.preferredWidth: 240
+                            objectName: "channelsChoice"; Layout.preferredWidth: 240
                             readonly property var counts: { const list = []; for (let c = 2; c <= Math.min(8, hardware.info.channels); ++c) list.push(c); return list }
                             model: counts.map(c => c === 2 ? qsTr("2 (stereo)") : c === 6 ? qsTr("6 (5.1)") : c === 8 ? qsTr("8 (7.1)") : String(c))
                             currentIndex: Math.max(0, counts.indexOf(prefs.audioOutputChannels))
@@ -660,9 +502,7 @@ PDialog {
                             required property var modelData
                             label: modelData[1]
                             PComboBox {
-                                objectName: modelData[0] + "Choice"
-                                Layout.preferredWidth: 240
-                                // Speaker names for the usual layouts, numbers beyond.
+                                objectName: modelData[0] + "Choice"; Layout.preferredWidth: 240
                                 readonly property var names: [qsTr("Front Left"), qsTr("Front Right"), qsTr("Center"), qsTr("LFE"),
                                                               qsTr("Rear Left"), qsTr("Rear Right"), qsTr("Side Left"), qsTr("Side Right")]
                                 model: { const list = [qsTr("None")]; for (let c = 0; c < prefs.audioOutputChannels; ++c) list.push(names[c] ? qsTr("%1: %2").arg(c + 1).arg(names[c]) : String(c + 1)); return list }
@@ -672,7 +512,7 @@ PDialog {
                         }
                     }
                 }
-                ColumnLayout { // Auto Save
+                ColumnLayout {
                     spacing: 10
                     Row2 { label: ""; Check { key: "autosaveEnabled"; text: qsTr("Automatically save projects") } }
                     Row2 { label: qsTr("Automatically Save Every:"); enabled: prefs.autosaveEnabled; NumberField { key: "autosaveMinutes"; from: 1; to: 240; suffix: qsTr("minutes") } }
@@ -680,8 +520,7 @@ PDialog {
                     Note { text: qsTr("Versions go where Project Settings > Scratch Disks > Project Auto Save says (an “Auto-Save” folder beside the project by default).") }
                     Row2 { label: ""; Check { enabled: prefs.autosaveEnabled; key: "autosaveBackup"; text: qsTr("Save backup project to a backup folder") } }
                     Row2 {
-                        label: qsTr("Backup folder:")
-                        enabled: prefs.autosaveEnabled && prefs.autosaveBackup
+                        label: qsTr("Backup folder:"); enabled: prefs.autosaveEnabled && prefs.autosaveBackup
                         PTextField { objectName: "backupFolder"; Layout.fillWidth: true; placeholderText: qsTr("A synced or external folder"); text: prefs.autosaveBackupFolder; onEditingFinished: prefs.set("autosaveBackupFolder", text.trim()) }
                         PButton { text: qsTr("Browse…"); onClicked: win.chooseFolder(qsTr("Backup Folder"), (path) => prefs.set("autosaveBackupFolder", path)) }
                     }
@@ -689,23 +528,20 @@ PDialog {
                     Row2 { label: ""; Check { key: "autosaveSaveProject"; text: qsTr("Auto Save also saves the current project(s)") } }
                     Row2 { label: qsTr("Crash recovery snapshot every:"); NumberField { key: "autosaveRecoverySeconds"; from: 10; to: 600; suffix: qsTr("seconds") } }
                 }
-                ColumnLayout { // Collaboration
+                ColumnLayout {
                     spacing: 10
                     Heading { text: qsTr("Project Locking") }
                     Row2 { label: ""; Check { objectName: "projectLockingCheck"; key: "projectLocking"; text: qsTr("Enable project locking") } }
                     Row2 {
                         label: qsTr("User name:")
                         PTextField {
-                            objectName: "collabNameField"
-                            Layout.preferredWidth: 220
-                            placeholderText: projectLock.userName
-                            text: prefs.collabAuthor
+                            objectName: "collabNameField"; Layout.preferredWidth: 220; placeholderText: projectLock.userName; text: prefs.collabAuthor
                             onEditingFinished: prefs.set("collabAuthor", text.trim())
                         }
                     }
                     Note { text: qsTr("Opening a project leaves a lock file beside it with this name, so editors sharing the storage see who has it. Whoever opens it next gets it read-only, with your name on the Project panel's red lock, until you close it or make your copy read-only.") }
                 }
-                ColumnLayout { // Color
+                ColumnLayout {
                     spacing: 10
                     Row2 { label: ""; Check { objectName: "displayColorManagement"; key: "colorDisplayManagement"; text: qsTr("Display Color Management (requires GPU acceleration)") } }
                     Note { text: qsTr("The monitors show the sequence through the project's Viewer Gamma (Project Settings > Color), as a broadcast display would, instead of the plain sRGB values.") }
@@ -727,7 +563,7 @@ PDialog {
                     }
                     Note { text: qsTr("HDR Graphics White, 3D LUT Interpolation, Viewer Gamma and log media handling are saved with each project.") }
                 }
-                ColumnLayout { // Graphics
+                ColumnLayout {
                     spacing: 10
                     Row2 {
                         label: qsTr("Preview renderer:")
@@ -741,10 +577,8 @@ PDialog {
                     }
                     Row2 {
                         id: gpuPickRow
-                        // Two GPUs or more: which one draws and exports.
                         property var choices: prefs.gpuChoices()
-                        visible: choices.length > 2
-                        label: qsTr("GPU:")
+                        visible: choices.length > 2; label: qsTr("GPU:")
                         Choice { objectName: "gpuChoice"; key: "graphicsAdapter"; values: gpuPickRow.choices.map(c => c.id); labels: gpuPickRow.choices.map(c => c.label) }
                     }
                     Note {
@@ -754,14 +588,12 @@ PDialog {
                     Row2 {
                         label: qsTr("Slow computer:")
                         PButton {
-                            objectName: "lowEndButton"
-                            text: qsTr("Apply Low-End Settings")
+                            objectName: "lowEndButton"; text: qsTr("Apply Low-End Settings")
                             onClicked: { lowEndNote.changed = prefs.applyLowEndSettings(); lowEndNote.applied = true }
                         }
                     }
                     Note {
-                        id: lowEndNote
-                        objectName: "lowEndNote"
+                        id: lowEndNote; objectName: "lowEndNote"
                         property bool applied: false
                         property var changed: []
                         text: !applied ? qsTr("Quarter-resolution playback, waveforms on demand, a longer audio buffer and fewer frames kept in memory. This computer rates as: %1.").arg(prefs.machineClass())
@@ -770,22 +602,17 @@ PDialog {
                     }
                     Row2 {
                         id: gpuRetryRow
-                        // What the crash guard turned off after a GPU backend
-                        // crashed or hung; a driver update lifts it by itself.
                         property var blocked: prefs.gpuBlockedSteps()
-                        visible: blocked.length > 0
-                        label: qsTr("GPU turned off:")
+                        visible: blocked.length > 0; label: qsTr("GPU turned off:")
                         PButton {
-                            objectName: "gpuRetryButton"
-                            text: qsTr("Try the GPU Again")
+                            objectName: "gpuRetryButton"; text: qsTr("Try the GPU Again")
                             onClicked: { prefs.retryGpu(); gpuRetryRow.blocked = []; gpuRetryNote.retried = true }
                         }
                     }
                     Note {
                         id: gpuRetryNote
                         property bool retried: false
-                        visible: gpuRetryRow.visible || retried
-                        text: retried ? qsTr("A1Edit tries the GPU again the next time it starts.")
+                        visible: gpuRetryRow.visible || retried; text: retried ? qsTr("A1Edit tries the GPU again the next time it starts.")
                                       : qsTr("A1Edit stopped using part of the GPU after it failed: %1").arg(gpuRetryRow.blocked.join("; "))
                     }
                     Row2 {
@@ -828,51 +655,39 @@ PDialog {
                     Row2 { label: qsTr("Default caption font:"); FontChoice { key: "graphicsCaptionFont" } }
                     Row2 { label: ""; Check { key: "captions708Wide"; text: qsTr("Always import embedded CEA-708 closed captions with wide aspect") } }
                 }
-                ColumnLayout { // Labels
-                    id: labelsPage
-                    spacing: 6
-                    // Label Colors: each of the sixteen renamed and recolored.
+                ColumnLayout {
+                    id: labelsPage; spacing: 6
                     function setAt(key, index, value) {
                         const list = (prefs[key] || []).slice()
-                        while (list.length < 16)
-                            list.push("")
+                        while (list.length < 16) list.push("")
                         list[index] = value
                         prefs.set(key, list.every(v => v === "") ? [] : list)
                     }
-                    // Listed again on every open and after Import.
                     property var presetNames: []
                     Connections {
-                        target: prefs
-                        enabled: dialog.visible
+                        target: prefs; enabled: dialog.visible
                         function onChanged(key) { if (key === "labelNames" || key === "labelColors") labelsPage.presetNames = prefs.labelPresets() }
                     }
-                    // Label Color Presets, with icon buttons as Premiere has.
                     RowLayout {
                         spacing: 8
                         Value { text: qsTr("Label Color Presets:") }
                         PComboBox {
-                            id: labelPresetChoice
-                            objectName: "labelPresetChoice"
-                            Layout.preferredWidth: 200
-                            // "(Custom)" first: the labels in use need not match any preset.
+                            id: labelPresetChoice; objectName: "labelPresetChoice"; Layout.preferredWidth: 200
                             model: [qsTr("(Current labels)")].concat(labelsPage.presetNames.length > 0 ? labelsPage.presetNames : [qsTr("Premiere Pro (built-in)")])
                             currentIndex: 0
                             onActivated: (index) => {
-                                if (index > 0 && labelsPage.presetNames.length > 0)
-                                    prefs.loadLabelPreset(labelsPage.presetNames[index - 1])
+                                if (index > 0 && labelsPage.presetNames.length > 0) prefs.loadLabelPreset(labelsPage.presetNames[index - 1])
                             }
                         }
                         PButton {
                             text: qsTr("Save…")
                             onClicked: prompt.ask(qsTr("Save Label Color Preset"), qsTr("My Labels"), (name) => {
-                                if (prefs.saveLabelPreset(name))
-                                    labelsPage.presetNames = prefs.labelPresets()
+                                if (prefs.saveLabelPreset(name)) labelsPage.presetNames = prefs.labelPresets()
                             })
                         }
                         PButton { text: qsTr("Import…"); onClicked: win.openFiles("labelPreset", qsTr("Import Label Color Preset"), false, qsTr("Label presets"), ["*.json"]) }
                         PButton {
-                            text: qsTr("Delete")
-                            enabled: labelsPage.presetNames.length > 0 && labelPresetChoice.currentIndex > 0
+                            text: qsTr("Delete"); enabled: labelsPage.presetNames.length > 0 && labelPresetChoice.currentIndex > 0
                             onClicked: {
                                 const name = labelsPage.presetNames[labelPresetChoice.currentIndex - 1]
                                 confirm.ask(qsTr("Delete preset “%1”?").arg(name), qsTr("This can't be undone."), qsTr("Delete"), () => {
@@ -885,11 +700,9 @@ PDialog {
                         PButton { text: qsTr("Folder"); onClicked: Qt.openUrlExternally("file://" + prefs.labelPresetFolder()) }
                     }
                     RowLayout {
-                        spacing: 30
-                        Layout.topMargin: 6
+                        spacing: 30; Layout.topMargin: 6
                         ColumnLayout {
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 4
+                            Layout.alignment: Qt.AlignTop; spacing: 4
                             Heading { text: qsTr("Label Colors") }
                             Repeater {
                                 model: 16
@@ -901,17 +714,14 @@ PDialog {
                                         onEdited: (v) => labelsPage.setAt("labelColors", index, v === Style.builtInLabels[index].color ? "" : v)
                                     }
                                     PTextField {
-                                        objectName: "labelName" + index
-                                        Layout.preferredWidth: 150
-                                        text: Style.labels[index].name
+                                        objectName: "labelName" + index; Layout.preferredWidth: 150; text: Style.labels[index].name
                                         onEditingFinished: labelsPage.setAt("labelNames", index, text === Style.builtInLabels[index].name ? "" : text)
                                     }
                                 }
                             }
                         }
                         ColumnLayout {
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 6
+                            Layout.alignment: Qt.AlignTop; spacing: 6
                             Heading { text: qsTr("Label Defaults") }
                             Repeater {
                                 model: [["labelBin", qsTr("Bin:")], ["labelSequence", qsTr("Sequence:")], ["labelVideo", qsTr("Video:")],
@@ -922,18 +732,12 @@ PDialog {
                                     required property var modelData
                                     spacing: 8
                                     Text {
-                                        Layout.preferredWidth: 130
-                                        horizontalAlignment: Text.AlignRight
-                                        text: parent.modelData[1]
-                                        color: Style.text
-                                        font.family: Style.font
-                                        font.pixelSize: Style.body
-                                        renderType: Text.NativeRendering
+                                        Layout.preferredWidth: 130; horizontalAlignment: Text.AlignRight; text: parent.modelData[1]; color: Style.text
+                                        font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering
                                     }
                                     Rectangle { width: 14; height: 14; radius: 2; color: Style.labelColor(prefs[parent.modelData[0]], "transparent"); border.color: Style.fieldBorder }
                                     PComboBox {
-                                        objectName: parent.modelData[0] + "Choice"
-                                        Layout.preferredWidth: 170
+                                        objectName: parent.modelData[0] + "Choice"; Layout.preferredWidth: 170
                                         model: [qsTr("None")].concat(Style.labels.map(l => l.name))
                                         currentIndex: prefs[parent.modelData[0]] + 1
                                         onActivated: (index) => prefs.set(parent.modelData[0], index - 1)
@@ -941,22 +745,19 @@ PDialog {
                                 }
                             }
                             PButton {
-                                Layout.topMargin: 10
-                                text: qsTr("Reset Labels")
+                                Layout.topMargin: 10; text: qsTr("Reset Labels")
                                 onClicked: confirm.ask(qsTr("Reset labels?"), qsTr("All label names and colours and the default labels go back to the built-in ones."), qsTr("Reset"),
                                     () => prefs.resetKeys(["labelNames", "labelColors", "labelBin", "labelSequence", "labelVideo", "labelAudio", "labelMovie", "labelStill", "labelTitle", "labelAdjustment", "labelCaptions"]))
                             }
                         }
                     }
                 }
-                ColumnLayout { // Media
+                ColumnLayout {
                     spacing: 9
                     Row2 {
                         label: qsTr("Indeterminate Media Timebase:")
                         Choice {
-                            objectName: "indeterminateFps"
-                            key: "mediaIndeterminateFps"
-                            values: [10, 12, 12.5, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60]
+                            objectName: "indeterminateFps"; key: "mediaIndeterminateFps"; values: [10, 12, 12.5, 15, 23.976, 24, 25, 29.97, 30, 50, 59.94, 60]
                             labels: ["10.00 fps", "12.00 fps", "12.50 fps", "15.00 fps", "23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"]
                         }
                     }
@@ -983,24 +784,18 @@ PDialog {
                     Row2 { label: qsTr("Proxy resolution:"); Choice { key: "mediaProxyHeight"; values: [360, 540, 720, 1080]; labels: ["640 × 360", "960 × 540", "1280 × 720", "1920 × 1080"] } }
                     Row2 { label: qsTr("Proxy format:"); Choice { key: "mediaProxyCodec"; values: ["h264", "prores"]; labels: [qsTr("H.264 (small files)"), qsTr("Apple ProRes 422 Proxy (light to play)")] } }
                     Row2 { label: ""; Check { key: "mediaProxyWatermark"; text: qsTr("Add a \u201cPROXY\u201d watermark to new proxies") } }
-                    // Named proxy presets: the format, size and watermark
-                    // above saved under a name, applied by picking it.
                     Row2 {
                         label: qsTr("Proxy preset:")
                         PComboBox {
-                            id: proxyPresetBox
-                            objectName: "proxyPresetBox"
-                            Layout.preferredWidth: 240
+                            id: proxyPresetBox; objectName: "proxyPresetBox"; Layout.preferredWidth: 240
                             readonly property var presets: prefs.mediaProxyPresets || []
                             readonly property int matching: presets.findIndex(p => p.codec === prefs.mediaProxyCodec
                                 && Number(p.height) === Number(prefs.mediaProxyHeight) && (p.watermark === true) === (prefs.mediaProxyWatermark === true))
                             model: [qsTr("(Custom)")].concat(presets.map(p => p.name))
                             currentIndex: matching + 1
-                            // A new model resets the index; show the match again.
                             onModelChanged: currentIndex = Qt.binding(() => matching + 1)
                             onActivated: (index) => {
-                                if (index < 1)
-                                    return
+                                if (index < 1) return
                                 const p = presets[index - 1]
                                 prefs.set("mediaProxyCodec", p.codec)
                                 prefs.set("mediaProxyHeight", Number(p.height))
@@ -1008,8 +803,7 @@ PDialog {
                             }
                         }
                         PButton {
-                            text: qsTr("Delete")
-                            enabled: proxyPresetBox.currentIndex > 0
+                            text: qsTr("Delete"); enabled: proxyPresetBox.currentIndex > 0
                             onClicked: {
                                 const at = proxyPresetBox.currentIndex - 1
                                 const p = proxyPresetBox.presets[at] || {}
@@ -1022,9 +816,7 @@ PDialog {
                         label: ""
                         PTextField { id: proxyPresetName; objectName: "proxyPresetName"; Layout.preferredWidth: 240; placeholderText: qsTr("Preset name") }
                         PButton {
-                            objectName: "saveProxyPreset"
-                            text: qsTr("Save Preset")
-                            enabled: proxyPresetName.text.trim() !== ""
+                            objectName: "saveProxyPreset"; text: qsTr("Save Preset"); enabled: proxyPresetName.text.trim() !== ""
                             onClicked: {
                                 const name = proxyPresetName.text.trim()
                                 const list = (prefs.mediaProxyPresets || []).filter(p => p.name !== name)
@@ -1046,14 +838,10 @@ PDialog {
                     Row2 { label: ""; Check { key: "mediaAutoRelink"; text: qsTr("Automatically relink offline media when a project opens") } }
                     Row2 { label: qsTr("Refresh growing files every:"); enabled: prefs.mediaGrowingRefresh; NumberField { key: "mediaGrowingSeconds"; from: 1; to: 3600; suffix: qsTr("seconds") } }
                     Row2 { label: ""; Check { key: "mediaGrowingResume"; text: qsTr("Automatically resume playback for growing files in Source monitor") } }
-                    // Camera RAW: the vendors' SDKs, loaded from these folders.
                     Heading { text: qsTr("Camera RAW") }
                     Item {
-                        id: rawSdks
-                        Layout.fillWidth: true
-                        implicitHeight: 0
+                        id: rawSdks; Layout.fillWidth: true; implicitHeight: 0
                         property int revision: 0
-                        // Loads the SDKs (dlopen): only while the Media page is shown.
                         readonly property var status: {
                             revision; prefs.brawSdkPath; prefs.r3dSdkPath
                             return dialog.visible && dialog.category === 9 ? mediaPool.rawSdkStatus() : ({})
@@ -1062,9 +850,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Blackmagic RAW SDK:")
                         PTextField {
-                            objectName: "brawSdkPath"
-                            Layout.preferredWidth: 280
-                            placeholderText: qsTr("Libraries folder (or the SDK's usual place)")
+                            objectName: "brawSdkPath"; Layout.preferredWidth: 280; placeholderText: qsTr("Libraries folder (or the SDK's usual place)")
                             text: prefs.brawSdkPath
                             onEditingFinished: prefs.set("brawSdkPath", text.trim())
                         }
@@ -1073,9 +859,7 @@ PDialog {
                     Row2 {
                         label: qsTr("RED R3D SDK:")
                         PTextField {
-                            objectName: "r3dSdkPath"
-                            Layout.preferredWidth: 280
-                            placeholderText: qsTr("Redistributable folder (or the SDK's usual place)")
+                            objectName: "r3dSdkPath"; Layout.preferredWidth: 280; placeholderText: qsTr("Redistributable folder (or the SDK's usual place)")
                             text: prefs.r3dSdkPath
                             onEditingFinished: prefs.set("r3dSdkPath", text.trim())
                         }
@@ -1086,8 +870,7 @@ PDialog {
                     Row2 {
                         label: qsTr("Compositor:")
                         PTextField {
-                            objectName: "compositorCommand"
-                            Layout.fillWidth: true
+                            objectName: "compositorCommand"; Layout.fillWidth: true
                             placeholderText: qsTr("e.g. natron {source} (empty opens the link folder)")
                             text: prefs.compositorCommand
                             onEditingFinished: prefs.set("compositorCommand", text.trim())
@@ -1095,7 +878,7 @@ PDialog {
                     }
                     Note { text: qsTr("Edit in Compositor sends the clip, with a second of handles, as source.mov in a link folder and runs this command ({source}, {output}, {dir}, {fps}, {frames}, {width}, {height} are filled in). Each time the compositor writes render.mov there, the clip plays it.") }
                 }
-                ColumnLayout { // Media Analysis & Transcription
+                ColumnLayout {
                     spacing: 10
                     readonly property string whisper: { transcriber.revision; return transcriber.engine }
                     Heading { text: qsTr("Media Analysis") }
@@ -1108,18 +891,15 @@ PDialog {
                     Heading { text: qsTr("Transcription") }
                     Row2 { label: ""; Check { objectName: "transcribeAuto"; key: "transcribeAuto"; text: qsTr("Automatically transcribe on import") } }
                     Row2 {
-                        label: qsTr("Transcribe:")
-                        enabled: prefs.transcribeAuto
+                        label: qsTr("Transcribe:"); enabled: prefs.transcribeAuto
                         Choice { key: "transcribeScope"; values: ["sequence", "all"]; labels: [qsTr("Only clips used in sequences"), qsTr("All imported clips")] }
                     }
                     Row2 { label: qsTr("Speaker labels:"); Choice { key: "transcribeSpeakers"; values: ["none", "auto"]; labels: [qsTr("No, don't separate speakers"), qsTr("Yes, separate speakers")] } }
                     Row2 { label: ""; Check { key: "transcribeAutoLanguage"; text: qsTr("Auto-detect language") } }
                     Row2 {
-                        label: qsTr("Language:")
-                        enabled: !prefs.transcribeAutoLanguage
+                        label: qsTr("Language:"); enabled: !prefs.transcribeAutoLanguage
                         Choice {
-                            key: "transcribeLanguage"
-                            values: ["en", "es", "fr", "de", "it", "pt", "nl", "ru", "ja", "ko", "zh", "hi", "ar", "tr", "pl", "sv"]
+                            key: "transcribeLanguage"; values: ["en", "es", "fr", "de", "it", "pt", "nl", "ru", "ja", "ko", "zh", "hi", "ar", "tr", "pl", "sv"]
                             labels: [qsTr("English"), qsTr("Spanish"), qsTr("French"), qsTr("German"), qsTr("Italian"), qsTr("Portuguese"), qsTr("Dutch"), qsTr("Russian"),
                                      qsTr("Japanese"), qsTr("Korean"), qsTr("Chinese"), qsTr("Hindi"), qsTr("Arabic"), qsTr("Turkish"), qsTr("Polish"), qsTr("Swedish")]
                         }
@@ -1149,8 +929,6 @@ PDialog {
                     Heading { text: qsTr("AI Models") }
                     Row2 {
                         label: qsTr("Runs on:")
-                        // Asked only while Preferences shows: loading the
-                        // runtime to ask held startup for 120 ms.
                         Value { objectName: "aiRuntimeStatus"; text: dialog.visible ? aiModels.runtimeStatus : ""; Layout.fillWidth: true; elide: Text.ElideRight }
                     }
                     Row2 { label: ""; Check { objectName: "aiUseGpu"; key: "aiUseGpu"; text: qsTr("Use the GPU for AI models") } }
@@ -1158,20 +936,13 @@ PDialog {
                         model: aiModels.models
                         delegate: Row2 {
                             required property var modelData
-                            objectName: "aiModel_" + modelData.id
-                            label: modelData.name + ":"
+                            objectName: "aiModel_" + modelData.id; label: modelData.name + ":"
                             Text {
-                                Layout.fillWidth: true
-                                text: modelData.purpose + " " + qsTr("%1, %2 license.").arg(modelData.size).arg(modelData.license)
-                                color: Style.textDim
-                                font.family: Style.font
-                                font.pixelSize: Style.small
-                                wrapMode: Text.Wrap
-                                renderType: Text.NativeRendering
+                                Layout.fillWidth: true; text: modelData.purpose + " " + qsTr("%1, %2 license.").arg(modelData.size).arg(modelData.license)
+                                color: Style.textDim; font.family: Style.font; font.pixelSize: Style.small; wrapMode: Text.Wrap; renderType: Text.NativeRendering
                             }
                             PButton {
-                                objectName: "aiModelButton_" + modelData.id
-                                Layout.preferredWidth: 110
+                                objectName: "aiModelButton_" + modelData.id; Layout.preferredWidth: 110
                                 text: modelData.downloading ? qsTr("Cancel %1%").arg(Math.round((aiModels.progress[modelData.id] || 0) * 100))
                                     : modelData.installed ? qsTr("Remove") : qsTr("Download")
                                 onClicked: modelData.downloading ? aiModels.cancel(modelData.id)
@@ -1181,14 +952,9 @@ PDialog {
                     }
                     Note { text: qsTr("Downloaded on request into %1 (with ONNX Runtime the first time) and run on this computer; nothing is uploaded. Person (Video) is GPL-3.0: fine to use, but don't ship its file inside a closed-source product.").arg(aiModels.folder) }
                 }
-                ColumnLayout { // Media Cache
-                    id: cachePage
-                    spacing: 10
-                    // Walked on a worker; prefs.cacheBytes is -1 until it lands.
+                ColumnLayout {
+                    id: cachePage; spacing: 10
                     function refresh() { prefs.measureCacheSize() }
-                    // Sizing the cache walks every file in it: only when this
-                    // page shows (it ran when the dialog was built at launch),
-                    // just after the page has drawn.
                     onVisibleChanged: if (visible) cacheSizeTimer.restart()
                     Timer { id: cacheSizeTimer; interval: 30; onTriggered: if (cachePage.visible) cachePage.refresh() }
                     Connections {
@@ -1223,14 +989,10 @@ PDialog {
                     Row2 { label: qsTr("Cache size limit:"); enabled: prefs.mediaCacheManage === "size"; NumberField { key: "mediaCacheMaxGb"; from: 1; to: 2000; suffix: "GB" } }
                     Note { text: qsTr("Waveform and thumbnail files are what gets deleted; proxies and render previews stay until you delete them with Delete….") }
                     PDialog {
-                        id: deleteCacheDialog
-                        objectName: "deleteCacheDialog"
-                        title: qsTr("Delete Media Cache Files")
-                        width: 460
+                        id: deleteCacheDialog; objectName: "deleteCacheDialog"; title: qsTr("Delete Media Cache Files"); width: 460
                         property bool unused: true
                         ColumnLayout {
-                            width: parent.width
-                            spacing: 10
+                            width: parent.width; spacing: 10
                             RadioButton { id: unusedRadio; checked: true; text: qsTr("Delete unused media cache files"); onToggled: deleteCacheDialog.unused = checked
                                 contentItem: Text { leftPadding: 26; text: parent.text; color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering } }
                             Text { Layout.leftMargin: 26; Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Files for media that isn't in the open project."); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
@@ -1241,33 +1003,24 @@ PDialog {
                         buttons: [
                             PButton { text: qsTr("Cancel"); onClicked: deleteCacheDialog.close() },
                             PButton {
-                                text: qsTr("OK")
-                                primary: true
+                                text: qsTr("OK"); primary: true
                                 onClicked: {
-                                    // The walk and the deletes run on a worker; the
-                                    // count comes with prefs.cacheFilesDeleted.
                                     prefs.deleteCacheFilesLater(deleteCacheDialog.unused, mediaPool.paths())
-                                    if (!deleteCacheDialog.unused && alsoProxies.checked)
-                                        prefs.clearCache(true)
+                                    if (!deleteCacheDialog.unused && alsoProxies.checked) prefs.clearCache(true)
                                     deleteCacheDialog.close()
                                 }
                             }
                         ]
                     }
                 }
-                ColumnLayout { // Memory
-                    id: memoryPage
-                    spacing: 10
+                ColumnLayout {
+                    id: memoryPage; spacing: 10
                     readonly property real installed: prefs.installedRamGb()
                     Row2 { label: qsTr("Installed RAM:"); Value { objectName: "installedRam"; text: qsTr("%1 GB").arg(memoryPage.installed.toFixed(1)) } }
                     Row2 {
                         label: qsTr("RAM reserved for other applications:")
                         PSlider {
-                            objectName: "reservedRam"
-                            Layout.preferredWidth: 200
-                            from: 1
-                            to: Math.max(2, Math.floor(memoryPage.installed) - 1)
-                            stepSize: 1
+                            objectName: "reservedRam"; Layout.preferredWidth: 200; from: 1; to: Math.max(2, Math.floor(memoryPage.installed) - 1); stepSize: 1
                             value: prefs.memoryReservedGb
                             onMoved: prefs.set("memoryReservedGb", Math.round(value))
                         }
@@ -1281,9 +1034,8 @@ PDialog {
                     Row2 { label: qsTr("Optimize rendering for:"); Choice { key: "memoryOptimize"; values: ["performance", "memory"]; labels: [qsTr("Performance"), qsTr("Memory")] } }
                     Note { text: qsTr("Memory caps open decoders at four and read-ahead at two frames.") }
                 }
-                ColumnLayout { // Playback
-                    id: playbackPage
-                    spacing: 10
+                ColumnLayout {
+                    id: playbackPage; spacing: 10
                     Row2 { label: qsTr("Preroll:"); NumberField { key: "playbackPreroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
                     Row2 { label: qsTr("Postroll:"); NumberField { key: "playbackPostroll"; from: 0; to: 30; suffix: qsTr("seconds") } }
                     Row2 { label: qsTr("Step forward/back many:"); NumberField { key: "playbackStepLarge"; from: 2; to: 100; suffix: qsTr("frames") } }
@@ -1295,11 +1047,8 @@ PDialog {
                     Heading { text: qsTr("Audio Device") }
                     Row2 {
                         label: qsTr("Device:")
-                        // The primary audio device: every output of every class this
-                        // system offers, as "Class: device"; picking one sets both.
                         PComboBox {
-                            objectName: "playbackAudioDevice"
-                            Layout.preferredWidth: 300
+                            objectName: "playbackAudioDevice"; Layout.preferredWidth: 300
                             readonly property var choices: !(dialog.visible && playbackPage.visible) ? [] : program.audioDeviceClasses().filter(c => c.available).reduce((all, c) =>
                                 all.concat((c.id === "pulse" ? prefs.audioOutputs() : program.audioDevices(c.id))
                                     .map(d => ({ "cls": c.id, "id": d.id, "name": c.name + ": " + d.name }))), [])
@@ -1316,20 +1065,14 @@ PDialog {
                     Note { text: qsTr("How late your speakers or headphones play sound (Bluetooth often 150–250 ms); the picture waits that long to stay in sync.") }
                     Heading { text: qsTr("Video Device") }
                     Row2 { label: ""; Check { objectName: "playbackTransmit"; key: "playbackTransmit"; text: qsTr("Enable Transmit (send the Program picture to another display)") } }
-                    // Premiere's Transmit table: one video device, the second screen.
                     GridLayout {
-                        Layout.leftMargin: 232
-                        enabled: prefs.playbackTransmit
-                        columns: 3
-                        columnSpacing: 14
-                        rowSpacing: 6
+                        Layout.leftMargin: 232; enabled: prefs.playbackTransmit; columns: 3; columnSpacing: 14; rowSpacing: 6
                         Text { text: qsTr("Enabled"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                         Text { text: qsTr("Device"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                         Text { text: qsTr("Offset"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
                         Check { key: "transmitVideo" }
                         PComboBox {
-                            objectName: "transmitScreen"
-                            Layout.preferredWidth: 180
+                            objectName: "transmitScreen"; Layout.preferredWidth: 180
                             readonly property var screens: Qt.application.screens
                             readonly property var names: screens.map(s => s.name)
                             model: [qsTr("External display (next screen)")].concat(screens.map(s => qsTr("%1 (%2 × %3)").arg(s.name).arg(s.width).arg(s.height)))
@@ -1341,14 +1084,11 @@ PDialog {
                     Row2 { label: ""; enabled: prefs.playbackTransmit; Check { key: "transmitFullScreen"; text: qsTr("Full screen on the device") } }
                     Row2 { label: ""; enabled: prefs.playbackTransmit; Check { objectName: "transmitHdr"; key: "transmitHdr"; text: qsTr("HDR to an HDR display (an HDR sequence shown in HDR)") } }
                     Note {
-                        objectName: "transmitHdrNote"
-                        visible: prefs.playbackTransmit === true && prefs.transmitHdr === true
+                        objectName: "transmitHdrNote"; visible: prefs.playbackTransmit === true && prefs.transmitHdr === true
                                  && (!hdrOutput.supported || (hdrOutput.open && !hdrOutput.hdr && hdrOutput.reason !== ""))
                         text: qsTr("Showing SDR: %1.").arg(hdrOutput.supported ? hdrOutput.reason : hdrOutput.unsupportedReason)
                     }
                     Note { text: qsTr("The picture shows on that display while Transmit is on; the offset delays (or advances) it against the sound.") }
-                    // Premiere's Adobe SRT device: the picture and the mix over Secure
-                    // Reliable Transport (srtstream.h), sent while Start is on.
                     Heading { text: qsTr("SRT Streaming") }
                     Row2 { label: ""; Check { objectName: "srtVideo"; key: "srtVideo"; text: qsTr("Video Stream") } }
                     Row2 { label: ""; Check { objectName: "srtAudio"; key: "srtAudio"; text: qsTr("Audio Stream") } }
@@ -1357,27 +1097,21 @@ PDialog {
                     Row2 {
                         label: prefs.srtMode === "listener" ? qsTr("Listen On:") : qsTr("Address:")
                         PTextField {
-                            objectName: "srtAddress"
-                            Layout.preferredWidth: 240
-                            placeholderText: prefs.srtMode === "listener" ? qsTr("Every address") : qsTr("Host name or IP address")
-                            text: prefs.srtAddress
+                            objectName: "srtAddress"; Layout.preferredWidth: 240
+                            placeholderText: prefs.srtMode === "listener" ? qsTr("Every address") : qsTr("Host name or IP address"); text: prefs.srtAddress
                             onEditingFinished: prefs.set("srtAddress", text.trim())
                         }
                     }
                     Row2 { label: qsTr("Port:"); NumberField { objectName: "srtPort"; key: "srtPort"; from: 1; to: 65535 } }
                     Row2 {
-                        label: qsTr("Stream ID:")
-                        visible: prefs.srtMode === "caller"
+                        label: qsTr("Stream ID:"); visible: prefs.srtMode === "caller"
                         PTextField { objectName: "srtStreamId"; Layout.preferredWidth: 240; placeholderText: qsTr("Optional"); text: prefs.srtStreamId; onEditingFinished: prefs.set("srtStreamId", text) }
                     }
                     Row2 {
                         label: qsTr("Passphrase:")
                         PTextField {
-                            objectName: "srtPassphrase"
-                            Layout.preferredWidth: 240
-                            echoMode: TextInput.Password
-                            placeholderText: qsTr("None (10 to 79 characters to encrypt)")
-                            text: prefs.srtPassphrase
+                            objectName: "srtPassphrase"; Layout.preferredWidth: 240; echoMode: TextInput.Password
+                            placeholderText: qsTr("None (10 to 79 characters to encrypt)"); text: prefs.srtPassphrase
                             onEditingFinished: prefs.set("srtPassphrase", text)
                         }
                     }
@@ -1386,8 +1120,7 @@ PDialog {
                     Row2 {
                         label: ""
                         PButton {
-                            objectName: "srtStart"
-                            text: srtStream.running ? qsTr("Stop Streaming") : qsTr("Start Streaming")
+                            objectName: "srtStart"; text: srtStream.running ? qsTr("Stop Streaming") : qsTr("Start Streaming")
                             onClicked: {
                                 if (srtStream.running) { srtStream.stop(); return }
                                 srtStream.start(prefs.srtSource === "source" ? source : program, {
@@ -1399,18 +1132,15 @@ PDialog {
                             }
                         }
                         Text {
-                            objectName: "srtStatus"
-                            Layout.fillWidth: true
+                            objectName: "srtStatus"; Layout.fillWidth: true
                             text: srtStream.message || ({ off: "", waiting: qsTr("Waiting for a receiver…"), streaming: qsTr("Streaming"), error: qsTr("Stopped") })[srtStream.state]
-                            color: srtStream.state === "error" ? Style.danger : Style.textDim
-                            font.pixelSize: Style.small
-                            elide: Text.ElideRight
+                            color: srtStream.state === "error" ? Style.danger : Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight
                             renderType: Text.NativeRendering
                         }
                     }
                     Note { text: qsTr("Receivers open srt://this-computer:port (listener), or A1Edit calls theirs (caller). Needs ffmpeg built with libsrt.") }
                 }
-                ColumnLayout { // Timeline
+                ColumnLayout {
                     spacing: 8
                     Row2 { label: qsTr("Video Transition Default Duration:"); UnitDuration { key: "timelineVideoTransitionFrames"; unitKey: "timelineVideoTransitionUnit" } }
                     Row2 { label: qsTr("Audio Transition Default Duration:"); UnitDuration { key: "audioTransitionFrames"; unitKey: "audioTransitionUnit" } }
@@ -1438,7 +1168,7 @@ PDialog {
                     Row2 { label: ""; Check { key: "timelineWaveforms"; text: qsTr("Show audio waveforms") } }
                     Row2 { label: ""; PButton { text: qsTr("Reset Fit Clip Dialog"); enabled: prefs.timelineFitClip !== ""; onClicked: prefs.set("timelineFitClip", "") } }
                 }
-                ColumnLayout { // Trim
+                ColumnLayout {
                     spacing: 10
                     Row2 { label: qsTr("Large Trim Offset:"); NumberField { key: "trimLargeOffset"; from: 2; to: 100; suffix: qsTr("frames") } }
                     Row2 {
@@ -1456,16 +1186,10 @@ PDialog {
             }
         }
     }
-
-    // Color > Color Control Options: how Lumetri's wheels and sliders feel.
     PDialog {
-        id: colorControlDialog
-        objectName: "colorControlDialog"
-        title: qsTr("Color Control Options")
-        width: 480
+        id: colorControlDialog; objectName: "colorControlDialog"; title: qsTr("Color Control Options"); width: 480
         ColumnLayout {
-            width: parent.width
-            spacing: 10
+            width: parent.width; spacing: 10
             RowLayout {
                 spacing: 10
                 Value { text: qsTr("Wheel and slider sensitivity:") }
@@ -1478,20 +1202,13 @@ PDialog {
         }
         buttons: PButton { text: qsTr("OK"); primary: true; onClicked: colorControlDialog.close() }
     }
-    // Color > Heads-up Display Options: the overlay on the Program Monitor
-    // while a Lumetri control is dragged.
     PDialog {
-        id: hudDialog
-        objectName: "hudDialog"
-        title: qsTr("Heads-up Display Options")
-        width: 480
+        id: hudDialog; objectName: "hudDialog"; title: qsTr("Heads-up Display Options"); width: 480
         ColumnLayout {
-            width: parent.width
-            spacing: 10
+            width: parent.width; spacing: 10
             Check { key: "colorHud"; text: qsTr("Show the heads-up display while adjusting color") }
             ColumnLayout {
-                enabled: prefs.colorHud
-                spacing: 10
+                enabled: prefs.colorHud; spacing: 10
                 RowLayout {
                     spacing: 10
                     Value { text: qsTr("Position:"); Layout.preferredWidth: 110 }
@@ -1513,7 +1230,6 @@ PDialog {
         }
         buttons: PButton { text: qsTr("OK"); primary: true; onClicked: hudDialog.close() }
     }
-
     footerLeft: PButton { text: qsTr("Reset…"); onClicked: { dialog.close(); resetDialog.open() } }
     buttons: [
         PButton { text: qsTr("Cancel"); onClicked: { dialog.revert(); dialog.close() } },

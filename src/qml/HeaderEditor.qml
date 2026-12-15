@@ -1,16 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Customize Video Header / Customize Audio Header: which buttons the track
-// headers carry and in what order. Tick a button to show it, move it with
-// the arrows; OK keeps the row in Preferences, Reset Layout brings back
-// the default one.
 PDialog {
-    id: dialog
-    title: video ? qsTr("Customize Video Header") : qsTr("Customize Audio Header")
-    width: 420
+    id: dialog; title: video ? qsTr("Customize Video Header") : qsTr("Customize Audio Header"); width: 420
     property bool video: true
-    property var draft: []   // [{id, on}] in order
+    property var draft: []
     property int picked: -1
     readonly property string prefKey: video ? "timelineVideoHeader" : "timelineAudioHeader"
     readonly property var catalog: video
@@ -41,8 +34,7 @@ PDialog {
     }
     function move(index, by) {
         const to = index + by
-        if (index < 0 || to < 0 || to >= draft.length)
-            return
+        if (index < 0 || to < 0 || to >= draft.length) return
         const next = draft.slice()
         const [item] = next.splice(index, 1)
         next.splice(to, 0, item)
@@ -53,25 +45,13 @@ PDialog {
         prefs.set(prefKey, draft.filter(b => b.on).map(b => b.id))
         close()
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(360, list.contentHeight + 2)
-            color: Style.field
-            border.color: Style.fieldBorder
+            Layout.fillWidth: true; Layout.preferredHeight: Math.min(360, list.contentHeight + 2); color: Style.field; border.color: Style.fieldBorder
             ListView {
                 WheelScroller {}
-                id: list
-                anchors.fill: parent
-                anchors.margins: 1
-                clip: true
-                model: dialog.draft
-                // From the keyboard: Up/Down pick a row, Alt+Up/Down move it,
-                // Space turns it on or off.
-                activeFocusOnTab: true
+                id: list; anchors.fill: parent; anchors.margins: 1; clip: true; model: dialog.draft; activeFocusOnTab: true
                 Keys.onUpPressed: (e) => {
                     if (e.modifiers & Qt.AltModifier) { if (dialog.picked > 0) dialog.move(dialog.picked, -1) }
                     else dialog.picked = Math.max(0, dialog.picked - 1)
@@ -84,16 +64,8 @@ PDialog {
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
-                    width: ListView.view.width
-                    height: 26
-                    color: index === dialog.picked ? Qt.alpha(Style.accent, list.activeFocus ? 0.5 : 0.35) : "transparent"
-                    PCheckBox {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 6
-                        checked: modelData.on
-                        text: dialog.label(modelData.id)
-                        onToggled: dialog.toggle(index)
-                    }
+                    width: ListView.view.width; height: 26; color: index === dialog.picked ? Qt.alpha(Style.accent, list.activeFocus ? 0.5 : 0.35) : "transparent"
+                    PCheckBox { anchors.verticalCenter: parent.verticalCenter; x: 6; checked: modelData.on; text: dialog.label(modelData.id); onToggled: dialog.toggle(index) }
                     MouseArea { anchors.fill: parent; z: -1; onClicked: dialog.picked = index }
                 }
             }

@@ -1,39 +1,24 @@
 #include "psd.h"
-
 #include <QSaveFile>
-
 #include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QPainter>
 #include <QtEndian>
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-
 namespace psd {
-
 namespace {
-
 QString tr(const char *text) { return QCoreApplication::translate("psd", text); }
-
-// Big-endian reads that turn any overrun into a failed flag instead of a
-// crash, so a truncated or odd file gives an error and never garbage.
 struct Reader {
     const uchar *data = nullptr;
     qint64 size = 0;
     qint64 pos = 0;
     bool failed = false;
-
     bool has(qint64 n) const { return !failed && n >= 0 && pos + n <= size; }
-    const uchar *take(qint64 n)
-    {
-        if (!has(n)) {
-            failed = true;
-            pos = size;
-            return nullptr;
-        }
+    const uchar *take(qint64 n) {
+        if (!has(n)) { failed = true; pos = size; return nullptr; }
         const uchar *p = data + pos;
         pos += n;
         return p;
@@ -44,30 +29,18 @@ struct Reader {
     quint32 u32() { const uchar *p = take(4); return p ? qFromBigEndian<quint32>(p) : 0; }
     qint32 i32() { return qint32(u32()); }
     QByteArray tag() { const uchar *p = take(4); return p ? QByteArray(reinterpret_cast<const char *>(p), 4) : QByteArray(); }
-    // A block that starts with its own 32-bit length.
-    void skipBlock()
-    {
-        const quint32 length = u32();
-        seek(pos + length);
-    }
+    void skipBlock() { const quint32 length = u32(); seek(pos + length); }
     void seek(qint64 to) { if (to < 0 || to > size) failed = true; pos = qBound<qint64>(0, to, size); }
-    // Tagged blocks are padded to even or to four bytes depending on the
-    // writer; the next signature tells which.
-    void alignToSignature(qint64 end)
-    {
+    void alignToSignature(qint64 end) {
         for (int i = 0; i < 3 && pos + 4 <= end; ++i) {
-            if (!std::memcmp(data + pos, "8BIM", 4) || !std::memcmp(data + pos, "8B64", 4))
-                return;
+            if (!std::memcmp(data + pos, "8BIM", 4) || !std::memcmp(data + pos, "8B64", 4)) return;
             ++pos;
         }
     }
 };
-
 struct Channel {
-    qint16 id = 0;
-    quint32 length = 0;
+    qint16 id = 0; quint32 length = 0;
 };
-
 struct Record {
     Layer layer;
     QVector<Channel> channels;
@@ -75,27 +48,21 @@ struct Record {
     int maskDefault = 255;
     bool maskOn = false;
     bool invisible = false;
-    int section = 0;        // lsct: 1 or 2 opens a folder (its record), 3 closes it
+    int section = 0;
     bool adjustment = false;
 };
-
-// PackBits rows into `out` (exactly `bytes` long).
-bool unpackBits(const uchar *in, qint64 inSize, uchar *out, qint64 bytes)
-{
+bool unpackBits(const uchar *in, qint64 inSize, uchar *out, qint64 bytes) {
     qint64 i = 0, o = 0;
     while (o < bytes && i < inSize) {
         const int n = qint8(in[i++]);
         if (n >= 0) {
             const qint64 count = n + 1;
-            if (i + count > inSize || o + count > bytes)
-                return false;
+            if (i + count > inSize || o + count > bytes) return false;
             std::memcpy(out + o, in + i, size_t(count));
-            i += count;
-            o += count;
+            i += count; o += count;
         } else if (n != -128) {
             const qint64 count = 1 - n;
-            if (i >= inSize || o + count > bytes)
-                return false;
+            if (i >= inSize || o + count > bytes) return false;
             std::memset(out + o, in[i++], size_t(count));
             o += count;
         }
@@ -103,40 +70,31 @@ bool unpackBits(const uchar *in, qint64 inSize, uchar *out, qint64 bytes)
     return o == bytes;
 }
 
-QByteArray inflate(const uchar *in, qint64 size, qint64 expected)
-{
+QByteArray inflate(const uchar *in, qint64 size, qint64 expected) {
     QByteArray framed(4, 0);
-    qToBigEndian<quint32>(quint32(expected), framed.data());
-    framed.append(reinterpret_cast<const char *>(in), size);
+    qToBigEndian<quint32>(quint32(expected), framed.data()); framed.append(reinterpret_cast<const char *>(in), size);
     return qUncompress(framed);
 }
 
-// One channel's samples, width x height x bytes per sample, big-endian,
-// with the reader left wherever; the caller seeks past by length.
-QByteArray decodeChannel(Reader &r, int compression, int width, int height, int bps, qint64 end)
-{
+QByteArray decodeChannel(Reader &r, int compression, int width, int height, int bps, qint64 end) {
     const qint64 rowBytes = qint64(width) * bps;
     const qint64 total = rowBytes * height;
-    if (width <= 0 || height <= 0)
-        return {};
+    if (width <= 0 || height <= 0) return {};
     QByteArray out(total, 0);
     uchar *dst = reinterpret_cast<uchar *>(out.data());
     switch (compression) {
     case 0: {
         const uchar *p = r.take(total);
-        if (!p)
-            return {};
+        if (!p) return {};
         std::memcpy(dst, p, size_t(total));
         return out;
     }
     case 1: {
         QVector<quint16> counts(height);
-        for (int y = 0; y < height; ++y)
-            counts[y] = r.u16();
+        for (int y = 0; y < height; ++y) counts[y] = r.u16();
         for (int y = 0; y < height; ++y) {
             const uchar *p = r.take(counts[y]);
-            if (!p || !unpackBits(p, counts[y], dst + y * rowBytes, rowBytes))
-                return {};
+            if (!p || !unpackBits(p, counts[y], dst + y * rowBytes, rowBytes)) return {};
         }
         return out;
     }
@@ -144,42 +102,32 @@ QByteArray decodeChannel(Reader &r, int compression, int width, int height, int 
     case 3: {
         const qint64 size = end - r.pos;
         const uchar *p = r.take(size);
-        if (!p)
-            return {};
+        if (!p) return {};
         QByteArray raw = inflate(p, size, total);
-        if (raw.size() < total)
-            return {};
+        if (raw.size() < total) return {};
         std::memcpy(dst, raw.constData(), size_t(total));
         if (compression == 3) {
-            // ZIP with prediction: each sample is stored as the step from
-            // the one to its left.
             for (int y = 0; y < height; ++y) {
                 uchar *row = dst + y * rowBytes;
                 if (bps == 1) {
-                    for (int x = 1; x < width; ++x)
-                        row[x] = uchar(row[x] + row[x - 1]);
+                    for (int x = 1; x < width; ++x) row[x] = uchar(row[x] + row[x - 1]);
                 } else {
                     quint16 prev = qFromBigEndian<quint16>(row);
                     for (int x = 1; x < width; ++x) {
-                        prev = quint16(prev + qFromBigEndian<quint16>(row + x * 2));
-                        qToBigEndian<quint16>(prev, row + x * 2);
+                        prev = quint16(prev + qFromBigEndian<quint16>(row + x * 2)); qToBigEndian<quint16>(prev, row + x * 2);
                     }
                 }
             }
         }
         return out;
     }
-    default:
-        return {};
+    default: return {};
     }
 }
 
-// Planes (R, G, B, A; gray fills all three) to an unpremultiplied image.
-QImage assemble(int width, int height, int bps, const QByteArray *rgb[3], const QByteArray *alpha)
-{
+QImage assemble(int width, int height, int bps, const QByteArray *rgb[3], const QByteArray *alpha) {
     QImage image(width, height, bps == 2 ? QImage::Format_RGBA64 : QImage::Format_ARGB32);
-    if (image.isNull())
-        return image;
+    if (image.isNull()) return image;
     for (int y = 0; y < height; ++y) {
         const qint64 offset = qint64(y) * width;
         if (bps == 2) {
@@ -188,27 +136,21 @@ QImage assemble(int width, int height, int bps, const QByteArray *rgb[3], const 
                 return plane ? qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(plane->constData()) + (offset + x) * 2) : 65535;
             };
             for (int x = 0; x < width; ++x) {
-                row[x * 4] = sample(rgb[0], x);
-                row[x * 4 + 1] = sample(rgb[1], x);
-                row[x * 4 + 2] = sample(rgb[2], x);
-                row[x * 4 + 3] = sample(alpha, x);
+                row[x * 4] = sample(rgb[0], x); row[x * 4 + 1] = sample(rgb[1], x);
+                row[x * 4 + 2] = sample(rgb[2], x); row[x * 4 + 3] = sample(alpha, x);
             }
         } else {
             auto *row = reinterpret_cast<QRgb *>(image.scanLine(y));
             auto sample = [&](const QByteArray *plane, int x) -> int {
                 return plane ? uchar(plane->at(offset + x)) : 255;
             };
-            for (int x = 0; x < width; ++x)
-                row[x] = qRgba(sample(rgb[0], x), sample(rgb[1], x), sample(rgb[2], x), sample(alpha, x));
+            for (int x = 0; x < width; ++x) row[x] = qRgba(sample(rgb[0], x), sample(rgb[1], x), sample(rgb[2], x), sample(alpha, x));
         }
     }
     return image;
 }
 
-// A layer mask multiplies the layer's alpha; outside its rectangle the
-// mask's default color holds.
-void applyMask(QImage &image, const QRect &layerRect, const QRect &maskRect, const QByteArray &mask, int maskDefault, int bps)
-{
+void applyMask(QImage &image, const QRect &layerRect, const QRect &maskRect, const QByteArray &mask, int maskDefault, int bps) {
     for (int y = 0; y < image.height(); ++y) {
         const int docY = layerRect.top() + y;
         for (int x = 0; x < image.width(); ++x) {
@@ -220,73 +162,51 @@ void applyMask(QImage &image, const QRect &layerRect, const QRect &maskRect, con
                              : uchar(mask.at(i)) / 255.0;
             }
             if (bps == 2) {
-                quint16 *a = reinterpret_cast<quint16 *>(image.scanLine(y)) + x * 4 + 3;
-                *a = quint16(*a * m + 0.5);
-            } else {
-                QRgb *p = reinterpret_cast<QRgb *>(image.scanLine(y)) + x;
-                *p = qRgba(qRed(*p), qGreen(*p), qBlue(*p), int(qAlpha(*p) * m + 0.5));
-            }
+                quint16 *a = reinterpret_cast<quint16 *>(image.scanLine(y)) + x * 4 + 3; *a = quint16(*a * m + 0.5);
+            } else { QRgb *p = reinterpret_cast<QRgb *>(image.scanLine(y)) + x; *p = qRgba(qRed(*p), qGreen(*p), qBlue(*p), int(qAlpha(*p) * m + 0.5)); }
         }
     }
 }
 
-bool isAdjustmentKey(const QByteArray &key)
-{
+bool isAdjustmentKey(const QByteArray &key) {
     static const QList<QByteArray> keys{"SoCo", "GdFl", "PtFl", "brit", "levl", "curv", "expA", "vibA", "hue ", "hue2",
                                         "blnc", "blwh", "phfl", "mixr", "clrL", "nvrt", "post", "thrs", "grdm", "selc"};
     return keys.contains(key);
 }
 
-// The layer records and their pixels, from a Layer Info block (the layer
-// and mask section's own, or an Lr16 / Lr32 tagged block).
-bool readLayerInfo(Reader &r, qint64 end, int mode, int bps, bool pixels, Document &doc, bool *transparency)
-{
+bool readLayerInfo(Reader &r, qint64 end, int mode, int bps, bool pixels, Document &doc, bool *transparency) {
     const qint16 count = r.i16();
-    if (transparency)
-        *transparency = count < 0;
+    if (transparency) *transparency = count < 0;
     const int layers = std::abs(int(count));
     QVector<Record> records(layers);
     for (Record &rec : records) {
         const qint32 top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
         rec.layer.rect = QRect(QPoint(left, top), QPoint(right - 1, bottom - 1));
         const int channels = r.u16();
-        if (channels > 56)
-            return false;
+        if (channels > 56) return false;
         rec.channels.resize(channels);
-        for (Channel &c : rec.channels) {
-            c.id = r.i16();
-            c.length = r.u32();
-        }
-        if (r.tag() != "8BIM")
-            return false;
-        rec.layer.blendMode = r.tag();
-        rec.layer.opacity = r.u8();
-        r.u8(); // clipping
+        for (Channel &c : rec.channels) { c.id = r.i16(); c.length = r.u32(); }
+        if (r.tag() != "8BIM") return false;
+        rec.layer.blendMode = r.tag(); rec.layer.opacity = r.u8(); r.u8();
         const quint8 flags = r.u8();
-        rec.invisible = flags & 0x02;
-        r.u8();
+        rec.invisible = flags & 0x02; r.u8();
         const quint32 extra = r.u32();
         const qint64 extraEnd = r.pos + extra;
         const quint32 maskLength = r.u32();
         const qint64 maskEnd = r.pos + maskLength;
         if (maskLength >= 18) {
             const qint32 mt = r.i32(), ml = r.i32(), mb = r.i32(), mr = r.i32();
-            rec.mask = QRect(QPoint(ml, mt), QPoint(mr - 1, mb - 1));
-            rec.maskDefault = r.u8();
-            rec.maskOn = !(r.u8() & 0x02);
+            rec.mask = QRect(QPoint(ml, mt), QPoint(mr - 1, mb - 1)); rec.maskDefault = r.u8(); rec.maskOn = !(r.u8() & 0x02);
         }
-        r.seek(maskEnd);
-        r.skipBlock(); // blending ranges
+        r.seek(maskEnd); r.skipBlock();
         const int nameLength = r.u8();
         const uchar *name = r.take(nameLength);
-        if (name)
-            rec.layer.name = QString::fromLatin1(reinterpret_cast<const char *>(name), nameLength);
+        if (name) rec.layer.name = QString::fromLatin1(reinterpret_cast<const char *>(name), nameLength);
         r.seek(r.pos + ((4 - (1 + nameLength) % 4) % 4));
         while (r.pos + 12 <= extraEnd && !r.failed) {
             r.alignToSignature(extraEnd);
             const QByteArray sig = r.tag();
-            if (sig != "8BIM" && sig != "8B64")
-                break;
+            if (sig != "8BIM" && sig != "8B64") break;
             const QByteArray key = r.tag();
             const quint32 length = r.u32();
             const qint64 blockEnd = r.pos + length;
@@ -294,47 +214,30 @@ bool readLayerInfo(Reader &r, qint64 end, int mode, int bps, bool pixels, Docume
                 const quint32 chars = r.u32();
                 if (chars < 4096 && r.has(qint64(chars) * 2)) {
                     QString text(int(chars), Qt::Uninitialized);
-                    for (quint32 i = 0; i < chars; ++i)
-                        text[int(i)] = QChar(r.u16());
-                    while (text.endsWith(QChar(0)))
-                        text.chop(1);
+                    for (quint32 i = 0; i < chars; ++i) text[int(i)] = QChar(r.u16());
+                    while (text.endsWith(QChar(0))) text.chop(1);
                     rec.layer.name = text;
                 }
             } else if (key == "lsct" || key == "lsdk") {
                 rec.section = int(r.u32());
-            } else if (isAdjustmentKey(key)) {
-                rec.adjustment = true;
-            }
+            } else if (isAdjustmentKey(key)) { rec.adjustment = true; }
             r.seek(blockEnd);
         }
         r.seek(extraEnd);
-        if (r.failed)
-            return false;
+        if (r.failed) return false;
     }
-
-    // Folders and visibility: records run bottom to top, so walking them
-    // top down meets each folder before what's inside it.
     QStringList folders;
     QVector<bool> shown{true};
     for (int i = layers - 1; i >= 0; --i) {
         Record &rec = records[i];
-        if (rec.section == 1 || rec.section == 2) {
-            folders.append(rec.layer.name);
-            shown.append(shown.last() && !rec.invisible);
-            continue;
-        }
+        if (rec.section == 1 || rec.section == 2) { folders.append(rec.layer.name); shown.append(shown.last() && !rec.invisible); continue; }
         if (rec.section == 3) {
-            if (!folders.isEmpty())
-                folders.removeLast();
-            if (shown.size() > 1)
-                shown.removeLast();
+            if (!folders.isEmpty()) folders.removeLast();
+            if (shown.size() > 1) shown.removeLast();
             continue;
         }
-        rec.layer.visible = shown.last() && !rec.invisible;
-        rec.layer.folder = folders.join('/');
+        rec.layer.visible = shown.last() && !rec.invisible; rec.layer.folder = folders.join('/');
     }
-
-    // Channel data, in record order.
     const int colorChannels = mode == 1 ? 1 : 3;
     for (Record &rec : records) {
         QHash<int, QByteArray> planes;
@@ -348,12 +251,10 @@ bool readLayerInfo(Reader &r, qint64 end, int mode, int bps, bool pixels, Docume
                     planes.insert(c.id, decodeChannel(r, compression, area.width(), area.height(), bps, channelEnd));
             }
             r.seek(channelEnd);
-            if (r.failed || r.pos > end)
-                return false;
+            if (r.failed || r.pos > end) return false;
         }
         const bool hasPixels = !rec.layer.rect.isEmpty() && rec.section == 0 && !rec.adjustment;
-        if (!hasPixels)
-            continue;
+        if (!hasPixels) continue;
         if (pixels) {
             const QByteArray *rgb[3];
             for (int k = 0; k < 3; ++k) {
@@ -371,21 +272,12 @@ bool readLayerInfo(Reader &r, qint64 end, int mode, int bps, bool pixels, Docume
     }
     return true;
 }
-
 }
 
-Document parse(const QByteArray &data, bool pixels)
-{
-    Document doc;
-    Reader r{reinterpret_cast<const uchar *>(data.constData()), data.size()};
-    if (r.tag() != "8BPS") {
-        doc.error = tr("Not a Photoshop document.");
-        return doc;
-    }
-    if (r.u16() != 1) {
-        doc.error = tr("Large Document Format (PSB) files can't be read; save as PSD.");
-        return doc;
-    }
+Document parse(const QByteArray &data, bool pixels) {
+    Document doc; Reader r{reinterpret_cast<const uchar *>(data.constData()), data.size()};
+    if (r.tag() != "8BPS") { doc.error = tr("Not a Photoshop document."); return doc; }
+    if (r.u16() != 1) { doc.error = tr("Large Document Format (PSB) files can't be read; save as PSD."); return doc; }
     r.take(6);
     const int channels = r.u16();
     const int height = int(r.u32());
@@ -396,18 +288,10 @@ Document parse(const QByteArray &data, bool pixels)
         doc.error = tr("The document's header can't be read.");
         return doc;
     }
-    if (doc.depth != 8 && doc.depth != 16) {
-        doc.error = tr("%1-bit documents can't be read; save as 8 or 16 bits.").arg(doc.depth);
-        return doc;
-    }
-    if (mode != 1 && mode != 3) {
-        doc.error = tr("Only RGB and Grayscale documents can be read.");
-        return doc;
-    }
+    if (doc.depth != 8 && doc.depth != 16) { doc.error = tr("%1-bit documents can't be read; save as 8 or 16 bits.").arg(doc.depth); return doc; }
+    if (mode != 1 && mode != 3) { doc.error = tr("Only RGB and Grayscale documents can be read."); return doc; }
     const int bps = doc.depth / 8;
-    doc.size = QSize(width, height);
-    r.skipBlock(); // color mode data
-    r.skipBlock(); // image resources
+    doc.size = QSize(width, height); r.skipBlock(); r.skipBlock();
     const quint32 sectionLength = r.u32();
     const qint64 sectionEnd = r.pos + sectionLength;
     bool transparency = false;
@@ -419,14 +303,11 @@ Document parse(const QByteArray &data, bool pixels)
             return doc;
         }
         r.seek(infoEnd);
-        if (r.pos + 4 <= sectionEnd)
-            r.skipBlock(); // global layer mask
-        // 16 and 32-bit documents keep their layers in a tagged block here.
+        if (r.pos + 4 <= sectionEnd) r.skipBlock();
         while (doc.layers.isEmpty() && r.pos + 12 <= sectionEnd && !r.failed) {
             r.alignToSignature(sectionEnd);
             const QByteArray sig = r.tag();
-            if (sig != "8BIM" && sig != "8B64")
-                break;
+            if (sig != "8BIM" && sig != "8B64") break;
             const QByteArray key = r.tag();
             const quint32 length = r.u32();
             const qint64 blockEnd = r.pos + length;
@@ -438,13 +319,8 @@ Document parse(const QByteArray &data, bool pixels)
         }
     }
     r.seek(sectionEnd);
-    if (r.failed) {
-        doc.error = tr("The document is cut short.");
-        return doc;
-    }
+    if (r.failed) { doc.error = tr("The document is cut short."); return doc; }
     if (pixels) {
-        // The flattened picture: every channel's rows, one channel after
-        // another; RLE puts all the row lengths first.
         const int compression = r.u16();
         const int colorChannels = mode == 1 ? 1 : 3;
         const int used = qMin(channels, colorChannels + (transparency || doc.layers.isEmpty() ? 1 : 0));
@@ -452,12 +328,10 @@ Document parse(const QByteArray &data, bool pixels)
         QVector<QByteArray> planes(used);
         if (compression == 0) {
             for (int c = 0; c < used; ++c)
-                if (const uchar *p = r.take(rowBytes * height))
-                    planes[c] = QByteArray(reinterpret_cast<const char *>(p), rowBytes * height);
+                if (const uchar *p = r.take(rowBytes * height)) planes[c] = QByteArray(reinterpret_cast<const char *>(p), rowBytes * height);
         } else if (compression == 1) {
             QVector<quint16> counts(qint64(channels) * height);
-            for (quint16 &count : counts)
-                count = r.u16();
+            for (quint16 &count : counts) count = r.u16();
             for (int c = 0; c < used && !r.failed; ++c) {
                 QByteArray plane(rowBytes * height, 0);
                 bool ok = true;
@@ -466,8 +340,7 @@ Document parse(const QByteArray &data, bool pixels)
                     const uchar *p = r.take(count);
                     ok = p && unpackBits(p, count, reinterpret_cast<uchar *>(plane.data()) + y * rowBytes, rowBytes);
                 }
-                if (ok)
-                    planes[c] = plane;
+                if (ok) planes[c] = plane;
             }
         }
         if (used >= colorChannels && std::all_of(planes.begin(), planes.begin() + colorChannels, [](const QByteArray &p) { return !p.isEmpty(); })) {
@@ -480,32 +353,19 @@ Document parse(const QByteArray &data, bool pixels)
     return doc;
 }
 
-Document read(const QString &path, bool pixels)
-{
+Document read(const QString &path, bool pixels) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        Document doc;
-        doc.error = tr("Can't open %1.").arg(path);
-        return doc;
-    }
-    // Mapped, so listing the layers of a large file reads only its start.
+    if (!file.open(QIODevice::ReadOnly)) { Document doc; doc.error = tr("Can't open %1.").arg(path); return doc; }
     if (uchar *mapped = file.map(0, file.size()))
         return parse(QByteArray::fromRawData(reinterpret_cast<const char *>(mapped), qsizetype(file.size())), pixels);
     return parse(file.readAll(), pixels);
 }
 
 namespace {
-
-// Photoshop's blend modes, by their four-letter keys, as the W3C
-// compositing spec writes them (which follows Photoshop): B(backdrop,
-// source) per channel for the separable ones, on the whole color for Hue,
-// Saturation, Color and Luminosity.
 enum class Mode { Normal, Dissolve, Darken, Multiply, ColorBurn, LinearBurn, DarkerColor, Lighten, Screen, ColorDodge,
                   LinearDodge, LighterColor, Overlay, SoftLight, HardLight, VividLight, LinearLight, PinLight, HardMix,
                   Difference, Exclusion, Subtract, Divide, Hue, Saturation, Color, Luminosity };
-
-Mode modeOf(const QByteArray &key)
-{
+Mode modeOf(const QByteArray &key) {
     static const QHash<QByteArray, Mode> keys{
         {"norm", Mode::Normal},       {"pass", Mode::Normal},      {"diss", Mode::Dissolve},   {"dark", Mode::Darken},
         {"mul ", Mode::Multiply},     {"idiv", Mode::ColorBurn},   {"lbrn", Mode::LinearBurn}, {"dkCl", Mode::DarkerColor},
@@ -517,8 +377,7 @@ Mode modeOf(const QByteArray &key)
     return keys.value(key, Mode::Normal);
 }
 
-float channel(Mode mode, float b, float s)
-{
+float channel(Mode mode, float b, float s) {
     switch (mode) {
     case Mode::Darken: return std::min(b, s);
     case Mode::Multiply: return b * s;
@@ -530,8 +389,7 @@ float channel(Mode mode, float b, float s)
     case Mode::LinearDodge: return std::min(1.0f, b + s);
     case Mode::Overlay: return channel(Mode::HardLight, s, b);
     case Mode::SoftLight: {
-        if (s <= 0.5f)
-            return b - (1 - 2 * s) * b * (1 - b);
+        if (s <= 0.5f) return b - (1 - 2 * s) * b * (1 - b);
         const float d = b <= 0.25f ? ((16 * b - 12) * b + 4) * b : std::sqrt(b);
         return b + (2 * s - 1) * (d - b);
     }
@@ -549,97 +407,66 @@ float channel(Mode mode, float b, float s)
 }
 
 float lum(const float c[3]) { return 0.3f * c[0] + 0.59f * c[1] + 0.11f * c[2]; }
-
-void clipColor(float c[3])
-{
+void clipColor(float c[3]) {
     const float l = lum(c), n = std::min({c[0], c[1], c[2]}), x = std::max({c[0], c[1], c[2]});
     for (int i = 0; i < 3; ++i) {
-        if (n < 0)
-            c[i] = l + (c[i] - l) * l / std::max(1e-6f, l - n);
-        if (x > 1)
-            c[i] = l + (c[i] - l) * (1 - l) / std::max(1e-6f, x - l);
+        if (n < 0) c[i] = l + (c[i] - l) * l / std::max(1e-6f, l - n);
+        if (x > 1) c[i] = l + (c[i] - l) * (1 - l) / std::max(1e-6f, x - l);
     }
 }
 
-void setLum(float c[3], float l)
-{
+void setLum(float c[3], float l) {
     const float d = l - lum(c);
-    for (int i = 0; i < 3; ++i)
-        c[i] += d;
+    for (int i = 0; i < 3; ++i) c[i] += d;
     clipColor(c);
 }
 
-void setSat(float c[3], float s)
-{
+void setSat(float c[3], float s) {
     int hi = 0, lo = 0;
     for (int i = 1; i < 3; ++i) {
         if (c[i] > c[hi]) hi = i;
         if (c[i] < c[lo]) lo = i;
     }
-    if (hi == lo) {
-        c[0] = c[1] = c[2] = 0;
-        return;
-    }
+    if (hi == lo) { c[0] = c[1] = c[2] = 0; return; }
     const int mid = 3 - hi - lo;
     const float range = c[hi] - c[lo];
-    c[mid] = (c[mid] - c[lo]) * s / range;
-    c[hi] = s;
-    c[lo] = 0;
+    c[mid] = (c[mid] - c[lo]) * s / range; c[hi] = s; c[lo] = 0;
 }
 
 float sat(const float c[3]) { return std::max({c[0], c[1], c[2]}) - std::min({c[0], c[1], c[2]}); }
-
-// B(backdrop, source) for one pixel, unpremultiplied.
-void blendColor(Mode mode, const float b[3], const float s[3], float out[3])
-{
+void blendColor(Mode mode, const float b[3], const float s[3], float out[3]) {
     float c[3] = {s[0], s[1], s[2]};
     switch (mode) {
     case Mode::DarkerColor:
         std::copy(b, b + 3, out);
-        if (lum(s) < lum(b))
-            std::copy(s, s + 3, out);
+        if (lum(s) < lum(b)) std::copy(s, s + 3, out);
         return;
     case Mode::LighterColor:
         std::copy(b, b + 3, out);
-        if (lum(s) > lum(b))
-            std::copy(s, s + 3, out);
+        if (lum(s) > lum(b)) std::copy(s, s + 3, out);
         return;
     case Mode::Hue:
-        setSat(c, sat(b));
-        setLum(c, lum(b));
-        break;
+        setSat(c, sat(b)); setLum(c, lum(b)); break;
     case Mode::Saturation:
         std::copy(b, b + 3, c);
-        setSat(c, sat(s));
-        setLum(c, lum(b));
-        break;
+        setSat(c, sat(s)); setLum(c, lum(b)); break;
     case Mode::Color:
-        setLum(c, lum(b));
-        break;
+        setLum(c, lum(b)); break;
     case Mode::Luminosity:
         std::copy(b, b + 3, c);
-        setLum(c, lum(s));
-        break;
+        setLum(c, lum(s)); break;
     default:
-        for (int i = 0; i < 3; ++i)
-            c[i] = channel(mode, b[i], s[i]);
+        for (int i = 0; i < 3; ++i) c[i] = channel(mode, b[i], s[i]);
     }
     std::copy(c, c + 3, out);
 }
 
-// Draws `layer` onto the premultiplied 16-bit canvas with its blend mode:
-// result = (1 - as) * backdrop + as * ((1 - ab) * source + ab * B(backdrop, source)).
-void blendLayer(QImage &canvas, const Layer &layer)
-{
+void blendLayer(QImage &canvas, const Layer &layer) {
     const Mode mode = modeOf(layer.blendMode);
-    // Normal (most layers): plain source-over at the layer's opacity, which
-    // QPainter does in 16 bits on the premultiplied canvas (per-pixel float
-    // divides and a mode switch before).
     if (mode == Mode::Normal) {
         QPainter painter(&canvas);
         painter.setOpacity(layer.opacity / 255.0);
-        painter.drawImage(layer.rect.topLeft(), layer.image.convertToFormat(QImage::Format_RGBA64_Premultiplied));
-        return;
+        painter.drawImage(layer.rect.topLeft(), layer.image.convertToFormat(QImage::Format_RGBA64_Premultiplied)); return;
     }
     const QImage source = layer.image.convertToFormat(QImage::Format_RGBA64);
     const QRect area = layer.rect.intersected(canvas.rect());
@@ -651,23 +478,13 @@ void blendLayer(QImage &canvas, const Layer &layer)
         for (int x = area.left(); x <= area.right(); ++x) {
             const QRgba64 sp = src[x - layer.rect.left()];
             float as = sp.alpha() / 65535.0f * opacity;
-            if (mode == Mode::Dissolve) {
-                // Dissolve: each pixel is all source or all backdrop, the
-                // share of source pixels its opacity.
-                seed = seed * 1664525u + 1013904223u;
-                as = (seed >> 8) / 16777216.0f < as ? 1.0f : 0.0f;
-            }
-            if (as <= 0)
-                continue;
+            if (mode == Mode::Dissolve) { seed = seed * 1664525u + 1013904223u; as = (seed >> 8) / 16777216.0f < as ? 1.0f : 0.0f; }
+            if (as <= 0) continue;
             const QRgba64 dp = dst[x];
             const float ab = dp.alpha() / 65535.0f;
             const float s[3] = {sp.red() / 65535.0f, sp.green() / 65535.0f, sp.blue() / 65535.0f};
             float b[3] = {0, 0, 0};
-            if (ab > 0) {
-                b[0] = dp.red() / 65535.0f / ab;
-                b[1] = dp.green() / 65535.0f / ab;
-                b[2] = dp.blue() / 65535.0f / ab;
-            }
+            if (ab > 0) { b[0] = dp.red() / 65535.0f / ab; b[1] = dp.green() / 65535.0f / ab; b[2] = dp.blue() / 65535.0f / ab; }
             float mixed[3];
             blendColor(mode == Mode::Dissolve ? Mode::Normal : mode, b, s, mixed);
             const float a = as + ab * (1 - as);
@@ -681,166 +498,93 @@ void blendLayer(QImage &canvas, const Layer &layer)
         }
     }
 }
-
 }
 
-QImage merge(const Document &doc, const QList<int> &layers)
-{
+QImage merge(const Document &doc, const QList<int> &layers) {
     const bool deep = doc.depth > 8;
-    // 16 bits while stacking, so the blend modes' arithmetic doesn't band;
-    // handed back at the document's depth.
     QImage canvas(doc.size, QImage::Format_RGBA64_Premultiplied);
-    if (canvas.isNull())
-        return {};
+    if (canvas.isNull()) return {};
     canvas.fill(Qt::transparent);
     QList<int> order = layers;
     std::sort(order.begin(), order.end());
     for (const int i : order) {
-        if (i < 0 || i >= doc.layers.size() || doc.layers[i].image.isNull())
-            continue;
+        if (i < 0 || i >= doc.layers.size() || doc.layers[i].image.isNull()) continue;
         const Layer &layer = doc.layers[i];
         if (modeOf(layer.blendMode) == Mode::Normal) {
             QPainter painter(&canvas);
-            painter.setOpacity(layer.opacity / 255.0);
-            painter.drawImage(layer.rect.topLeft(), layer.image);
-        } else {
-            blendLayer(canvas, layer);
-        }
+            painter.setOpacity(layer.opacity / 255.0); painter.drawImage(layer.rect.topLeft(), layer.image);
+        } else { blendLayer(canvas, layer); }
     }
     return canvas.convertToFormat(deep ? QImage::Format_RGBA64 : QImage::Format_ARGB32);
 }
 
-QImage onCanvas(const Document &doc, int layer)
-{
-    return merge(doc, {layer});
-}
+QImage onCanvas(const Document &doc, int layer) { return merge(doc, {layer}); }
 
-int layerCount(const QString &path)
-{
-    const Document doc = read(path, false);
-    return doc.valid ? int(doc.layers.size()) : -1;
-}
-
+int layerCount(const QString &path) { const Document doc = read(path, false); return doc.valid ? int(doc.layers.size()) : -1; }
 
 namespace {
-// PackBits for one row of `width` copies of `value`: runs of up to 128.
-QByteArray constantRow(int width, quint8 value)
-{
+QByteArray constantRow(int width, quint8 value) {
     QByteArray row;
     for (int left = width; left > 0;) {
         const int n = qMin(128, left);
         if (n == 1) {
             row.append(char(0));
-        } else {
-            row.append(char(qint8(1 - n)));
-        }
-        row.append(char(value));
-        left -= n;
+        } else { row.append(char(qint8(1 - n))); }
+        row.append(char(value)); left -= n;
     }
     return row;
 }
 void put16(QByteArray &out, quint16 v) { out.append(char(v >> 8)); out.append(char(v & 0xff)); }
 void put32(QByteArray &out, quint32 v) { put16(out, quint16(v >> 16)); put16(out, quint16(v & 0xffff)); }
-// One channel, RLE: compression 1, a byte count per row, then the rows.
-QByteArray constantChannel(QSize size, quint8 value, bool withCompression)
-{
+QByteArray constantChannel(QSize size, quint8 value, bool withCompression) {
     const QByteArray row = constantRow(size.width(), value);
     QByteArray out;
-    if (withCompression)
-        put16(out, 1);
-    for (int y = 0; y < size.height(); ++y)
-        put16(out, quint16(row.size()));
-    for (int y = 0; y < size.height(); ++y)
-        out.append(row);
+    if (withCompression) put16(out, 1);
+    for (int y = 0; y < size.height(); ++y) put16(out, quint16(row.size()));
+    for (int y = 0; y < size.height(); ++y) out.append(row);
     return out;
 }
 }
 
-bool writeBlank(const QString &path, QSize size, const QString &layer, QString *error)
-{
+bool writeBlank(const QString &path, QSize size, const QString &layer, QString *error) {
     auto fail = [error](const QString &why) {
-        if (error)
-            *error = why;
+        if (error) *error = why;
         return false;
     };
     if (size.width() < 1 || size.height() < 1 || size.width() > 30000 || size.height() > 30000)
         return fail(QStringLiteral("a PSD is 1 to 30,000 pixels a side"));
     QByteArray out;
-    out.append("8BPS");
-    put16(out, 1);                 // version: PSD
-    out.append(QByteArray(6, 0));  // reserved
-    put16(out, 4);                 // channels: RGB and transparency
-    put32(out, quint32(size.height()));
-    put32(out, quint32(size.width()));
-    put16(out, 8);                 // bits per channel
-    put16(out, 3);                 // RGB
-    put32(out, 0);                 // color mode data
-    put32(out, 0);                 // image resources
-
-    // The layer: transparent white (R, G, B 255, alpha 0).
+    out.append("8BPS"); put16(out, 1); out.append(QByteArray(6, 0)); put16(out, 4);
+    put32(out, quint32(size.height())); put32(out, quint32(size.width())); put16(out, 8); put16(out, 3); put32(out, 0); put32(out, 0);
     const QByteArray color = constantChannel(size, 255, true);
     const QByteArray alpha = constantChannel(size, 0, true);
     QByteArray name = layer.toLatin1().left(255);
     QByteArray pascal;
-    pascal.append(char(name.size()));
-    pascal.append(name);
-    while (pascal.size() % 4)
-        pascal.append(char(0));
+    pascal.append(char(name.size())); pascal.append(name);
+    while (pascal.size() % 4) pascal.append(char(0));
     QByteArray record;
-    put32(record, 0);
-    put32(record, 0);
-    put32(record, quint32(size.height()));
-    put32(record, quint32(size.width()));
-    put16(record, 4);
+    put32(record, 0); put32(record, 0); put32(record, quint32(size.height())); put32(record, quint32(size.width())); put16(record, 4);
     const qint16 ids[4] = {-1, 0, 1, 2};
-    for (qint16 id : ids) {
-        put16(record, quint16(id));
-        put32(record, quint32((id < 0 ? alpha : color).size()));
-    }
-    record.append("8BIMnorm");
-    record.append(char(255));      // opacity
-    record.append(char(0));        // clipping
-    record.append(char(0));        // flags: visible
-    record.append(char(0));        // filler
+    for (qint16 id : ids) { put16(record, quint16(id)); put32(record, quint32((id < 0 ? alpha : color).size())); }
+    record.append("8BIMnorm"); record.append(char(255)); record.append(char(0)); record.append(char(0)); record.append(char(0));
     QByteArray extra;
-    put32(extra, 0);               // no layer mask
-    put32(extra, 0);               // no blending ranges
-    extra.append(pascal);
-    put32(record, quint32(extra.size()));
-    record.append(extra);
-
+    put32(extra, 0); put32(extra, 0); extra.append(pascal); put32(record, quint32(extra.size())); record.append(extra);
     QByteArray info;
-    put16(info, quint16(qint16(-1))); // one layer; the merged alpha is transparency
-    info.append(record);
-    info.append(alpha);
-    for (int c = 0; c < 3; ++c)
-        info.append(color);
-    if (info.size() % 2)
-        info.append(char(0));
+    put16(info, quint16(qint16(-1))); info.append(record); info.append(alpha);
+    for (int c = 0; c < 3; ++c) info.append(color);
+    if (info.size() % 2) info.append(char(0));
     QByteArray section;
-    put32(section, quint32(info.size()));
-    section.append(info);
-    put32(section, 0);             // global layer mask
-    put32(out, quint32(section.size()));
-    out.append(section);
-
-    // The flattened picture: RLE, all byte counts first, then R, G, B, A.
-    put16(out, 1);
+    put32(section, quint32(info.size())); section.append(info); put32(section, 0); put32(out, quint32(section.size()));
+    out.append(section); put16(out, 1);
     const QByteArray row255 = constantRow(size.width(), 255), row0 = constantRow(size.width(), 0);
     for (int c = 0; c < 4; ++c)
-        for (int y = 0; y < size.height(); ++y)
-            put16(out, quint16((c == 3 ? row0 : row255).size()));
+        for (int y = 0; y < size.height(); ++y) put16(out, quint16((c == 3 ? row0 : row255).size()));
     for (int c = 0; c < 4; ++c)
-        for (int y = 0; y < size.height(); ++y)
-            out.append(c == 3 ? row0 : row255);
-
+        for (int y = 0; y < size.height(); ++y) out.append(c == 3 ? row0 : row255);
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return fail(file.errorString());
+    if (!file.open(QIODevice::WriteOnly)) return fail(file.errorString());
     file.write(out);
-    if (!file.commit())
-        return fail(file.errorString());
+    if (!file.commit()) return fail(file.errorString());
     return true;
 }
-
 }

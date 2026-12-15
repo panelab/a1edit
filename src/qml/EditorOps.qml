@@ -1,48 +1,27 @@
 import QtQuick
 import A1Edit
-
-// What the Clip, Sequence, Markers, View and Window menu commands do when
-// it's more than a line: Main's command list calls in here, so the list
-// stays a list. Main hands me its dialogs.
 QtObject {
     id: ops
     property var confirm: null
     property var prompt: null
-
-    // ---- View ----
-    // The monitor the View menu talks to: the active one.
     function monitor() { return Ui.panelItems[Ui.activeMonitor === "source" ? "source" : "program"] }
-    // Scope display modes measure the Program Monitor, so they go there.
     function programDisplay(mode) {
         Ui.showPanel("program")
         Ui.activeMonitor = "program"
         Ui.panelItems.program.displayMode = mode
     }
-
-    // ---- Project panel ----
     function projectPanel() { return Ui.panelItems.project }
-    // Its view settings, saved with the project: thumbnails, hoverScrub,
-    // previewArea, fontSize, columns, iconSort, refreshed sort.
     function projectView() { mediaPool.viewStateRevision; return mediaPool.viewState("projectPanel") || ({}) }
-    // A command the panel carries out (panel.project.*). Their keys only
-    // work while the panel has the keyboard, so they can share keys with
-    // the rest of the app, as Premiere's panel shortcuts do.
     function projectCommand(name, label, keys, checked) {
         const c = { id: "panel.project." + name, label: label, category: qsTr("Project Panel"), keys: keys,
                     run: () => projectPanel().command(name) }
-        if (checked)
-            c.checked = checked
+        if (checked) c.checked = checked
         return c
     }
-    // The same for another panel: Ui.panelItems[panel].command(name) runs it.
     function panelCommand(panel, category, name, label, keys) {
         return { id: "panel." + panel + "." + name, label: label, category: category, keys: keys,
                  run: () => Ui.ensurePanel(panel).command(name) }
     }
-
-    // ---- Markers ----
-    // Mark Split: separate picture and sound In/Out on the Source clip,
-    // {path: {videoIn, videoOut, audioIn, audioOut}} in microseconds.
     function splitMarks() { mediaPool.viewStateRevision; return mediaPool.viewState("splitMarks") || ({}) }
     function markSplit(which) {
         const path = session.sourcePath
@@ -56,23 +35,17 @@ QtObject {
         const all = Object.assign({}, splitMarks())
         const s = Object.assign({ videoIn: from, videoOut: to, audioIn: from, audioOut: to }, splitFor(path) || ({}))
         const out = which.endsWith("Out")
-        // An Out includes the frame under the playhead, as Mark Out does.
         s[which] = Math.ceil((source.position + (out ? 1 : 0)) / fps * 1e6)
         const side = which.startsWith("video") ? "video" : "audio"
-        if (s[side + "Out"] <= s[side + "In"])
-            out ? s[side + "In"] = 0 : s[side + "Out"] = media.durationUs
+        if (s[side + "Out"] <= s[side + "In"]) out ? s[side + "In"] = 0 : s[side + "Out"] = media.durationUs
         all[path] = s
         mediaPool.setViewState("splitMarks", all)
-        // The clip's In and Out span both sides.
         mediaPool.setMarks(path, Math.min(s.videoIn, s.audioIn), Math.max(s.videoOut, s.audioOut))
         Ui.activeMonitor = "source"
     }
-    // A clip's split marks while they still frame its In and Out; a plain
-    // Mark In, Mark Out or Clear leaves the clip unsplit.
     function splitFor(path) {
         const s = path !== "" ? splitMarks()[path] : undefined
-        if (!s)
-            return null
+        if (!s) return null
         const media = mediaPool.get(path)
         return media.inUs === Math.min(s.videoIn, s.audioIn) && media.outUs === Math.max(s.videoOut, s.audioOut) ? s : null
     }
@@ -86,14 +59,11 @@ QtObject {
         Ui.activeMonitor = "source"
         source.seek(Math.max(0, Math.round(s[which] / 1e6 * fps) - (which.endsWith("Out") ? 1 : 0)))
     }
-    // Insert (,) and Overwrite (.): a clip with split marks goes in as a J or L cut.
     function editSource(overwrite) {
         const s = splitFor(session.sourcePath)
-        if (!s)
-            return session.editSource(overwrite)
+        if (!s) return session.editSource(overwrite)
         const ids = clipOps.splitEdit(session.sourcePath, program.position, !overwrite, s.videoIn, s.videoOut, s.audioIn, s.audioOut)
-        if (ids.length === 0)
-            return false
+        if (ids.length === 0) return false
         let end = 0
         for (const id of ids) {
             const c = timeline.clip(id)
@@ -102,7 +72,6 @@ QtObject {
         program.seek(end)
         return true
     }
-    // Copy Paste including Sequence Markers (Markers menu, per project).
     function markerOptions() { mediaPool.viewStateRevision; return mediaPool.viewState("markerOptions") || ({}) }
     function setMarkerOption(key, on) {
         const next = Object.assign({}, markerOptions())
@@ -110,26 +79,18 @@ QtObject {
         mediaPool.setViewState("markerOptions", next)
     }
     property var markerClipboard: []
-    // The sequence markers over the copied clips, from the first clip's start.
     function copyMarkers() {
         markerClipboard = []
-        if (markerOptions().copyPaste !== true || timeline.selection.length === 0)
-            return
-        // A selected id that's gone gives {}: left out (it made the range NaN).
+        if (markerOptions().copyPaste !== true || timeline.selection.length === 0) return
         const clips = timeline.selection.map(id => timeline.clip(id)).filter(c => c && c.start !== undefined)
-        if (clips.length === 0)
-            return
+        if (clips.length === 0) return
         const from = Math.min(...clips.map(c => c.start)), to = Math.max(...clips.map(c => c.start + c.length))
         markerClipboard = timeline.markers.filter(m => m.frame >= from && m.frame < to)
                                           .map(m => Object.assign({}, m, { offset: m.frame - from }))
     }
     function pasteMarkers(at) {
-        if (markerOptions().copyPaste === true && markerClipboard.length > 0)
-            clipOps.pasteMarkers(markerClipboard, at)
+        if (markerOptions().copyPaste === true && markerClipboard.length > 0) clipOps.pasteMarkers(markerClipboard, at)
     }
-
-    // ---- Clip ----
-    // Media items picked in the Project panel (not bins, sequences or subclips).
     function pickedMedia() {
         const keys = Ui.projectSelection.length > 0 ? Ui.projectSelection : (Ui.selectedMedia !== "" ? [Ui.selectedMedia] : [])
         return keys.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://"))
@@ -139,12 +100,9 @@ QtObject {
         return keys.find(k => k && k.startsWith("subclip://")) || ""
     }
     function selectedMulticams() { return timeline.selection.filter(id => clipOps.isMulticam(id) && timeline.clipIsVideo(id)) }
-    // Where rendered files go: beside the project once it's saved, else the cache.
     function renderFolder() {
         return project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/")) + "/Rendered" : prefs.cacheDirectory + "/Rendered"
     }
-    // Replace With Clip > From Source Monitor (match: the Source frame
-    // lands under the playhead) and From Bin.
     function replaceFromSource(match) {
         if (session.sourcePath === "") {
             Ui.toast(qsTr("Open a clip in the Source Monitor to replace with."))
@@ -164,7 +122,6 @@ QtObject {
         const media = mediaPool.get(path)
         clipOps.replaceWithClip(timeline.selection, path, Math.max(0, media.inUs), -1)
     }
-    // Clip > Modify > Timecode: the file's starting timecode, kept with the project.
     function modifyTimecode() {
         const path = pickedMedia()[0] || (timeline.selection.length > 0 ? timeline.clip(timeline.selection[0]).path : "")
         if (!path || !mediaPool.get(path).path) {
@@ -176,10 +133,7 @@ QtObject {
         prompt.ask(qsTr("Timecode for %1").arg(mediaPool.get(path).name), mediaTimecode(stamps[path] || 0, fps), (text) => {
             const raw = text.trim().split(/[:;.]/)
             const parts = raw.map(p => /^\d+$/.test(p) ? parseInt(p, 10) : NaN)
-            while (parts.length < 4)
-                parts.unshift(0)
-            // Said, not ignored: a non-number, or minutes/seconds over 59 or
-            // frames over the rate, was dropped (or rolled over) silently.
+            while (parts.length < 4) parts.unshift(0)
             if (raw.length > 4 || parts.some(p => isNaN(p) || p < 0) || parts[1] > 59 || parts[2] > 59 || parts[3] >= Math.round(fps)) {
                 Ui.toast(qsTr("“%1” isn't a timecode (HH:MM:SS:FF, frames under %2).").arg(text.trim()).arg(Math.round(fps)))
                 return
@@ -189,7 +143,6 @@ QtObject {
             mediaPool.setViewState("timecode", next)
         })
     }
-    // A media's start timecode (seconds into the day) as HH:MM:SS:FF.
     function mediaTimecode(seconds, fps) {
         const f = Math.round(fps || 30)
         const frames = Math.round(seconds * f)
@@ -199,27 +152,22 @@ QtObject {
     function normalizeMaster() {
         prompt.ask(qsTr("Normalize Master Track to (dB)"), "-3", (text) => {
             const db = parseFloat(text)
-            if (!isNaN(db))
-                clipOps.normalizeMaster(Math.max(-60, Math.min(0, db)))
+            if (!isNaN(db)) clipOps.normalizeMaster(Math.max(-60, Math.min(0, db)))
         })
     }
     property string replacePending: ""
-    // (A QtObject holds no children: the Connections sits in a property.)
     property Connections relinkWatch: Connections {
         target: project
         function onFileRelinked(from, to, ok) {
-            if (from !== ops.replacePending)
-                return
+            if (from !== ops.replacePending) return
             ops.replacePending = ""
             if (ok)
                 Ui.toast(qsTr("Replaced %1 with %2").arg(from.split("/").pop()).arg(to.split("/").pop()))
         }
     }
-    // File > Replace Footage and the like hand their picked files back here.
     function picked(purpose, paths) {
         if (purpose.startsWith("ops:replaceFootage:")) {
             const from = purpose.substring("ops:replaceFootage:".length)
-            // Probed on a worker; the toast comes with project.fileRelinked.
             ops.replacePending = from
             project.relinkFileLater(from, paths[0])
         }

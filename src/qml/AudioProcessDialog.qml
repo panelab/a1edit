@@ -1,25 +1,17 @@
 import QtQuick
 import QtQuick.Layouts
 import QtMultimedia
-
-// Audacity's Effect, Analyze and Generate menus for clip audio: pick an
-// operation, set its values, and it renders into a new file the clip plays
-// (Restore Unrendered goes back), adds markers, or adds new media.
 PDialog {
-    id: dialog
-    title: mode === "generate" ? qsTr("Generate Audio") : mode === "analyze" ? qsTr("Analyze Audio")
+    id: dialog; title: mode === "generate" ? qsTr("Generate Audio") : mode === "analyze" ? qsTr("Analyze Audio")
          : files.length > 0 ? qsTr("Batch Process %n File(s)", "", files.length) : qsTr("Process Audio")
     width: 460
     property string mode: "process"
     property var ids: []
-    // Batch Process: media files (from the Project panel) instead of clips;
-    // each becomes a new processed file beside it.
     property var files: []
     property string op: ""
     property var values: ({})
     readonly property var curves: [qsTr("Linear"), qsTr("Logarithmic"), qsTr("Exponential"), qsTr("S-Curve"), qsTr("Equal Power")]
     readonly property var waves: [qsTr("Sine"), qsTr("Square"), qsTr("Sawtooth"), qsTr("Square, No Alias"), qsTr("Triangle"), qsTr("Sawtooth, No Alias"), qsTr("Triangle, No Alias")]
-    // Each operation's values: {key, label, value, from, to, step, decimals, suffix} or {key, label, value, choices} or {key, label, check}.
     readonly property var catalog: ({
         process: [
             { op: "normalize", name: qsTr("Normalize"), fields: [
@@ -194,8 +186,6 @@ PDialog {
                 { key: "fps", label: qsTr("Frame Rate"), value: 24, from: 1, to: 120, step: 0.001, decimals: 3, suffix: " fps" },
                 { key: "hz", label: qsTr("Frequency"), value: 1000, from: 100, to: 8000, step: 10, decimals: 0, suffix: " Hz" },
                 { key: "level", label: qsTr("Level"), value: -20, from: -60, to: 0, step: 0.5, decimals: 1, suffix: " dBFS" } ] },
-            // Read out by the system's own voice (say on macOS, espeak-ng on
-            // Linux, the speech synthesizer on Windows).
             { op: "speech", name: qsTr("Speech"), fields: [
                 { key: "text", label: qsTr("Text"), text: qsTr("Hello, this is a test.") },
                 { key: "voice", label: qsTr("Voice (blank: the system's)"), text: "" },
@@ -205,20 +195,15 @@ PDialog {
     readonly property var entries: catalog[mode] || []
     readonly property var entry: entries.find(e => e.op === op) || entries[0] || ({ fields: [] })
     property string report: ""
-    // Plot Spectrum's result (clipOps.audioSpectrum), drawn under the fields.
     property var spectrum: null
-    // The last process applied, for Repeat (Audacity's Repeat Last Effect).
     property var last: null
     property var pendingLast: null
-    // Preview: a few seconds of the first clip from the playhead through
-    // the op, rendered aside and played while the dialog stays open.
     property string previewPath: ""
     property bool previewWanted: false
     readonly property bool previewing: previewWanted || previewSound.playing
     function optionsNow() {
         const options = Object.assign({}, values)
-        if (entry.op === "matchEq")
-            options.reference = ids[0]
+        if (entry.op === "matchEq") options.reference = ids[0]
         return options
     }
     function preview() {
@@ -227,8 +212,7 @@ PDialog {
             return
         }
         const target = entry.op === "matchEq" ? ids[1] : ids[0]
-        if (mode !== "process" || files.length > 0 || target === undefined)
-            return
+        if (mode !== "process" || files.length > 0 || target === undefined) return
         previewWanted = clipOps.previewAudioLater(target, entry.op, optionsNow(), program.position, 6)
     }
     function stopPreview() {
@@ -244,8 +228,7 @@ PDialog {
     Connections {
         target: clipOps
         function onAudioPreviewReady(path) {
-            if (!dialog.previewWanted)
-                return
+            if (!dialog.previewWanted) return
             if (path === "") {
                 dialog.previewWanted = false
                 Ui.toast(qsTr("%1 changes nothing there.").arg(dialog.entry.name))
@@ -257,10 +240,8 @@ PDialog {
     Connections {
         target: clipOps
         function onAudioProcessed(name, changed) {
-            if (dialog.pendingLast && changed > 0)
-                dialog.last = dialog.pendingLast
+            if (dialog.pendingLast && changed > 0) dialog.last = dialog.pendingLast
             dialog.pendingLast = null
-            // A macro runs its steps one after another, each on a worker.
             if (dialog.macroRun) {
                 const run = dialog.macroRun
                 run.done = Math.max(run.done, changed)
@@ -268,14 +249,11 @@ PDialog {
                     dialog.macroRun = null
                     Ui.toast(changed < 0 ? qsTr("Macro %1 cancelled.").arg(run.name)
                                          : qsTr("Macro %1: %2 step(s) on %3 clip(s).").arg(run.name).arg(run.steps.length).arg(run.clips.length))
-                } else {
-                    dialog.runMacroStep(run)
-                }
+                } else { dialog.runMacroStep(run) }
             }
         }
         function onAudioAnalyzed(kind, id, result) {
-            if (kind !== dialog.analyzing || id !== dialog.ids[0])
-                return
+            if (kind !== dialog.analyzing || id !== dialog.ids[0]) return
             dialog.analyzing = ""
             dialog.showAnalysis(kind, result)
         }
@@ -286,8 +264,6 @@ PDialog {
             Ui.toast(path !== "" ? qsTr("Generated %1").arg(path.split("/").pop()) : qsTr("Couldn't generate the audio."))
         }
     }
-    // The analysis being measured on a worker ("stats", "spectrum",
-    // "contrast"), "" when none; the report says Measuring… meanwhile.
     property string analyzing: ""
     property var macroRun: null
     function runMacroStep(run) {
@@ -299,31 +275,24 @@ PDialog {
     }
     function repeatLast() {
         const clips = audioClips()
-        if (!last || clips.length === 0)
-            return 0
-        // On a worker; Main says how it went (clipOps.audioProcessed).
+        if (!last || clips.length === 0) return 0
         if (!clipOps.processAudioLater(clips, last.op, last.options, folder(), last.name)) {
             Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
             return 0
         }
         return clips.length
     }
-    // Macros (Audacity's): process steps collected here, saved by name in
-    // prefs (audioMacros: {name: [{op, name, options}]}) and run in order on
-    // every selected audio clip, each step processing the last one's result.
     property var macroSteps: []
     readonly property var macros: prefs.audioMacros || ({})
     readonly property var macroNames: Object.keys(macros).sort()
     function addMacroStep() {
-        if (mode !== "process" || entry.op === "matchEq")
-            return false
+        if (mode !== "process" || entry.op === "matchEq") return false
         macroSteps = macroSteps.concat([{ op: entry.op, name: entry.name, options: Object.assign({}, values) }])
         return true
     }
     function saveMacro(name) {
         name = name.trim()
-        if (name === "" || macroSteps.length === 0)
-            return false
+        if (name === "" || macroSteps.length === 0) return false
         const all = Object.assign({}, macros)
         all[name] = macroSteps
         prefs.set("audioMacros", all)
@@ -337,31 +306,25 @@ PDialog {
     }
     function runMacro(name, clips) {
         const steps = macros[name] || []
-        if (files.length > 0 && steps.length > 0)
-            return runOnFiles(steps, name) ? files.length : 0
+        if (files.length > 0 && steps.length > 0) return runOnFiles(steps, name) ? files.length : 0
         clips = clips || audioClips()
-        if (steps.length === 0 || clips.length === 0)
-            return 0
+        if (steps.length === 0 || clips.length === 0) return 0
         if (macroRun || clipOps.busy) {
             Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
             return 0
         }
-        // Each step on a worker, the next started when the last one is in.
         macroRun = { name: name, steps: steps, clips: clips, next: 0, done: 0 }
         runMacroStep(macroRun)
         return clips.length
     }
-    // The last Statistics or Contrast reading, for Export CSV.
     property var measured: null
     function csv() {
-        if (!measured)
-            return ""
+        if (!measured) return ""
         const keys = Object.keys(measured).filter(k => typeof measured[k] !== "object")
         const quote = (v) => { const t = String(v); return /[",\n]/.test(t) ? "\"" + t.replace(/"/g, "\"\"") + "\"" : t }
         return keys.map(quote).join(",") + "\n" + keys.map(k => quote(measured[k])).join(",") + "\n"
     }
     function spectrumSize() { return 512 << Number(values.size || 0) }
-
     function showAnalysis(kind, result) {
         if (kind === "spectrum") {
             spectrum = result
@@ -428,8 +391,7 @@ PDialog {
     }
     function resetValues() {
         const next = {}
-        for (const f of entry.fields)
-            next[f.key] = f.check !== undefined ? f.check : f.text !== undefined ? f.text : f.value
+        for (const f of entry.fields) next[f.key] = f.check !== undefined ? f.check : f.text !== undefined ? f.text : f.value
         values = next
     }
     function setValue(key, v) { const next = Object.assign({}, values); next[key] = v; values = next }
@@ -444,14 +406,12 @@ PDialog {
                 return
             }
             if (entry.op === "matchEq") {
-                // The first selected clip is the reference; the rest are matched to it.
                 if (ids.length < 2) {
                     Ui.toast(qsTr("Select the reference clip first, then the clips to match to it."))
                     return
                 }
                 options.reference = ids[0]
             }
-            // On a worker, with progress and Cancel; Main says how it went.
             if (!clipOps.processAudioLater(ids, entry.op, options, folder(), entry.name)) {
                 Ui.toast(qsTr("Wait for %1 to finish.").arg(clipOps.task))
                 return
@@ -460,9 +420,7 @@ PDialog {
             close()
         } else if (mode === "analyze") {
             if (entry.op === "spectrum" || entry.op === "stats" || entry.op === "contrast") {
-                // Decoded and measured on a worker; showAnalysis when it lands.
-                if (entry.op === "spectrum")
-                    spectrum = null
+                if (entry.op === "spectrum") spectrum = null
                 if (clipOps.analyzeAudioLater(entry.op, ids[0], { size: spectrumSize(), window: Number(values.window || 0) })) {
                     analyzing = entry.op
                     report = qsTr("Measuring…")
@@ -470,13 +428,11 @@ PDialog {
                 return
             }
             if (entry.op === "silences" && Number(values.action) > 0) {
-                // On a worker; the toast comes with clipOps.silencesRemoved.
                 if (!clipOps.removeSilencesLater(ids, Object.assign({}, values, { ripple: Number(values.action) === 1 })))
                     Ui.toast(qsTr("Nothing to search."))
                 close()
                 return
             }
-            // On a worker: the toast comes with clipOps.audioMarked.
             clipOps.markAudioLater(ids, entry.op, values, entry.name)
             close()
         } else {
@@ -485,16 +441,12 @@ PDialog {
                 const clips = audioClips()
                 options.source = clips.length > 0 ? clips[0] : -1
             }
-            // Synthesized and written on a worker; clipOps.audioGenerated says so.
             if (!clipOps.generateAudioLater(entry.op, options, folder(), Ui.projectBin))
                 Ui.toast(qsTr("Couldn't generate the audio."))
             close()
         }
     }
     onOpChanged: { resetValues(); spectrum = null; measured = null; report = ""; analyzing = ""; refreshLevels() }
-    // Clip Fix: the clips' level histogram, for how many samples the threshold catches.
-    // Measuring decodes every clip: opening on Clip Fix asked for it up to
-    // three times (ids, op, open). Now once, just after the dialog draws.
     property var levels: []
     onIdsChanged: refreshLevels()
     function refreshLevels() {
@@ -506,23 +458,19 @@ PDialog {
     }
     Timer { id: levelTimer; interval: 50; onTriggered: if (dialog.op === "clipFix") dialog.levels = clipOps.levelHistogram(dialog.ids) }
     readonly property real caught: {
-        if (op !== "clipFix" || levels.length !== 201)
-            return -1
+        if (op !== "clipFix" || levels.length !== 201) return -1
         const from = Math.min(200, Math.floor(Number(values.threshold || 95) * 2))
         let n = 0
         for (let i = from; i < 201; ++i) n += levels[i]
         return n
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         RowLayout {
             spacing: 10
             Text { Layout.preferredWidth: 150; text: qsTr("Operation"); color: Style.text; font.pixelSize: Style.body }
             PComboBox {
-                objectName: "audioProcessOp"
-                Layout.fillWidth: true
+                objectName: "audioProcessOp"; Layout.fillWidth: true
                 model: dialog.entries.map(e => e.name)
                 currentIndex: Math.max(0, dialog.entries.findIndex(e => e.op === dialog.op))
                 onActivated: (index) => dialog.op = dialog.entries[index].op
@@ -536,48 +484,33 @@ PDialog {
                 spacing: 10
                 Text { Layout.preferredWidth: 150; text: fieldRow.modelData.label; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
                 HotNumber {
-                    visible: fieldRow.modelData.from !== undefined
-                    value: visible ? Number(dialog.values[fieldRow.modelData.key]) : 0
-                    from: fieldRow.modelData.from !== undefined ? fieldRow.modelData.from : 0
-                    to: fieldRow.modelData.to !== undefined ? fieldRow.modelData.to : 1
-                    step: fieldRow.modelData.step || 1
-                    decimals: fieldRow.modelData.decimals || 0
-                    suffix: fieldRow.modelData.suffix || ""
+                    visible: fieldRow.modelData.from !== undefined; value: visible ? Number(dialog.values[fieldRow.modelData.key]) : 0
+                    from: fieldRow.modelData.from !== undefined ? fieldRow.modelData.from : 0; to: fieldRow.modelData.to !== undefined ? fieldRow.modelData.to : 1
+                    step: fieldRow.modelData.step || 1; decimals: fieldRow.modelData.decimals || 0; suffix: fieldRow.modelData.suffix || ""
                     onEdited: (v) => dialog.setValue(fieldRow.modelData.key, v)
                 }
                 PComboBox {
-                    visible: fieldRow.modelData.choices !== undefined
-                    Layout.preferredWidth: 220
-                    model: visible ? fieldRow.modelData.choices : []
+                    visible: fieldRow.modelData.choices !== undefined; Layout.preferredWidth: 220; model: visible ? fieldRow.modelData.choices : []
                     currentIndex: visible ? Number(dialog.values[fieldRow.modelData.key]) : 0
                     onActivated: (index) => dialog.setValue(fieldRow.modelData.key, index)
                 }
                 PCheckBox {
-                    visible: fieldRow.modelData.check !== undefined
-                    text: ""
-                    checked: dialog.values[fieldRow.modelData.key] === true
+                    visible: fieldRow.modelData.check !== undefined; text: ""; checked: dialog.values[fieldRow.modelData.key] === true
                     onToggled: dialog.setValue(fieldRow.modelData.key, checked)
                 }
                 PTextField {
-                    visible: fieldRow.modelData.text !== undefined
-                    Layout.preferredWidth: 200
-                    text: visible ? String(dialog.values[fieldRow.modelData.key]) : ""
+                    visible: fieldRow.modelData.text !== undefined; Layout.preferredWidth: 200; text: visible ? String(dialog.values[fieldRow.modelData.key]) : ""
                     onEditingFinished: dialog.setValue(fieldRow.modelData.key, text)
                 }
             }
         }
-        // Plot Spectrum: level (0 to -96 dB) over frequency, log or linear.
         Item {
-            id: plot
-            objectName: "spectrumPlot"
-            visible: dialog.entry.op === "spectrum" && !!dialog.spectrum && !!dialog.spectrum.db
-            Layout.fillWidth: true
+            id: plot; objectName: "spectrumPlot"; visible: dialog.entry.op === "spectrum" && !!dialog.spectrum && !!dialog.spectrum.db; Layout.fillWidth: true
             Layout.preferredHeight: 200
             readonly property bool logAxis: Number(dialog.values.logAxis) === 1
             readonly property real nyquist: dialog.spectrum && dialog.spectrum.rate ? dialog.spectrum.rate / 2 : 24000
             function xOf(hz) {
-                if (logAxis)
-                    return width * Math.max(0, Math.log(Math.max(hz, 20) / 20) / Math.log(nyquist / 20))
+                if (logAxis) return width * Math.max(0, Math.log(Math.max(hz, 20) / 20) / Math.log(nyquist / 20))
                 return width * hz / nyquist
             }
             function yOf(db) { return height * Math.min(1, Math.max(0, -db / 96)) }
@@ -585,8 +518,7 @@ PDialog {
             Connections { target: dialog; function onSpectrumChanged() { plotCanvas.requestPaint() } }
             Rectangle { anchors.fill: parent; color: Style.gray(0.078); border.color: Style.line }
             Canvas {
-                id: plotCanvas
-                anchors.fill: parent
+                id: plotCanvas; anchors.fill: parent
                 onWidthChanged: requestPaint()
                 onPaint: {
                     const ctx = getContext("2d")
@@ -601,13 +533,11 @@ PDialog {
                         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
                     }
                     const s = dialog.spectrum
-                    if (!s || !s.db)
-                        return
+                    if (!s || !s.db) return
                     ctx.fillStyle = Qt.alpha(Style.accent, 0.35)
                     ctx.strokeStyle = Style.accent
                     ctx.beginPath()
                     ctx.moveTo(0, height)
-                    // One point per pixel column: the loudest bin in it.
                     let column = -1, best = -999
                     for (let k = 1; k < s.db.length; ++k) {
                         const x = Math.floor(plot.xOf(k * s.binHz))
@@ -629,119 +559,71 @@ PDialog {
                 model: [[100, "100"], [1000, "1k"], [10000, "10k"]]
                 Text {
                     required property var modelData
-                    x: plot.xOf(modelData[0]) + 2
-                    y: plot.height - 12
-                    text: modelData[1]
-                    color: Style.textFaint
-                    font.pixelSize: 9
+                    x: plot.xOf(modelData[0]) + 2; y: plot.height - 12; text: modelData[1]; color: Style.textFaint; font.pixelSize: 9
                 }
             }
             Text { x: 3; y: 2; text: "0 dB"; color: Style.textFaint; font.pixelSize: 9 }
         }
         PButton {
-            visible: plot.visible
-            text: qsTr("Export…")
+            visible: plot.visible; text: qsTr("Export…")
             onClicked: win.chooseFile(true, qsTr("Export Spectrum"), "spectrum.txt", qsTr("Text"), ["*.txt"], (path) => {
                 if (!dialog.spectrum || !clipOps.exportSpectrumData(path, dialog.spectrum.db, dialog.spectrum.binHz))
                     Ui.toast(qsTr("Couldn't write %1").arg(path))
             })
         }
         PButton {
-            visible: !!dialog.measured && (dialog.entry.op === "stats" || dialog.entry.op === "contrast")
-            text: qsTr("Export CSV…")
+            visible: !!dialog.measured && (dialog.entry.op === "stats" || dialog.entry.op === "contrast"); text: qsTr("Export CSV…")
             onClicked: win.chooseFile(true, qsTr("Export CSV"), dialog.entry.op + ".csv", qsTr("CSV"), ["*.csv"], (path) => {
                 if (!clipOps.writeText(path, dialog.csv()))
                     Ui.toast(qsTr("Couldn't write %1").arg(path))
             })
         }
         RowLayout {
-            objectName: "audioMacroRow"
-            visible: dialog.mode === "process"
-            spacing: 10
+            objectName: "audioMacroRow"; visible: dialog.mode === "process"; spacing: 10
             Text {
-                Layout.preferredWidth: 150
-                text: dialog.macroSteps.length > 0 ? qsTr("Macro: %n step(s)", "", dialog.macroSteps.length) : qsTr("Macro")
-                color: Style.text
-                font.pixelSize: Style.body
+                Layout.preferredWidth: 150; text: dialog.macroSteps.length > 0 ? qsTr("Macro: %n step(s)", "", dialog.macroSteps.length) : qsTr("Macro")
+                color: Style.text; font.pixelSize: Style.body
             }
+            PButton { text: qsTr("Add Step"); enabled: dialog.entry.op !== "matchEq"; onClicked: dialog.addMacroStep() }
             PButton {
-                text: qsTr("Add Step")
-                enabled: dialog.entry.op !== "matchEq"
-                onClicked: dialog.addMacroStep()
-            }
-            PButton {
-                text: qsTr("Save Macro…")
-                enabled: dialog.macroSteps.length > 0
+                text: qsTr("Save Macro…"); enabled: dialog.macroSteps.length > 0
                 onClicked: prompt.ask(qsTr("Save Macro"), "", (text) => dialog.saveMacro(text))
             }
         }
         RowLayout {
-            visible: dialog.mode === "process" && dialog.macroNames.length > 0
-            spacing: 10
+            visible: dialog.mode === "process" && dialog.macroNames.length > 0; spacing: 10
             Text { Layout.preferredWidth: 150; text: qsTr("Saved Macros"); color: Style.text; font.pixelSize: Style.body }
-            PComboBox {
-                id: macroPick
-                objectName: "audioMacroPick"
-                visible: dialog.macroNames.length > 0
-                Layout.fillWidth: true
-                model: dialog.macroNames
-            }
+            PComboBox { id: macroPick; objectName: "audioMacroPick"; visible: dialog.macroNames.length > 0; Layout.fillWidth: true; model: dialog.macroNames }
             PButton {
-                visible: macroPick.visible
-                text: qsTr("Run")
+                visible: macroPick.visible; text: qsTr("Run")
                 onClicked: { dialog.runMacro(dialog.macroNames[macroPick.currentIndex], dialog.ids); dialog.close() }
             }
-            PButton {
-                visible: macroPick.visible
-                text: qsTr("Delete")
-                onClicked: dialog.deleteMacro(dialog.macroNames[macroPick.currentIndex])
-            }
+            PButton { visible: macroPick.visible; text: qsTr("Delete"); onClicked: dialog.deleteMacro(dialog.macroNames[macroPick.currentIndex]) }
         }
+        Text { visible: dialog.op === "clipFix" && dialog.levels.length === 0; text: qsTr("Measuring…"); color: Style.textDim; font.pixelSize: Style.body }
         Text {
-            visible: dialog.op === "clipFix" && dialog.levels.length === 0
-            text: qsTr("Measuring…")
-            color: Style.textDim
-            font.pixelSize: Style.body
-        }
-        Text {
-            objectName: "clipFixCount"
-            visible: dialog.caught >= 0
-            Layout.fillWidth: true
-            text: dialog.caught === 0 ? qsTr("No samples reach the threshold.")
+            objectName: "clipFixCount"; visible: dialog.caught >= 0; Layout.fillWidth: true; text: dialog.caught === 0 ? qsTr("No samples reach the threshold.")
                                       : qsTr("%L1 sample(s) at or over the threshold will be rebuilt.").arg(dialog.caught)
-            color: dialog.caught > 0 ? Style.text : Style.textDim
-            font.pixelSize: Style.body
+            color: dialog.caught > 0 ? Style.text : Style.textDim; font.pixelSize: Style.body
         }
+        Text { visible: dialog.report !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: dialog.report; color: Style.text; font.pixelSize: Style.body }
         Text {
-            visible: dialog.report !== ""
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: dialog.report
-            color: Style.text
-            font.pixelSize: Style.body
-        }
-        Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
+            Layout.fillWidth: true; wrapMode: Text.Wrap
             text: dialog.mode === "process" ? qsTr("The clip plays a processed copy of its sound; Clip > Restore Unrendered brings the original back.")
                 : dialog.mode === "analyze" ? qsTr("Findings become sequence markers.")
                 : qsTr("The new sound is added to the Project panel.")
-            color: Style.textDim
-            font.pixelSize: Style.small
-            renderType: Text.NativeRendering
+            color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering
         }
     }
     buttons: [
         PButton {
-            objectName: "audioProcessPreview"
-            visible: dialog.mode === "process" && dialog.files.length === 0
+            objectName: "audioProcessPreview"; visible: dialog.mode === "process" && dialog.files.length === 0
             text: dialog.previewing ? qsTr("Stop") : qsTr("Preview")
             onClicked: dialog.preview()
         },
         PButton { text: qsTr("Close"); onClicked: dialog.close() },
         PButton {
-            objectName: "audioProcessApply"
-            text: dialog.mode === "generate" ? qsTr("Generate") : dialog.mode === "analyze" ? qsTr("Analyze") : qsTr("Apply")
+            objectName: "audioProcessApply"; text: dialog.mode === "generate" ? qsTr("Generate") : dialog.mode === "analyze" ? qsTr("Analyze") : qsTr("Apply")
             primary: true
             onClicked: dialog.apply()
         }

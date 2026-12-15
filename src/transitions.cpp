@@ -1,12 +1,9 @@
 #include "transitions.h"
 #include "parallel.h"
 #include <QFileInfo>
-
 #include <QRandomGenerator>
-
 #include "compositor.h"
 #include "timelinestate.h"
-
 #include <QCoreApplication>
 #include <QHash>
 #include <QMutex>
@@ -16,15 +13,9 @@
 #include <cmath>
 #include <memory>
 #include <numeric>
-
 namespace transitions {
-
 namespace {
-
 QString tr(const char *text) { return QCoreApplication::translate("Effects", text); }
-
-// Kinds, as the shader numbers them. 1-23 uncover the incoming clip with a
-// shape; 30-37 move the pictures; 40-42 mix them; 50-57 are for 360 video.
 enum Kind {
     Wipe = 1, BarnDoors, IrisRound, IrisBox, ClockWipe, IrisCross, IrisDiamond, BandWipe, CheckerWipe, CheckerBoard,
     GradientWipe, Inset, PaintSplatter, Pinwheel, RadialWipe, RandomBlocks, RandomWipe, SpiralBoxes, VenetianBlinds,
@@ -32,7 +23,6 @@ enum Kind {
     Push = 30, Slide, BandSlide, Split, CenterSplit, Whip, CubeSpin, FlipOver,
     NonAdditive = 40, Additive, Film, FocusDissolve,
     VrIris = 50, VrGradient, VrBlocks, VrChromaLeaks, VrLightLeaks, VrLightRays, VrMobius, VrBlur,
-    // The modern ones (transition_modern.glsl).
     BlurDissolve = 60, DipToColor, LumaFade, BurnAlpha, MosaicT,
     DirectionalBlurT = 70, RadialBlurT, ZoomBlurT, CrossZoomT, Flash, GlowT, LensBlurT, LightSweep, Phosphor, SolarizeT,
     Stripe, Ray, Flare, ChromaLeaks, LightLeak, BurnChroma,
@@ -43,13 +33,10 @@ enum Kind {
     LinearWipeM = 131, NeonWipe, PanelWipe, PlateauWipe, RadialWipeM, SoftWipe, StarWipe, StretchWipe, ShapeDissolve,
     MotionCamera, MotionTween, ShapeFlow
 };
-
 bool moves(int kind) { return (kind >= Push && kind <= FlipOver) || kind == PagePeel || kind == PageTurn; }
-
 }
 
-const QVector<Info> &all()
-{
+const QVector<Info> &all() {
     static const QVector<Info> list{
         {"cubeSpin", QT_TRANSLATE_NOOP("Effects", "Cube Spin"), "Video Transitions/3D Motion", CubeSpin},
         {"flipOver", QT_TRANSLATE_NOOP("Effects", "Flip Over"), "Video Transitions/3D Motion", FlipOver},
@@ -98,7 +85,6 @@ const QVector<Info> &all()
         {"wipe", QT_TRANSLATE_NOOP("Effects", "Wipe"), "Video Transitions/Wipe", Wipe},
         {"zigZagBlocks", QT_TRANSLATE_NOOP("Effects", "Zig-Zag Blocks"), "Video Transitions/Obsolete", ZigZagBlocks},
         {"crossZoom", QT_TRANSLATE_NOOP("Effects", "Cross Zoom (Legacy)"), "Video Transitions/Legacy", 0},
-        // The modern transitions (25.5 to 27.0), drawn by transition_modern.glsl.
         {"blurDissolve", QT_TRANSLATE_NOOP("Effects", "Blur Dissolve"), "Video Transitions/Dissolve", BlurDissolve},
         {"burnAlpha", QT_TRANSLATE_NOOP("Effects", "Burn Alpha"), "Video Transitions/Dissolve", BurnAlpha},
         {"dipToColor", QT_TRANSLATE_NOOP("Effects", "Dip To Color"), "Video Transitions/Dissolve", DipToColor},
@@ -165,9 +151,6 @@ const QVector<Info> &all()
         {"motionTween", QT_TRANSLATE_NOOP("Effects", "Motion Tween"), "Video Transitions/Smart Tools", MotionTween},
         {"shapeDissolve", QT_TRANSLATE_NOOP("Effects", "Shape Dissolve"), "Video Transitions/Smart Tools", ShapeDissolve},
         {"shapeFlow", QT_TRANSLATE_NOOP("Effects", "Shape Flow"), "Video Transitions/Smart Tools", ShapeFlow},
-        // Before Wipe had a direction setting these were transitions of
-        // their own; old projects still open with them.
-        // Cross Dissolve with a Focus Amount (drawnType()); never a clip's own type.
         {"focusDissolve", QT_TRANSLATE_NOOP("Effects", "Cross Dissolve"), "Video Transitions/Dissolve", FocusDissolve, true, false},
         {"wipeLeft", QT_TRANSLATE_NOOP("Effects", "Wipe Left"), "Video Transitions/Wipe", Wipe, true, false},
         {"wipeUp", QT_TRANSLATE_NOOP("Effects", "Wipe Up"), "Video Transitions/Wipe", Wipe, true, false},
@@ -181,92 +164,59 @@ const QVector<Info> &all()
     return list;
 }
 
-const Info *find(const QString &type)
-{
+const Info *find(const QString &type) {
     static const QHash<QString, int> index = [] {
         QHash<QString, int> map;
-        for (int i = 0; i < all().size(); ++i)
-            map.insert(all()[i].type, i);
+        for (int i = 0; i < all().size(); ++i) map.insert(all()[i].type, i);
         return map;
     }();
     const auto it = index.constFind(type);
     return it == index.constEnd() ? nullptr : &all()[*it];
 }
 
-bool twoSided(const QString &type)
-{
-    const Info *info = find(type);
-    return info && info->video && info->kind > 0;
-}
+bool twoSided(const QString &type) { const Info *info = find(type); return info && info->video && info->kind > 0; }
 
-QString drawnType(const QString &type, const QVariantMap &settings)
-{
-    if (type == QLatin1String("dissolve") && settings.value("focus").toDouble() > 0)
-        return QStringLiteral("focusDissolve");
+QString drawnType(const QString &type, const QVariantMap &settings) {
+    if (type == QLatin1String("dissolve") && settings.value("focus").toDouble() > 0) return QStringLiteral("focusDissolve");
     return type;
 }
 
-// ---- Settings ----------------------------------------------------------------------
-
 namespace {
-
-QVariantMap number(const QString &key, const QString &label, double value, double min, double max,
-                   const QString &suffix = {}, double step = 1, int decimals = 0)
-{
+QVariantMap number(const QString &key, const QString &label, double value, double min, double max, const QString &suffix = {}, double step = 1, int decimals = 0) {
     return {{"key", key}, {"label", label}, {"kind", "number"}, {"defaultValue", value}, {"min", min}, {"max", max},
             {"step", step}, {"decimals", decimals}, {"suffix", suffix}};
 }
 
-QVariantMap choice(const QString &key, const QString &label, const QStringList &choices, int value = 0)
-{
+QVariantMap choice(const QString &key, const QString &label, const QStringList &choices, int value = 0) {
     return {{"key", key}, {"label", label}, {"kind", "choice"}, {"defaultValue", value}, {"choices", choices}};
 }
 
-QVariantMap toggle(const QString &key, const QString &label, bool value = false)
-{
+QVariantMap toggle(const QString &key, const QString &label, bool value = false) {
     return {{"key", key}, {"label", label}, {"kind", "bool"}, {"defaultValue", value}};
 }
 
-QVariantMap color(const QString &key, const QString &label, const QString &value)
-{
+QVariantMap color(const QString &key, const QString &label, const QString &value) {
     return {{"key", key}, {"label", label}, {"kind", "color"}, {"defaultValue", value}};
 }
 
 QStringList corners() { return {tr("From Top Left"), tr("From Top Right"), tr("From Bottom Left"), tr("From Bottom Right")}; }
 QStringList sides() { return {tr("From Right"), tr("From Left"), tr("From Bottom"), tr("From Top")}; }
 QStringList axes() { return {tr("Horizontal"), tr("Vertical")}; }
-
-// Border Width, Border Color, Reverse and Anti-aliasing Quality, which
-// every shape transition has in Premiere.
-QVariantList edgeSettings()
-{
-    return {number("border", tr("Border Width"), 0, 0, 200, " px"), color("borderColor", tr("Border Color"), "#000000"),
-            toggle("reverse", tr("Reverse")),
+QVariantList edgeSettings() {
+    return {number("border", tr("Border Width"), 0, 0, 200, " px"), color("borderColor", tr("Border Color"), "#000000"), toggle("reverse", tr("Reverse")),
             choice("antiAliasing", tr("Anti-aliasing Quality"), {tr("Off"), tr("Low"), tr("Medium"), tr("High")}, 1)};
 }
 
-QVariantList centerSettings()
-{
-    return {number("centerX", tr("Center X"), 50, 0, 100, "%"), number("centerY", tr("Center Y"), 50, 0, 100, "%")};
+QVariantList centerSettings() { return {number("centerX", tr("Center X"), 50, 0, 100, "%"), number("centerY", tr("Center Y"), 50, 0, 100, "%")}; }
 }
-
-}
-
-// ---- The modern transitions' settings ---------------------------------------------------
-//
-// One table both builds the settings Effect Controls shows and reads them
-// into Params, so the two never drift. Each setting lands in a field of
-// Params, multiplied by its scale.
 
 namespace {
-
 enum Target { TA, TB, TC, TD, TE, TF, TAngle, TColor1, TColor2, TSeed, TDir, TCenterX, TCenterY, TEasing };
-
 struct Spec {
     const char *key;
     const char *label;
-    char kind;          // n number, c choice, k color
-    double value;       // default (a color's default is in `color`)
+    char kind;
+    double value;
     double min, max;
     const char *suffix;
     Target target;
@@ -274,46 +224,36 @@ struct Spec {
     QStringList choices = {};
     const char *color = nullptr;
 };
-
 QStringList fourSides() { return {tr("From Left"), tr("From Right"), tr("From Top"), tr("From Bottom")}; }
-QStringList eightSides()
-{
+QStringList eightSides() {
     return {tr("From Left"), tr("From Right"), tr("From Top"), tr("From Bottom"), tr("From Top Left"),
             tr("From Top Right"), tr("From Bottom Left"), tr("From Bottom Right")};
 }
 QStringList twoAxes() { return {tr("Horizontal"), tr("Vertical")}; }
 QStringList easings() { return {tr("Linear"), tr("Ease In"), tr("Ease Out"), tr("Ease In and Out")}; }
 constexpr double kRad = M_PI / 180;
-
 Spec angleSpec(double value) { return {"angle", QT_TRANSLATE_NOOP("Effects", "Angle"), 'n', value, -360, 360, "°", TAngle}; }
 Spec centerXSpec(double value = 50) { return {"centerX", QT_TRANSLATE_NOOP("Effects", "Center X"), 'n', value, 0, 100, "%", TCenterX, 0.01}; }
 Spec centerYSpec(double value = 50) { return {"centerY", QT_TRANSLATE_NOOP("Effects", "Center Y"), 'n', value, 0, 100, "%", TCenterY, 0.01}; }
 Spec seedSpec() { return {"seed", QT_TRANSLATE_NOOP("Effects", "Random Seed"), 'n', 0, 0, 9999, "", TSeed}; }
-Spec colorSpec(const char *key, const char *label, const char *value, Target target = TColor1)
-{
-    Spec spec{key, label, 'k', 0, 0, 0, "", target};
-    spec.color = value;
+Spec colorSpec(const char *key, const char *label, const char *value, Target target = TColor1) {
+    Spec spec{key, label, 'k', 0, 0, 0, "", target}; spec.color = value;
     return spec;
 }
-Spec choiceSpec(const char *key, const char *label, const QStringList &choices, Target target, double value = 0)
-{
+Spec choiceSpec(const char *key, const char *label, const QStringList &choices, Target target, double value = 0) {
     return {key, label, 'c', value, 0, double(choices.size() - 1), "", target, 1, choices};
 }
-Spec amount(const char *key, const char *label, double value, Target target, double scale = 0.01, double max = 200)
-{
+Spec amount(const char *key, const char *label, double value, Target target, double scale = 0.01, double max = 200) {
     return {key, label, 'n', value, 0, max, "%", target, scale};
 }
 
-// Every modern kind's settings, in Effect Controls' order; Easing comes last.
-QVector<Spec> modernSpecs(int kind)
-{
+QVector<Spec> modernSpecs(int kind) {
     using T = QVector<Spec>;
     const auto L = [](const char *text) { return text; };
     switch (kind) {
     case BlurDissolve: return T{amount("blur", L(QT_TRANSLATE_NOOP("Effects", "Blur Amount")), 100, TA)};
     case DipToColor:
-        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#000000"),
-                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 0, TA)};
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#000000"), amount("blur", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 0, TA)};
     case LumaFade:
         return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Light to Dark"), tr("Dark to Light")}, TB),
                  amount("softness", QT_TRANSLATE_NOOP("Effects", "Softness"), 20, TA, 0.01, 100)};
@@ -323,20 +263,17 @@ QVector<Spec> modernSpecs(int kind)
                  colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Edge Color"), "#ff7a1a"), seedSpec()};
     case MosaicT: return T{amount("tile", QT_TRANSLATE_NOOP("Effects", "Tile Size"), 20, TA, 0.01, 100), seedSpec()};
     case DirectionalBlurT: return T{angleSpec(0), amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA)};
-    case RadialBlurT:
-        return T{{"amount", QT_TRANSLATE_NOOP("Effects", "Blur Angle"), 'n', 60, 0, 720, "°", TA, kRad}, centerXSpec(), centerYSpec()};
+    case RadialBlurT: return T{{"amount", QT_TRANSLATE_NOOP("Effects", "Blur Angle"), 'n', 60, 0, 720, "°", TA, kRad}, centerXSpec(), centerYSpec()};
     case ZoomBlurT: case CrossZoomT:
         return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA), centerXSpec(), centerYSpec()};
     case Flash:
-        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ffffff"),
-                 amount("brightness", QT_TRANSLATE_NOOP("Effects", "Brightness"), 100, TA)};
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ffffff"), amount("brightness", QT_TRANSLATE_NOOP("Effects", "Brightness"), 100, TA)};
     case GlowT:
         return T{amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TA),
                  amount("threshold", QT_TRANSLATE_NOOP("Effects", "Threshold"), 50, TB, 0.01, 100),
                  amount("radius", QT_TRANSLATE_NOOP("Effects", "Radius"), 50, TC)};
     case LensBlurT:
-        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA),
-                 choiceSpec("bokeh", QT_TRANSLATE_NOOP("Effects", "Bokeh Shape"),
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Blur Amount"), 100, TA), choiceSpec("bokeh", QT_TRANSLATE_NOOP("Effects", "Bokeh Shape"),
                             {tr("Circle"), tr("Triangle"), tr("Square"), tr("Pentagon"), tr("Hexagon"), tr("Octagon")}, TB),
                  amount("highlights", QT_TRANSLATE_NOOP("Effects", "Highlight Boost"), 50, TC),
                  {"angle", QT_TRANSLATE_NOOP("Effects", "Iris Rotation"), 'n', 0, -360, 360, "°", TAngle}};
@@ -345,8 +282,7 @@ QVector<Spec> modernSpecs(int kind)
                  colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#fff4dc"),
                  amount("intensity", QT_TRANSLATE_NOOP("Effects", "Intensity"), 100, TB)};
     case Phosphor:
-        return T{amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA),
-                 amount("trails", QT_TRANSLATE_NOOP("Effects", "Trails"), 50, TB, 0.01, 100)};
+        return T{amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA), amount("trails", QT_TRANSLATE_NOOP("Effects", "Trails"), 50, TB, 0.01, 100)};
     case SolarizeT:
         return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA, 0.01, 100),
                  amount("threshold", QT_TRANSLATE_NOOP("Effects", "Threshold"), 50, TB, 0.01, 100)};
@@ -383,8 +319,7 @@ QVector<Spec> modernSpecs(int kind)
         return T{{"blocks", QT_TRANSLATE_NOOP("Effects", "Blocks"), 'n', 8, 1, 64, "", TA},
                  amount("refraction", QT_TRANSLATE_NOOP("Effects", "Refraction"), 50, TB), seedSpec()};
     case Glitch:
-        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA),
-                 amount("split", QT_TRANSLATE_NOOP("Effects", "RGB Split"), 50, TB),
+        return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 100, TA), amount("split", QT_TRANSLATE_NOOP("Effects", "RGB Split"), 50, TB),
                  {"tears", QT_TRANSLATE_NOOP("Effects", "Signal Tears"), 'n', 20, 0, 100, "", TC}, seedSpec()};
     case Grunge:
         return T{amount("scratches", QT_TRANSLATE_NOOP("Effects", "Scratches"), 50, TA, 0.01, 100),
@@ -397,26 +332,21 @@ QVector<Spec> modernSpecs(int kind)
         return T{amount("amount", QT_TRANSLATE_NOOP("Effects", "Amount"), 50, TA),
                  amount("scale", QT_TRANSLATE_NOOP("Effects", "Scale"), 30, TB, 1, 100), seedSpec()};
     case TvPower:
-        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Line Color"), "#e8f4ff"),
-                 amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA)};
+        return T{colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Line Color"), "#e8f4ff"), amount("glow", QT_TRANSLATE_NOOP("Effects", "Glow"), 100, TA)};
     case VhsDamage:
         return T{amount("noise", QT_TRANSLATE_NOOP("Effects", "Noise"), 50, TA, 0.01, 100),
                  amount("colorLoss", QT_TRANSLATE_NOOP("Effects", "Color Loss"), 50, TB, 0.01, 100),
                  amount("slip", QT_TRANSLATE_NOOP("Effects", "Frame Slip"), 50, TC, 0.01, 100), seedSpec()};
     case BlockMotion:
-        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), sides(), TDir),
-                 amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), sides(), TDir), amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
     case FlipMotion:
-        return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Flip"), twoAxes(), TB),
-                 amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
+        return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Flip"), twoAxes(), TB), amount("depth", QT_TRANSLATE_NOOP("Effects", "Depth"), 50, TA)};
     case FoldMotion: return T{choiceSpec("axis", QT_TRANSLATE_NOOP("Effects", "Fold"), twoAxes(), TB)};
     case PopMotion: return T{amount("overshoot", QT_TRANSLATE_NOOP("Effects", "Overshoot"), 30, TA)};
     case PullMotion:
-        return T{amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 100, TA),
-                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB)};
+        return T{amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 100, TA), amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB)};
     case SpinMotion:
-        return T{{"turns", QT_TRANSLATE_NOOP("Effects", "Turns"), 'n', 1, 0.25, 8, "", TA},
-                 amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB),
+        return T{{"turns", QT_TRANSLATE_NOOP("Effects", "Turns"), 'n', 1, 0.25, 8, "", TA}, amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB),
                  amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 50, TC)};
     case SpringMotion:
         return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
@@ -433,8 +363,7 @@ QVector<Spec> modernSpecs(int kind)
     case RollT: return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), {tr("Clockwise"), tr("Counterclockwise")}, TDir)};
     case PushM: return T{angleSpec(180), amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TA)};
     case SlideM:
-        return T{angleSpec(180),
-                 choiceSpec("style", QT_TRANSLATE_NOOP("Effects", "Motion Style"), {tr("Linear"), tr("Eased"), tr("Bounce"), tr("Elastic")}, TE, 1),
+        return T{angleSpec(180), choiceSpec("style", QT_TRANSLATE_NOOP("Effects", "Motion Style"), {tr("Linear"), tr("Eased"), tr("Bounce"), tr("Elastic")}, TE, 1),
                  {"speed", QT_TRANSLATE_NOOP("Effects", "Speed"), 'n', 100, 100, 400, "%", TA, 0.01},
                  amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 30, TB),
                  amount("bounce", QT_TRANSLATE_NOOP("Effects", "Bounce"), 30, TC, 0.01, 100)};
@@ -505,69 +434,39 @@ QVector<Spec> modernSpecs(int kind)
                  amount("lead", QT_TRANSLATE_NOOP("Effects", "Color Lead"), 25, TD, 0.01, 90),
                  amount("timing", QT_TRANSLATE_NOOP("Effects", "Timing Spread"), 70, TE, 0.01, 95),
                  colorSpec("color", QT_TRANSLATE_NOOP("Effects", "Color"), "#ff5a36"), seedSpec()};
-    case MotionTween:
-        // The in-betweens come from the two clips' Motion (position, scale
-        // and rotation); these shape how A hands over to B.
-        return T{amount("crossfade", QT_TRANSLATE_NOOP("Effects", "Crossfade"), 40, TA, 0.01, 100)};
+    case MotionTween: return T{amount("crossfade", QT_TRANSLATE_NOOP("Effects", "Crossfade"), 40, TA, 0.01, 100)};
     case MotionCamera:
-        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir),
-                 amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 60, TA),
+        return T{choiceSpec("direction", QT_TRANSLATE_NOOP("Effects", "Direction"), fourSides(), TDir), amount("zoom", QT_TRANSLATE_NOOP("Effects", "Zoom"), 60, TA),
                  amount("blur", QT_TRANSLATE_NOOP("Effects", "Motion Blur"), 50, TB)};
     default: return {};
     }
 }
 
-// Radial Wipe's and Lens Blur's shape menus as polygon sides (0 round).
-double sidesFor(int index)
-{
-    static const double sides[6] = {0, 3, 4, 5, 6, 8};
-    return sides[qBound(0, index, 5)];
-}
+double sidesFor(int index) { static const double sides[6] = {0, 3, 4, 5, 6, 8}; return sides[qBound(0, index, 5)]; }
 
-QVariantMap specMap(const Spec &spec)
-{
+QVariantMap specMap(const Spec &spec) {
     const QString label = tr(spec.label);
-    if (spec.kind == 'k')
-        return color(spec.key, label, spec.color);
-    if (spec.kind == 'c')
-        return choice(spec.key, label, spec.choices, int(spec.value));
+    if (spec.kind == 'k') return color(spec.key, label, spec.color);
+    if (spec.kind == 'c') return choice(spec.key, label, spec.choices, int(spec.value));
     QVariantMap map = number(spec.key, label, spec.value, spec.min, spec.max, spec.suffix);
-    if (spec.max - spec.min <= 10) {
-        map["step"] = 0.05;
-        map["decimals"] = 2;
-    }
+    if (spec.max - spec.min <= 10) { map["step"] = 0.05; map["decimals"] = 2; }
     return map;
 }
-
 }
 
-bool isModern(const QString &type)
-{
-    const Info *info = find(type);
-    return info && info->video && info->kind >= BlurDissolve;
-}
+bool isModern(const QString &type) { const Info *info = find(type); return info && info->video && info->kind >= BlurDissolve; }
 
-QVariantMap surprise(const QString &type, quint32 seed)
-{
-    // A new look per click: each setting picked at random near the range
-    // that looks good (around its default), centers kept in the middle
-    // area, colors bright, a new random seed and easing.
+QVariantMap surprise(const QString &type, quint32 seed) {
     QVariantMap out;
     const Info *info = find(type);
     if (type == QLatin1String("dissolve")) {
-        // Cross Dissolve: a new curve, and a focus somewhere in the middle
-        // area (sometimes none, sometimes inverted).
         QRandomGenerator random(seed);
-        out.insert("easeIn", random.bounded(101));
-        out.insert("easeOut", random.bounded(101));
-        out.insert("focus", random.bounded(3) == 0 ? 0 : 20 + random.bounded(81));
-        out.insert("centerX", 25 + random.bounded(51));
-        out.insert("centerY", 25 + random.bounded(51));
-        out.insert("invertFocus", random.bounded(4) == 0);
+        out.insert("easeIn", random.bounded(101)); out.insert("easeOut", random.bounded(101));
+        out.insert("focus", random.bounded(3) == 0 ? 0 : 20 + random.bounded(81)); out.insert("centerX", 25 + random.bounded(51));
+        out.insert("centerY", 25 + random.bounded(51)); out.insert("invertFocus", random.bounded(4) == 0);
         return out;
     }
-    if (!info || !info->video || info->kind < BlurDissolve)
-        return out;
+    if (!info || !info->video || info->kind < BlurDissolve) return out;
     QRandomGenerator random(seed);
     const auto between = [&](double a, double b) { return a + (b - a) * random.generateDouble(); };
     for (const Spec &spec : modernSpecs(info->kind)) {
@@ -592,28 +491,22 @@ QVariantMap surprise(const QString &type, quint32 seed)
     return out;
 }
 
-QVariantList settingsFor(const QString &type)
-{
+QVariantList settingsFor(const QString &type) {
     const Info *info = find(type);
-    // Cross Dissolve's focus: the dissolve spreads out from a point (or in
-    // towards it), as Premiere 26's.
     if (type == QLatin1String("dissolve") || type == QLatin1String("focusDissolve"))
         return {number("focus", tr("Focus Amount"), 0, 0, 100, {}, 1, 1), number("centerX", tr("Focus Position X"), 50, 0, 100, "%"),
                 number("centerY", tr("Focus Position Y"), 50, 0, 100, "%"), toggle("invertFocus", tr("Invert Focus"))};
-    if (!info || !info->video || info->kind == 0)
-        return {};
+    if (!info || !info->video || info->kind == 0) return {};
     if (info->kind >= BlurDissolve) {
         QVariantList list;
-        for (const Spec &spec : modernSpecs(info->kind))
-            list.append(specMap(spec));
+        for (const Spec &spec : modernSpecs(info->kind)) list.append(specMap(spec));
         list.append(choice("easing", tr("Easing"), easings(), 3));
         return list;
     }
     const QVariantMap reverse = toggle("reverse", tr("Reverse"));
     switch (info->kind) {
     case Wipe:
-        if (type != "wipe")
-            return edgeSettings();
+        if (type != "wipe") return edgeSettings();
         return QVariantList{choice("direction", tr("Direction"),
                                    {tr("Left to Right"), tr("Right to Left"), tr("Top to Bottom"), tr("Bottom to Top"),
                                     tr("Top Left to Bottom Right"), tr("Top Right to Bottom Left"),
@@ -632,8 +525,7 @@ QVariantList settingsFor(const QString &type)
         return QVariantList{number("wide", tr("Wide"), type == "randomBlocks" ? 16 : 10, 1, 100),
                             number("high", tr("High"), type == "randomBlocks" ? 10 : 6, 1, 100)} + edgeSettings();
     case RandomWipe:
-        return QVariantList{number("wide", tr("Wide"), 16, 1, 100), number("high", tr("High"), 10, 1, 100),
-                            choice("direction", tr("Direction"),
+        return QVariantList{number("wide", tr("Wide"), 16, 1, 100), number("high", tr("High"), 10, 1, 100), choice("direction", tr("Direction"),
                                    {tr("Top to Bottom"), tr("Bottom to Top"), tr("Left to Right"), tr("Right to Left")})}
                + edgeSettings();
     case Inset: case RadialWipe: return QVariantList{choice("direction", tr("Start"), corners())} + edgeSettings();
@@ -648,154 +540,107 @@ QVariantList settingsFor(const QString &type)
     case BandSlide: return {number("bands", tr("Bands"), 7, 1, 64), choice("direction", tr("Direction"), axes()), reverse};
     case Split: return {choice("direction", tr("Direction"), axes())};
     case FlipOver:
-        return {choice("direction", tr("Direction"), axes()), number("bands", tr("Bands"), 1, 1, 32),
-                color("fill", tr("Fill Color"), "#808080"), reverse};
+        return {choice("direction", tr("Direction"), axes()), number("bands", tr("Bands"), 1, 1, 32), color("fill", tr("Fill Color"), "#808080"), reverse};
     case VrIris: return centerSettings() + QVariantList{number("feather", tr("Feather"), 10, 0, 90, "°")};
     case VrGradient: return {number("softness", tr("Transition Softness"), 20, 0, 100, "%"), toggle("invert", tr("Invert Gradient"))};
     case VrBlocks:
-        return {number("wide", tr("Blocks Wide"), 24, 1, 200), number("high", tr("Blocks High"), 12, 1, 100),
-                number("feather", tr("Feather"), 30, 0, 100, "%")};
+        return {number("wide", tr("Blocks Wide"), 24, 1, 200), number("high", tr("Blocks High"), 12, 1, 100), number("feather", tr("Feather"), 30, 0, 100, "%")};
     case VrChromaLeaks: case VrLightLeaks: return {number("amount", tr("Amount"), 100, 0, 200, "%")};
-    case VrLightRays:
-        return centerSettings() + QVariantList{number("amount", tr("Amount"), 100, 0, 200, "%"), number("rays", tr("Rays"), 12, 1, 64)};
+    case VrLightRays: return centerSettings() + QVariantList{number("amount", tr("Amount"), 100, 0, 200, "%"), number("rays", tr("Rays"), 12, 1, 64)};
     case VrMobius: return centerSettings() + QVariantList{number("twist", tr("Twist"), 90, -720, 720, "°")};
     case VrBlur: return {number("blur", tr("Blur Intensity"), 50, 0, 100)};
     default: return {};
     }
 }
 
-QVariant settingValue(const QString &type, const QVariantMap &settings, const QString &key)
-{
-    if (settings.contains(key))
-        return settings.value(key);
+QVariant settingValue(const QString &type, const QVariantMap &settings, const QString &key) {
+    if (settings.contains(key)) return settings.value(key);
     for (const QVariant &entry : settingsFor(type)) {
         const QVariantMap map = entry.toMap();
-        if (map.value("key").toString() == key)
-            return map.value("defaultValue");
+        if (map.value("key").toString() == key) return map.value("defaultValue");
     }
     return {};
 }
 
 namespace {
-
-// Gradient Wipe pictures, loaded once per file.
-QImage gradientImage(const QString &path)
-{
+QImage gradientImage(const QString &path) {
     static QMutex mutex;
     static QHash<QString, QImage> cache;
-    if (path.isEmpty())
-        return {};
-    // By path and modification time: a replaced gradient file shows, and a
-    // file that didn't exist (or failed to load) is looked at again once it
-    // changes.
+    if (path.isEmpty()) return {};
     const QFileInfo info(path);
     const QString key = path + QLatin1Char('|') + QString::number(info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1);
     QMutexLocker lock(&mutex);
     auto it = cache.find(key);
     if (it == cache.end()) {
         QImage image(path);
-        if (!image.isNull())
-            image = image.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGBA8888);
-        if (cache.size() > 16)
-            cache.clear();
+        if (!image.isNull()) image = image.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGBA8888);
+        if (cache.size() > 16) cache.clear();
         it = cache.insert(key, image);
     }
     return *it;
 }
-
 }
 
-double audioFadeGain(const QString &type, double t, bool incoming)
-{
+double audioFadeGain(const QString &type, double t, bool incoming) {
     t = std::clamp(incoming ? t : 1 - t, 0.0, 1.0);
-    if (type == "constantPower")
-        return std::sin(t * M_PI / 2);
-    if (type == "exponential")
-        return t * t; // slow start: the old Exponential Fade
-    if (type == "logarithmic")
-        return std::log10(1 + 9 * t); // fast start, the ear's curve reversed
-    if (type == "sCurve")
-        return 0.5 - 0.5 * std::cos(t * M_PI); // halves sum to one: constant gain, eased ends
-    if (type == "powerSCurve")
-        return std::sin(M_PI / 2 * (t * t * (3 - 2 * t))); // squares sum to one: constant power, eased ends
+    if (type == "constantPower") return std::sin(t * M_PI / 2);
+    if (type == "exponential") return t * t;
+    if (type == "logarithmic") return std::log10(1 + 9 * t);
+    if (type == "sCurve") return 0.5 - 0.5 * std::cos(t * M_PI);
+    if (type == "powerSCurve") return std::sin(M_PI / 2 * (t * t * (3 - 2 * t)));
     return t;
 }
 
-bool eases(const QString &type)
-{
-    const Info *info = find(type);
-    return info && info->video && info->kind < BlurDissolve;
-}
+bool eases(const QString &type) { const Info *info = find(type); return info && info->video && info->kind < BlurDissolve; }
 
-double easeDefault(const QString &type)
-{
-    return type == QLatin1String("dissolve") || type == QLatin1String("focusDissolve") ? 34 : 0;
-}
+double easeDefault(const QString &type) { return type == QLatin1String("dissolve") || type == QLatin1String("focusDissolve") ? 34 : 0; }
 
-double easeCurve(double in, double out, double t)
-{
+double easeCurve(double in, double out, double t) {
     t = qBound(0.0, t, 1.0);
     const double x1 = qBound(0.0, in, 100.0) / 100, x2 = 1 - qBound(0.0, out, 100.0) / 100;
-    if ((x1 <= 0 && x2 >= 1) || t <= 0 || t >= 1)
-        return t;
-    // x(s) = 3(1-s)^2 s x1 + 3(1-s) s^2 x2 + s^3 rises all the way (both
-    // handles inside 0..1), so halving finds s; y has its handles at 0 and 1.
+    if ((x1 <= 0 && x2 >= 1) || t <= 0 || t >= 1) return t;
     double lo = 0, hi = 1;
-    for (int i = 0; i < 24; ++i) {
-        const double s = (lo + hi) / 2, r = 1 - s;
-        (3 * r * r * s * x1 + 3 * r * s * s * x2 + s * s * s < t ? lo : hi) = s;
-    }
+    for (int i = 0; i < 24; ++i) { const double s = (lo + hi) / 2, r = 1 - s; (3 * r * r * s * x1 + 3 * r * s * s * x2 + s * s * s < t ? lo : hi) = s; }
     const double s = (lo + hi) / 2;
     return 3 * (1 - s) * s * s + s * s * s;
 }
 
-double shapedProgress(const QString &type, const QVariantMap &settings, double t)
-{
+double shapedProgress(const QString &type, const QVariantMap &settings, double t) {
     t = qBound(0.0, t, 1.0);
     if (eases(type)) {
         const double fallback = easeDefault(type);
         const QVariant in = settings.value("easeIn"), out = settings.value("easeOut");
         const double a = in.isValid() ? in.toDouble() : fallback, b = out.isValid() ? out.toDouble() : fallback;
-        if (a > 0 || b > 0)
-            t = easeCurve(a, b, t);
+        if (a > 0 || b > 0) t = easeCurve(a, b, t);
     }
     const double start = qBound(0.0, settings.value("start", 0.0).toDouble() / 100, 1.0);
     const double end = qBound(0.0, settings.value("end", 100.0).toDouble() / 100, 1.0);
     return start + (end - start) * t;
 }
 
-Params paramsFor(const QString &type, const QVariantMap &settings, double progress)
-{
+Params paramsFor(const QString &type, const QVariantMap &settings, double progress) {
     Params p;
     const Info *info = find(type);
-    p.kind = info ? info->kind : 0;
-    p.progress = shapedProgress(type, settings, progress);
+    p.kind = info ? info->kind : 0; p.progress = shapedProgress(type, settings, progress);
     auto value = [&](const char *key) { return settingValue(type, settings, key); };
     p.reverse = value("reverse").toBool();
-    // Anti-aliasing Quality: Off, Low, Medium, High soften the edge over
-    // that many output pixels.
     const QVariant quality = value("antiAliasing");
-    p.antiAlias = quality.isValid() ? qBound(0, quality.toInt(), 3) : 1;
-    p.border = qMax(0.0, value("border").toDouble());
+    p.antiAlias = quality.isValid() ? qBound(0, quality.toInt(), 3) : 1; p.border = qMax(0.0, value("border").toDouble());
     p.borderColor = QColor(value("borderColor").toString());
-    if (!p.borderColor.isValid())
-        p.borderColor = Qt::black;
+    if (!p.borderColor.isValid()) p.borderColor = Qt::black;
     p.direction = value("direction").toInt();
     if (type == "wipeLeft") p.direction = 1;
     else if (type == "wipeUp") p.direction = 3;
     else if (type == "wipeDown") p.direction = 2;
-    if (value("centerX").isValid())
-        p.center = QPointF(value("centerX").toDouble() / 100, value("centerY").toDouble() / 100);
+    if (value("centerX").isValid()) p.center = QPointF(value("centerX").toDouble() / 100, value("centerY").toDouble() / 100);
     switch (p.kind) {
     case BandWipe: case VenetianBlinds: case BandSlide: case FlipOver: p.a = value("bands").toDouble(); break;
     case Pinwheel: p.a = value("wedges").toDouble(); break;
     case CheckerWipe: case CheckerBoard: p.a = value("slicesX").toDouble(); p.b = value("slicesY").toDouble(); break;
     case RandomBlocks: case RandomWipe: case SpiralBoxes: case ZigZagBlocks:
         p.a = value("wide").toDouble(); p.b = value("high").toDouble(); break;
-    case GradientWipe:
-        p.a = value("softness").toDouble() / 100;
-        p.gradient = gradientImage(value("gradient").toString());
-        break;
+    case GradientWipe: p.a = value("softness").toDouble() / 100;
+        p.gradient = gradientImage(value("gradient").toString()); break;
     case VrIris: p.a = value("feather").toDouble(); break;
     case VrGradient: p.a = value("softness").toDouble() / 100; p.b = value("invert").toBool() ? 1 : 0; break;
     case VrBlocks: p.a = value("wide").toDouble(); p.b = value("high").toDouble(); p.c = value("feather").toDouble() / 100; break;
@@ -803,30 +648,22 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
     case VrLightRays: p.a = value("amount").toDouble() / 100; p.b = value("rays").toDouble(); break;
     case VrMobius: p.a = value("twist").toDouble(); break;
     case VrBlur: p.a = value("blur").toDouble(); break;
-    case FocusDissolve:
-        p.a = qBound(0.0, value("focus").toDouble() / 100, 1.0);
-        p.reverse = value("invertFocus").toBool();
-        break;
+    case FocusDissolve: p.a = qBound(0.0, value("focus").toDouble() / 100, 1.0);
+        p.reverse = value("invertFocus").toBool(); break;
     default: break;
     }
     if (p.kind >= BlurDissolve) {
-        p.reverse = false;
-        p.center = QPointF(0.5, 0.5);
-        p.direction = 0;
+        p.reverse = false; p.center = QPointF(0.5, 0.5); p.direction = 0;
         for (const Spec &spec : modernSpecs(p.kind)) {
             const QVariant v = settings.value(spec.key);
             if (spec.kind == 'k') {
                 QColor c(v.isValid() ? v.toString() : QString::fromLatin1(spec.color));
-                if (!c.isValid())
-                    c = QColor(spec.color);
-                (spec.target == TColor2 ? p.fill : p.borderColor) = c;
-                continue;
+                if (!c.isValid()) c = QColor(spec.color);
+                (spec.target == TColor2 ? p.fill : p.borderColor) = c; continue;
             }
             double x = v.isValid() ? v.toDouble() : spec.value;
-            if (spec.kind == 'n')
-                x = qBound(spec.min, x, spec.max);
-            if ((p.kind == RadialWipeM && spec.target == TA) || (p.kind == LensBlurT && spec.target == TB))
-                x = sidesFor(int(x));
+            if (spec.kind == 'n') x = qBound(spec.min, x, spec.max);
+            if ((p.kind == RadialWipeM && spec.target == TA) || (p.kind == LensBlurT && spec.target == TB)) x = sidesFor(int(x));
             x *= spec.scale;
             switch (spec.target) {
             case TA: p.a = x; break;
@@ -844,102 +681,59 @@ Params paramsFor(const QString &type, const QVariantMap &settings, double progre
             }
         }
         if (p.kind == MotionTween) {
-            // Where A sits (its center, fractions of the frame), how far B's
-            // center is from it (frame heights), B's scale over A's (as a
-            // log) and its turn: put in by pairLayers() from the clips.
             p.center = QPointF(settings.value("tweenCx", 0.5).toDouble(), settings.value("tweenCy", 0.5).toDouble());
-            p.d = settings.value("tweenDx").toDouble();
-            p.e = settings.value("tweenDy").toDouble();
-            p.f = settings.value("tweenScale").toDouble();
-            p.angle = settings.value("tweenRotation").toDouble();
+            p.d = settings.value("tweenDx").toDouble(); p.e = settings.value("tweenDy").toDouble();
+            p.f = settings.value("tweenScale").toDouble(); p.angle = settings.value("tweenRotation").toDouble();
         }
         const QVariant easing = settings.value("easing");
-        p.easing = easing.isValid() ? qBound(0, easing.toInt(), 3) : 3;
-        p.antiAlias = 1;
-        p.border = 0;
+        p.easing = easing.isValid() ? qBound(0, easing.toInt(), 3) : 3; p.antiAlias = 1; p.border = 0;
         return p;
     }
     if (p.kind == FlipOver) {
         p.fill = QColor(value("fill").toString());
-        if (!p.fill.isValid())
-            p.fill = QColor(128, 128, 128);
+        if (!p.fill.isValid()) p.fill = QColor(128, 128, 128);
     }
     return p;
 }
 
-Packed pack(const Params &p, QSizeF sequence, QSizeF output)
-{
+Packed pack(const Params &p, QSizeF sequence, QSizeF output) {
     Packed u{};
     auto put = [&](int slot, double x, double y = 0, double z = 0, double w = 0) {
-        u[slot * 4] = float(x);
-        u[slot * 4 + 1] = float(y);
-        u[slot * 4 + 2] = float(z);
-        u[slot * 4 + 3] = float(w);
+        u[slot * 4] = float(x); u[slot * 4 + 1] = float(y); u[slot * 4 + 2] = float(z); u[slot * 4 + 3] = float(w);
     };
     const double pixels = output.width() / qMax(1.0, sequence.width());
-    // The direction as flips and a turn of the frame; see toCanonical().
     bool transpose = false, flipX = false, flipY = false;
     const int d = p.direction;
     switch (p.kind) {
     case BarnDoors: case BandWipe: case VenetianBlinds: case BandSlide: case Split: case FlipOver:
-        transpose = d == 1;
-        break;
+        transpose = d == 1; break;
     case Inset: case RadialWipe: case PagePeel: case PageTurn:
-        flipX = d == 1 || d == 3;
-        flipY = d == 2 || d == 3;
-        break;
+        flipX = d == 1 || d == 3; flipY = d == 2 || d == 3; break;
     case Push: case Slide: case Whip: case CubeSpin: case BlockMotion:
-        flipX = d == 1;
-        transpose = d >= 2;
-        flipY = d == 3;
-        break;
-    case RandomWipe:
-        flipY = d == 1;
-        transpose = d >= 2;
-        flipX = d == 3;
-        break;
-    default:
-        break;
+        flipX = d == 1; transpose = d >= 2; flipY = d == 3; break;
+    case RandomWipe: flipY = d == 1;
+        transpose = d >= 2; flipX = d == 3; break;
+    default: break;
     }
     if (p.reverse && moves(p.kind)) {
-        // Reverse runs a moving transition the other way.
         if (transpose)
             flipY = !flipY;
-        else
-            flipX = !flipX;
+        else flipX = !flipX;
     }
     double a = p.a, b = p.b, c = p.c;
-    if (p.kind == VrBlur)
-        a = p.a / 100 * 0.04 * output.width();
-    put(0, p.kind, p.progress, p.reverse ? 1 : 0, p.antiAlias);
-    put(1, a, b, c, p.border * pixels);
+    if (p.kind == VrBlur) a = p.a / 100 * 0.04 * output.width();
+    put(0, p.kind, p.progress, p.reverse ? 1 : 0, p.antiAlias); put(1, a, b, c, p.border * pixels);
     put(2, p.borderColor.redF(), p.borderColor.greenF(), p.borderColor.blueF(), p.borderColor.alphaF());
-    put(3, transpose ? 1 : 0, flipX ? 1 : 0, flipY ? 1 : 0, d);
-    put(4, p.center.x(), p.center.y(), p.gradient.isNull() ? 0 : 1, p.d);
-    put(5, p.fill.redF(), p.fill.greenF(), p.fill.blueF(), p.fill.alphaF());
-    put(6, output.width(), output.height(), p.e, p.f);
-    // Slot 7 is the renderer's; slot 8 the modern transitions' easing,
-    // angle (radians) and seed.
+    put(3, transpose ? 1 : 0, flipX ? 1 : 0, flipY ? 1 : 0, d); put(4, p.center.x(), p.center.y(), p.gradient.isNull() ? 0 : 1, p.d);
+    put(5, p.fill.redF(), p.fill.greenF(), p.fill.blueF(), p.fill.alphaF()); put(6, output.width(), output.height(), p.e, p.f);
     put(8, p.easing, p.angle * M_PI / 180, 0, p.seed);
     return u;
 }
 
-// ---- The software path --------------------------------------------------------------
-//
-// shaders/transition.frag line for line, on a few GLSL-like helpers, so the
-// two renderers stay in step.
-
 namespace {
-
-// std::min, std::max and std::clamp by value. They return references, and
-// MSVC 14.52 for ARM64 miscompiled one inlined deep in the shader code below:
-// it loaded the float at the address it meant to pick (1.0f, 0x3f800000)
-// and read through it: Earthquake crashed on Windows ARM64. Same results,
-// NaN included: lesser(a, b) is std::min(a, b).
 template <typename T> inline T lesser(T a, T b) { return b < a ? b : a; }
 template <typename T> inline T greater(T a, T b) { return a < b ? b : a; }
 template <typename T> inline T within(T v, T lo, T hi) { return v < lo ? lo : hi < v ? hi : v; }
-
 struct vec2 {
     float x = 0, y = 0;
     vec2() = default;
@@ -954,14 +748,13 @@ struct vec3 {
     explicit vec3(float a) : x(a), y(a), z(a) {}
 };
 struct vec4 {
-    float x = 0, y = 0, z = 0, w = 0; // r, g, b, a
+    float x = 0, y = 0, z = 0, w = 0;
     vec4() = default;
     vec4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
     vec4(vec3 c, float d) : x(c.x), y(c.y), z(c.z), w(d) {}
     explicit vec4(float a) : x(a), y(a), z(a), w(a) {}
     vec3 rgb() const { return {x, y, z}; }
 };
-
 inline vec2 operator+(vec2 a, vec2 b) { return {a.x + b.x, a.y + b.y}; }
 inline vec2 operator-(vec2 a, vec2 b) { return {a.x - b.x, a.y - b.y}; }
 inline vec2 operator*(vec2 a, vec2 b) { return {a.x * b.x, a.y * b.y}; }
@@ -982,7 +775,6 @@ inline vec4 operator+(vec4 a, vec4 b) { return {a.x + b.x, a.y + b.y, a.z + b.z,
 inline vec4 operator*(vec4 a, vec4 b) { return {a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w}; }
 inline vec4 operator*(vec4 a, float s) { return {a.x * s, a.y * s, a.z * s, a.w * s}; }
 inline vec4 operator/(vec4 a, float s) { return {a.x / s, a.y / s, a.z / s, a.w / s}; }
-
 inline float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
 inline float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 inline float length(vec2 a) { return std::sqrt(dot(a, a)); }
@@ -1009,14 +801,8 @@ inline vec4 min(vec4 a, vec4 b) { return {lesser(a.x, b.x), lesser(a.y, b.y), le
 inline vec3 min(vec3 a, vec3 b) { return {lesser(a.x, b.x), lesser(a.y, b.y), lesser(a.z, b.z)}; }
 inline vec3 pow(vec3 a, float e) { return {std::pow(a.x, e), std::pow(a.y, e), std::pow(a.z, e)}; }
 inline float sign(float v) { return v > 0 ? 1.0f : v < 0 ? -1.0f : 0.0f; }
-inline float smoothstep(float e0, float e1, float x)
-{
-    const float t = clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
-    return t * t * (3 - 2 * t);
-}
+inline float smoothstep(float e0, float e1, float x) { const float t = clamp((x - e0) / (e1 - e0), 0.0f, 1.0f); return t * t * (3 - 2 * t); }
 
-// What transition_modern.glsl needs of GLSL on floats, with compound
-// assignment and negation on the vectors.
 inline float abs(float v) { return std::fabs(v); }
 inline float min(float a, float b) { return lesser(a, b); }
 inline float max(float a, float b) { return greater(a, b); }
@@ -1043,27 +829,20 @@ inline vec2 &operator*=(vec2 &a, float s) { return a = a * s; }
 inline vec2 mix(vec2 a, vec2 b, float t) { return a + (b - a) * t; }
 inline vec3 max(vec3 a, vec3 b) { return {greater(a.x, b.x), greater(a.y, b.y), greater(a.z, b.z)}; }
 inline vec3 clamp(vec3 v, vec3 lo, vec3 hi) { return {clamp(v.x, lo.x, hi.x), clamp(v.y, lo.y, hi.y), clamp(v.z, lo.z, hi.z)}; }
-
 constexpr float PI = 3.14159265359f;
 constexpr float BIG = 100000.0f;
-
-// A premultiplied picture read like a GPU texture: bilinear, clamped to
-// its edge.
 struct Picture {
     const uchar *bits = nullptr;
     qsizetype stride = 0;
     int width = 0, height = 0;
     explicit Picture(const QImage &image)
         : bits(image.constBits()), stride(image.bytesPerLine()), width(image.width()), height(image.height()) {}
-    vec4 texel(int x, int y) const
-    {
+    vec4 texel(int x, int y) const {
         const QRgb c = reinterpret_cast<const QRgb *>(bits + stride * y)[x];
         return {qRed(c) / 255.0f, qGreen(c) / 255.0f, qBlue(c) / 255.0f, qAlpha(c) / 255.0f};
     }
-    vec4 sample(vec2 p) const
-    {
-        if (!bits || width <= 0 || height <= 0)
-            return vec4(0.0f);
+    vec4 sample(vec2 p) const {
+        if (!bits || width <= 0 || height <= 0) return vec4(0.0f);
         const float fx = p.x * width - 0.5f, fy = p.y * height - 0.5f;
         const float x0f = std::floor(fx), y0f = std::floor(fy);
         const float ax = fx - x0f, ay = fy - y0f;
@@ -1072,59 +851,37 @@ struct Picture {
         return mix(mix(texel(x0, y0), texel(x1, y0), ax), mix(texel(x0, y1), texel(x1, y1), ax), ay);
     }
 };
-
 struct Shader {
     const Packed &u;
-    Picture t0, t1, t2;
-    vec4 timing, shape, borderColor, direction, center, fill, frame, extra;
-
+    Picture t0, t1, t2; vec4 timing, shape, borderColor, direction, center, fill, frame, extra;
     Shader(const Packed &packed, const QImage &a, const QImage &b, const QImage &g)
-        : u(packed), t0(a), t1(b), t2(g)
-    {
+        : u(packed), t0(a), t1(b), t2(g) {
         auto slot = [&](int i) { return vec4(u[i * 4], u[i * 4 + 1], u[i * 4 + 2], u[i * 4 + 3]); };
-        timing = slot(0);
-        shape = slot(1);
-        borderColor = slot(2);
-        direction = slot(3);
-        center = slot(4);
-        fill = slot(5);
-        frame = slot(6);
-        extra = slot(8);
+        timing = slot(0); shape = slot(1); borderColor = slot(2); direction = slot(3);
+        center = slot(4); fill = slot(5); frame = slot(6); extra = slot(8);
     }
-
     vec2 frameSize() const { return {frame.x, frame.y}; }
-
-    vec4 pictureA(vec2 p) const
-    {
-        if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1)
-            return vec4(0.0f);
+    vec4 pictureA(vec2 p) const {
+        if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) return vec4(0.0f);
         return t0.sample(p);
     }
-    vec4 pictureB(vec2 p) const
-    {
-        if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1)
-            return vec4(0.0f);
+    vec4 pictureB(vec2 p) const {
+        if (p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) return vec4(0.0f);
         return t1.sample(p);
     }
     static float luma(vec3 c) { return dot(c, vec3(0.2126f, 0.7152f, 0.0722f)); }
     float gradientAt(vec2 p) const { return luma(t2.sample(p).rgb()); }
-
-    static float hash(vec2 p)
-    {
-        vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031f);
-        p3 = p3 + dot(p3, vec3(p3.y, p3.z, p3.x) + 33.33f);
+    static float hash(vec2 p) {
+        vec3 p3 = fract(vec3(p.x, p.y, p.x) * 0.1031f); p3 = p3 + dot(p3, vec3(p3.y, p3.z, p3.x) + 33.33f);
         return fract((p3.x + p3.y) * p3.z);
     }
-
-    vec2 toCanonical(vec2 p) const
-    {
+    vec2 toCanonical(vec2 p) const {
         if (direction.y > 0.5f) p.x = 1 - p.x;
         if (direction.z > 0.5f) p.y = 1 - p.y;
         if (direction.x > 0.5f) p = p.yx();
         return p;
     }
-    vec2 fromCanonical(vec2 c) const
-    {
+    vec2 fromCanonical(vec2 c) const {
         if (direction.x > 0.5f) c = c.yx();
         if (direction.z > 0.5f) c.y = 1 - c.y;
         if (direction.y > 0.5f) c.x = 1 - c.x;
@@ -1133,24 +890,12 @@ struct Shader {
     vec2 canonicalSize() const { return direction.x > 0.5f ? vec2(frame.y, frame.x) : vec2(frame.x, frame.y); }
     vec4 canonicalA(vec2 c) const { return pictureA(fromCanonical(c)); }
     vec4 canonicalB(vec2 c) const { return pictureB(fromCanonical(c)); }
-
     static float arcDistance(float r, float angle) { return angle < PI * 0.5f ? r * std::sin(angle) : r; }
-    static float boxDistance(vec2 q, vec2 extent)
-    {
-        const vec2 d = abs(q) - extent;
-        return length(max(d, vec2(0.0f))) + lesser(greater(d.x, d.y), 0.0f);
-    }
-
-    static float cellOrder(int kind, float i, float j, float cols, float rows)
-    {
-        if (kind == 16)
-            return hash(vec2(i, j) + 0.5f);
-        if (kind == 17)
-            return j / rows * 0.7f + hash(vec2(i, j) + 0.5f) * 0.3f;
-        if (kind == 21) {
-            const float index = j * cols + (mod(j, 2.0f) < 0.5f ? i : cols - 1 - i);
-            return (index + 0.5f) / (cols * rows);
-        }
+    static float boxDistance(vec2 q, vec2 extent) { const vec2 d = abs(q) - extent; return length(max(d, vec2(0.0f))) + lesser(greater(d.x, d.y), 0.0f); }
+    static float cellOrder(int kind, float i, float j, float cols, float rows) {
+        if (kind == 16) return hash(vec2(i, j) + 0.5f);
+        if (kind == 17) return j / rows * 0.7f + hash(vec2(i, j) + 0.5f) * 0.3f;
+        if (kind == 21) { const float index = j * cols + (mod(j, 2.0f) < 0.5f ? i : cols - 1 - i); return (index + 0.5f) / (cols * rows); }
         const float k = lesser(lesser(i, j), lesser(cols - 1 - i, rows - 1 - j));
         const float before = cols * rows - (cols - 2 * k) * (rows - 2 * k);
         const float w = cols - 2 * k, h = rows - 2 * k;
@@ -1164,9 +909,7 @@ struct Shader {
         else along = 2 * (w - 1) + (h - 1) + (h - 1 - y);
         return (before + along + 0.5f) / (cols * rows);
     }
-
-    float maskDistance(int kind, vec2 p, float t) const
-    {
+    float maskDistance(int kind, vec2 p, float t) const {
         const vec2 size = frameSize();
         const vec2 P = p * size;
         const vec2 C = vec2(center.x, center.y) * size;
@@ -1181,10 +924,8 @@ struct Shader {
             const float lo = lesser(lesser(s0, s1), lesser(s2, s3)), hi = greater(greater(s0, s1), greater(s2, s3));
             return dot(P, u) - (lo + t * (hi - lo));
         }
-        if (kind == 3)
-            return length(P - C) - t * length(reach);
-        if (kind == 4)
-            return boxDistance(P - C, reach * t);
+        if (kind == 3) return length(P - C) - t * length(reach);
+        if (kind == 4) return boxDistance(P - C, reach * t);
         if (kind == 6) {
             const vec2 arm = reach * lesser(2 * t, 1.0f), thick = reach * (t * t);
             return lesser(boxDistance(P - C, vec2(arm.x, thick.y)), boxDistance(P - C, vec2(thick.x, arm.y)));
@@ -1198,40 +939,28 @@ struct Shader {
             const vec2 v = P - C;
             const float r = length(v);
             float a = std::atan2(v.x, -v.y);
-            if (kind == 20) {
-                const float diff = std::fabs(a) - t * PI;
-                return sign(diff) * arcDistance(r, std::fabs(diff));
-            }
+            if (kind == 20) { const float diff = std::fabs(a) - t * PI; return sign(diff) * arcDistance(r, std::fabs(diff)); }
             a = a < 0 ? a + 2 * PI : a;
             const float segment = kind == 14 ? 2 * PI / greater(shape.x, 1.0f) : 2 * PI;
             const float local = mod(a, segment);
             const float sweep = t * segment;
-            if (local <= sweep)
-                return -arcDistance(r, lesser(local, sweep - local));
+            if (local <= sweep) return -arcDistance(r, lesser(local, sweep - local));
             return arcDistance(r, lesser(local - sweep, segment - local));
         }
-
         const vec2 cs = canonicalSize();
         const vec2 c = toCanonical(p);
         const vec2 Q = c * cs;
-        if (kind == 2)
-            return std::fabs(Q.x - cs.x * 0.5f) - t * cs.x * 0.5f;
+        if (kind == 2) return std::fabs(Q.x - cs.x * 0.5f) - t * cs.x * 0.5f;
         if (kind == 15) {
             const float diff = std::atan2(Q.y, greater(Q.x, 0.0001f)) - t * PI * 0.5f;
             return sign(diff) * arcDistance(length(Q), std::fabs(diff));
         }
-        if (kind == 12) {
-            const vec2 q = Q - cs * t;
-            return length(max(q, vec2(0.0f))) + lesser(greater(q.x, q.y), 0.0f);
-        }
+        if (kind == 12) { const vec2 q = Q - cs * t; return length(max(q, vec2(0.0f))) + lesser(greater(q.x, q.y), 0.0f); }
         if (kind == 8) {
             const float band = std::floor(c.y * greater(shape.x, 1.0f));
             return mod(band, 2.0f) < 0.5f ? Q.x - t * cs.x : (cs.x - Q.x) - t * cs.x;
         }
-        if (kind == 19) {
-            const float bandHeight = cs.y / greater(shape.x, 1.0f);
-            return mod(Q.y, bandHeight) - t * (bandHeight + 2) + 1;
-        }
+        if (kind == 19) { const float bandHeight = cs.y / greater(shape.x, 1.0f); return mod(Q.y, bandHeight) - t * (bandHeight + 2) + 1; }
         if (kind == 9 || kind == 10) {
             const vec2 slices = max(vec2(shape.x, shape.y), vec2(1.0f));
             const vec2 cell = cs / slices;
@@ -1239,8 +968,7 @@ struct Shader {
             const float parity = mod(index.x + index.y, 2.0f);
             const vec2 local = Q - index * cell;
             const float share = clamp(2 * t - parity, 0.0f, 1.0f);
-            if (kind == 9)
-                return local.x - (2 * t - parity) * cell.x;
+            if (kind == 9) return local.x - (2 * t - parity) * cell.x;
             return boxDistance(local - cell * 0.5f, (cell * 0.5f + 4.0f) * share);
         }
         if (kind == 16 || kind == 17 || kind == 18 || kind == 21) {
@@ -1252,8 +980,7 @@ struct Shader {
             for (int dj = -1; dj <= 1; ++dj)
                 for (int di = -1; di <= 1; ++di) {
                     const vec2 other = index + vec2(float(di), float(dj));
-                    if ((di == 0 && dj == 0) || other.x < 0 || other.y < 0 || other.x > grid.x - 1 || other.y > grid.y - 1)
-                        continue;
+                    if ((di == 0 && dj == 0) || other.x < 0 || other.y < 0 || other.x > grid.x - 1 || other.y > grid.y - 1) continue;
                     if ((cellOrder(kind, other.x, other.y, grid.x, grid.y) < t) != shown)
                         nearest = lesser(nearest, boxDistance(Q - (other + 0.5f) * cell, cell * 0.5f));
                 }
@@ -1278,14 +1005,8 @@ struct Shader {
         }
         return -BIG;
     }
-
-    static float coverAt(float pixels, float aa)
-    {
-        return aa > 0 ? clamp(0.5f + pixels / aa, 0.0f, 1.0f) : (pixels >= 0 ? 1.0f : 0.0f);
-    }
-
-    vec4 page(int kind, vec2 p, float t) const
-    {
+    static float coverAt(float pixels, float aa) { return aa > 0 ? clamp(0.5f + pixels / aa, 0.0f, 1.0f) : (pixels >= 0 ? 1.0f : 0.0f); }
+    vec4 page(int kind, vec2 p, float t) const {
         const vec2 cs = canonicalSize();
         const vec2 c = toCanonical(p);
         const float aspect = cs.x / cs.y;
@@ -1304,32 +1025,21 @@ struct Shader {
         float cover = x >= reach ? 1.0f : rim * coverAt((lower - start) * cs.y, aa);
         color = mix(color, canonicalA(vec2(q.x / aspect, q.y)) * vec4(vec3(0.7f + 0.3f * std::cos(theta)), 1), cover);
         const float upper = x >= reach ? 2 * reach - PI * R - x : reach - R * (PI - theta);
-        q = P + n * (upper - x);
-        cover = rim * coverAt((upper - start) * cs.y, aa);
+        q = P + n * (upper - x); cover = rim * coverAt((upper - start) * cs.y, aa);
         const float shade = x >= reach ? 0.0f : std::sin(theta);
         const vec4 back = kind == 22 ? vec4(vec3(mix(0.93f, 0.68f, shade)), 1)
                                      : canonicalA(vec2(q.x / aspect, q.y)) * vec4(vec3(mix(0.92f, 0.7f, shade)), 1);
         return mix(color, back, cover);
     }
-
-    vec4 pushAt(vec2 c, float t) const
-    {
-        const float x = c.x + t;
-        return x < 1 ? canonicalA(vec2(x, c.y)) : canonicalB(vec2(x - 1, c.y));
-    }
-
-    vec4 motion(int kind, vec2 p, float t) const
-    {
+    vec4 pushAt(vec2 c, float t) const { const float x = c.x + t; return x < 1 ? canonicalA(vec2(x, c.y)) : canonicalB(vec2(x - 1, c.y)); }
+    vec4 motion(int kind, vec2 p, float t) const {
         const vec2 c = toCanonical(p);
         const vec2 cs = canonicalSize();
-        if (kind == 30)
-            return pushAt(c, t);
-        if (kind == 31)
-            return c.x >= 1 - t ? canonicalB(vec2(c.x - 1 + t, c.y)) : canonicalA(c);
+        if (kind == 30) return pushAt(c, t);
+        if (kind == 31) return c.x >= 1 - t ? canonicalB(vec2(c.x - 1 + t, c.y)) : canonicalA(c);
         if (kind == 32) {
             const bool fromLeft = mod(std::floor(c.y * greater(shape.x, 1.0f)), 2.0f) > 0.5f;
-            if (fromLeft)
-                return c.x <= t ? canonicalB(vec2(c.x + 1 - t, c.y)) : canonicalA(c);
+            if (fromLeft) return c.x <= t ? canonicalB(vec2(c.x + 1 - t, c.y)) : canonicalA(c);
             return c.x >= 1 - t ? canonicalB(vec2(c.x - 1 + t, c.y)) : canonicalA(c);
         }
         if (kind == 33) {
@@ -1340,8 +1050,7 @@ struct Shader {
         if (kind == 34) {
             const vec2 shift = vec2(c.x < 0.5f ? -0.5f : 0.5f, c.y < 0.5f ? -0.5f : 0.5f) * t;
             const vec2 from = c - shift;
-            if ((from.x < 0.5f) == (c.x < 0.5f) && (from.y < 0.5f) == (c.y < 0.5f))
-                return canonicalA(from);
+            if ((from.x < 0.5f) == (c.x < 0.5f) && (from.y < 0.5f) == (c.y < 0.5f)) return canonicalA(from);
             return canonicalB(c);
         }
         if (kind == 35) {
@@ -1371,8 +1080,7 @@ struct Shader {
                 const float s = (-h - lo.z) / ld.z;
                 const vec3 hit = lo + ld * s;
                 if (s > 0 && std::fabs(hit.x) <= h && std::fabs(hit.y) <= 0.5f) {
-                    best = s;
-                    color = canonicalA(vec2((hit.x + h) / aspect, hit.y + 0.5f)) * vec4(vec3(1 - 0.3f * sa), 1);
+                    best = s; color = canonicalA(vec2((hit.x + h) / aspect, hit.y + 0.5f)) * vec4(vec3(1 - 0.3f * sa), 1);
                 }
             }
             if (std::fabs(ld.x) > 0.00001f) {
@@ -1395,12 +1103,10 @@ struct Shader {
         vec4 color(fill.rgb() * fill.w, fill.w);
         for (int k = -1; k <= 1; ++k) {
             const float band = own + float(k);
-            if (band < 0 || band > bands - 1)
-                continue;
+            if (band < 0 || band > bands - 1) continue;
             const float middle = ((band + 0.5f) / bands - 0.5f) * aspect;
             const float facing = dot(normal, ray);
-            if (std::fabs(facing) < 0.00001f)
-                continue;
+            if (std::fabs(facing) < 0.00001f) continue;
             const float s = dot(normal, vec3(middle, 0, distance)) / facing;
             const vec3 hit = eye + ray * s;
             const float u = (hit.x - middle) * ct + hit.z * st;
@@ -1412,41 +1118,27 @@ struct Shader {
         }
         return color;
     }
-
-    static vec3 sphereAt(vec2 p)
-    {
+    static vec3 sphereAt(vec2 p) {
         const float lon = (p.x - 0.5f) * 2 * PI, lat = (0.5f - p.y) * PI;
         return {std::cos(lat) * std::sin(lon), std::sin(lat), std::cos(lat) * std::cos(lon)};
     }
-    static vec2 equirectAt(vec3 d)
-    {
-        return {std::atan2(d.x, d.z) / (2 * PI) + 0.5f, 0.5f - std::asin(clamp(d.y, -1.0f, 1.0f)) / PI};
-    }
+    static vec2 equirectAt(vec3 d) { return {std::atan2(d.x, d.z) / (2 * PI) + 0.5f, 0.5f - std::asin(clamp(d.y, -1.0f, 1.0f)) / PI}; }
     vec4 wrapA(vec2 p) const { return pictureA(vec2(fract(p.x), clamp(p.y, 0.0f, 1.0f))); }
     vec4 wrapB(vec2 p) const { return pictureB(vec2(fract(p.x), clamp(p.y, 0.0f, 1.0f))); }
-    static vec3 hue(float h)
-    {
-        return clamp(abs(fract(vec3(h) + vec3(0, 2.0f / 3, 1.0f / 3)) * 6.0f + -3.0f) + -1.0f, 0.0f, 1.0f);
-    }
-    static vec4 addLight(vec4 base, vec3 light)
-    {
+    static vec3 hue(float h) { return clamp(abs(fract(vec3(h) + vec3(0, 2.0f / 3, 1.0f / 3)) * 6.0f + -3.0f) + -1.0f, 0.0f, 1.0f); }
+    static vec4 addLight(vec4 base, vec3 light) {
         const vec3 rgb = min(base.rgb() + light, vec3(1.0f));
         return vec4(rgb, greater(base.w, greater(rgb.x, greater(rgb.y, rgb.z))));
     }
-    vec2 mobius(vec3 d, vec3 middle, float apart, float s, float way) const
-    {
+    vec2 mobius(vec3 d, vec3 middle, float apart, float s, float way) const {
         const float zoom = 1 + 4 * s * s;
         const float twist = way * shape.x * PI / 180 * s;
-        if (apart <= 0.0001f)
-            return equirectAt(middle);
-        vec3 side = normalize(d - middle * std::cos(apart));
-        side = side * std::cos(twist) + cross(middle, side) * std::sin(twist);
+        if (apart <= 0.0001f) return equirectAt(middle);
+        vec3 side = normalize(d - middle * std::cos(apart)); side = side * std::cos(twist) + cross(middle, side) * std::sin(twist);
         const float a = apart / zoom;
         return equirectAt(middle * std::cos(a) + side * std::sin(a));
     }
-
-    vec4 immersive(int kind, vec2 p, float t) const
-    {
+    vec4 immersive(int kind, vec2 p, float t) const {
         const vec3 d = sphereAt(p);
         const vec3 middle = sphereAt(vec2(center.x, center.y));
         const float apart = std::acos(clamp(dot(d, middle), -1.0f, 1.0f));
@@ -1502,20 +1194,15 @@ struct Shader {
             const float r = std::sqrt((float(k) + 0.5f) / 16) * radius;
             const float angle = float(k) * 2.39996323f;
             const vec2 at = p + vec2(std::cos(angle) * r / frame.x, std::sin(angle) * r / frame.y);
-            a = a + wrapA(at);
-            b = b + wrapB(at);
+            a = a + wrapA(at); b = b + wrapB(at);
         }
         return mix(a / 16.0f, b / 16.0f, blend);
     }
-
-    vec4 dissolve(int kind, vec2 p, float t) const
-    {
+    vec4 dissolve(int kind, vec2 p, float t) const {
         const vec4 a = pictureA(p), b = pictureB(p);
         const float wa = clamp(2 * (1 - t), 0.0f, 1.0f), wb = clamp(2 * t, 0.0f, 1.0f);
-        if (kind == 40)
-            return max(a * wa, b * wb);
-        if (kind == 41)
-            return min(a * wa + b * wb, vec4(1.0f));
+        if (kind == 40) return max(a * wa, b * wb);
+        if (kind == 41) return min(a * wa + b * wb, vec4(1.0f));
         if (kind == 43) {
             const vec2 aspect(frame.x / greater(frame.y, 1.0f), 1.0f);
             const vec2 c(center.x, center.y);
@@ -1530,26 +1217,17 @@ struct Shader {
         const vec3 mixed = mix(la, lb, t);
         return alpha > 0 ? vec4(pow(mixed / alpha, 1 / 2.2f) * alpha, alpha) : vec4(0.0f);
     }
-
-    // The modern transitions, the same lines the GPU runs.
 #define MT_CONST const
 #include "shaders/transition_modern.glsl"
 #undef MT_CONST
-
-    vec4 main(vec2 p) const
-    {
+    vec4 main(vec2 p) const {
         const int kind = int(timing.x + 0.5f);
         const float t = clamp(timing.y, 0.0f, 1.0f);
-        if (kind >= 60)
-            return modern(kind, p, t);
-        if (kind >= 50)
-            return immersive(kind, p, t);
-        if (kind >= 40)
-            return dissolve(kind, p, t);
-        if (kind >= 30)
-            return motion(kind, p, t);
-        if (kind == 22 || kind == 23)
-            return page(kind, p, t);
+        if (kind >= 60) return modern(kind, p, t);
+        if (kind >= 50) return immersive(kind, p, t);
+        if (kind >= 40) return dissolve(kind, p, t);
+        if (kind >= 30) return motion(kind, p, t);
+        if (kind == 22 || kind == 23) return page(kind, p, t);
         const vec4 a = pictureA(p), b = pictureB(p);
         if (kind == 11) {
             const vec2 c = toCanonical(p);
@@ -1573,21 +1251,15 @@ struct Shader {
         return mix(color, b, cover);
     }
 };
-
 }
 
-QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF sequence)
-{
+QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF sequence) {
     const QSize size = from.size();
     const QImage a = from.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const QImage b = to.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    // The gradient picture converted once per picture (every frame of the
-    // transition converted it again).
-    thread_local qint64 gradientKey = 0;
-    thread_local QImage gradientConverted;
+    thread_local qint64 gradientKey = 0; thread_local QImage gradientConverted;
     if (!params.gradient.isNull() && params.gradient.cacheKey() != gradientKey) {
-        gradientKey = params.gradient.cacheKey();
-        gradientConverted = params.gradient.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        gradientKey = params.gradient.cacheKey(); gradientConverted = params.gradient.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     }
     const QImage g = params.gradient.isNull() ? QImage() : gradientConverted;
     const Packed packed = pack(params, sequence, QSizeF(size));
@@ -1596,8 +1268,6 @@ QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF
     const float w = float(size.width()), h = float(size.height());
     uchar *const bits = out.bits();
     const qsizetype stride = out.bytesPerLine();
-    // Bands of rows on the pixel pool (one task per row over a fresh index
-    // list before), rounding by adding a half (lround is a call per channel).
     parallelFor(size.height(), qint64(size.width()) * size.height() * 4, [&](int first, int last) {
         for (int y = first; y < last; ++y) {
             QRgb *line = reinterpret_cast<QRgb *>(bits + y * stride);
@@ -1612,74 +1282,52 @@ QImage render(const QImage &from, const QImage &to, const Params &params, QSizeF
     return out;
 }
 
-QImage letterPicture(const QString &letter, const QColor &ground, QSize size)
-{
+QImage letterPicture(const QString &letter, const QColor &ground, QSize size) {
     QImage image(size, QImage::Format_ARGB32_Premultiplied);
     image.fill(ground);
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
     QFont font;
-    font.setBold(true);
-    font.setPixelSize(qMax(8, size.height() * 2 / 3));
-    p.setFont(font);
-    p.setPen(QColor(255, 255, 255, 230));
+    font.setBold(true); font.setPixelSize(qMax(8, size.height() * 2 / 3)); p.setFont(font); p.setPen(QColor(255, 255, 255, 230));
     p.drawText(image.rect(), Qt::AlignCenter, letter);
     return image;
 }
 
-QImage preview(const QString &chosen, const QVariantMap &settings, double progress, const QImage &from, const QImage &to)
-{
+QImage preview(const QString &chosen, const QVariantMap &settings, double progress, const QImage &from, const QImage &to) {
     const QString type = drawnType(chosen, settings);
     const double t = shapedProgress(type, settings, progress);
     const QImage a = from.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const QImage b = to.convertToFormat(QImage::Format_ARGB32_Premultiplied).scaled(a.size());
-    if (twoSided(type))
-        return render(a, b, paramsFor(type, settings, progress), QSizeF(a.size()));
-    // The per-clip ones, as edgeState() draws them between two clips.
+    if (twoSided(type)) return render(a, b, paramsFor(type, settings, progress), QSizeF(a.size()));
     QImage out(a.size(), QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::black);
     QPainter p(&out);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     auto zoomed = [&](const QImage &image, double zoom, double opacity) {
-        p.save();
-        p.setOpacity(opacity);
-        p.translate(a.width() / 2.0, a.height() / 2.0);
-        p.scale(zoom, zoom);
-        p.drawImage(QPointF(-a.width() / 2.0, -a.height() / 2.0), image);
-        p.restore();
+        p.save(); p.setOpacity(opacity); p.translate(a.width() / 2.0, a.height() / 2.0); p.scale(zoom, zoom);
+        p.drawImage(QPointF(-a.width() / 2.0, -a.height() / 2.0), image); p.restore();
     };
     if (type == "dipBlack" || type == "dipWhite") {
         const QColor dip = type == "dipWhite" ? Qt::white : Qt::black;
-        p.drawImage(0, 0, t < 0.5 ? a : b);
-        p.setOpacity(t < 0.5 ? 2 * t : 2 * (1 - t));
-        p.fillRect(out.rect(), dip);
+        p.drawImage(0, 0, t < 0.5 ? a : b); p.setOpacity(t < 0.5 ? 2 * t : 2 * (1 - t)); p.fillRect(out.rect(), dip);
     } else if (type == "crossZoom") {
-        zoomed(a, 1 + 3 * t, 1);
-        zoomed(b, 1 + 3 * (1 - t), qBound(0.0, (t - 0.4) / 0.2, 1.0));
+        zoomed(a, 1 + 3 * t, 1); zoomed(b, 1 + 3 * (1 - t), qBound(0.0, (t - 0.4) / 0.2, 1.0));
     } else if (type == "morphCut") {
         const double eased = t * t * (3 - 2 * t), push = 1 + 0.04 * std::sin(t * M_PI);
-        zoomed(a, push, 1);
-        zoomed(b, push, eased);
+        zoomed(a, push, 1); zoomed(b, push, eased);
     } else {
-        // The plain mix, by hand: QPainter's opacity rounds differently
-        // from one CPU's blending code to another's (NEON, SSE), and the
-        // preview should read the same everywhere.
         p.end();
         const int w = int(std::lround(std::clamp(t, 0.0, 1.0) * 255));
         for (int y = 0; y < out.height(); ++y) {
             const uchar *pa = a.constScanLine(y), *pb = b.constScanLine(y);
             uchar *po = out.scanLine(y);
-            for (int i = 0; i < out.width() * 4; ++i)
-                po[i] = uchar((pa[i] * (255 - w) + pb[i] * w + 127) / 255);
+            for (int i = 0; i < out.width() * 4; ++i) po[i] = uchar((pa[i] * (255 - w) + pb[i] * w + 127) / 255);
         }
     }
     return out;
 }
 
-// ---- Pairing the clips ---------------------------------------------------------------
-
 namespace {
-
 struct Edge {
     bool active = false;
     bool neighbor = false;
@@ -1687,96 +1335,65 @@ struct Edge {
     double progress = 0;
     QVariantMap settings;
 };
-
-// A clip's head (incoming) or tail (outgoing) transition at `frame`, when
-// it's one drawn here; timed as edgeState() times the rest.
-Edge edgeAt(const TimelineState &state, const Clip &clip, double frame, bool head)
-{
+Edge edgeAt(const TimelineState &state, const Clip &clip, double frame, bool head) {
     Edge e;
     const qint64 length = qMin(head ? clip.transIn : clip.transOut, clip.duration);
-    if (length <= 0 || !clip.video)
-        return e;
+    if (length <= 0 || !clip.video) return e;
     const QString type = drawnType(head ? clip.transInType : clip.transOutType, head ? clip.transInSettings : clip.transOutSettings);
-    if (!twoSided(type))
-        return e;
+    if (!twoSided(type)) return e;
     e.neighbor = head ? state.adjacentBefore(clip) != nullptr : state.adjacentAfter(clip) != nullptr;
     const double from = head ? (e.neighbor ? double(clip.start - transitionLead(clip, true)) : double(clip.start))
                              : (e.neighbor ? double(clip.end() - transitionLead(clip, false)) : double(clip.end() - length));
-    if (frame < from || frame >= from + length)
-        return e;
-    e.active = true;
-    e.type = type;
-    e.progress = qBound(0.0, (frame - from + 0.5) / length, 1.0);
-    e.settings = head ? clip.transInSettings : clip.transOutSettings;
+    if (frame < from || frame >= from + length) return e;
+    e.active = true; e.type = type;
+    e.progress = qBound(0.0, (frame - from + 0.5) / length, 1.0); e.settings = head ? clip.transInSettings : clip.transOutSettings;
     return e;
 }
-
 }
 
-// Motion Tween's in-betweens: from the outgoing clip's Motion to the
-// incoming one's, each read at its own side of the cut.
-static QVariantMap withTween(const TimelineState &state, const Clip &a, const Clip &b, double frame, QVariantMap settings)
-{
+static QVariantMap withTween(const TimelineState &state, const Clip &a, const Clip &b, double frame, QVariantMap settings) {
     struct Placement { double x = 0, y = 0, scale = 1, rotation = 0; };
     auto placement = [&](const Clip &clip) {
         Placement p;
         const Effect *motion = clip.effect("motion");
-        if (!motion)
-            return p;
+        if (!motion) return p;
         const double time = clip.sourceAt(qBound(double(clip.start), frame, double(clip.end() - 1)));
-        p.x = motion->param("x", time);
-        p.y = motion->param("y", time);
-        p.scale = std::max(0.001, motion->param("scale", time) / 100);
-        p.rotation = motion->param("rotation", time);
+        p.x = motion->param("x", time); p.y = motion->param("y", time);
+        p.scale = std::max(0.001, motion->param("scale", time) / 100); p.rotation = motion->param("rotation", time);
         return p;
     };
     const Placement from = placement(a), to = placement(b);
     const double w = std::max(1, state.width), h = std::max(1, state.height);
-    settings.insert("tweenCx", (w / 2 + from.x) / w);
-    settings.insert("tweenCy", (h / 2 + from.y) / h);
-    settings.insert("tweenDx", (to.x - from.x) / h);
-    settings.insert("tweenDy", (to.y - from.y) / h);
-    settings.insert("tweenScale", std::log(to.scale / from.scale));
-    settings.insert("tweenRotation", to.rotation - from.rotation);
+    settings.insert("tweenCx", (w / 2 + from.x) / w); settings.insert("tweenCy", (h / 2 + from.y) / h);
+    settings.insert("tweenDx", (to.x - from.x) / h); settings.insert("tweenDy", (to.y - from.y) / h);
+    settings.insert("tweenScale", std::log(to.scale / from.scale)); settings.insert("tweenRotation", to.rotation - from.rotation);
     return settings;
 }
 
-void pairLayers(const TimelineState &state, double frame, const QVector<QPair<int, int>> &starts, FrameLayers *out)
-{
-    if (starts.isEmpty())
-        return;
+void pairLayers(const TimelineState &state, double frame, const QVector<QPair<int, int>> &starts, FrameLayers *out) {
+    if (starts.isEmpty()) return;
     QVector<Edge> heads, tails;
     bool any = false;
     for (const auto &[index, first] : starts) {
         Q_UNUSED(first)
         const Clip &clip = state.clips[index];
         heads.append(clip.enabled ? edgeAt(state, clip, frame, true) : Edge());
-        tails.append(clip.enabled ? edgeAt(state, clip, frame, false) : Edge());
-        any |= heads.last().active || tails.last().active;
+        tails.append(clip.enabled ? edgeAt(state, clip, frame, false) : Edge()); any |= heads.last().active || tails.last().active;
     }
-    if (!any)
-        return;
-
+    if (!any) return;
     auto picture = [&](QVector<Layer> layers) {
         auto frameLayers = std::make_shared<FrameLayers>();
-        frameLayers->layers = std::move(layers);
-        frameLayers->width = state.width;
-        frameLayers->height = state.height;
-        frameLayers->frame = qint64(frame);
-        frameLayers->transparent = true;
+        frameLayers->layers = std::move(layers); frameLayers->width = state.width;
+        frameLayers->height = state.height; frameLayers->frame = qint64(frame); frameLayers->transparent = true;
         return frameLayers;
     };
     auto transitionLayer = [&](QVector<Layer> from, QVector<Layer> to, const Edge &edge) {
-        Layer layer;
-        layer.kind = Layer::Transition;
-        layer.size = QSizeF(state.width, state.height);
-        layer.center = QPointF(state.width / 2.0, state.height / 2.0);
-        layer.from = picture(std::move(from));
-        layer.to = picture(std::move(to));
+        Layer layer; layer.kind = Layer::Transition;
+        layer.size = QSizeF(state.width, state.height); layer.center = QPointF(state.width / 2.0, state.height / 2.0);
+        layer.from = picture(std::move(from)); layer.to = picture(std::move(to));
         layer.transition = paramsFor(edge.type, edge.settings, edge.progress);
         return layer;
     };
-
     const int base = starts.first().second;
     QVector<Layer> result;
     int previous = -1, previousStart = 0;
@@ -1789,28 +1406,18 @@ void pairLayers(const TimelineState &state, double frame, const QVector<QPair<in
         if (heads[k].active) {
             QVector<Layer> from;
             const Clip *before = heads[k].neighbor ? state.adjacentBefore(clip) : nullptr;
-            if (before && heads[k].type == QLatin1String("motionTween"))
-                heads[k].settings = withTween(state, *before, clip, frame, heads[k].settings);
+            if (before && heads[k].type == QLatin1String("motionTween")) heads[k].settings = withTween(state, *before, clip, frame, heads[k].settings);
             if (before && previous >= 0 && state.clips[previous].id == before->id) {
-                from = result.mid(previousStart);
-                result.resize(previousStart);
-                ownStart = previousStart;
+                from = result.mid(previousStart); result.resize(previousStart); ownStart = previousStart;
             }
             result.append(transitionLayer(std::move(from), std::move(own), heads[k]));
-        } else {
-            result += own;
-        }
+        } else { result += own; }
         if (tails[k].active && !tails[k].neighbor) {
-            // A free end: the transition runs into whatever is below.
             QVector<Layer> from = result.mid(ownStart);
-            result.resize(ownStart);
-            result.append(transitionLayer(std::move(from), {}, tails[k]));
+            result.resize(ownStart); result.append(transitionLayer(std::move(from), {}, tails[k]));
         }
-        previous = starts[k].first;
-        previousStart = ownStart;
+        previous = starts[k].first; previousStart = ownStart;
     }
-    out->layers.resize(base);
-    out->layers += result;
+    out->layers.resize(base); out->layers += result;
 }
-
 }

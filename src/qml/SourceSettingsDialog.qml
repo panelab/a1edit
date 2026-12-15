@@ -1,13 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Clip > Source Settings: how the picked files decode. The Color Space
-// Override says what a file was shot in when its metadata is wrong or
-// missing: Rec. 709, or one of the camera logs A1Edit converts.
 PDialog {
-    id: dialog
-    title: qsTr("Source Settings")
-    width: 420
+    id: dialog; title: qsTr("Source Settings"); width: 420
     property var paths: []
     readonly property var choices: [-1].concat(mediaPool.colorSpaceChoices())
     readonly property int detected: paths.length ? (mediaPool.logRevision, mediaPool.detectedLog(paths[0])) : 0
@@ -22,40 +16,28 @@ PDialog {
         open()
     }
     ColumnLayout {
-        width: parent.width
-        spacing: 10
+        width: parent.width; spacing: 10
         Text {
-            Layout.fillWidth: true
-            elide: Text.ElideMiddle
-            text: dialog.paths.length === 1 ? dialog.paths[0].split("/").pop() : qsTr("%n file(s)", "", dialog.paths.length)
-            color: Style.text
-            font.pixelSize: Style.body
-            font.bold: true
-            renderType: Text.NativeRendering
+            Layout.fillWidth: true; elide: Text.ElideMiddle
+            text: dialog.paths.length === 1 ? dialog.paths[0].split("/").pop() : qsTr("%n file(s)", "", dialog.paths.length); color: Style.text
+            font.pixelSize: Style.body; font.bold: true; renderType: Text.NativeRendering
         }
         Text {
-            text: qsTr("Detected color space: %1").arg(dialog.detected > 0 ? mediaPool.logName(dialog.detected) : qsTr("Rec. 709"))
-            color: Style.textDim
-            font.pixelSize: Style.small
-            renderType: Text.NativeRendering
+            text: qsTr("Detected color space: %1").arg(dialog.detected > 0 ? mediaPool.logName(dialog.detected) : qsTr("Rec. 709")); color: Style.textDim
+            font.pixelSize: Style.small; renderType: Text.NativeRendering
         }
         RowLayout {
             spacing: 10
             Text { text: qsTr("Color Space Override"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
             PComboBox {
-                id: overrideBox
-                objectName: "colorOverride"
-                Layout.preferredWidth: 220
+                id: overrideBox; objectName: "colorOverride"; Layout.preferredWidth: 220
                 model: [qsTr("Use Media Color Space"), qsTr("Rec. 709")].concat(dialog.choices.slice(2).map(t => mediaPool.logName(t)))
             }
         }
         Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
+            Layout.fillWidth: true; wrapMode: Text.Wrap
             text: qsTr("A log override converts the file to the sequence's Rec. 709 whether or not Color Manage Log is on in Project Settings.")
-            color: Style.textDim
-            font.pixelSize: Style.small
-            renderType: Text.NativeRendering
+            color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering
         }
     }
     function apply() {

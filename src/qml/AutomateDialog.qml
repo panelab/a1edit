@@ -1,16 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Project panel > Automate to Sequence: the selected items go into the
-// open sequence one after another (or at its unnumbered markers), in the
-// bin's sort order or the order I picked them, with the default
-// transitions between them, as in Premiere.
 PDialog {
-    id: dialog
-    title: qsTr("Automate To Sequence")
-    width: 460
-    property var sorted: []   // [{path, inUs, outUs}] in the panel's order
-    property var picked: []   // the same, in the order they were selected
+    id: dialog; title: qsTr("Automate To Sequence"); width: 460
+    property var sorted: []
+    property var picked: []
     function openFor(sortOrder, selectionOrder) {
         sorted = sortOrder
         picked = selectionOrder
@@ -42,14 +35,9 @@ PDialog {
         close()
     }
     GridLayout {
-        width: parent.width
-        columns: 2
-        columnSpacing: 12
-        rowSpacing: 8
+        width: parent.width; columns: 2; columnSpacing: 12; rowSpacing: 8
         Text {
-            Layout.columnSpan: 2
-            text: qsTr("From %1 to %2").arg(qsTr("%n item(s)", "", dialog.sorted.length)).arg(timeline.activeName)
-            color: Style.textDim
+            Layout.columnSpan: 2; text: qsTr("From %1 to %2").arg(qsTr("%n item(s)", "", dialog.sorted.length)).arg(timeline.activeName); color: Style.textDim
             font.pixelSize: Style.small
         }
         Text { text: qsTr("Ordering:"); color: Style.text; font.pixelSize: Style.body }
@@ -65,15 +53,7 @@ PDialog {
             Text { text: qsTr("frames"); color: Style.textDim; font.pixelSize: Style.small }
         }
         Text { Layout.columnSpan: 2; topPadding: 4; text: qsTr("Still Clip Duration"); color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
-        // One or the other, so radio buttons (two check boxes flipping each
-        // other read wrong, and unticking one ticked the other unseen).
-        PRadio {
-            id: inOutBox
-            Layout.columnSpan: 2
-            text: qsTr("Use In Point/Out Point Range")
-            checked: true
-            onToggled: if (checked) stillFramesBox.checked = false
-        }
+        PRadio { id: inOutBox; Layout.columnSpan: 2; text: qsTr("Use In Point/Out Point Range"); checked: true; onToggled: if (checked) stillFramesBox.checked = false }
         RowLayout {
             Layout.columnSpan: 2
             PRadio { id: stillFramesBox; objectName: "automateStillFrames"; text: qsTr("Frames per still:"); onToggled: if (checked) inOutBox.checked = false }

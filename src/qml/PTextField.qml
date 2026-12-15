@@ -1,43 +1,19 @@
 import QtQuick
 import QtQuick.Controls.Basic
-
-// Flat text field. Escape gives focus back to the window and Enter commits
-// and leaves, so typing never traps the keyboard shortcuts.
 TextField {
-    id: field
-    implicitHeight: 22
-    leftPadding: 7
-    rightPadding: 7
-    topPadding: 0
-    bottomPadding: 0
-    verticalAlignment: TextInput.AlignVCenter
-    font.family: Style.font
-    font.pixelSize: Style.body
-    color: Style.text
-    placeholderTextColor: Style.textFaint
-    selectionColor: Style.accent
-    selectedTextColor: Style.accentText
-    selectByMouse: true
-    persistentSelection: true
-    renderType: Text.NativeRendering
+    id: field; implicitHeight: 22; leftPadding: 7; rightPadding: 7; topPadding: 0; bottomPadding: 0; verticalAlignment: TextInput.AlignVCenter
+    font.family: Style.font; font.pixelSize: Style.body; color: Style.text; placeholderTextColor: Style.textFaint; selectionColor: Style.accent
+    selectedTextColor: Style.accentText; selectByMouse: true; persistentSelection: true; renderType: Text.NativeRendering
     background: Rectangle {
-        radius: Style.radius
-        color: Style.field
-        border.width: 1
+        radius: Style.radius; color: Style.field; border.width: 1
         border.color: field.activeFocus ? Style.focus : field.hovered ? Style.fieldBorderHover : Style.fieldBorder
     }
-    // Right-click gives the app's own Undo / Cut / Copy / Paste menu, one
-    // shared by every field, rather than Qt's default one in its own style.
     ContextMenu.menu: null
     ContextMenu.onRequested: (position) => Ui.openTextMenu(field, position)
     signal escaped()
-    // Escape belongs to the field while it's typing, not to the app's
-    // Escape shortcut (Deselect), so claim it before shortcuts see it.
     Keys.onShortcutOverride: (event) => {
-        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-            event.accepted = true
+        if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) event.accepted = true
     }
-    // Unaccepted, so a dialog around the field still closes on the same press.
     Keys.onEscapePressed: (event) => { field.escaped(); field.focus = false; event.accepted = false }
     onAccepted: field.focus = false
 }

@@ -1,18 +1,7 @@
 import QtQuick
-
-// Program output levels, like Premiere's Audio Meters panel. The context
-// menu picks the range (24 to 120 dB), Dynamic or Static peak holds,
-// valleys and the color gradient, the Ballistics (Digital, PPM, VU, K-14,
-// K-20) and how fast a digital meter falls; the red caps light on clipping
-// and hold until clicked. S buttons under the meters solo a channel.
 Rectangle {
-    id: meters
-    objectName: "audioMeters"
-    color: Style.panel
-    radius: Style.frameRadius
-    border.color: Style.border
+    id: meters; objectName: "audioMeters"; color: Style.panel; radius: Style.frameRadius; border.color: Style.border
     RoundCorners {}
-
     readonly property int range: prefs.meterRange > 0 ? prefs.meterRange : 60
     readonly property bool staticPeaks: prefs.meterPeaks === "static"
     readonly property bool showValleys: prefs.meterValleys === true
@@ -21,16 +10,11 @@ Rectangle {
     readonly property bool soloButtons: prefs.meterSolo !== false
     readonly property string ballistics: prefs.meterBallistics || "digital"
     readonly property bool showLoudness: prefs.meterLoudness !== false
-    // The master volume fader beside the bars (the meters' menu turns it
-    // and the loudness readouts off for Premiere's bare bars and scale).
     readonly property bool showFader: prefs.meterFader !== false
     function lufsText(v) { return v <= -70 ? "–" : v.toFixed(1) }
-    // K-System meters put their 0 at -14 or -20 dBFS.
     readonly property int kOffset: ballistics === "k14" ? 14 : ballistics === "k20" ? 20 : 0
     Binding { target: program; property: "meterBallistics"; value: meters.ballistics }
     Binding { target: program; property: "meterDecay"; value: prefs.meterDecay > 0 ? prefs.meterDecay : 45 }
-    // What the bars show: the stereo pair, or with a 5.1 Mix the six
-    // channels before the monitor's fold to stereo (L R C LFE Ls Rs).
     readonly property bool surround: program.meterChannels === 6 && program.channelLevels.length === 6
     readonly property var levels: surround ? program.channelLevels : [program.levelLeft, program.levelRight]
     readonly property int count: surround ? 6 : 2
@@ -42,15 +26,10 @@ Rectangle {
         clipped = new Array(count).fill(false)
         peakTimes = new Array(count).fill(0)
     }
-    // Held peaks and valleys (linear), and whether each channel clipped.
     property var peaks: [0, 0]
     property var valleys: [1, 1]
     property var clipped: [false, false]
     property var peakTimes: [0, 0]
-
-    // The bars grow with the panel; the scale keeps its column on the right.
-    // Budget margins, fader and scale before sizing bars so stereo and 5.1
-    // fit cleanly even inside a 48 px dock (#114).
     readonly property bool compact: width < 64
     readonly property int faderWidth: showFader ? (compact ? 8 : 14) : 0
     readonly property int leftInset: (compact ? 2 : 6) + (showFader ? faderWidth + (compact ? 2 : 3) : 0)
@@ -60,18 +39,14 @@ Rectangle {
     readonly property int barGap: 1
     readonly property real availForBars: Math.max(count * 2, area.width - scaleWidth - 2 - (count - 1) * barGap)
     readonly property real barWidth: Math.max(2, Math.min(64, Math.floor(availForBars / count)))
-    // The scale's marks: a number every `major` dB, a tick every `minor`.
     readonly property int major: range > 60 ? 12 : range > 24 ? 6 : 3
     readonly property int minor: range > 60 ? 6 : range > 24 ? 2 : 1
-    // Master volume fader, left of the bars: +12 dB at the top down to
-    // -range at the bottom (silence below that).
     readonly property real masterDb: timeline.masterVolume
     function faderY(dbValue, h) { return h * (12 - Math.max(-range, Math.min(12, dbValue))) / (12 + range) }
     function faderDb(y, h) {
         const v = 12 - Math.max(0, Math.min(1, y / h)) * (12 + range)
         return v <= -range + 0.01 ? -96 : Math.round(v * 10) / 10
     }
-
     readonly property bool wideLoudness: width >= 98
     readonly property var loudnessRows: [{ key: "M", name: "meterMomentary", unit: "LUFS" }, { key: "S", name: "meterShortTerm", unit: "LUFS" },
                                          { key: "I", name: "meterIntegrated", unit: "LUFS" }, { key: "TP", name: "meterTruePeak", unit: "dBTP" }]
@@ -89,7 +64,6 @@ Rectangle {
         let pc = false, vc = false, cc = false
         for (let i = 0; i < Math.min(levels.length, p.length); ++i) {
             const l = levels[i]
-            // Dynamic peaks hold for two seconds, then follow the level.
             if (l >= p[i] || (!staticPeaks && now - t[i] > 2000)) {
                 pc = pc || p[i] !== l
                 p[i] = l
@@ -104,46 +78,28 @@ Rectangle {
                 cc = true
             }
         }
-        // Only what moved is handed back: each new array re-ran every bar's
-        // bindings on that array at the meter rate.
-        if (pc)
-            peaks = p
-        if (vc)
-            valleys = v
-        if (cc)
-            clipped = c
+        if (pc) peaks = p
+        if (vc) valleys = v
+        if (cc) clipped = c
         peakTimes = t
     }
     Connections {
         target: program
-        // Hidden, only a clip is noted (it holds until clicked).
         function onLevelsChanged() {
             const levels = meters.levels
             if (meters.visible) {
                 meters.track(levels)
                 return
             }
-            if (!levels.some((l, i) => l >= 0.999 && !meters.clipped[i]))
-                return
+            if (!levels.some((l, i) => l >= 0.999 && !meters.clipped[i])) return
             meters.clipped = meters.clipped.map((c, i) => c || levels[i] >= 0.999)
         }
     }
-
     Item {
         id: area
         anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons || meters.surround ? 26 : 10) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: meters.leftInset; rightMargin: meters.rightInset }
-
-        // The scale, as Premiere's: a line down the right of the bars with a
-        // tick every couple of dB, a longer one and its number every six,
-        // "dB" at the foot. One item per mark, placed once per resize.
         Item {
-            // (Not "scale": inside the marks that name is an item's own zoom
-            // factor, and every mark landed at the top.)
-            id: meterScale
-            objectName: "meterScale"
-            x: meters.count * (meters.barWidth + meters.barGap) + 2
-            width: meters.scaleWidth
-            height: parent.height
+            id: meterScale; objectName: "meterScale"; x: meters.count * (meters.barWidth + meters.barGap) + 2; width: meters.scaleWidth; height: parent.height
             Rectangle { width: 1; height: parent.height; color: Style.textFaint }
             Repeater {
                 model: Math.floor(meters.range / meters.minor) + 1
@@ -154,71 +110,43 @@ Rectangle {
                     y: Math.round(meterScale.height * down / meters.range)
                     Rectangle { width: parent.numbered ? 5 : 3; height: 1; color: Style.textFaint }
                     Text {
-                        visible: parent.numbered && meters.scaleNumbers
-                        x: 8
-                        y: -6
-                        // On a K meter the scale reads from its reference.
-                        text: meters.kOffset ? (meters.kOffset - parent.down > 0 ? "+" : "") + (meters.kOffset - parent.down) : -parent.down
-                        color: Style.textDim
+                        visible: parent.numbered && meters.scaleNumbers; x: 8; y: -6
+                        text: meters.kOffset ? (meters.kOffset - parent.down > 0 ? "+" : "") + (meters.kOffset - parent.down) : -parent.down; color: Style.textDim
                         font.pixelSize: 9
                         font.features: { "tnum": 1 }
                     }
                 }
             }
             Text {
-                objectName: "meterUnit"
-                visible: meters.scaleNumbers
-                x: 8
-                y: parent.height - 6
-                text: meters.ballistics === "vu" ? "VU" : meters.ballistics === "ppm" ? "PPM" : meters.kOffset ? "K-" + meters.kOffset : "dB"
-                color: Style.textDim
+                objectName: "meterUnit"; visible: meters.scaleNumbers; x: 8; y: parent.height - 6
+                text: meters.ballistics === "vu" ? "VU" : meters.ballistics === "ppm" ? "PPM" : meters.kOffset ? "K-" + meters.kOffset : "dB"; color: Style.textDim
                 font.pixelSize: 9
             }
         }
         Row {
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             spacing: meters.barGap
-            // Keyed on the channel count (2, or 6 for a 5.1 mix): an array of
-            // the levels here would rebuild every bar on each level update.
             Repeater {
                 model: meters.levels.length
                 Rectangle {
                     id: bar
                     required property int index
-                    // Its own channel: L and R, or all six of a 5.1 mix.
                     readonly property real level: meters.levels[index] || 0
-                    width: meters.barWidth
-                    height: area.height
-                    color: Style.meterWell
-                    // Clip indicator: lit once the channel reaches 0 dBFS.
+                    width: meters.barWidth; height: area.height; color: Style.meterWell
                     Rectangle {
-                        objectName: "meterClip" + bar.index
-                        anchors.bottom: parent.top
-                        anchors.bottomMargin: 2
-                        width: parent.width
-                        height: 6
+                        objectName: "meterClip" + bar.index; anchors.bottom: parent.top; anchors.bottomMargin: 2; width: parent.width; height: 6
                         color: meters.clipped[bar.index] ? Style.meterHot : Style.meterClipOff
-                        // A 14 px target, and it says what a click does.
                         MouseArea {
-                            id: clipMouse
-                            anchors.fill: parent
-                            anchors.topMargin: -4; anchors.bottomMargin: -4; anchors.leftMargin: -2; anchors.rightMargin: -2
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
+                            id: clipMouse; anchors.fill: parent; anchors.topMargin: -4; anchors.bottomMargin: -4; anchors.leftMargin: -2; anchors.rightMargin: -2
+                            hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                             onClicked: meters.resetIndicators()
                         }
                         PTip { visible: clipMouse.containsMouse; text: qsTr("Click to reset peaks and clip indicators") }
                     }
                     Item {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: parent.height * meters.fraction(bar.level)
-                        clip: true
+                        anchors.bottom: parent.bottom; width: parent.width; height: parent.height * meters.fraction(bar.level); clip: true
                         Rectangle {
-                            anchors.bottom: parent.bottom
-                            width: parent.width
-                            height: area.height
-                            visible: meters.gradientOn
+                            anchors.bottom: parent.bottom; width: parent.width; height: area.height; visible: meters.gradientOn
                             gradient: Gradient {
                                 GradientStop { position: 0.0; color: Style.meterHot }
                                 GradientStop { position: 0.1; color: Style.meterWarm }
@@ -226,85 +154,47 @@ Rectangle {
                                 GradientStop { position: 1.0; color: Style.meterLow }
                             }
                         }
-                        // Without the gradient, a solid color per zone of the level.
-                        Rectangle {
-                            anchors.fill: parent
-                            visible: !meters.gradientOn
-                            color: meters.db(bar.level) > -6 ? Style.meterWarm : Style.meterOk
-                        }
+                        Rectangle { anchors.fill: parent; visible: !meters.gradientOn; color: meters.db(bar.level) > -6 ? Style.meterWarm : Style.meterOk }
                     }
-                    // RMS (300 ms) as a brighter core inside the peak bar.
                     Rectangle {
-                        objectName: "meterRms" + bar.index
-                        visible: meters.showRms && !meters.surround
-                        anchors.bottom: parent.bottom
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: parent.width - 4
-                        height: parent.height * meters.fraction(bar.index === 0 ? program.rmsLeft : program.rmsRight)
-                        color: Qt.rgba(1, 1, 1, 0.45)
+                        objectName: "meterRms" + bar.index; visible: meters.showRms && !meters.surround; anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter; width: parent.width - 4
+                        height: parent.height * meters.fraction(bar.index === 0 ? program.rmsLeft : program.rmsRight); color: Qt.rgba(1, 1, 1, 0.45)
                     }
-                    // Peak hold.
                     Rectangle {
-                        width: parent.width
-                        height: 2
-                        visible: meters.peaks[bar.index] > 0.000001
+                        width: parent.width; height: 2; visible: meters.peaks[bar.index] > 0.000001
                         y: parent.height * (1 - meters.fraction(meters.peaks[bar.index])) - 1
                         color: meters.db(meters.peaks[bar.index]) > -0.1 ? Style.meterHot : Style.meterWarm
                     }
-                    // Valley.
                     Rectangle {
-                        width: parent.width
-                        height: 1
-                        visible: meters.showValleys && meters.valleys[bar.index] < 1
-                        y: parent.height * (1 - meters.fraction(meters.valleys[bar.index]))
-                        color: Style.meterValley
+                        width: parent.width; height: 1; visible: meters.showValleys && meters.valleys[bar.index] < 1
+                        y: parent.height * (1 - meters.fraction(meters.valleys[bar.index])); color: Style.meterValley
                     }
                 }
             }
         }
     }
     Item {
-        id: fader
-        objectName: "masterFader"
-        visible: meters.showFader
-        x: 5
-        y: area.y
-        width: meters.faderWidth
-        height: area.height
-        // The track, and 0 dB marked across it.
+        id: fader; objectName: "masterFader"; visible: meters.showFader; x: 5; y: area.y; width: meters.faderWidth; height: area.height
         Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 2; height: parent.height; radius: 1; color: Style.edge(0.2) }
         Rectangle { y: meters.faderY(0, fader.height); anchors.horizontalCenter: parent.horizontalCenter; width: parent.width; height: 1; color: Style.textFaint }
         Rectangle {
-            id: thumb
-            objectName: "masterFaderThumb"
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: meters.faderY(faderMouse.pressed ? faderMouse.dragDb : meters.masterDb, fader.height) - height / 2
-            width: parent.width
-            height: 9
-            radius: 2
-            color: faderMouse.pressed || faderMouse.containsMouse ? Style.accent : Style.text
-            border.color: Style.panel
+            id: thumb; objectName: "masterFaderThumb"; anchors.horizontalCenter: parent.horizontalCenter
+            y: meters.faderY(faderMouse.pressed ? faderMouse.dragDb : meters.masterDb, fader.height) - height / 2; width: parent.width; height: 9; radius: 2
+            color: faderMouse.pressed || faderMouse.containsMouse ? Style.accent : Style.text; border.color: Style.panel
         }
         MouseArea {
-            id: faderMouse
-            anchors.fill: parent
-            anchors.margins: -3
-            hoverEnabled: true
-            cursorShape: Qt.SizeVerCursor
+            id: faderMouse; anchors.fill: parent; anchors.margins: -3; hoverEnabled: true; cursorShape: Qt.SizeVerCursor
             property real dragDb: 0
             property real grab: 0
-            // Shift: a tenth of the travel, for fine changes (the whole range
-            // was about half a dB per pixel).
             property real fineFromY: 0
             property real fineFromDb: 0
             property bool jumped: false
             function apply(dbValue) {
                 dragDb = dbValue
-                if (Math.abs(dbValue - meters.masterDb) > 0.05)
-                    timeline.setMasterVolume(dbValue)
+                if (Math.abs(dbValue - meters.masterDb) > 0.05) timeline.setMasterVolume(dbValue)
             }
             onPressed: (event) => {
-                // On the thumb it moves from where it was grabbed; elsewhere it jumps there.
                 const thumbY = meters.faderY(meters.masterDb, fader.height)
                 grab = Math.abs(event.y - 3 - thumbY) <= 6 ? event.y - 3 - thumbY : 0
                 dragDb = meters.masterDb
@@ -315,8 +205,7 @@ Rectangle {
                 fineFromDb = dragDb
             }
             onPositionChanged: (event) => {
-                if (!pressed)
-                    return
+                if (!pressed) return
                 if (event.modifiers & Qt.ShiftModifier) {
                     const full = meters.faderDb(event.y - 3 - grab, fader.height) - meters.faderDb(fineFromY - 3 - grab, fader.height)
                     apply(fineFromDb + full / 10)
@@ -328,17 +217,12 @@ Rectangle {
             }
             onReleased: timeline.endGesture()
             onCanceled: timeline.endGesture()
-            // A double-click off the thumb: the first press's jump is taken
-            // back, so 0 dB is one undo step and the thumb doesn't flash there.
             onDoubleClicked: {
-                if (jumped)
-                    timeline.undo()
+                if (jumped) timeline.undo()
                 jumped = false
                 dragDb = 0
                 timeline.setMasterVolume(0)
             }
-            // Half a dB per wheel notch, scaled by how far it went; a sideways
-            // swipe isn't a volume change.
             property real wheelRest: 0
             onWheel: (wheel) => {
                 if (wheel.angleDelta.y === 0 || Math.abs(wheel.angleDelta.x) > Math.abs(wheel.angleDelta.y)) {
@@ -347,50 +231,35 @@ Rectangle {
                 }
                 wheelRest += wheel.angleDelta.y
                 const steps = wheelRest > 0 ? Math.floor(wheelRest / 120) : Math.ceil(wheelRest / 120)
-                if (steps === 0)
-                    return
+                if (steps === 0) return
                 wheelRest -= steps * 120
                 timeline.setMasterVolume(Math.max(-96, Math.min(12, (meters.masterDb <= -meters.range ? -meters.range : meters.masterDb) + steps * 0.5)))
             }
         }
         PTip {
-            visible: faderMouse.containsMouse || faderMouse.pressed
-            text: qsTr("Master volume %1 dB. Drag or scroll; double-click for 0 dB")
+            visible: faderMouse.containsMouse || faderMouse.pressed; text: qsTr("Master volume %1 dB. Drag or scroll; double-click for 0 dB")
                   .arg((faderMouse.pressed ? faderMouse.dragDb : meters.masterDb) <= -96 ? "-∞" : (faderMouse.pressed ? faderMouse.dragDb : meters.masterDb).toFixed(1))
         }
     }
-    // Loudness as Premiere lists it: momentary, short-term and integrated
-    // LUFS and the highest true peak; a click resets them.
     Column {
-        objectName: "meterLoudness"
-        visible: meters.showLoudness
+        objectName: "meterLoudness"; visible: meters.showLoudness
         anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons || meters.surround ? 24 : 8; left: parent.left; leftMargin: 4; right: parent.right; rightMargin: 4 }
         spacing: 0
-        // The same test the space above is reserved by (they differed by
-        // the margins, so between 90 and 98 px the rows overlapped the bars).
         readonly property bool wide: meters.wideLoudness
-        // The rows are fixed and read their values themselves, so a new
-        // reading updates two texts instead of rebuilding the rows.
         Repeater {
-            // A count, as the bars above: the rows stay and their values move.
             model: 4
             Item {
                 required property int index
-                // Fixed descriptors (four objects rebuilt per reading before).
                 readonly property var modelData: meters.loudnessRows[index]
                 objectName: modelData.name
                 readonly property real value: modelData.key === "M" ? program.momentaryLufs : modelData.key === "S" ? program.shortTermLufs
                                             : modelData.key === "I" ? program.integratedLufs : program.truePeakDb
                 readonly property color valueColor: modelData.key === "I" ? Style.accent : modelData.key === "TP" && value > -1 ? Style.meterHot : Style.textDim
                 readonly property string text: modelData.key + " " + meters.lufsText(value)
-                width: parent.width
-                height: 11
-                visible: parent.wide || modelData.key === "S" || modelData.key === "TP"
+                width: parent.width; height: 11; visible: parent.wide || modelData.key === "S" || modelData.key === "TP"
                 Text { text: modelData.key; color: Style.textDim; font.pixelSize: 9 }
                 Text {
-                    anchors.right: parent.right
-                    text: meters.lufsText(parent.value) + (parent.parent.wide ? " " + modelData.unit : "")
-                    color: parent.valueColor
+                    anchors.right: parent.right; text: meters.lufsText(parent.value) + (parent.parent.wide ? " " + modelData.unit : ""); color: parent.valueColor
                     font.pixelSize: 9
                     font.features: { "tnum": 1 }
                 }
@@ -400,28 +269,19 @@ Rectangle {
     MouseArea {
         visible: meters.showLoudness
         anchors { bottom: parent.bottom; bottomMargin: meters.soloButtons || meters.surround ? 24 : 8; left: parent.left; right: parent.right }
-        height: meters.wideLoudness ? 46 : 24
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        height: meters.wideLoudness ? 46 : 24; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
         onClicked: program.resetLoudness()
         PTip { visible: parent.containsMouse; text: qsTr("Click to reset the loudness readings") }
     }
-    // A 5.1 Mix names its six bars where the solo buttons go (those solo
-    // the stereo monitor feed, so they stand down).
     Row {
-        objectName: "meterChannelNames"
-        visible: meters.surround
+        objectName: "meterChannelNames"; visible: meters.surround
         anchors { bottom: parent.bottom; bottomMargin: 6; left: parent.left; leftMargin: area.x }
         spacing: meters.barGap
         Repeater {
             model: meters.channelNames
             Text {
                 required property string modelData
-                width: meters.barWidth
-                horizontalAlignment: Text.AlignHCenter
-                text: modelData
-                color: Style.textDim
-                font.pixelSize: 8
+                width: meters.barWidth; horizontalAlignment: Text.AlignHCenter; text: modelData; color: Style.textDim; font.pixelSize: 8
             }
         }
     }
@@ -435,41 +295,26 @@ Rectangle {
                 required property int index
                 objectName: "meterSolo" + index
                 readonly property bool on: program.soloChannel === index + 1
-                width: meters.barWidth
-                height: 16
-                radius: 2
-                color: on ? Style.accent : soloMouse.containsMouse ? Style.hover : Style.panelAlt
+                width: meters.barWidth; height: 16; radius: 2; color: on ? Style.accent : soloMouse.containsMouse ? Style.hover : Style.panelAlt
                 border.color: Style.border
                 Text { anchors.centerIn: parent; text: "S"; color: parent.on ? Style.accentText : Style.text; font.pixelSize: Style.small; font.weight: Font.DemiBold }
-                // A 16 px target, named, and from the keyboard.
                 MouseArea { id: soloMouse; anchors.fill: parent; anchors.topMargin: -2; anchors.bottomMargin: -2; hoverEnabled: true; onClicked: parent.toggle() }
                 function toggle() { program.soloChannel = on ? 0 : index + 1 }
-                activeFocusOnTab: true
-                Accessible.role: Accessible.Button
-                Accessible.name: index === 0 ? qsTr("Solo Left") : qsTr("Solo Right")
-                Accessible.checkable: true
-                Accessible.checked: on
+                activeFocusOnTab: true; Accessible.role: Accessible.Button; Accessible.name: index === 0 ? qsTr("Solo Left") : qsTr("Solo Right")
+                Accessible.checkable: true; Accessible.checked: on
                 Accessible.onPressAction: toggle()
                 Keys.onSpacePressed: toggle()
             }
         }
     }
-    MouseArea {
-        anchors.fill: parent
-        z: -1
-        acceptedButtons: Qt.RightButton
-        onClicked: meterMenu.popup()
-    }
-
+    MouseArea { anchors.fill: parent; z: -1; acceptedButtons: Qt.RightButton; onClicked: meterMenu.popup() }
     PMenu {
         id: meterMenu
         Repeater {
             model: [120, 96, 72, 60, 48, 24]
             PMenuItem {
                 required property int modelData
-                text: qsTr("%1 dB Range").arg(modelData)
-                checkable: true
-                checked: meters.range === modelData
+                text: qsTr("%1 dB Range").arg(modelData); checkable: true; checked: meters.range === modelData
                 onTriggered: prefs.set("meterRange", modelData)
             }
         }
@@ -480,23 +325,18 @@ Rectangle {
                 model: [["digital", qsTr("Digital Peak")], ["ppm", qsTr("PPM (IEC Type I)")], ["vu", qsTr("VU")], ["k14", qsTr("K-14")], ["k20", qsTr("K-20")]]
                 PMenuItem {
                     required property var modelData
-                    text: modelData[1]
-                    checkable: true
-                    checked: meters.ballistics === modelData[0]
+                    text: modelData[1]; checkable: true; checked: meters.ballistics === modelData[0]
                     onTriggered: prefs.set("meterBallistics", modelData[0])
                 }
             }
         }
         PMenu {
-            title: qsTr("Peak Decay")
-            enabled: meters.ballistics === "digital"
+            title: qsTr("Peak Decay"); enabled: meters.ballistics === "digital"
             Repeater {
                 model: [[12, qsTr("Slow (12 dB/s)")], [24, qsTr("Medium (24 dB/s)")], [45, qsTr("Fast (45 dB/s)")], [90, qsTr("Very Fast (90 dB/s)")]]
                 PMenuItem {
                     required property var modelData
-                    text: modelData[1]
-                    checkable: true
-                    checked: prefs.meterDecay === modelData[0]
+                    text: modelData[1]; checkable: true; checked: prefs.meterDecay === modelData[0]
                     onTriggered: prefs.set("meterDecay", modelData[0])
                 }
             }

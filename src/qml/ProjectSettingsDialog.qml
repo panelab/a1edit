@@ -1,27 +1,17 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// File > Project Settings: General, Color, Scratch Disks and Ingest
-// Settings, as Premiere lays them out. Everything here is saved in the
-// project. Changes collect in a draft; OK applies them, Cancel drops them.
 PDialog {
-    id: dialog
-    objectName: "projectSettingsDialog"
-    title: qsTr("Project Settings")
-    width: 760
-    bodyHeight: 560
+    id: dialog; objectName: "projectSettingsDialog"; title: qsTr("Project Settings"); width: 760; bodyHeight: 560
     property int tab: 0
     property var draft: ({})
     readonly property var tabs: [qsTr("General"), qsTr("Color"), qsTr("Scratch Disks"), qsTr("Ingest Settings")]
-
     function open(index) {
         tab = index === undefined ? 0 : index
         draft = Object.assign({}, project.settings)
         proxyDraft = { mediaProxyCodec: prefs.mediaProxyCodec, mediaProxyHeight: prefs.mediaProxyHeight }
         visible = true
     }
-    // The proxy preset is an app preference; held here too until OK.
     property var proxyDraft: ({})
     function setProxy(key, value) {
         const next = Object.assign({}, proxyDraft)
@@ -35,57 +25,37 @@ PDialog {
     }
     function apply() {
         project.setSettings(draft)
-        for (const k in proxyDraft)
-            prefs.set(k, proxyDraft[k])
+        for (const k in proxyDraft) prefs.set(k, proxyDraft[k])
         close()
     }
-
-    // The renderer the monitors draw with, by its graphics API.
     readonly property string rendererName: {
         const api = GraphicsInfo.api
         return api === GraphicsInfo.Vulkan ? qsTr("Vulkan") : api === GraphicsInfo.Metal ? qsTr("Metal")
              : api === GraphicsInfo.Direct3D11 || api === GraphicsInfo.Direct3D12 ? qsTr("Direct3D")
              : api === GraphicsInfo.OpenGL ? qsTr("OpenGL") : api === GraphicsInfo.Software ? "" : qsTr("GPU")
     }
-
     component Label2: Text {
-        Layout.preferredWidth: 150
-        horizontalAlignment: Text.AlignRight
-        color: enabled ? Style.text : Style.textFaint
-        font.family: Style.font
-        font.pixelSize: Style.body
-        renderType: Text.NativeRendering
+        Layout.preferredWidth: 150; horizontalAlignment: Text.AlignRight; color: enabled ? Style.text : Style.textFaint; font.family: Style.font
+        font.pixelSize: Style.body; renderType: Text.NativeRendering
     }
     component Hint: Text {
-        Layout.fillWidth: true
-        color: Style.textDim
-        font.family: Style.font
-        font.pixelSize: Style.small
-        wrapMode: Text.Wrap
-        renderType: Text.NativeRendering
+        Layout.fillWidth: true; color: Style.textDim; font.family: Style.font; font.pixelSize: Style.small; wrapMode: Text.Wrap; renderType: Text.NativeRendering
     }
-    // A choice stored in the draft.
     component DraftChoice: PComboBox {
         property string key
         property var values: []
         property var labels: []
-        Layout.preferredWidth: 300
-        model: labels
+        Layout.preferredWidth: 300; model: labels
         currentIndex: Math.max(0, values.findIndex(v => String(v) === String(dialog.draft[key])))
         onActivated: (index) => dialog.set(key, values[index])
     }
     component Percent: PTextField {
         property string key
-        Layout.preferredWidth: 56
-        horizontalAlignment: Text.AlignHCenter
-        text: String(Math.round(Number(dialog.draft[key]) * 10) / 10)
-        // Any number, kept to 0..50 (the ranged validator held 60 or -1 back,
-        // so the clamp never ran and the field kept showing it).
+        Layout.preferredWidth: 56; horizontalAlignment: Text.AlignHCenter; text: String(Math.round(Number(dialog.draft[key]) * 10) / 10)
         validator: DoubleValidator {}
         onEditingFinished: {
             const v = Number(text.replace(",", "."))
-            if (!isNaN(v))
-                dialog.set(key, Math.max(0, Math.min(50, v)))
+            if (!isNaN(v)) dialog.set(key, Math.max(0, Math.min(50, v)))
             text = Qt.binding(() => String(Math.round(Number(dialog.draft[key]) * 10) / 10))
         }
     }
@@ -94,46 +64,36 @@ PDialog {
         checked: dialog.draft[key] === true
         onToggled: dialog.set(key, checked)
     }
-    // A Scratch Disks row: where one kind of file goes, with Browse… and
-    // the path and free space under it.
     component ScratchRow: ColumnLayout {
         id: scratch
         property string key
         property string kind
         property string label
         property bool allowCache: true
-        Layout.fillWidth: true
-        spacing: 4
+        Layout.fillWidth: true; spacing: 4
         readonly property string choice: String(dialog.draft[key] || "project")
         readonly property bool custom: !["project", "documents", "cache"].includes(choice)
-        // Where it resolves to, with the draft's choice.
         readonly property string resolved: {
             if (choice === "project")
                 return project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/")) : qsTr("(the media cache until the project is saved)")
-            if (choice === "documents")
-                return qsTr("Documents/A1Edit")
-            if (choice === "cache")
-                return prefs.cacheDirectory
+            if (choice === "documents") return qsTr("Documents/A1Edit")
+            if (choice === "cache") return prefs.cacheDirectory
             return choice
         }
         RowLayout {
             spacing: 10
             Label2 { text: scratch.label }
             PComboBox {
-                objectName: "scratch_" + scratch.kind
-                Layout.preferredWidth: 280
+                objectName: "scratch_" + scratch.kind; Layout.preferredWidth: 280
                 readonly property var values: scratch.allowCache ? ["project", "documents", "cache", "custom"] : ["project", "documents", "custom"]
                 model: scratch.allowCache ? [qsTr("Same as Project"), qsTr("Documents"), qsTr("Media Cache"), scratch.custom ? scratch.choice : qsTr("Custom…")]
                                           : [qsTr("Same as Project"), qsTr("Documents"), scratch.custom ? scratch.choice : qsTr("Custom…")]
                 currentIndex: scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice))
                 onActivated: (index) => {
                     if (values[index] === "custom") {
-                        // Cancelled, the combo goes back to what the draft says.
                         currentIndex = Qt.binding(() => scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice)))
                         win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => dialog.set(scratch.key, path))
-                    } else {
-                        dialog.set(scratch.key, values[index])
-                    }
+                    } else { dialog.set(scratch.key, values[index]) }
                 }
             }
             PButton {
@@ -142,53 +102,30 @@ PDialog {
             }
         }
         Text {
-            Layout.leftMargin: 160
-            Layout.fillWidth: true
-            // Asks the disk (can stall on a sleeping drive): only on the
-            // Scratch Disks and Ingest tabs while the window is up.
-            // An unsaved project's "same as project" is a sentence, not a
-            // path: the media cache it means is measured instead.
+            Layout.leftMargin: 160; Layout.fillWidth: true
             readonly property double free: dialog.visible && dialog.tab >= 2
                 ? project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" || (scratch.choice === "project" && project.path === "") ? prefs.cacheDirectory : scratch.resolved) : -1
-            text: scratch.resolved + (free >= 0 ? "   ·   " + qsTr("%1 GB free").arg((free / 1e9).toFixed(1)) : "")
-            color: Style.textDim
-            elide: Text.ElideMiddle
-            font.family: Style.font
-            font.pixelSize: Style.small
-            renderType: Text.NativeRendering
+            text: scratch.resolved + (free >= 0 ? "   ·   " + qsTr("%1 GB free").arg((free / 1e9).toFixed(1)) : ""); color: Style.textDim; elide: Text.ElideMiddle
+            font.family: Style.font; font.pixelSize: Style.small; renderType: Text.NativeRendering
         }
     }
-
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 14
-
+        anchors.fill: parent; spacing: 14
         RowLayout {
             spacing: 10
             Text { text: qsTr("Project:"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body; renderType: Text.NativeRendering }
-            PComboBox {
-                Layout.fillWidth: true
-                model: [project.title + ".a1edit"]
-                enabled: false
-            }
+            PComboBox { Layout.fillWidth: true; model: [project.title + ".a1edit"]; enabled: false }
         }
         SettingsTabs {
-            objectName: "projectSettingsTabs"
-            labels: dialog.tabs
-            current: dialog.tab
+            objectName: "projectSettingsTabs"; labels: dialog.tabs; current: dialog.tab
             onPicked: (index) => dialog.tab = index
         }
-
         ScrollView {
             WheelScroller {}
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            contentWidth: availableWidth
+            Layout.fillWidth: true; Layout.fillHeight: true; contentWidth: availableWidth
             StackLayout {
-                width: parent.width
-                currentIndex: dialog.tab
-
-                ColumnLayout { // General
+                width: parent.width; currentIndex: dialog.tab
+                ColumnLayout {
                     spacing: 18
                     SettingsGroup {
                         title: qsTr("Video Rendering and Playback")
@@ -196,8 +133,7 @@ PDialog {
                             spacing: 10
                             Label2 { text: qsTr("Renderer:"); enabled: false }
                             PComboBox {
-                                Layout.preferredWidth: 420
-                                enabled: false
+                                Layout.preferredWidth: 420; enabled: false
                                 model: [dialog.rendererName !== "" ? qsTr("GPU Acceleration (%1) - Recommended").arg(dialog.rendererName) : qsTr("Software Only")]
                             }
                         }
@@ -214,9 +150,7 @@ PDialog {
                             spacing: 10
                             Label2 { text: qsTr("Display Format:") }
                             DraftChoice {
-                                objectName: "videoDisplayFormat"
-                                key: "videoDisplayFormat"
-                                values: ["timecode", "frames", "feet16", "feet35"]
+                                objectName: "videoDisplayFormat"; key: "videoDisplayFormat"; values: ["timecode", "frames", "feet16", "feet35"]
                                 labels: [qsTr("Timecode"), qsTr("Frames"), qsTr("Feet + Frames 16mm"), qsTr("Feet + Frames 35mm")]
                             }
                         }
@@ -227,11 +161,7 @@ PDialog {
                         RowLayout {
                             spacing: 10
                             Label2 { text: qsTr("Display Format:") }
-                            DraftChoice {
-                                key: "audioDisplayFormat"
-                                values: ["samples", "ms"]
-                                labels: [qsTr("Audio Samples"), qsTr("Milliseconds")]
-                            }
+                            DraftChoice { key: "audioDisplayFormat"; values: ["samples", "ms"]; labels: [qsTr("Audio Samples"), qsTr("Milliseconds")] }
                         }
                         Hint { text: qsTr("The units Show Audio Time Units uses in Effect Controls.") }
                     }
@@ -256,8 +186,7 @@ PDialog {
                         Hint { text: qsTr("The share of the frame each margin of the Program Monitor's Safe Margins takes, split between the two sides.") }
                     }
                 }
-
-                ColumnLayout { // Color
+                ColumnLayout {
                     spacing: 14
                     SettingsGroup {
                         title: qsTr("Color Settings")
@@ -265,9 +194,7 @@ PDialog {
                             spacing: 10
                             Label2 { text: qsTr("HDR Graphics White (Nits):"); Layout.preferredWidth: 190 }
                             DraftChoice {
-                                objectName: "hdrGraphicsWhite"
-                                key: "hdrGraphicsWhite"
-                                values: [100, 203, 300]
+                                objectName: "hdrGraphicsWhite"; key: "hdrGraphicsWhite"; values: [100, 203, 300]
                                 labels: [qsTr("100 (51% HLG, 51% PQ)"), qsTr("203 (75% HLG, 58% PQ)"), qsTr("300 (83% HLG, 63% PQ)")]
                             }
                         }
@@ -275,9 +202,7 @@ PDialog {
                             spacing: 10
                             Label2 { text: qsTr("3D LUT Interpolation:"); Layout.preferredWidth: 190 }
                             DraftChoice {
-                                objectName: "lutInterpolation"
-                                key: "lutInterpolation"
-                                values: ["trilinear", "tetrahedral"]
+                                objectName: "lutInterpolation"; key: "lutInterpolation"; values: ["trilinear", "tetrahedral"]
                                 labels: [qsTr("Trilinear"), qsTr("Tetrahedral (requires GPU acceleration)")]
                             }
                         }
@@ -285,9 +210,7 @@ PDialog {
                             spacing: 10
                             Label2 { text: qsTr("Viewer Gamma:"); Layout.preferredWidth: 190 }
                             DraftChoice {
-                                objectName: "viewerGamma"
-                                key: "viewerGamma"
-                                values: [1.96, 2.2, 2.4]
+                                objectName: "viewerGamma"; key: "viewerGamma"; values: [1.96, 2.2, 2.4]
                                 labels: [qsTr("1.96 (QuickTime)"), qsTr("2.2 (Web)"), qsTr("2.4 (Broadcast)")]
                             }
                         }
@@ -300,8 +223,7 @@ PDialog {
                     }
                     PButton { text: qsTr("Open Preferences > Color…"); onClicked: { dialog.apply(); win.dlg(preferencesLoader).openNamed("Color") } }
                 }
-
-                ColumnLayout { // Scratch Disks
+                ColumnLayout {
                     spacing: 16
                     Hint { text: qsTr("Where this project's files go. “Same as Project” is a folder beside the project file.") }
                     ScratchRow { key: "scratchCapturedAudio"; kind: "capturedAudio"; label: qsTr("Captured Audio:"); allowCache: false }
@@ -310,44 +232,33 @@ PDialog {
                     ScratchRow { key: "scratchAutoSave"; kind: "autoSave"; label: qsTr("Project Auto Save:") }
                     Hint { text: qsTr("Captured Audio holds voice-over takes. Previews already rendered stay where they were made and are used again if that folder is chosen again.") }
                 }
-
-                ColumnLayout { // Ingest Settings
+                ColumnLayout {
                     spacing: 14
                     RowLayout {
                         spacing: 10
                         DraftCheck { objectName: "ingestEnabled"; key: "ingestEnabled"; text: qsTr("Ingest") }
                         DraftChoice {
-                            objectName: "ingestMode"
-                            enabled: dialog.draft.ingestEnabled === true
-                            key: "ingestMode"
+                            objectName: "ingestMode"; enabled: dialog.draft.ingestEnabled === true; key: "ingestMode"
                             values: ["copy", "transcode", "proxy", "copyProxy"]
                             labels: [qsTr("Copy"), qsTr("Transcode"), qsTr("Create Proxies"), qsTr("Copy and Create Proxies")]
                         }
                     }
                     ColumnLayout {
-                        enabled: dialog.draft.ingestEnabled === true
-                        spacing: 12
-                        Layout.fillWidth: true
+                        enabled: dialog.draft.ingestEnabled === true; spacing: 12; Layout.fillWidth: true
                         ScratchRow {
-                            visible: dialog.draft.ingestMode !== "proxy"
-                            key: "ingestDestination"
-                            kind: "ingest"
-                            label: qsTr("Primary Destination:")
+                            visible: dialog.draft.ingestMode !== "proxy"; key: "ingestDestination"; kind: "ingest"; label: qsTr("Primary Destination:")
                             allowCache: false
                         }
                         RowLayout {
-                            visible: dialog.draft.ingestMode === "transcode"
-                            spacing: 10
+                            visible: dialog.draft.ingestMode === "transcode"; spacing: 10
                             Label2 { text: qsTr("Preset:") }
                             DraftChoice {
-                                key: "ingestPreset"
-                                values: ["prores422", "proresLt", "dnxhr", "h264"]
+                                key: "ingestPreset"; values: ["prores422", "proresLt", "dnxhr", "h264"]
                                 labels: [qsTr("Apple ProRes 422 (match source size)"), qsTr("Apple ProRes 422 LT"), qsTr("DNxHR HQ (MXF)"), qsTr("H.264 High Quality")]
                             }
                         }
                         RowLayout {
-                            visible: dialog.draft.ingestMode === "proxy" || dialog.draft.ingestMode === "copyProxy"
-                            spacing: 10
+                            visible: dialog.draft.ingestMode === "proxy" || dialog.draft.ingestMode === "copyProxy"; spacing: 10
                             Label2 { text: qsTr("Proxy Preset:") }
                             PComboBox {
                                 Layout.preferredWidth: 300
@@ -374,9 +285,7 @@ PDialog {
                     Text {
                         visible: ingest.busy
                         text: qsTr("Ingesting %1 — %2% (%3 waiting)").arg(ingest.current.split("/").pop()).arg(Math.round(ingest.progress * 100)).arg(ingest.queued)
-                        color: Style.textDim
-                        font.pixelSize: Style.small
-                        renderType: Text.NativeRendering
+                        color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering
                     }
                 }
             }

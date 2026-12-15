@@ -1,15 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 import A1Edit
-
-// Audio Analysis: the master mix as it plays, measured. A spectrum
-// analyzer (log frequency, with a falling peak hold), a scrolling
-// spectrogram and a phase scope (goniometer with a correlation bar); the
-// buttons along the top choose which show, side by side.
 Rectangle {
-    id: panel
-    objectName: "audioAnalysisPanel"
-    color: Style.meterWell
+    id: panel; objectName: "audioAnalysisPanel"; color: Style.meterWell
     property var shown: ["spectrum", "spectrogram", "phase"]
     readonly property var kinds: [
         { id: "spectrum", name: qsTr("Spectrum") },
@@ -22,30 +15,20 @@ Rectangle {
     property var points: []
     property real correlation: 0
     property real monoLoss: 0
-    // Columns the spectrogram has drawn, for tests.
     property int columns: 0
     readonly property bool active: visible && width > 0
     onActiveChanged: audioTap.setWatchMix(active)
     Component.onDestruction: audioTap.setWatchMix(false)
-
     function toggle(id) {
         const next = shown.includes(id) ? shown.filter(k => k !== id) : kinds.map(k => k.id).filter(k => k === id || shown.includes(k))
-        if (next.length > 0)
-            shown = next
+        if (next.length > 0) shown = next
     }
-
-    // Only while something plays: idle, nothing runs or redraws (the last
-    // reading stays up).
     readonly property bool playing: program.playing || source.playing
     Timer {
-        interval: 33
-        repeat: true
-        triggeredOnStart: true
-        running: panel.active && panel.playing
+        interval: 33; repeat: true; triggeredOnStart: true; running: panel.active && panel.playing
         onTriggered: {
             const s = panel.shown.includes("spectrogram") ? audioTap.mixSpectrogramStep(panel.bands) : audioTap.mixSpectrum(panel.bands)
             const held = panel.peaks.length === s.length ? panel.peaks : s.map(() => -90)
-            // Peaks hold, then fall about 20 dB a second.
             panel.peaks = s.map((v, i) => Math.max(v, held[i] - 0.66))
             panel.spectrum = s
             if (panel.shown.includes("phase")) {
@@ -53,63 +36,34 @@ Rectangle {
                 panel.correlation = audioTap.mixCorrelation()
                 panel.monoLoss = audioTap.mixMonoLoss()
             }
-            if (panel.shown.includes("spectrogram"))
-                panel.columns = audioTap.spectrogramColumns()
-            if (panel.shown.includes("spectrum"))
-                spectrumCanvas.requestPaint()
-            if (panel.shown.includes("phase"))
-                phaseCanvas.requestPaint()
+            if (panel.shown.includes("spectrogram")) panel.columns = audioTap.spectrogramColumns()
+            if (panel.shown.includes("spectrum")) spectrumCanvas.requestPaint()
+            if (panel.shown.includes("phase")) phaseCanvas.requestPaint()
         }
     }
-
-    // dB to 0..1 over -90..0.
     function level(db) { return Math.max(0, Math.min(1, (db + 90) / 90)) }
-
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
+        anchors.fill: parent; spacing: 0
         Row {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 24
-            leftPadding: 6
-            spacing: 4
+            Layout.fillWidth: true; Layout.preferredHeight: 24; leftPadding: 6; spacing: 4
             Repeater {
                 model: panel.kinds
                 Rectangle {
                     required property var modelData
-                    objectName: "analysis_" + modelData.id
-                    y: 3
-                    height: 18
-                    width: label.implicitWidth + 14
-                    radius: 3
+                    objectName: "analysis_" + modelData.id; y: 3; height: 18; width: label.implicitWidth + 14; radius: 3
                     readonly property bool on: panel.shown.includes(modelData.id)
-                    color: on ? Style.gray(0.28) : "transparent"
-                    border.color: Style.gray(0.3)
-                    Text {
-                        id: label
-                        anchors.centerIn: parent
-                        text: parent.modelData.name
-                        color: parent.on ? Style.text : Style.textDim
-                        font.pixelSize: Style.small
-                    }
+                    color: on ? Style.gray(0.28) : "transparent"; border.color: Style.gray(0.3)
+                    Text { id: label; anchors.centerIn: parent; text: parent.modelData.name; color: parent.on ? Style.text : Style.textDim; font.pixelSize: Style.small }
                     TapHandler { onTapped: panel.toggle(parent.modelData.id) }
                 }
             }
         }
         RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            spacing: 2
-
-            // Spectrum: bars per band, peak ticks above them.
+            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 2
             Canvas {
-                id: spectrumCanvas
-                objectName: "analysisSpectrum"
+                id: spectrumCanvas; objectName: "analysisSpectrum"
                 onVisibleChanged: if (visible) requestPaint()
-                visible: panel.shown.includes("spectrum")
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                renderStrategy: Canvas.Cooperative
+                visible: panel.shown.includes("spectrum"); Layout.fillWidth: true; Layout.fillHeight: true; renderStrategy: Canvas.Cooperative
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.fillStyle = "#0b0b0b"
@@ -129,8 +83,7 @@ Rectangle {
                         ctx.fillText(hz >= 1000 ? (hz / 1000) + "k" : String(hz), x + 2, height - 4)
                     }
                     const n = panel.spectrum.length
-                    if (n === 0)
-                        return
+                    if (n === 0) return
                     const w = width / n
                     for (let i = 0; i < n; ++i) {
                         const v = panel.level(panel.spectrum[i])
@@ -142,30 +95,13 @@ Rectangle {
                     }
                 }
             }
-
-            // Spectrogram: one column a tick, scrolling left, low notes at
-            // the bottom; louder is brighter (black, blue, red, yellow, white).
-            // AudioTap draws the columns into a small image; this shows it.
             Image {
-                id: spectrogram
-                objectName: "analysisSpectrogram"
-                visible: panel.shown.includes("spectrogram")
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                fillMode: Image.Stretch
-                smooth: true
-                cache: false
-                asynchronous: false
+                id: spectrogram; objectName: "analysisSpectrogram"; visible: panel.shown.includes("spectrogram"); Layout.fillWidth: true; Layout.fillHeight: true
+                fillMode: Image.Stretch; smooth: true; cache: false; asynchronous: false
                 source: visible ? "image://audiotap/spectrogram?" + panel.columns : ""
             }
-
-            // Phase scope: mid up, side across; a correlation bar under it
-            // from -1 (out of phase) to +1 (mono).
             Item {
-                objectName: "analysisPhase"
-                visible: panel.shown.includes("phase")
-                Layout.fillHeight: true
-                Layout.preferredWidth: Math.min(parent.height, 260)
+                objectName: "analysisPhase"; visible: panel.shown.includes("phase"); Layout.fillHeight: true; Layout.preferredWidth: Math.min(parent.height, 260)
                 Canvas {
                     id: phaseCanvas
                     onVisibleChanged: if (visible) requestPaint()
@@ -193,17 +129,13 @@ Rectangle {
                     }
                 }
                 Item {
-                    id: corr
-                    objectName: "analysisCorrelation"
+                    id: corr; objectName: "analysisCorrelation"
                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 4 }
                     height: 22
                     Rectangle { id: corrTrack; width: parent.width; height: 8; radius: 2; color: Style.gray(0.1); border.color: Style.gray(0.3) }
                     Rectangle {
-                        y: 1
-                        height: 6
-                        x: Math.min(corrTrack.width / 2, corrTrack.width / 2 * (1 + panel.correlation))
-                        width: Math.abs(corrTrack.width / 2 * panel.correlation)
-                        color: panel.correlation < 0 ? Style.meterHot : Style.meterOk
+                        y: 1; height: 6; x: Math.min(corrTrack.width / 2, corrTrack.width / 2 * (1 + panel.correlation))
+                        width: Math.abs(corrTrack.width / 2 * panel.correlation); color: panel.correlation < 0 ? Style.meterHot : Style.meterOk
                     }
                     Text { y: 10; text: "-1"; color: Style.textDim; font.pixelSize: Style.small - 1 }
                     Text { y: 10; anchors.horizontalCenter: parent.horizontalCenter; text: panel.correlation.toFixed(2) + (panel.monoLoss > 0.05 ? "  " + qsTr("mono −%1 dB").arg(panel.monoLoss.toFixed(1)) : ""); color: Style.text; font.pixelSize: Style.small - 1 }

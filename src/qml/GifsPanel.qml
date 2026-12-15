@@ -4,37 +4,21 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Window
 import A1Edit
-
-// The GIFs panel (KLIPY), docked like Stock Images and Stock Audio: search (Trending when empty),
-// stills in a grid that play while the pointer is over them, and each one
-// dragged onto the timeline or the Project panel, or imported (or put at
-// the playhead) with its buttons. A GIF downloads (MP4, or GIF to keep
-// transparency) when it's first pressed, into the project's KLIPY Media
-// folder (Movies/A1Edit KLIPY for an unsaved project), and KLIPY hears
-// that it was used. KLIPY's key is free (partner.klipy.com).
 Rectangle {
-    id: gifs
-    objectName: "gifsPanel"
-    color: Style.panel
-
+    id: gifs; objectName: "gifsPanel"; color: Style.panel
     property string query: ""
     property int page: 0
     property bool hasNext: false
     property var items: []
     property string message: ""
-    // MP4 imports as video; GIF keeps a sticker's transparency.
     property string importFormat: "mp4"
     property string contentFilter: "medium"
     readonly property bool keyed: klipy.apiKey !== ""
-    // Where downloads go: next to a saved project, else in Movies.
     readonly property string folder: project.path !== ""
         ? project.path.substring(0, project.path.lastIndexOf("/")) + "/KLIPY Media"
         : Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)) + "/A1Edit KLIPY"
-    // slug -> local path, once downloaded; and what to do when it lands.
     property var ready: ({})
-    property var pending: ({}) // slug -> "import" | "insert" | "drag"
-
-    // File > Search GIFs: the panel comes forward with its search ready.
+    property var pending: ({})
     function open() {
         Ui.showPanel("gifs")
         Qt.callLater(() => {
@@ -43,7 +27,6 @@ Rectangle {
             field.selectAll()
         })
     }
-    // Nothing is asked of KLIPY until the panel is on show.
     onVisibleChanged: if (visible && keyed && items.length === 0 && !klipy.busy) reload()
     function reload() {
         page = 0
@@ -53,12 +36,10 @@ Rectangle {
         more()
     }
     function more() {
-        if (!keyed || klipy.busy)
-            return
+        if (!keyed || klipy.busy) return
         klipy.search(query, page + 1, contentFilter)
     }
     function urlFor(item) { return importFormat === "gif" ? item.gif : item.mp4 }
-    // Brings the GIF down (once) and then does `then`: "import", "insert" or "drag".
     function want(item, then) {
         const path = klipy.fetchedPath(item.slug, urlFor(item), folder)
         if (ready[item.slug] === path) {
@@ -89,8 +70,7 @@ Rectangle {
     Connections {
         target: klipy
         function onResults(q, pageNumber, list, more) {
-            if (q !== gifs.query.trim())
-                return
+            if (q !== gifs.query.trim()) return
             gifs.items = pageNumber <= 1 ? list : gifs.items.concat(list)
             gifs.page = pageNumber
             gifs.hasNext = more
@@ -102,8 +82,7 @@ Rectangle {
             r[slug] = path
             gifs.ready = r
             const p = gifs.pending[slug]
-            if (!p)
-                return
+            if (!p) return
             const rest = Object.assign({}, gifs.pending)
             delete rest[slug]
             gifs.pending = rest
@@ -116,80 +95,38 @@ Rectangle {
             gifs.message = text
         }
     }
-    // Typing searches once it pauses.
     Timer { id: debounce; interval: 300; onTriggered: gifs.reload() }
-
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 6
-        spacing: 6
-
-        // The search on its own row and the two choices under it once the
-        // panel is too narrow for all three side by side.
+        anchors.fill: parent; anchors.margins: 6; spacing: 6
         GridLayout {
-            Layout.fillWidth: true
-            columns: gifs.width < 460 ? 2 : 3
-            columnSpacing: 4
-            rowSpacing: 4
+            Layout.fillWidth: true; columns: gifs.width < 460 ? 2 : 3; columnSpacing: 4; rowSpacing: 4
             PTextField {
-                id: searchField
-                objectName: "gifSearchField"
-                Layout.fillWidth: true
-                Layout.columnSpan: gifs.width < 460 ? 2 : 1
-                enabled: gifs.keyed
-                // KLIPY's attribution asks for exactly this placeholder.
+                id: searchField; objectName: "gifSearchField"; Layout.fillWidth: true; Layout.columnSpan: gifs.width < 460 ? 2 : 1; enabled: gifs.keyed
                 placeholderText: qsTr("Search KLIPY")
                 onTextEdited: { gifs.query = text.trim(); debounce.restart() }
                 Keys.onReturnPressed: { debounce.stop(); gifs.reload() }
                 Keys.onDownPressed: grid.forceActiveFocus()
             }
             PComboBox {
-                objectName: "gifContentFilter"
-                Layout.preferredWidth: 130
-                Layout.fillWidth: gifs.width < 460
-                enabled: gifs.keyed
-                tip: qsTr("Content filter")
+                objectName: "gifContentFilter"; Layout.preferredWidth: 130; Layout.fillWidth: gifs.width < 460; enabled: gifs.keyed; tip: qsTr("Content filter")
                 readonly property var values: ["off", "low", "medium", "high"]
-                model: [qsTr("Filter: Off"), qsTr("Filter: Low"), qsTr("Filter: Medium"), qsTr("Filter: High")]
-                currentIndex: values.indexOf(gifs.contentFilter)
+                model: [qsTr("Filter: Off"), qsTr("Filter: Low"), qsTr("Filter: Medium"), qsTr("Filter: High")]; currentIndex: values.indexOf(gifs.contentFilter)
                 onActivated: (index) => { gifs.contentFilter = values[index]; gifs.reload() }
             }
             PComboBox {
-                objectName: "gifImportFormat"
-                Layout.preferredWidth: 130
-                Layout.fillWidth: gifs.width < 460
-                tip: qsTr("Import as")
-                model: [qsTr("Import MP4"), qsTr("Import GIF")]
-                currentIndex: gifs.importFormat === "gif" ? 1 : 0
+                objectName: "gifImportFormat"; Layout.preferredWidth: 130; Layout.fillWidth: gifs.width < 460; tip: qsTr("Import as")
+                model: [qsTr("Import MP4"), qsTr("Import GIF")]; currentIndex: gifs.importFormat === "gif" ? 1 : 0
                 onActivated: (index) => gifs.importFormat = index === 1 ? "gif" : "mp4"
             }
         }
-
-        // No key yet: where to get the free one.
         Rectangle {
-            objectName: "gifKeySetup"
-            visible: !gifs.keyed
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            color: Style.field
-            border.color: Style.fieldBorder
+            objectName: "gifKeySetup"; visible: !gifs.keyed; Layout.fillWidth: true; Layout.fillHeight: true; color: Style.field; border.color: Style.fieldBorder
             radius: 6
             ColumnLayout {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 24, 440)
-                spacing: 10
+                anchors.centerIn: parent; width: Math.min(parent.width - 24, 440); spacing: 10
+                Text { Layout.fillWidth: true; text: qsTr("Search GIFs with KLIPY"); color: Style.strong; font.pixelSize: Style.title + 2; font.weight: Font.DemiBold }
                 Text {
-                    Layout.fillWidth: true
-                    text: qsTr("Search GIFs with KLIPY")
-                    color: Style.strong
-                    font.pixelSize: Style.title + 2
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: Style.textDim
-                    font.pixelSize: Style.body
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; color: Style.textDim; font.pixelSize: Style.body
                     text: qsTr("KLIPY's API is free. Create a platform under API Keys in the KLIPY Partner Panel and paste its key here. A new key allows 100 searches an hour; ask for Production access in the panel to lift that, also free.")
                 }
                 PButton {
@@ -199,18 +136,11 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     PTextField {
-                        id: keyField
-                        objectName: "gifKeyField"
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("KLIPY API key")
-                        echoMode: TextInput.Password
+                        id: keyField; objectName: "gifKeyField"; Layout.fillWidth: true; placeholderText: qsTr("KLIPY API key"); echoMode: TextInput.Password
                         Keys.onReturnPressed: saveKey.clicked()
                     }
                     PButton {
-                        id: saveKey
-                        text: qsTr("Save")
-                        primary: true
-                        enabled: keyField.text.trim() !== ""
+                        id: saveKey; text: qsTr("Save"); primary: true; enabled: keyField.text.trim() !== ""
                         onClicked: {
                             klipy.apiKey = keyField.text
                             keyField.text = ""
@@ -221,26 +151,15 @@ Rectangle {
                 }
             }
         }
-
         GridView {
-            id: grid
-            objectName: "gifGrid"
-            visible: gifs.keyed
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
+            id: grid; objectName: "gifGrid"; visible: gifs.keyed; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
             readonly property int columns: Math.max(2, Math.floor(width / 150))
-            cellWidth: Math.floor(width / columns)
-            cellHeight: cellWidth
-            // Keyed by slug: a new page appends tiles instead of rebuilding them.
+            cellWidth: Math.floor(width / columns); cellHeight: cellWidth
             model: KeyedListModel { keyProperty: "slug"; values: gifs.items }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
-            // The keyboard: arrows move a visible highlight, Enter imports
-            // the GIF, Up from the top row goes back to the search field.
-            keyNavigationEnabled: true
-            currentIndex: -1
+            keyNavigationEnabled: true; currentIndex: -1
             onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0
             highlightFollowsCurrentItem: true
             highlight: Rectangle { color: "transparent"; border.color: Style.accent; border.width: 2; radius: 7; visible: grid.activeFocus; z: 5 }
@@ -253,24 +172,15 @@ Rectangle {
                 }
                 event.accepted = false
             }
-            // Loading, empty and error states in the grid itself, as the
-            // stock panels show them.
             Text {
-                anchors.centerIn: parent
-                width: parent.width - 40
-                visible: gifs.items.length === 0 && (klipy.busy || gifs.message !== "")
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: klipy.busy ? qsTr("Loading GIFs…") : gifs.message
-                color: Style.textDim
+                anchors.centerIn: parent; width: parent.width - 40; visible: gifs.items.length === 0 && (klipy.busy || gifs.message !== "")
+                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; text: klipy.busy ? qsTr("Loading GIFs…") : gifs.message; color: Style.textDim
                 font.pixelSize: Style.body
             }
             footer: Item {
-                width: grid.width
-                height: klipy.busy && gifs.items.length > 0 ? 28 : 0
+                width: grid.width; height: klipy.busy && gifs.items.length > 0 ? 28 : 0
                 Text { anchors.centerIn: parent; visible: parent.height > 0; text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small }
             }
-            // The next page as the end comes near.
             onContentYChanged: if (gifs.hasNext && !klipy.busy && contentY + height > contentHeight - cellHeight * 2) gifs.more()
             delegate: Item {
                 id: cell
@@ -278,58 +188,26 @@ Rectangle {
                 required property var modelData
                 readonly property var item: modelData || ({})
                 readonly property bool loading: gifs.pending[item.slug] !== undefined
-                width: grid.cellWidth
-                height: grid.cellHeight
+                width: grid.cellWidth; height: grid.cellHeight
                 Rectangle {
-                    id: tile
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    radius: 6
-                    color: Style.field
-                    clip: true
-                    // A still until the pointer is over it: thirty GIFs playing
-                    // at once cost the CPU for nothing.
+                    id: tile; anchors.fill: parent; anchors.margins: 3; radius: 6; color: Style.field; clip: true
                     Image {
-                        id: still
-                        anchors.fill: parent
-                        source: cell.item.thumb || ""
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        cache: true
-                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 50) * 50
-                        visible: !play.visible || play.status !== AnimatedImage.Ready
+                        id: still; anchors.fill: parent; source: cell.item.thumb || ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: true
+                        sourceSize.width: Math.ceil(width * Screen.devicePixelRatio / 50) * 50; visible: !play.visible || play.status !== AnimatedImage.Ready
                     }
                     AnimatedImage {
-                        id: play
-                        anchors.fill: parent
-                        visible: hover.hovered && cell.item.preview !== undefined
-                        source: visible ? cell.item.preview : ""
-                        fillMode: Image.PreserveAspectCrop
-                        playing: visible
-                        asynchronous: true
+                        id: play; anchors.fill: parent; visible: hover.hovered && cell.item.preview !== undefined; source: visible ? cell.item.preview : ""
+                        fillMode: Image.PreserveAspectCrop; playing: visible; asynchronous: true
                     }
+                    Rectangle { anchors.fill: parent; color: "transparent"; radius: 6; border.width: hover.hovered ? 2 : 0; border.color: Style.accent }
                     Rectangle {
-                        anchors.fill: parent
-                        color: "transparent"
-                        radius: 6
-                        border.width: hover.hovered ? 2 : 0
-                        border.color: Style.accent
-                    }
-                    // Downloading.
-                    Rectangle {
-                        visible: cell.loading
-                        anchors.fill: parent
-                        color: Qt.rgba(0, 0, 0, 0.45)
+                        visible: cell.loading; anchors.fill: parent; color: Qt.rgba(0, 0, 0, 0.45)
                         Text { anchors.centerIn: parent; text: qsTr("Downloading…"); color: "white"; font.pixelSize: Style.small }
                     }
                     HoverHandler { id: hover }
                     PTip { visible: hover.hovered && (cell.item.title || "") !== ""; text: cell.item.title || "" }
-                    // A drag (past the threshold) starts the download, and carries
-                    // the file once it's there (onto the timeline or the Project
-                    // panel); a click alone fetches nothing.
                     MouseArea {
-                        id: press
-                        anchors.fill: parent
+                        id: press; anchors.fill: parent
                         property point start
                         property bool wantsDrag: false
                         onPressed: (event) => {
@@ -337,12 +215,9 @@ Rectangle {
                             wantsDrag = false
                         }
                         onPositionChanged: (event) => {
-                            if (!pressed || dragger.Drag.active)
-                                return
-                            if (Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6)
-                                return
-                            if (!wantsDrag)
-                                gifs.want(cell.item, "drag")
+                            if (!pressed || dragger.Drag.active) return
+                            if (Math.abs(event.x - start.x) + Math.abs(event.y - start.y) < 6) return
+                            if (!wantsDrag) gifs.want(cell.item, "drag")
                             wantsDrag = true
                             cell.tryDrag()
                         }
@@ -350,65 +225,39 @@ Rectangle {
                         onDoubleClicked: gifs.want(cell.item, "import")
                     }
                     Row {
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 6
-                        spacing: 4
-                        visible: hover.hovered && !cell.loading
+                        anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 6; spacing: 4; visible: hover.hovered && !cell.loading
                         IconButton { icon: "plus"; iconSize: 12; tip: qsTr("Import into the project"); onClicked: gifs.want(cell.item, "import") }
                         IconButton { icon: "insert"; iconSize: 12; tip: qsTr("Put at the playhead"); onClicked: gifs.want(cell.item, "insert") }
                     }
                 }
-                // The file being dragged (the platform's drag, so it reaches
-                // the main window's drop areas as a file from Finder would).
                 Item {
                     id: dragger
                     property string fileUrl
-                    Drag.dragType: Drag.Automatic
-                    Drag.supportedActions: Qt.CopyAction
+                    Drag.dragType: Drag.Automatic; Drag.supportedActions: Qt.CopyAction
                     Drag.mimeData: ({ "text/uri-list": fileUrl })
                     Drag.hotSpot: Qt.point(Ui.dragThumb / 2, Ui.dragThumb / 2)
                     Drag.onDragFinished: (action) => { if (action === Qt.CopyAction) klipy.share(cell.item.slug, gifs.query) }
                 }
                 function tryDrag() {
                     const path = gifs.ready[cell.item.slug]
-                    if (!path || !press.pressed || !press.wantsDrag || dragger.Drag.active)
-                        return
+                    if (!path || !press.pressed || !press.wantsDrag || dragger.Drag.active) return
                     dragger.fileUrl = "file://" + encodeURI(path)
                     Ui.dragWithThumb(dragger, play.visible && play.status === AnimatedImage.Ready ? play : still, () => press.pressed && press.wantsDrag)
                 }
-                // The download landed while the button is still down: drag now.
                 Connections {
                     target: gifs
                     function onReadyChanged() { cell.tryDrag() }
                 }
             }
         }
-
         RowLayout {
             Layout.fillWidth: true
+            Text { Layout.fillWidth: true; text: klipy.busy ? qsTr("Searching…") : gifs.message; color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight }
             Text {
-                Layout.fillWidth: true
-                text: klipy.busy ? qsTr("Searching…") : gifs.message
-                color: Style.textDim
-                font.pixelSize: Style.small
-                elide: Text.ElideRight
-            }
-            Text {
-                visible: gifs.keyed
-                text: qsTr("Forget key")
-                color: Style.textDim
-                font.pixelSize: Style.small
-                font.underline: forget.containsMouse
+                visible: gifs.keyed; text: qsTr("Forget key"); color: Style.textDim; font.pixelSize: Style.small; font.underline: forget.containsMouse
                 MouseArea { id: forget; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { klipy.apiKey = ""; gifs.items = [] } }
             }
-            Text {
-                // KLIPY's attribution.
-                text: qsTr("Powered by KLIPY")
-                color: Style.textFaint
-                font.pixelSize: Style.small
-                font.weight: Font.DemiBold
-            }
+            Text { text: qsTr("Powered by KLIPY"); color: Style.textFaint; font.pixelSize: Style.small; font.weight: Font.DemiBold }
         }
     }
 }

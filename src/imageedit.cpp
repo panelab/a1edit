@@ -1,14 +1,12 @@
 #include <QJSValue>
 #include "imageedit.h"
 #include <atomic>
-
 #include "compositor.h"
 #include "inpaint.h"
 #include "matte.h"
 #include "mediapool.h"
 #include "parallel.h"
 #include "player.h"
-
 #include <QHash>
 #include <QElapsedTimer>
 #include <QCryptographicHash>
@@ -26,50 +24,31 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QtConcurrent>
-
 #include <algorithm>
 #include <cmath>
-
 namespace imageedit {
-
 namespace {
-
-QPointF point(const QJsonValue &v)
-{
-    const QJsonArray a = v.toArray();
-    return a.size() >= 2 ? QPointF(a[0].toDouble(), a[1].toDouble()) : QPointF();
-}
+QPointF point(const QJsonValue &v) { const QJsonArray a = v.toArray(); return a.size() >= 2 ? QPointF(a[0].toDouble(), a[1].toDouble()) : QPointF(); }
 
 QJsonArray pair(QPointF p) { return QJsonArray{p.x(), p.y()}; }
-
-QVector<QPointF> points(const QJsonValue &v)
-{
+QVector<QPointF> points(const QJsonValue &v) {
     QVector<QPointF> out;
-    for (const QJsonValue &p : v.toArray())
-        out << point(p);
+    for (const QJsonValue &p : v.toArray()) out << point(p);
     return out;
 }
 
-// A stroke's coverage, 0..255, over a w x h picture.
-QImage strokeMask(const QJsonObject &op, int w, int h)
-{
-    matte::Stroke stroke;
-    stroke.radius = std::max(0.001, op.value("radius").toDouble(0.02));
-    stroke.points = points(op.value("points"));
+QImage strokeMask(const QJsonObject &op, int w, int h) {
+    matte::Stroke stroke; stroke.radius = std::max(0.001, op.value("radius").toDouble(0.02)); stroke.points = points(op.value("points"));
     const std::vector<uint8_t> painted = matte::paint({stroke}, w, h);
     QImage mask(w, h, QImage::Format_Grayscale8);
     for (int y = 0; y < h; ++y) {
         uchar *line = mask.scanLine(y);
-        for (int x = 0; x < w; ++x)
-            line[x] = painted[size_t(y) * w + x] ? 255 : 0;
+        for (int x = 0; x < w; ++x) line[x] = painted[size_t(y) * w + x] ? 255 : 0;
     }
     return mask;
 }
 
-// Clone stamp: the stroke's area copied from `from` (a fraction offset)
-// away, with a soft edge so the patch blends in.
-void clone(QImage &picture, const QImage &mask, QPointF from)
-{
+void clone(QImage &picture, const QImage &mask, QPointF from) {
     const int w = picture.width(), h = picture.height();
     const int dx = int(std::lround(from.x() * w)), dy = int(std::lround(from.y() * h));
     QImage soft = mask.scaled(std::max(1, w / 4), std::max(1, h / 4), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
@@ -81,12 +60,8 @@ void clone(QImage &picture, const QImage &mask, QPointF from)
         const int sy = std::clamp(y + dy, 0, h - 1);
         const QRgb *from = reinterpret_cast<const QRgb *>(source.constScanLine(sy));
         for (int x = 0; x < w; ++x) {
-            // Inside the stroke the copy is whole; the softened mask only
-            // feathers its edge (how soft a smooth scale comes out differs
-            // between platforms, so it never decides the inside).
             const int a = m[x] ? 255 : s[x];
-            if (!a)
-                continue;
+            if (!a) continue;
             const QRgb c = from[std::clamp(x + dx, 0, w - 1)], o = line[x];
             auto mix = [&](int p, int q) { return (p * (255 - a) + q * a) / 255; };
             line[x] = qRgba(mix(qRed(o), qRed(c)), mix(qGreen(o), qGreen(c)), mix(qBlue(o), qBlue(c)), mix(qAlpha(o), qAlpha(c)));
@@ -94,9 +69,7 @@ void clone(QImage &picture, const QImage &mask, QPointF from)
     }
 }
 
-// Redact: the stroke's area blurred past reading, or turned into blocks.
-void redact(QImage &picture, const QImage &mask, bool pixelate)
-{
+void redact(QImage &picture, const QImage &mask, bool pixelate) {
     const int w = picture.width(), h = picture.height();
     const int block = std::max(6, std::max(w, h) / 60);
     QImage covered = pixelate ? picture.scaled(std::max(1, w / block), std::max(1, h / block), Qt::IgnoreAspectRatio, Qt::FastTransformation)
@@ -109,34 +82,20 @@ void redact(QImage &picture, const QImage &mask, bool pixelate)
         const QRgb *c = reinterpret_cast<const QRgb *>(covered.constScanLine(y));
         const uchar *m = mask.constScanLine(y);
         for (int x = 0; x < w; ++x)
-            if (m[x])
-                line[x] = c[x];
+            if (m[x]) line[x] = c[x];
     }
 }
 
-// One-click cut-out: the subject is taken to be the middle of the picture
-// unless the recipe has clicks on it, and the border is the backdrop.
-QImage cutOut(const QImage &picture, const QJsonObject &recipe)
-{
+QImage cutOut(const QImage &picture, const QJsonObject &recipe) {
     QVector<matte::Stroke> strokes;
     const QVector<QPointF> clicks = points(recipe.value("subject"));
-    matte::Stroke include;
-    include.radius = 0.035;
-    include.points = clicks.isEmpty() ? QVector<QPointF>{{0.5, 0.4}, {0.5, 0.62}} : clicks;
-    if (clicks.size() == 1)
-        include.points << clicks.first();
-    strokes << include;
-    matte::Stroke border;
-    border.include = false;
-    border.radius = 0.012;
-    border.points = {{0.005, 0.005}, {0.995, 0.005}, {0.995, 0.995}, {0.005, 0.995}, {0.005, 0.005}};
-    strokes << border;
+    matte::Stroke include; include.radius = 0.035; include.points = clicks.isEmpty() ? QVector<QPointF>{{0.5, 0.4}, {0.5, 0.62}} : clicks;
+    if (clicks.size() == 1) include.points << clicks.first();
+    strokes << include; matte::Stroke border; border.include = false; border.radius = 0.012;
+    border.points = {{0.005, 0.005}, {0.995, 0.005}, {0.995, 0.995}, {0.005, 0.995}, {0.005, 0.005}}; strokes << border;
     const QImage scaledDown = matte::working(picture);
     QImage cut = matte::cutKey(scaledDown, strokes);
-    if (cut.isNull())
-        return picture;
-    // Refined against a guide of at most 1024 pixels, then stretched over
-    // the picture with a smooth scale.
+    if (cut.isNull()) return picture;
     const double factor = std::min(1.0, 1024.0 / std::max(picture.width(), picture.height()));
     const QImage guide = picture.scaled(std::max(1, int(picture.width() * factor)), std::max(1, int(picture.height() * factor)),
                                         Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -146,15 +105,12 @@ QImage cutOut(const QImage &picture, const QJsonObject &recipe)
     for (int y = 0; y < out.height(); ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
         const uchar *m = cut.constScanLine(y);
-        for (int x = 0; x < out.width(); ++x)
-            line[x] = qRgba(qRed(line[x]), qGreen(line[x]), qBlue(line[x]), qAlpha(line[x]) * m[x] / 255);
+        for (int x = 0; x < out.width(); ++x) line[x] = qRgba(qRed(line[x]), qGreen(line[x]), qBlue(line[x]), qAlpha(line[x]) * m[x] / 255);
     }
     return out;
 }
 
-// Unsharp mask, `amount` 0..100.
-void sharpen(QImage &image, double amount)
-{
+void sharpen(QImage &image, double amount) {
     const int w = image.width(), h = image.height();
     const QImage blurred = image.scaled(std::max(1, w / 2), std::max(1, h / 2), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                                .scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
@@ -174,39 +130,25 @@ void sharpen(QImage &image, double amount)
     });
 }
 
-void adjust(QImage &image, const QJsonObject &a)
-{
-    ColorParams c;
-    c.exposure = float(a.value("exposure").toDouble());
-    c.contrast = float(a.value("contrast").toDouble());
-    c.highlights = float(a.value("highlights").toDouble());
-    c.shadows = float(a.value("shadows").toDouble());
-    c.whites = float(a.value("whites").toDouble());
-    c.blacks = float(a.value("blacks").toDouble());
-    c.temperature = float(a.value("temperature").toDouble());
-    c.tint = float(a.value("tint").toDouble());
-    c.vibrance = float(a.value("vibrance").toDouble());
-    c.saturation = float(a.value("saturation").toDouble(100));
-    c.active = true;
+void adjust(QImage &image, const QJsonObject &a) {
+    ColorParams c; c.exposure = float(a.value("exposure").toDouble());
+    c.contrast = float(a.value("contrast").toDouble()); c.highlights = float(a.value("highlights").toDouble());
+    c.shadows = float(a.value("shadows").toDouble()); c.whites = float(a.value("whites").toDouble());
+    c.blacks = float(a.value("blacks").toDouble()); c.temperature = float(a.value("temperature").toDouble());
+    c.tint = float(a.value("tint").toDouble()); c.vibrance = float(a.value("vibrance").toDouble());
+    c.saturation = float(a.value("saturation").toDouble(100)); c.active = true;
     const bool any = c.exposure || c.contrast || c.highlights || c.shadows || c.whites || c.blacks || c.temperature || c.tint || c.vibrance
                      || c.saturation != 100;
     if (any) {
         QImage graded = image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-        Compositor::grade(graded, c);
-        image = graded.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        Compositor::grade(graded, c); image = graded.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     }
-    if (const double s = a.value("sharpness").toDouble(); s > 0)
-        sharpen(image, s);
+    if (const double s = a.value("sharpness").toDouble(); s > 0) sharpen(image, s);
 }
 
-QColor color(const QJsonValue &v, const QColor &fallback)
-{
-    const QColor c(v.toString());
-    return c.isValid() ? c : fallback;
-}
+QColor color(const QJsonValue &v, const QColor &fallback) { const QColor c(v.toString()); return c.isValid() ? c : fallback; }
 
-void annotate(QImage &image, const QJsonArray &list)
-{
+void annotate(QImage &image, const QJsonArray &list) {
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     const double w = image.width(), h = image.height(), unit = std::max(1.0, std::min(w, h) / 360.0);
@@ -219,69 +161,50 @@ void annotate(QImage &image, const QJsonArray &list)
         const double width = a.value("width").toDouble(3) * unit;
         if (kind == "highlight") {
             QColor fill = color(a.value("color"), QColor(255, 230, 0));
-            fill.setAlphaF(0.4);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(fill);
-            painter.setCompositionMode(QPainter::CompositionMode_Multiply);
-            painter.drawRect(QRectF(from, to).normalized());
-            painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+            fill.setAlphaF(0.4); painter.setPen(Qt::NoPen); painter.setBrush(fill); painter.setCompositionMode(QPainter::CompositionMode_Multiply);
+            painter.drawRect(QRectF(from, to).normalized()); painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         } else if (kind == "box") {
-            painter.setPen(QPen(c, width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(c, width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin)); painter.setBrush(Qt::NoBrush);
             painter.drawRect(QRectF(from, to).normalized());
         } else if (kind == "arrow") {
             painter.setPen(QPen(c, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             const QPointF d = to - from;
             const double length = std::hypot(d.x(), d.y());
-            if (length < 1)
-                continue;
+            if (length < 1) continue;
             const QPointF u = d / length, n(-u.y(), u.x());
             const double head = std::min(length * 0.45, width * 4.5);
             painter.drawLine(from, to - u * head * 0.6);
             QPainterPath tip;
-            tip.moveTo(to);
-            tip.lineTo(to - u * head + n * head * 0.55);
-            tip.lineTo(to - u * head - n * head * 0.55);
-            tip.closeSubpath();
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(c);
-            painter.drawPath(tip);
+            tip.moveTo(to); tip.lineTo(to - u * head + n * head * 0.55); tip.lineTo(to - u * head - n * head * 0.55); tip.closeSubpath();
+            painter.setPen(Qt::NoPen); painter.setBrush(c); painter.drawPath(tip);
         } else if (kind == "text") {
             QFont font;
-            font.setBold(true);
-            font.setPixelSize(std::max(6, int(std::lround(a.value("size").toDouble(0.06) * h))));
+            font.setBold(true); font.setPixelSize(std::max(6, int(std::lround(a.value("size").toDouble(0.06) * h))));
             QPainterPath path;
             path.addText(from, font, a.value("text").toString());
             painter.setPen(QPen(QColor(0, 0, 0, 200), std::max(1.0, font.pixelSize() / 10.0), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(path);
-            painter.fillPath(path, c);
+            painter.setBrush(Qt::NoBrush); painter.drawPath(path); painter.fillPath(path, c);
         }
     }
 }
 
-QImage thumbnail(const QImage &subject, const QJsonObject &t)
-{
+QImage thumbnail(const QImage &subject, const QJsonObject &t) {
     QImage card(1280, 720, QImage::Format_ARGB32_Premultiplied);
     QPainter painter(&card);
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QJsonArray background = t.value("background").toArray();
     QLinearGradient gradient(0, 0, 1280, 720);
-    gradient.setColorAt(0, color(background.at(0), QColor(255, 196, 0)));
-    gradient.setColorAt(1, color(background.at(1), QColor(255, 72, 0)));
+    gradient.setColorAt(0, color(background.at(0), QColor(255, 196, 0))); gradient.setColorAt(1, color(background.at(1), QColor(255, 72, 0)));
     painter.fillRect(card.rect(), gradient);
-    // The subject on the right, as tall as the card.
     if (!subject.isNull()) {
         const QSizeF size = QSizeF(subject.size()).scaled(QSizeF(640, 720), Qt::KeepAspectRatio);
         const QRectF place(1280 - size.width() - 20, 720 - size.height(), size.width(), size.height());
         painter.drawImage(place, subject);
     }
-    // Big outlined text on the left, wrapped to its half and shrunk to fit.
     const QString text = t.value("text").toString().toUpper();
     if (!text.isEmpty()) {
         QFont font;
-        font.setBold(true);
-        font.setWeight(QFont::Black);
+        font.setBold(true); font.setWeight(QFont::Black);
         const QRectF box(48, 48, 640, 624);
         int pixels = 150;
         QStringList lines;
@@ -293,29 +216,19 @@ QImage thumbnail(const QImage &subject, const QJsonObject &t)
             for (const QString &word : text.split(' ', Qt::SkipEmptyParts)) {
                 const QString next = line.isEmpty() ? word : line + ' ' + word;
                 if (!line.isEmpty() && metrics.horizontalAdvance(next) > box.width()) {
-                    lines << line;
-                    line = word;
-                } else {
-                    line = next;
-                }
+                    lines << line; line = word;
+                } else { line = next; }
             }
-            if (!line.isEmpty())
-                lines << line;
+            if (!line.isEmpty()) lines << line;
             double widest = 0;
-            for (const QString &l : lines)
-                widest = std::max(widest, metrics.horizontalAdvance(l));
-            if (widest <= box.width() && lines.size() * metrics.lineSpacing() <= box.height())
-                break;
+            for (const QString &l : lines) widest = std::max(widest, metrics.horizontalAdvance(l));
+            if (widest <= box.width() && lines.size() * metrics.lineSpacing() <= box.height()) break;
         }
         const QFontMetricsF metrics(font);
         QPainterPath path;
         double y = box.top() + (box.height() - lines.size() * metrics.lineSpacing()) / 2 + metrics.ascent();
-        for (const QString &l : lines) {
-            path.addText(box.left(), y, font, l);
-            y += metrics.lineSpacing();
-        }
-        painter.setPen(QPen(color(t.value("outline"), Qt::black), pixels / 7.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawPath(path);
+        for (const QString &l : lines) { path.addText(box.left(), y, font, l); y += metrics.lineSpacing(); }
+        painter.setPen(QPen(color(t.value("outline"), Qt::black), pixels / 7.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)); painter.drawPath(path);
         painter.fillPath(path, color(t.value("textColor"), Qt::white));
     }
     painter.end();
@@ -325,87 +238,59 @@ QImage thumbnail(const QImage &subject, const QJsonObject &t)
 struct Registry {
     QMutex mutex;
     QJsonObject recipes;
-    QHash<QString, QPair<QString, QSize>> rendered; // signature to file and size
+    QHash<QString, QPair<QString, QSize>> rendered;
 };
-Registry &registry()
-{
-    static Registry r;
-    return r;
-}
+Registry &registry() { static Registry r; return r; }
 
-QImage readImage(const QString &path)
-{
+QImage readImage(const QString &path) {
     QImageReader reader(path);
     reader.setAutoTransform(true);
     return reader.read();
 }
+}
 
-} // namespace
-
-QTransform geometry(const QJsonObject &recipe, QSize source, QSize *result)
-{
+QTransform geometry(const QJsonObject &recipe, QSize source, QSize *result) {
     const double W = source.width(), H = source.height();
     QTransform t;
-    // Quarter turns and flips round the center, then moved back to 0,0.
     const int turns = ((recipe.value("rotate").toInt() % 4) + 4) % 4;
     const bool sideways = turns % 2;
     const double w = sideways ? H : W, h = sideways ? W : H;
     QTransform orient;
-    orient.translate(w / 2, h / 2);
-    orient.rotate(90.0 * turns);
-    orient.scale(recipe.value("flipH").toBool() ? -1 : 1, recipe.value("flipV").toBool() ? -1 : 1);
-    orient.translate(-W / 2, -H / 2);
-    t = orient;
-    // Straighten: turned round the center and enlarged just enough that no
-    // corner shows.
+    orient.translate(w / 2, h / 2); orient.rotate(90.0 * turns);
+    orient.scale(recipe.value("flipH").toBool() ? -1 : 1, recipe.value("flipV").toBool() ? -1 : 1); orient.translate(-W / 2, -H / 2); t = orient;
     if (const double degrees = recipe.value("straighten").toDouble(); std::abs(degrees) > 1e-3) {
         const double a = std::abs(degrees) * M_PI / 180, c = std::cos(a), s = std::sin(a);
         const double scale = std::max((w * c + h * s) / w, (w * s + h * c) / h);
         QTransform straighten;
-        straighten.translate(w / 2, h / 2);
-        straighten.rotate(degrees);
-        straighten.scale(scale, scale);
-        straighten.translate(-w / 2, -h / 2);
+        straighten.translate(w / 2, h / 2); straighten.rotate(degrees); straighten.scale(scale, scale); straighten.translate(-w / 2, -h / 2);
         t = t * straighten;
     }
     QRectF crop(0, 0, w, h);
     if (const QJsonArray c = recipe.value("crop").toArray(); c.size() == 4) {
         crop = QRectF(c[0].toDouble() * w, c[1].toDouble() * h, c[2].toDouble() * w, c[3].toDouble() * h).intersected(QRectF(0, 0, w, h));
-        if (crop.width() < 1 || crop.height() < 1)
-            crop = QRectF(0, 0, w, h);
+        if (crop.width() < 1 || crop.height() < 1) crop = QRectF(0, 0, w, h);
     }
     t = t * QTransform::fromTranslate(-crop.x(), -crop.y());
     QSizeF size = crop.size();
     if (const QJsonArray r = recipe.value("resize").toArray(); r.size() == 2 && (r[0].toDouble() > 0 || r[1].toDouble() > 0)) {
         double rw = r[0].toDouble(), rh = r[1].toDouble();
-        if (rw <= 0)
-            rw = rh * size.width() / size.height();
-        if (rh <= 0)
-            rh = rw * size.height() / size.width();
-        t = t * QTransform::fromScale(rw / size.width(), rh / size.height());
-        size = QSizeF(rw, rh);
+        if (rw <= 0) rw = rh * size.width() / size.height();
+        if (rh <= 0) rh = rw * size.height() / size.width();
+        t = t * QTransform::fromScale(rw / size.width(), rh / size.height()); size = QSizeF(rw, rh);
     }
     if (const QJsonArray c = recipe.value("canvas").toArray(); c.size() == 2 && c[0].toDouble() > 0 && c[1].toDouble() > 0) {
         const QSizeF canvas(c[0].toDouble(), c[1].toDouble());
-        t = t * QTransform::fromTranslate((canvas.width() - size.width()) / 2, (canvas.height() - size.height()) / 2);
-        size = canvas;
+        t = t * QTransform::fromTranslate((canvas.width() - size.width()) / 2, (canvas.height() - size.height()) / 2); size = canvas;
     }
-    if (result)
-        *result = QSize(std::max(1, int(std::lround(size.width()))), std::max(1, int(std::lround(size.height()))));
+    if (result) *result = QSize(std::max(1, int(std::lround(size.width()))), std::max(1, int(std::lround(size.height()))));
     return t;
 }
 
-QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::function<bool(double)> &progress)
-{
-    if (sourceIn.isNull())
-        return {};
+QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::function<bool(double)> &progress) {
+    if (sourceIn.isNull()) return {};
     QImage picture = sourceIn.convertToFormat(QImage::Format_ARGB32);
     const int w = picture.width(), h = picture.height();
     const QJsonArray retouch = recipe.value("retouch").toArray();
-    // The retouched picture (every heal re-run by inpainting) is kept for
-    // the source and stroke list it came from: an adjustment, a crop or a
-    // turn after the strokes starts from it instead of healing again. Two
-    // kept, for the panel's preview and the full-size render.
     struct Retouched { qint64 source; QByteArray strokes; QImage picture; };
     static QMutex retouchedMutex;
     static QList<Retouched> retouched;
@@ -415,10 +300,7 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
         QMutexLocker lock(&retouchedMutex);
         for (qsizetype i = 0; i < retouched.size(); ++i)
             if (retouched[i].source == sourceIn.cacheKey() && retouched[i].strokes == strokes) {
-                picture = retouched[i].picture;
-                retouched.move(i, 0);
-                reused = true;
-                break;
+                picture = retouched[i].picture; retouched.move(i, 0); reused = true; break;
             }
     }
     for (int i = 0; !reused && i < retouch.size(); ++i) {
@@ -430,24 +312,17 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
             picture = inpaint::fill(picture, mask, step).convertToFormat(QImage::Format_ARGB32);
         } else if (kind == "clone") {
             clone(picture, mask, point(op.value("from")));
-        } else if (kind == "redact") {
-            redact(picture, mask, op.value("mode").toString() == "pixelate");
-        }
-        if (progress && !progress((i + 1.0) / retouch.size() * 0.7))
-            return {};
+        } else if (kind == "redact") { redact(picture, mask, op.value("mode").toString() == "pixelate"); }
+        if (progress && !progress((i + 1.0) / retouch.size() * 0.7)) return {};
     }
     if (!retouch.isEmpty() && !reused) {
         QMutexLocker lock(&retouchedMutex);
         retouched.prepend({sourceIn.cacheKey(), strokes, picture});
-        if (retouched.size() > 2)
-            retouched.removeLast();
+        if (retouched.size() > 2) retouched.removeLast();
     }
-    if (recipe.value("removeBackground").toBool() || recipe.contains("thumbnail"))
-        picture = cutOut(picture, recipe);
+    if (recipe.value("removeBackground").toBool() || recipe.contains("thumbnail")) picture = cutOut(picture, recipe);
     picture = picture.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    if (recipe.contains("adjust"))
-        adjust(picture, recipe.value("adjust").toObject());
-
+    if (recipe.contains("adjust")) adjust(picture, recipe.value("adjust").toObject());
     QSize size;
     const QTransform t = geometry(recipe, picture.size(), &size);
     QImage out;
@@ -456,110 +331,76 @@ QImage render(const QImage &sourceIn, const QJsonObject &recipe, const std::func
     } else {
         out = QImage(size, QImage::Format_ARGB32_Premultiplied);
         out.fill(recipe.contains("canvas") ? color(recipe.value("canvasColor"), Qt::black) : QColor(Qt::black));
-        if (recipe.contains("canvas") && recipe.value("canvasColor").toString() == "transparent")
-            out.fill(Qt::transparent);
+        if (recipe.contains("canvas") && recipe.value("canvasColor").toString() == "transparent") out.fill(Qt::transparent);
         QPainter painter(&out);
-        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        painter.setTransform(t);
-        painter.drawImage(0, 0, picture);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform); painter.setTransform(t); painter.drawImage(0, 0, picture);
     }
-    if (recipe.contains("thumbnail"))
-        out = thumbnail(out, recipe.value("thumbnail").toObject());
-    if (recipe.contains("annotations"))
-        annotate(out, recipe.value("annotations").toArray());
-    if (progress)
-        progress(1);
+    if (recipe.contains("thumbnail")) out = thumbnail(out, recipe.value("thumbnail").toObject());
+    if (recipe.contains("annotations")) annotate(out, recipe.value("annotations").toArray());
+    if (progress) progress(1);
     return out;
 }
 
-// How many stills have a recipe: with none (most projects), the per-clip,
-// per-frame questions are answered without taking the registry's lock.
 static std::atomic<int> g_recipeCount{0};
-
-QJsonObject recipe(const QString &path)
-{
-    if (g_recipeCount.load(std::memory_order_acquire) == 0)
-        return {};
+QJsonObject recipe(const QString &path) {
+    if (g_recipeCount.load(std::memory_order_acquire) == 0) return {};
     QMutexLocker lock(&registry().mutex);
     return registry().recipes.value(path).toObject();
 }
 
-void setRecipe(const QString &path, const QJsonObject &recipe)
-{
+void setRecipe(const QString &path, const QJsonObject &recipe) {
     QMutexLocker lock(&registry().mutex);
     if (recipe.isEmpty())
         registry().recipes.remove(path);
-    else
-        registry().recipes.insert(path, recipe);
+    else registry().recipes.insert(path, recipe);
     g_recipeCount = int(registry().recipes.size());
 }
 
-QJsonObject recipes()
-{
-    QMutexLocker lock(&registry().mutex);
-    return registry().recipes;
-}
+QJsonObject recipes() { QMutexLocker lock(&registry().mutex); return registry().recipes; }
 
-void setRecipes(const QJsonObject &all)
-{
+void setRecipes(const QJsonObject &all) {
     QMutexLocker lock(&registry().mutex);
-    registry().recipes = all;
-    g_recipeCount = int(registry().recipes.size());
+    registry().recipes = all; g_recipeCount = int(registry().recipes.size());
 }
 
 static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size);
-
-QString renderedFor(const QString &path, QSize *size)
-{
+QString renderedFor(const QString &path, QSize *size) {
     const QJsonObject r = recipe(path);
-    if (r.isEmpty())
-        return {};
-    // Asked for every edited still on every frame: the answer for the same
-    // recipe is kept a second (a stat, the recipe's JSON and a SHA-1 per
-    // call before).
+    if (r.isEmpty()) return {};
     struct Known { QJsonObject recipe; qint64 at; QString out; QSize size; };
     static QMutex knownMutex;
     static QHash<QString, Known> known;
     static QElapsedTimer clock;
     {
         QMutexLocker lock(&knownMutex);
-        if (!clock.isValid())
-            clock.start();
+        if (!clock.isValid()) clock.start();
         if (const auto it = known.constFind(path); it != known.constEnd() && clock.elapsed() - it->at < 1000 && it->recipe == r) {
-            if (size)
-                *size = it->size;
+            if (size) *size = it->size;
             return it->out;
         }
     }
     QSize madeSize;
     const QString made = renderedForNow(path, r, &madeSize);
-    if (size)
-        *size = madeSize;
+    if (size) *size = madeSize;
     if (!made.isEmpty()) {
         QMutexLocker lock(&knownMutex);
-        if (known.size() > 1024)
-            known.clear();
+        if (known.size() > 1024) known.clear();
         known.insert(path, {r, clock.elapsed(), made, madeSize});
     }
     return made;
 }
 
-static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size)
-{
+static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *size) {
     const QFileInfo file(path);
     QCryptographicHash hash(QCryptographicHash::Sha1);
-    hash.addData(path.toUtf8());
-    hash.addData(QByteArray::number(file.lastModified().toMSecsSinceEpoch()));
+    hash.addData(path.toUtf8()); hash.addData(QByteArray::number(file.lastModified().toMSecsSinceEpoch()));
     hash.addData(QJsonDocument(r).toJson(QJsonDocument::Compact));
     const QString signature = QString::fromLatin1(hash.result().toHex());
     QMutexLocker lock(&registry().mutex);
     if (auto it = registry().rendered.find(signature); it != registry().rendered.end() && QFileInfo::exists(it->first)) {
-        if (size)
-            *size = it->second;
+        if (size) *size = it->second;
         return it->first;
     }
-    // Rendered while the lock is held so two renderers never write the
-    // same file at once; a still only renders once per recipe.
     const QString folder = Compositor::cacheDirectoryPath() + "/imageedit";
     QDir().mkpath(folder);
     const QString out = folder + "/" + signature + ".png";
@@ -568,61 +409,46 @@ static QString renderedForNow(const QString &path, const QJsonObject &r, QSize *
         image = QImage(out);
     } else {
         image = render(readImage(path), r);
-        if (image.isNull() || !image.save(out + ".part.png") || !QFile::rename(out + ".part.png", out))
-            return {};
+        if (image.isNull() || !image.save(out + ".part.png") || !QFile::rename(out + ".part.png", out)) return {};
     }
     registry().rendered.insert(signature, {out, image.size()});
-    if (size)
-        *size = image.size();
+    if (size) *size = image.size();
     return out;
 }
 
-bool save(const QImage &image, const QString &path, const QString &format, int quality)
-{
-    if (image.isNull())
-        return false;
+bool save(const QImage &image, const QString &path, const QString &format, int quality) {
+    if (image.isNull()) return false;
     QDir().mkpath(QFileInfo(path).absolutePath());
     QImageWriter writer(path, format == "jpg" ? QByteArray("jpeg") : format.toLatin1());
     writer.setQuality(std::clamp(quality, 0, 100));
-    // JPEG has no alpha: flattened on white rather than black.
     if (format == "jpg" && image.hasAlphaChannel()) {
         QImage flat(image.size(), QImage::Format_RGB32);
         flat.fill(Qt::white);
         QPainter painter(&flat);
-        painter.drawImage(0, 0, image);
-        painter.end();
+        painter.drawImage(0, 0, image); painter.end();
         return writer.write(flat);
     }
     return writer.write(image);
 }
-
-// ---- The panel's preview -----------------------------------------------------------
 
 namespace {
 QMutex previewMutex;
 QImage previewImage;
 }
 
-QImage PreviewProvider::requestImage(const QString &, QSize *size, const QSize &requested)
-{
+QImage PreviewProvider::requestImage(const QString &, QSize *size, const QSize &requested) {
     QMutexLocker lock(&previewMutex);
     QImage image = previewImage;
-    if (size)
-        *size = image.size();
+    if (size) *size = image.size();
     if (requested.isValid() && !image.isNull() && (requested.width() < image.width() || requested.height() < image.height()))
         image = image.scaled(requested, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     return image;
 }
 
-// ---- Editor -------------------------------------------------------------------------
-
 namespace {
 constexpr int kPreviewSide = 2048;
-// The full size the recipe makes from a `source`-sized picture.
-QSize resultSizeOf(const QJsonObject &recipe, QSize source)
-{
-    if (recipe.contains("thumbnail"))
-        return QSize(1280, 720);
+QSize resultSizeOf(const QJsonObject &recipe, QSize source) {
+    if (recipe.contains("thumbnail")) return QSize(1280, 720);
     QSize size;
     geometry(recipe, source, &size);
     return size;
@@ -631,80 +457,40 @@ bool sizedInPixels(const QJsonObject &recipe) { return recipe.contains("resize")
 }
 
 Editor::Editor(MediaPool *pool, Player *program, QObject *parent)
-    : QObject(parent), m_pool(pool), m_program(program), m_loader(new QFutureWatcher<QPair<QImage, QImage>>(this)),
-      m_watcher(new QFutureWatcher<QImage>(this))
-{
+    : QObject(parent), m_pool(pool), m_program(program), m_loader(new QFutureWatcher<QPair<QImage, QImage>>(this)), m_watcher(new QFutureWatcher<QImage>(this)) {
     connect(m_loader, &QFutureWatcher<QPair<QImage, QImage>>::finished, this, [this] {
-        if (m_loader->property("opening").toInt() != m_opening)
-            return; // an earlier open's picture
+        if (m_loader->property("opening").toInt() != m_opening) return;
         const auto [source, preview] = m_loader->result();
         if (source.isNull()) {
-            m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(m_path).fileName());
-            m_path.clear();
-            m_recipe = {};
-            emit opened();
-            emit recipeChanged();
-            return;
+            m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(m_path).fileName()); m_path.clear(); m_recipe = {}; emit opened();
+            emit recipeChanged(); return;
         }
-        m_source = source;
-        m_preview = preview;
-        emit opened();
-        refresh();
+        m_source = source; m_preview = preview; emit opened(); refresh();
     });
     connect(m_watcher, &QFutureWatcher<QImage>::finished, this, [this] {
-        m_result = m_watcher->result();
-        m_resultFull = m_watcher->property("full").toBool();
+        m_result = m_watcher->result(); m_resultFull = m_watcher->property("full").toBool();
         m_resultSize = resultSizeOf(m_watcher->property("recipe").toJsonObject(), m_source.size());
-        {
-            QMutexLocker lock(&previewMutex);
-            previewImage = m_result;
-        }
-        ++m_revision;
-        emit previewChanged();
-        if (m_pending) {
-            m_pending = false;
-            refresh();
-            return;
-        }
-        m_busy = false;
-        emit busyChanged();
+        { QMutexLocker lock(&previewMutex); previewImage = m_result; }
+        ++m_revision; emit previewChanged();
+        if (m_pending) { m_pending = false; refresh(); return; }
+        m_busy = false; emit busyChanged();
     });
 }
 
-Editor::~Editor()
-{
-    m_pending = false;
-    m_loader->waitForFinished();
-    m_watcher->waitForFinished();
-}
+Editor::~Editor() { m_pending = false; m_loader->waitForFinished(); m_watcher->waitForFinished(); }
 
-QVariantList Editor::stills() const
-{
+QVariantList Editor::stills() const {
     QVariantList out;
-    // The still flag read straight from the media info (a whole item map
-    // was built for every file in the pool each time the picker loaded).
     for (const QString &path : m_pool->paths())
         if (const MediaInfo *info = m_pool->info(path); info && info->isStill)
             out.append(QVariantMap{{"path", path}, {"name", info->name.isEmpty() ? QFileInfo(path).fileName() : info->name}});
     return out;
 }
 
-bool Editor::open(const QString &path)
-{
-    // Only the header here; the decode (hundreds of ms for a big JPEG, TIFF
-    // or HEIC) runs on a worker.
-    if (!QImageReader(path).canRead()) {
-        m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(path).fileName());
-        return false;
-    }
-    m_path = path;
-    m_source = m_preview = m_result = QImage();
-    m_resultSize = {};
-    m_recipe = recipe(path);
-    m_undo.clear();
-    m_redo.clear();
-    emit recipeChanged();
-    m_loader->setProperty("opening", ++m_opening);
+bool Editor::open(const QString &path) {
+    if (!QImageReader(path).canRead()) { m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(path).fileName()); return false; }
+    m_path = path; m_source = m_preview = m_result = QImage(); m_resultSize = {}; m_recipe = recipe(path);
+    m_undo.clear(); m_redo.clear(); emit recipeChanged(); m_loader->setProperty("opening", ++m_opening);
     m_loader->setFuture(QtConcurrent::run([path] {
         const QImage source = readImage(path).convertToFormat(QImage::Format_ARGB32);
         const QImage preview = std::max(source.width(), source.height()) > kPreviewSide
@@ -715,229 +501,145 @@ bool Editor::open(const QString &path)
     return true;
 }
 
-void Editor::finishOpening()
-{
+void Editor::finishOpening() {
     if (m_loader->isRunning() || m_loader->property("opening").toInt() == m_opening) {
         m_loader->waitForFinished();
         QCoreApplication::sendPostedEvents(m_loader);
     }
 }
 
-bool Editor::grabProgramFrame(const QString &folder, int bin)
-{
-    if (!m_program)
-        return false;
+bool Editor::grabProgramFrame(const QString &folder, int bin) {
+    if (!m_program) return false;
     QString base = folder;
-    if (base.isEmpty())
-        base = Compositor::cacheDirectoryPath() + "/frame-grabs";
+    if (base.isEmpty()) base = Compositor::cacheDirectoryPath() + "/frame-grabs";
     QDir().mkpath(base);
-    const QString file = QDir(base).filePath(QStringLiteral("Frame %1 %2.png")
-                                                 .arg(m_program->position())
+    const QString file = QDir(base).filePath(QStringLiteral("Frame %1 %2.png") .arg(m_program->position())
                                                  .arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss")));
-    if (!m_program->saveFrame(file)) {
-        m_status = tr("Couldn't grab the Program monitor's frame.");
-        return false;
-    }
+    if (!m_program->saveFrame(file)) { m_status = tr("Couldn't grab the Program monitor's frame."); return false; }
     m_pool->addNow(file, bin);
     return open(file);
 }
 
-void Editor::commit(const QJsonObject &next, const QString &)
-{
-    if (m_path.isEmpty() || next == m_recipe)
-        return;
-    if (m_gesture) {
-        // Mid-scrub: show it; endGesture saves it and makes the undo step.
-        m_recipe = next;
-        emit recipeChanged();
-        refresh();
-        return;
-    }
+void Editor::commit(const QJsonObject &next, const QString &) {
+    if (m_path.isEmpty() || next == m_recipe) return;
+    if (m_gesture) { m_recipe = next; emit recipeChanged(); refresh(); return; }
     m_undo.append(m_recipe);
-    if (m_undo.size() > 100)
-        m_undo.removeFirst();
-    m_redo.clear();
-    m_recipe = next;
-    setRecipe(m_path, m_recipe);
-    emit recipeChanged();
-    emit m_pool->edited();
-    emit changed();
-    refresh();
+    if (m_undo.size() > 100) m_undo.removeFirst();
+    m_redo.clear(); m_recipe = next; setRecipe(m_path, m_recipe); emit recipeChanged(); emit m_pool->edited(); emit changed(); refresh();
 }
 
-void Editor::beginGesture()
-{
-    if (m_gesture)
-        return;
-    m_gesture = true;
-    m_gestureStart = m_recipe;
+void Editor::beginGesture() {
+    if (m_gesture) return;
+    m_gesture = true; m_gestureStart = m_recipe;
 }
 
-void Editor::endGesture()
-{
-    if (!m_gesture)
-        return;
+void Editor::endGesture() {
+    if (!m_gesture) return;
     m_gesture = false;
-    if (m_path.isEmpty() || m_recipe == m_gestureStart)
-        return;
+    if (m_path.isEmpty() || m_recipe == m_gestureStart) return;
     m_undo.append(m_gestureStart);
-    if (m_undo.size() > 100)
-        m_undo.removeFirst();
-    m_redo.clear();
-    setRecipe(m_path, m_recipe);
-    emit recipeChanged();
-    emit m_pool->edited();
-    emit changed();
+    if (m_undo.size() > 100) m_undo.removeFirst();
+    m_redo.clear(); setRecipe(m_path, m_recipe); emit recipeChanged(); emit m_pool->edited(); emit changed();
 }
 
-void Editor::refresh()
-{
-    if (m_source.isNull())
-        return;
-    if (m_watcher->isRunning()) {
-        m_pending = true;
-        return;
-    }
-    if (!m_busy) {
-        m_busy = true;
-        emit busyChanged();
-    }
-    // The preview proxy unless the recipe sizes things in pixels.
+void Editor::refresh() {
+    if (m_source.isNull()) return;
+    if (m_watcher->isRunning()) { m_pending = true; return; }
+    if (!m_busy) { m_busy = true; emit busyChanged(); }
     const bool full = sizedInPixels(m_recipe) || m_preview.isNull();
     const QImage source = full ? m_source : m_preview;
     const QJsonObject r = m_recipe;
-    m_watcher->setProperty("full", full || source.size() == m_source.size());
-    m_watcher->setProperty("recipe", r);
+    m_watcher->setProperty("full", full || source.size() == m_source.size()); m_watcher->setProperty("recipe", r);
     m_watcher->setFuture(QtConcurrent::run([source, r] { return render(source, r); }));
 }
 
-void Editor::finish()
-{
+void Editor::finish() {
     finishOpening();
-    // Only the watcher's own events (its finished, which may start the
-    // pending render): processing every event here re-entered the app's
-    // handlers in the middle of an export.
-    while (m_watcher->isRunning() || m_pending) {
-        m_watcher->waitForFinished();
-        QCoreApplication::sendPostedEvents(m_watcher);
-    }
+    while (m_watcher->isRunning() || m_pending) { m_watcher->waitForFinished(); QCoreApplication::sendPostedEvents(m_watcher); }
 }
 
-// A value from QML: arrays and objects written in JavaScript arrive as a
-// QJSValue inside the QVariant, which QJsonValue::fromVariant() turns into
-// null (so set("crop", [x, y, w, h]) removed the crop instead).
-static QJsonValue jsonOf(const QVariant &value)
-{
-    if (value.metaType() == QMetaType::fromType<QJSValue>())
-        return QJsonValue::fromVariant(value.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects));
+static QJsonValue jsonOf(const QVariant &value) {
+    if (value.metaType() == QMetaType::fromType<QJSValue>()) return QJsonValue::fromVariant(value.value<QJSValue>().toVariant(QJSValue::ConvertJSObjects));
     return QJsonValue::fromVariant(value);
 }
 
-void Editor::set(const QString &key, const QVariant &value, const QString &undoText)
-{
+void Editor::set(const QString &key, const QVariant &value, const QString &undoText) {
     QJsonObject next = m_recipe;
     const QJsonValue v = jsonOf(value);
     if (v.isNull() || v.isUndefined())
         next.remove(key);
-    else
-        next.insert(key, v);
+    else next.insert(key, v);
     commit(next, undoText);
 }
 
-void Editor::setValues(const QVariantMap &values, const QString &undoText)
-{
+void Editor::setValues(const QVariantMap &values, const QString &undoText) {
     QJsonObject next = m_recipe;
     for (auto it = values.begin(); it != values.end(); ++it) {
         const QJsonValue v = jsonOf(it.value());
         if (v.isNull() || v.isUndefined())
             next.remove(it.key());
-        else
-            next.insert(it.key(), v);
+        else next.insert(it.key(), v);
     }
     commit(next, undoText);
 }
 
-void Editor::setAdjust(const QString &key, double value)
-{
+void Editor::setAdjust(const QString &key, double value) {
     QJsonObject next = m_recipe;
     QJsonObject a = next.value("adjust").toObject();
     const double neutral = key == "saturation" ? 100 : 0;
     if (std::abs(value - neutral) < 1e-9)
         a.remove(key);
-    else
-        a.insert(key, value);
+    else a.insert(key, value);
     if (a.isEmpty())
         next.remove("adjust");
-    else
-        next.insert("adjust", a);
+    else next.insert("adjust", a);
     commit(next, tr("Adjust"));
 }
 
-void Editor::rotate(int quarterTurns)
-{
+void Editor::rotate(int quarterTurns) {
     QJsonObject next = m_recipe;
     const int turns = (((next.value("rotate").toInt() + quarterTurns) % 4) + 4) % 4;
     if (turns)
         next.insert("rotate", turns);
-    else
-        next.remove("rotate");
-    // A crop was of the old orientation.
-    next.remove("crop");
-    commit(next, tr("Rotate"));
+    else next.remove("rotate");
+    next.remove("crop"); commit(next, tr("Rotate"));
 }
 
-void Editor::flip(bool horizontal)
-{
+void Editor::flip(bool horizontal) {
     QJsonObject next = m_recipe;
     const QString key = horizontal ? "flipH" : "flipV";
     if (next.value(key).toBool())
         next.remove(key);
-    else
-        next.insert(key, true);
+    else next.insert(key, true);
     commit(next, tr("Flip"));
 }
 
-void Editor::cropToAspect(double aspect)
-{
+void Editor::cropToAspect(double aspect) {
     QJsonObject next = m_recipe;
-    if (aspect <= 0 || m_source.isNull()) {
-        next.remove("crop");
-        commit(next, tr("Crop"));
-        return;
-    }
+    if (aspect <= 0 || m_source.isNull()) { next.remove("crop"); commit(next, tr("Crop")); return; }
     const bool sideways = next.value("rotate").toInt() % 2;
     const double w = sideways ? m_source.height() : m_source.width(), h = sideways ? m_source.width() : m_source.height();
     double cw = 1, ch = 1;
     if (w / h > aspect)
         cw = aspect * h / w;
-    else
-        ch = w / aspect / h;
-    next.insert("crop", QJsonArray{(1 - cw) / 2, (1 - ch) / 2, cw, ch});
-    commit(next, tr("Crop"));
+    else ch = w / aspect / h;
+    next.insert("crop", QJsonArray{(1 - cw) / 2, (1 - ch) / 2, cw, ch}); commit(next, tr("Crop"));
 }
 
-QPointF Editor::toSource(double x, double y) const
-{
-    if (m_source.isNull())
-        return {x, y};
+QPointF Editor::toSource(double x, double y) const {
+    if (m_source.isNull()) return {x, y};
     QSize size;
     const QTransform t = geometry(m_recipe, m_source.size(), &size);
     const QPointF p = t.inverted().map(QPointF(x * size.width(), y * size.height()));
     return {p.x() / m_source.width(), p.y() / m_source.height()};
 }
 
-void Editor::addStroke(const QString &kind, const QVariantList &list, double radius, const QVariantMap &extra)
-{
-    if (m_source.isNull() || list.isEmpty())
-        return;
+void Editor::addStroke(const QString &kind, const QVariantList &list, double radius, const QVariantMap &extra) {
+    if (m_source.isNull() || list.isEmpty()) return;
     QJsonArray pts;
     QSize size;
     geometry(m_recipe, m_source.size(), &size);
-    for (const QVariant &v : list) {
-        const QVariantMap m = v.toMap();
-        pts.append(pair(toSource(m.value("x").toDouble(), m.value("y").toDouble())));
-    }
-    // The radius is of the shown picture's height; the source's may differ.
+    for (const QVariant &v : list) { const QVariantMap m = v.toMap(); pts.append(pair(toSource(m.value("x").toDouble(), m.value("y").toDouble()))); }
     const double scale = double(size.height()) / m_source.height();
     QJsonObject op{{"kind", kind}, {"points", pts}, {"radius", radius / std::max(1e-6, scale)}};
     if (kind == "clone") {
@@ -945,111 +647,66 @@ void Editor::addStroke(const QString &kind, const QVariantList &list, double rad
         const QPointF a = toSource(0, 0), b = toSource(from.value("x").toDouble(), from.value("y").toDouble());
         op.insert("from", pair(b - a));
     }
-    if (kind == "redact")
-        op.insert("mode", extra.value("mode", "blur").toString());
+    if (kind == "redact") op.insert("mode", extra.value("mode", "blur").toString());
     QJsonObject next = m_recipe;
     QJsonArray retouch = next.value("retouch").toArray();
-    retouch.append(op);
-    next.insert("retouch", retouch);
+    retouch.append(op); next.insert("retouch", retouch);
     commit(next, kind == "erase" ? tr("Erase Object") : kind == "heal" ? tr("Spot Heal") : kind == "clone" ? tr("Clone Stamp") : tr("Redact"));
 }
 
-void Editor::addAnnotation(const QVariantMap &annotation)
-{
+void Editor::addAnnotation(const QVariantMap &annotation) {
     QJsonObject next = m_recipe;
     QJsonArray list = next.value("annotations").toArray();
-    list.append(QJsonObject::fromVariantMap(annotation));
-    next.insert("annotations", list);
-    commit(next, tr("Annotate"));
+    list.append(QJsonObject::fromVariantMap(annotation)); next.insert("annotations", list); commit(next, tr("Annotate"));
 }
 
-void Editor::removeBackground(bool on)
-{
+void Editor::removeBackground(bool on) {
     QJsonObject next = m_recipe;
     if (on)
         next.insert("removeBackground", true);
-    else
-        next.remove("removeBackground");
+    else next.remove("removeBackground");
     commit(next, tr("Remove Background"));
 }
 
-void Editor::makeThumbnail(const QString &text)
-{
+void Editor::makeThumbnail(const QString &text) {
     QJsonObject next = m_recipe;
     if (text.isNull()) {
         next.remove("thumbnail");
-    } else {
-        QJsonObject t = next.value("thumbnail").toObject();
-        t.insert("text", text);
-        next.insert("thumbnail", t);
-    }
+    } else { QJsonObject t = next.value("thumbnail").toObject(); t.insert("text", text); next.insert("thumbnail", t); }
     commit(next, tr("Thumbnail"));
 }
 
-void Editor::revert()
-{
-    commit({}, tr("Revert"));
+void Editor::revert() { commit({}, tr("Revert")); }
+
+void Editor::undo() {
+    if (m_undo.isEmpty()) return;
+    m_redo.append(m_recipe); m_recipe = m_undo.takeLast(); setRecipe(m_path, m_recipe); emit recipeChanged();
+    emit m_pool->edited(); emit changed(); refresh();
 }
 
-void Editor::undo()
-{
-    if (m_undo.isEmpty())
-        return;
-    m_redo.append(m_recipe);
-    m_recipe = m_undo.takeLast();
-    setRecipe(m_path, m_recipe);
-    emit recipeChanged();
-    emit m_pool->edited();
-    emit changed();
-    refresh();
+void Editor::redo() {
+    if (m_redo.isEmpty()) return;
+    m_undo.append(m_recipe); m_recipe = m_redo.takeLast(); setRecipe(m_path, m_recipe); emit recipeChanged();
+    emit m_pool->edited(); emit changed(); refresh();
 }
 
-void Editor::redo()
-{
-    if (m_redo.isEmpty())
-        return;
-    m_undo.append(m_recipe);
-    m_recipe = m_redo.takeLast();
-    setRecipe(m_path, m_recipe);
-    emit recipeChanged();
-    emit m_pool->edited();
-    emit changed();
-    refresh();
-}
-
-bool Editor::exportTo(const QString &path, const QString &format, int quality)
-{
+bool Editor::exportTo(const QString &path, const QString &format, int quality) {
     finishOpening();
-    if (m_source.isNull()) {
-        m_status = tr("Open a picture first.");
-        return false;
-    }
+    if (m_source.isNull()) { m_status = tr("Open a picture first."); return false; }
     finish();
-    // The preview may be a proxy: export renders the source itself.
     const QImage picture = m_resultFull ? m_result : render(m_source, m_recipe);
-    if (!save(picture, path, format, quality)) {
-        m_status = tr("Couldn't write %1.").arg(QFileInfo(path).fileName());
-        return false;
-    }
+    if (!save(picture, path, format, quality)) { m_status = tr("Couldn't write %1.").arg(QFileInfo(path).fileName()); return false; }
     m_status = tr("Saved %1").arg(QFileInfo(path).fileName());
     return true;
 }
 
-bool Editor::exportToLater(const QString &path, const QString &format, int quality)
-{
-    if (m_source.isNull()) {
-        m_status = tr("Open a picture first.");
-        emit exported(false, path, m_status);
-        return false;
-    }
-    // From the recipe as it stands, on a worker (finish() waited for the
-    // preview render and then encoded on the GUI thread).
+bool Editor::exportToLater(const QString &path, const QString &format, int quality) {
+    if (m_source.isNull()) { m_status = tr("Open a picture first."); emit exported(false, path, m_status); return false; }
     QPointer<Editor> self(this);
     QThreadPool::globalInstance()->start([self, source = m_source, recipe = m_recipe, path, format, quality] {
         const bool ok = save(render(source, recipe), path, format, quality);
         QMetaObject::invokeMethod(qApp, [self, ok, path] {
-            if (!self)
-                return;
+            if (!self) return;
             self->m_status = ok ? tr("Saved %1").arg(QFileInfo(path).fileName()) : tr("Couldn't write %1.").arg(QFileInfo(path).fileName());
             emit self->exported(ok, path, self->m_status);
         }, Qt::QueuedConnection);
@@ -1057,30 +714,21 @@ bool Editor::exportToLater(const QString &path, const QString &format, int quali
     return true;
 }
 
-int Editor::applyTo(const QStringList &paths)
-{
+int Editor::applyTo(const QStringList &paths) {
     int count = 0;
     for (const QString &path : paths) {
-        if (path == m_path || !QFileInfo::exists(path))
-            continue;
-        setRecipe(path, m_recipe);
-        ++count;
+        if (path == m_path || !QFileInfo::exists(path)) continue;
+        setRecipe(path, m_recipe); ++count;
     }
-    if (count) {
-        emit m_pool->edited();
-        emit changed();
-    }
+    if (count) { emit m_pool->edited(); emit changed(); }
     return count;
 }
 
-QStringList Editor::exportFormats() const
-{
+QStringList Editor::exportFormats() const {
     QStringList out;
     const QList<QByteArray> known = QImageWriter::supportedImageFormats();
     for (const char *f : {"png", "jpg", "webp"})
-        if (known.contains(f) || (QByteArray(f) == "jpg" && known.contains("jpeg")))
-            out << f;
+        if (known.contains(f) || (QByteArray(f) == "jpg" && known.contains("jpeg"))) out << f;
     return out;
 }
-
 }

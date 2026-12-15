@@ -1,25 +1,14 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// The Audio Track Mixer's Show/Hide Tracks (Ctrl+Alt+T): which strips the
-// mixer shows for this sequence. A hidden track still plays; only its strip
-// goes. Kept in Preferences as "sequence:label" so it lasts between runs.
 PDialog {
-    id: dialog
-    title: qsTr("Show/Hide Tracks")
-    width: 360
-    bodyHeight: 340
+    id: dialog; title: qsTr("Show/Hide Tracks"); width: 360; bodyHeight: 340
     property var rows: []
     property var hidden: []
-
     function keyFor(label) { return timeline.activeSequence + ":" + label }
     function open() {
-        // A track by its uid, which stays with it as tracks are added or
-        // removed above (its name "A3" doesn't); a submix by its label.
         const list = timeline.tracks.filter(t => !t.video).map(t => ({ label: "track" + t.uid, text: t.name + "  " + t.label }))
-        for (const s of timeline.submixes)
-            list.push({ label: s.label, text: s.label + "  " + s.name })
+        for (const s of timeline.submixes) list.push({ label: s.label, text: s.label + "  " + s.name })
         rows = list
         const saved = prefs.audioMixerHidden
         hidden = saved ? Array.from(saved) : []
@@ -28,38 +17,25 @@ PDialog {
     function setShown(label, shown) {
         const key = keyFor(label)
         const next = hidden.filter(k => k !== key)
-        if (!shown)
-            next.push(key)
+        if (!shown) next.push(key)
         hidden = next
     }
     function setAll(shown) {
         let next = hidden.filter(k => !rows.some(r => keyFor(r.label) === k))
-        if (!shown)
-            next = next.concat(rows.map(r => keyFor(r.label)))
+        if (!shown) next = next.concat(rows.map(r => keyFor(r.label)))
         hidden = next
     }
-
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 14
-        spacing: 8
+        anchors.fill: parent; anchors.margins: 14; spacing: 8
         Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            color: Style.field
-            border.color: Style.fieldBorder
+            Layout.fillWidth: true; Layout.fillHeight: true; color: Style.field; border.color: Style.fieldBorder
             ListView {
                 WheelScroller {}
-                objectName: "mixerTrackList"
-                anchors.fill: parent
-                anchors.margins: 4
-                clip: true
-                model: dialog.rows
+                objectName: "mixerTrackList"; anchors.fill: parent; anchors.margins: 4; clip: true; model: dialog.rows
                 ScrollBar.vertical: PScrollBar {}
                 delegate: PCheckBox {
                     required property var modelData
-                    height: 24
-                    text: modelData.text
+                    height: 24; text: modelData.text
                     source: () => !dialog.hidden.includes(dialog.keyFor(modelData.label))
                     onToggled: dialog.setShown(modelData.label, checked)
                 }
