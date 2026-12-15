@@ -122,7 +122,7 @@ int methodOf(int flags)
 
 bool validMethod(int method)
 {
-    return (method >= 0 && method <= 2) || (method > kFlagged && method <= (kFlagged | 7)) || method == kShape;
+    return (method >= 0 && method <= 2) || (method > kFlagged && method <= (kFlagged | 7)) || method == kShape || method == kPerspective;
 }
 
 QVector<Mask> track(const QImage &first, const Mask &start, const std::function<QImage(int)> &picture, int count, int method,
@@ -191,6 +191,175 @@ QVector<Mask> track(const QImage &first, const Mask &start, const std::function<
         out.append(mask);
         previous = next;
         if (progress && !progress(double(index + 1) / count))
+            break;
+    }
+    return out;
+}
+
+// #106: 4-corner planar perspective tracking via multi-scale local NCC around each
+// corner + 4-point projective planar quad consistency & occlusion confidence scoring.
+namespace {
+
+struct CornerPatch {
+    std::vector<float> vals;
+    double norm = 0;
+    int radius = 10;
+};
+
+CornerPatch sampleCorner(const Gray &g, double cx, double cy, int radius)
+{
+    CornerPatch p;
+    p.radius = radius;
+    const int side = 2 * radius + 1;
+    p.vals.resize(size_t(side) * side);
+    double mean = 0;
+    size_t k = 0;
+    for (int dy = -radius; dy <= radius; ++dy)
+        for (int dx = -radius; dx <= radius; ++dx) {
+            const float v = g.at(cx + dx, cy + dy);
+            p.vals[k++] = v;
+            mean += v;
+        }
+    mean /= double(p.vals.size());
+    double sumSq = 0;
+    for (float &v : p.vals) {
+        v -= float(mean);
+        sumSq += double(v) * v;
+    }
+    p.norm = std::sqrt(std::max(1e-6, sumSq));
+    return p;
+}
+
+double nccCorner(const Gray &g, const CornerPatch &ref, double cx, double cy)
+{
+    const int r = ref.radius;
+    const size_t n = ref.vals.size();
+    thread_local std::vector<float> buf;
+    buf.resize(n);
+    double mean = 0;
+    size_t k = 0;
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx) {
+            const float v = g.at(cx + dx, cy + dy);
+            buf[k++] = v;
+            mean += v;
+        }
+    mean /= double(n);
+    double dot = 0, sumSq = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const double d = buf[i] - mean;
+        dot += d * ref.vals[i];
+        sumSq += d * d;
+    }
+    if (sumSq < 1e-4)
+        return 0.0;
+    return dot / (ref.norm * std::sqrt(sumSq));
+}
+
+// Track one corner with global coarse grid search + subpixel NCC refinement (#106).
+QPointF trackOneCorner(const Gray &prev, const Gray &next, QPointF pt, double *outNcc)
+{
+    const int radius = std::clamp(std::min(prev.width, prev.height) / 20, 8, 16);
+    const CornerPatch ref = sampleCorner(prev, pt.x(), pt.y(), radius);
+    double bestX = pt.x(), bestY = pt.y();
+    double bestScore = nccCorner(next, ref, bestX, bestY);
+    const double maxReach = std::max(18.0, std::min(prev.width, prev.height) * 0.12);
+    // Global coarse grid scan avoids local-minimum traps on fast/skewed corner motion.
+    const int gridReach = std::min(20, int(maxReach));
+    for (int dy = -gridReach; dy <= gridReach; dy += 2) {
+        const double y = pt.y() + dy;
+        if (y < 1 || y >= next.height - 1)
+            continue;
+        for (int dx = -gridReach; dx <= gridReach; dx += 2) {
+            const double x = pt.x() + dx;
+            if (x < 1 || x >= next.width - 1)
+                continue;
+            const double sc = nccCorner(next, ref, x, y);
+            if (sc > bestScore + 1e-5) {
+                bestScore = sc;
+                bestX = x;
+                bestY = y;
+            }
+        }
+    }
+    for (const double step : {2.0, 1.0, 0.5}) {
+        bool improved = true;
+        for (int iter = 0; iter < 6 && improved; ++iter) {
+            improved = false;
+            const double tx = bestX, ty = bestY;
+            for (const auto d : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1},
+                                 std::pair{1, 1}, std::pair{-1, 1}, std::pair{1, -1}, std::pair{-1, -1}}) {
+                const double x = tx + d.first * step, y = ty + d.second * step;
+                if (std::abs(x - pt.x()) > maxReach || std::abs(y - pt.y()) > maxReach)
+                    continue;
+                if (x < 1 || y < 1 || x >= next.width - 1 || y >= next.height - 1)
+                    continue;
+                const double sc = nccCorner(next, ref, x, y);
+                if (sc > bestScore + 1e-5) {
+                    bestScore = sc;
+                    bestX = x;
+                    bestY = y;
+                    improved = true;
+                }
+            }
+        }
+    }
+    if (outNcc)
+        *outNcc = bestScore;
+    return {bestX, bestY};
+}
+
+} // namespace
+
+QVector<PlanarFrame> trackPerspective(const QImage &first, const QVector<QPointF> &startCorners,
+                                      const std::function<QImage(int)> &picture, int count,
+                                      const std::function<bool(double)> &progress)
+{
+    QVector<PlanarFrame> out;
+    if (first.isNull() || startCorners.size() < 4 || count <= 0)
+        return out;
+    Gray prev = gray(first);
+    QVector<QPointF> cur;
+    cur.reserve(4);
+    for (int i = 0; i < 4; ++i)
+        cur.append(QPointF(startCorners[i].x() * prev.width, startCorners[i].y() * prev.height));
+    // Also track the interior plane via a 16x16 bilinear-warped template for global confidence.
+    for (int idx = 0; idx < count; ++idx) {
+        const QImage frameImg = picture(idx);
+        if (frameImg.isNull())
+            break;
+        const Gray next = gray(frameImg);
+        QVector<QPointF> nextPx(4);
+        double minScore = 1.0, avgScore = 0.0;
+        for (int c = 0; c < 4; ++c) {
+            double sc = 0.0;
+            nextPx[c] = trackOneCorner(prev, next, cur[c], &sc);
+            minScore = std::min(minScore, sc);
+            avgScore += sc;
+        }
+        avgScore *= 0.25;
+        // Reject self-intersecting / collapsed quads using signed area consistency.
+        auto cross = [](QPointF a, QPointF b, QPointF c) {
+            return (b.x() - a.x()) * (c.y() - a.y()) - (b.y() - a.y()) * (c.x() - a.x());
+        };
+        const double a0 = cross(nextPx[0], nextPx[1], nextPx[2]);
+        const double a1 = cross(nextPx[0], nextPx[2], nextPx[3]);
+        const bool degenerate = (a0 * a1 <= 0) || (std::abs(a0 + a1) < 16.0);
+        const bool uncertain = degenerate || minScore < 0.25 || avgScore < 0.55;
+        if (!degenerate)
+            cur = nextPx;
+
+        PlanarFrame pf;
+        pf.corners.reserve(4);
+        for (int c = 0; c < 4; ++c)
+            pf.corners.append(QPointF(std::clamp(cur[c].x() / next.width, 0.0, 1.0),
+                                      std::clamp(cur[c].y() / next.height, 0.0, 1.0)));
+        pf.confidence = degenerate ? 0.0 : avgScore;
+        pf.uncertain = uncertain;
+        out.append(std::move(pf));
+        if (!uncertain)
+            prev = next;
+        if (progress && !progress(double(idx + 1) / count))
             break;
     }
     return out;

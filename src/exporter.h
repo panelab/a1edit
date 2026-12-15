@@ -271,6 +271,10 @@ public:
     // The frames to export: the whole sequence, In to Out, or the custom
     // range in the settings ("rangeIn"/"rangeOut").
     static void range(const TimelineState &state, bool useInOut, const QVariantMap &settings, qint64 *from, qint64 *to);
+    // #107: Smart-render forecast strip sharing eligibility logic with smartEncode().
+    // Returns [{from, to, startTimecode, endTimecode, status ("eligible"|"encode"|"unknown"), reason}].
+    Q_INVOKABLE QVariantList smartRenderForecast(const QString &presetId, bool useInOut, const QVariantMap &settingsMap) const;
+    static QVariantList smartRenderForecastFor(const SequenceSet &scene, const QString &presetId, qint64 from, qint64 to, const Settings &settings);
 
     // The queue: Send to Media Encoder adds the export as it stands now.
     Q_INVOKABLE void enqueue(const QString &path, const QString &presetId, bool useInOut, const QVariantMap &settings,

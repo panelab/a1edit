@@ -239,7 +239,10 @@ ApplicationWindow {
             propertiesDialog.openFor(paths[0])
         else if (purpose === "open")
             win.openPath(paths[0])
-        else if (purpose === "openReadOnly") {
+        else if (purpose === "openTab") {
+            if (project.openInNewTab(paths[0], program.position))
+                showHome = false
+        } else if (purpose === "openReadOnly") {
             if (projectLock.openReadOnly(paths[0]))
                 showHome = false
         }
@@ -824,6 +827,10 @@ ApplicationWindow {
             { id: "file.open", label: qsTr("Open Project…"), category: qsTr("File"), keys: ["Ctrl+O"],
               run: () => win.guardUnsaved(() => { if (prefs.generalOpenProject === "home" && !win.showHome) win.showHome = true
                                                   else win.openFiles("open", qsTr("Open Project"), false, qsTr("A1Edit project"), ["*.a1edit"]) }) },
+            { id: "file.openInNewTab", label: qsTr("Open in New Project Tab…"), category: qsTr("File"), keys: [],
+              run: () => win.openFiles("openTab", qsTr("Open in New Project Tab"), false, qsTr("A1Edit project"), ["*.a1edit"]) },
+            { id: "file.newProjectTab", label: qsTr("New Project Tab"), category: qsTr("File"), keys: [],
+              run: () => { project.newProjectTab(program.position); win.showHome = false } },
             { id: "file.openReadOnly", label: qsTr("Open Project Read-Only…"), category: qsTr("File"), keys: [],
               run: () => win.guardUnsaved(() => win.openFiles("openReadOnly", qsTr("Open Project Read-Only"), false, qsTr("A1Edit project"), ["*.a1edit"])) },
             { id: "file.closeProject", label: qsTr("Close Project"), category: qsTr("File"), keys: ["Ctrl+Shift+W"], run: () => win.guardUnsaved(() => { project.newProject(); session.loadSource(""); win.showHome = true }) },
@@ -2681,6 +2688,8 @@ ApplicationWindow {
                 Cmd { command: "new.captions" }
             }
             Cmd { command: "file.open" }
+            Cmd { command: "file.openInNewTab" }
+            Cmd { command: "file.newProjectTab" }
             Cmd { command: "file.openReadOnly" }
             Cmd { command: "file.openProduction" }
             Cmd { command: "file.convertToProduction" }

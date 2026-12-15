@@ -300,6 +300,8 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineSequenceLabel", false},
         {"timelineRectified", true},
         {"browserFavorites", QVariantList{}},
+        {"audioChannelMapPresets", QVariantList{}},
+        {"audioChannelMapAuto", QVariantMap{}},
         {"timelineShowClipping", true},
         {"timelineAudioView", "waveform"}, // waveform, spectrogram, multi
         {"spectrogramScale", "log"},

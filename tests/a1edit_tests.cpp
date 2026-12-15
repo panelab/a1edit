@@ -46,6 +46,7 @@
 #include "audiotap.h"
 #include "audiofx.h"
 #include "audiorack.h"
+#include "vst3host.h"
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -32910,6 +32911,218 @@ private slots:
         QVERIFY(textFx.params.contains("bgRadius"));
         QVERIFY(textFx.params.contains("bgPerLine"));
         QVERIFY(textFx.strings.contains("bgColor"));
+    }
+
+    // Wave 7: #104-#108 Pro features (Multi-project tabs, custom audio channel maps,
+    // perspective 4-corner mask tracking, export smart-render forecast, VST3 plug-ins).
+    void wave7_proFeaturesSuite()
+    {
+        // 1) #107 Export Smart-Render Forecast shares eligibility rules & reports per-range reasons.
+        {
+            SequenceSet scene;
+            scene.root = 1;
+            TimelineState st = TimelineState::makeDefault(1, 1);
+            Clip c1;
+            c1.id = 1; c1.kind = "media"; c1.path = "/tmp/prores_dummy.mov";
+            c1.video = true; c1.track = 0; c1.start = 0; c1.duration = 60;
+            c1.effects = {effects::make("motion"), effects::make("opacity")};
+            Clip c2 = c1;
+            c2.id = 2; c2.start = 60; c2.duration = 60;
+            c2.effects.append(effects::make("blur")); // effect forces re-encode
+            st.clips = {c1, c2};
+            scene.sequences.insert(1, st);
+
+            Exporter::Settings s;
+            s.smartRender = true;
+            // H.264 preset -> single full-encode explanation.
+            const QVariantList h264 = Exporter::smartRenderForecastFor(scene, "h264", 0, 120, s);
+            QCOMPARE(h264.size(), 1);
+            QCOMPARE(h264.first().toMap().value("status").toString(), QStringLiteral("encode"));
+            // ProRes preset -> splits at clip boundary and explains applied Blur effect on [60, 120).
+            const QVariantList prores = Exporter::smartRenderForecastFor(scene, "prores", 0, 120, s);
+            QVERIFY(prores.size() >= 1);
+            bool sawEffectReason = false;
+            for (const QVariant &v : prores)
+                if (v.toMap().value("reason").toString().contains("Blur", Qt::CaseInsensitive))
+                    sawEffectReason = true;
+            QVERIFY(sawEffectReason);
+        }
+
+        // 2) #106 Perspective 4-corner planar mask tracking on synthetic textured quad + occlusion.
+        {
+            QVERIFY(masktrack::validMethod(masktrack::kPerspective));
+            auto renderQuadFrame = [](double dx, double dy, double skewX, bool occlude) {
+                QImage img(240, 240, QImage::Format_RGB32);
+                img.fill(Qt::black);
+                QPainter p(&img);
+                // High-contrast corner markers on a textured sign quad.
+                const QVector<QPointF> pts = {
+                    {60 + dx, 60 + dy}, {160 + dx + skewX, 60 + dy},
+                    {160 + dx + skewX * 1.4, 150 + dy}, {60 + dx, 150 + dy}
+                };
+                p.setBrush(QColor(180, 180, 180));
+                p.setPen(QPen(Qt::white, 3));
+                p.drawPolygon(pts);
+                p.setBrush(Qt::NoBrush);
+                for (int i = 0; i < 4; ++i) {
+                    p.fillRect(QRectF(pts[i].x() - 6, pts[i].y() - 6, 12, 12), i % 2 ? Qt::white : Qt::darkGray);
+                    p.drawRect(QRectF(pts[i].x() - 10, pts[i].y() - 10, 20, 20));
+                }
+                if (occlude)
+                    p.fillRect(img.rect(), Qt::black);
+                p.end();
+                return img;
+            };
+            const QImage f0 = renderQuadFrame(0, 0, 0, false);
+            const QVector<QPointF> startCorners = {
+                {60.0 / 240.0, 60.0 / 240.0}, {160.0 / 240.0, 60.0 / 240.0},
+                {160.0 / 240.0, 150.0 / 240.0}, {60.0 / 240.0, 150.0 / 240.0}
+            };
+            const QImage f1 = renderQuadFrame(4, 3, 6, false);
+            const QImage f2 = renderQuadFrame(0, 0, 0, true);
+            const QVector<QImage> seq = {f1, f2};
+            const auto res = masktrack::trackPerspective(f0, startCorners, [&](int i) { return seq[i]; }, 2);
+            QCOMPARE(res.size(), 2);
+            QVERIFY(!res[0].uncertain);
+            // Right corners should have moved right more than left corners (perspective skew!).
+            const double leftShift = (res[0].corners[0].x() - startCorners[0].x()) * 240.0;
+            const double rightShift = (res[0].corners[2].x() - startCorners[2].x()) * 240.0;
+            QVERIFY(rightShift > leftShift + 2.0);
+            // Total black occlusion frame flagged uncertain.
+            QVERIFY(res[1].uncertain);
+        }
+
+        // 3) #105 Custom source audio channel maps (8ch -> stereo mix 1-2 + mono lavs 3 & 4, omitting 5-8).
+        {
+            MediaPool pool;
+            Timeline tl(&pool);
+            MediaInfo m8 = fakeMedia("/tmp/field8.wav", 4, false, true);
+            m8.channels = 8;
+            MediaInfo m2 = fakeMedia("/tmp/stereo2.wav", 4, false, true);
+            m2.channels = 2;
+            pool.addProbed(m8, 0);
+            pool.addProbed(m2, 0);
+            const QVariantList map = {
+                QVariantMap{{"kind", "stereo"}, {"left", 0}, {"right", 1}},
+                QVariantMap{{"kind", "mono"}, {"left", 2}, {"right", 2}},
+                QVariantMap{{"kind", "mono"}, {"left", 3}, {"right", 3}}
+            };
+            const QVariantMap res = pool.setAudioChannelMap({m8.path, m2.path}, map);
+            QCOMPARE(res.value("applied").toInt(), 1);
+            QCOMPARE(res.value("skipped").toInt(), 1); // 2ch file skipped cleanly!
+            // Verify persistence across organization save/load.
+            const QJsonObject org = pool.organization();
+            MediaPool pool2;
+            pool2.addProbed(m8, 0);
+            pool2.setOrganization(org);
+            QCOMPARE(pool2.audioFormat(m8.path), 5);
+            QCOMPARE(pool2.audioChannelMap(m8.path).size(), 3);
+            // Verify placement breaks out into exactly 3 clips (1 stereo + 2 mono), omitting ch 5-8.
+            const QVariantList placed = tl.placeMedia(m8.path, 0, -1, false, -1, -1, 0, 2);
+            QVERIFY(!placed.isEmpty());
+            QCOMPARE(tl.state().clips.size(), 3);
+        }
+
+        // 4) #108 VST3 discovery, scan failure resilience, audio DSP processing & missing-plugin detection.
+        {
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            // Valid test FX VST3 bundle via moduleinfo.json.
+            const QString fxRes = dir.filePath("TestGain.vst3/Contents/Resources");
+            QDir().mkpath(fxRes);
+            write(fxRes + "/moduleinfo.json", R"({
+              "Factory Info": { "Vendor": "A1Test" },
+              "Classes": [
+                { "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class",
+                  "Name": "A1 Test Gain", "Vendor": "A1Test", "Sub Categories": ["Fx", "Dynamics"], "Latency": 64 },
+                { "CID": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "Category": "Audio Module Class",
+                  "Name": "Ignored Synth", "Sub Categories": ["Instrument", "Synth"] }
+              ]
+            })");
+            // Broken bundle (invalid JSON) must not crash or block valid bundles.
+            const QString badRes = dir.filePath("Broken.vst3/Contents/Resources");
+            QDir().mkpath(badRes);
+            write(badRes + "/moduleinfo.json", "{ broken json");
+
+            QVector<vst3::Plugin> found;
+            const QVector<EffectDef> defs = vst3::scan({dir.path()}, &found);
+            QCOMPARE(defs.size(), 1); // FX discovered, Instrument excluded!
+            QCOMPARE(found.size(), 1);
+            QCOMPARE(found.first().name, QStringLiteral("A1 Test Gain"));
+            QVERIFY(!vst3::failures().isEmpty()); // Broken bundle recorded cleanly!
+
+            const QString type = defs.first().type;
+            QVERIFY(vst3::isPlugin(type));
+            QVERIFY(!vst3::isMissing(type));
+            QVERIFY(vst3::isMissing(QStringLiteral("vst3:DEADBEEFDEADBEEFDEADBEEFDEADBEEF")));
+
+            auto node = vst3::makeNode(type);
+            QVERIFY(node != nullptr);
+            Effect fx;
+            fx.type = type;
+            fx.params["gain"].value = 6.0206; // ~2x amplitude
+            fx.params["mix"].value = 100.0;
+            fx.params["delay"].value = 0.0;
+            fx.params["bypass"].value = 0.0;
+            float buf[4] = {0.25f, -0.25f, 0.5f, -0.5f};
+            node->process(fx, 0.0, buf, 2, 48000);
+            QVERIFY(std::abs(buf[0] - 0.5f) < 0.01f);
+            QCOMPARE(node->latency(), 64);
+            // Bypass leaves samples untouched.
+            fx.params["bypass"].value = 1.0;
+            float buf2[4] = {0.25f, -0.25f, 0.5f, -0.5f};
+            node->process(fx, 0.0, buf2, 2, 48000);
+            QCOMPARE(buf2[0], 0.25f);
+        }
+
+        // 5) #104 Multi-project tabs: isolated sequences/bins/playheads, disambiguated names, dirty close guard.
+        {
+            QTemporaryDir dir;
+            QVERIFY(dir.isValid());
+            QDir().mkpath(dir.filePath("Reel1"));
+            QDir().mkpath(dir.filePath("Reel2"));
+            const QString p1 = dir.filePath("Reel1/Show.a1edit");
+            const QString p2 = dir.filePath("Reel2/Show.a1edit");
+
+            MediaPool pool;
+            Timeline tl(&pool);
+            Project proj(&pool, &tl, dir.filePath("state"));
+            // Save two same-named projects with distinct frame rates.
+            TimelineState st1 = TimelineState::makeDefault(1, 1);
+            st1.fpsNum = 24; st1.fpsDen = 1;
+            tl.reset(st1);
+            QVERIFY(proj.save(p1));
+
+            TimelineState st2 = TimelineState::makeDefault(1, 1);
+            st2.fpsNum = 60; st2.fpsDen = 1;
+            tl.reset(st2);
+            QVERIFY(proj.save(p2));
+
+            // Reopen p1, then open p2 in a second tab.
+            QVERIFY(proj.open(p1));
+            QCOMPARE(tl.state().fpsNum, 24);
+            QVERIFY(proj.openInNewTab(p2, 42));
+            QCOMPARE(proj.openProjects().size(), 2);
+            QCOMPARE(proj.activeProjectTab(), 1);
+            QCOMPARE(tl.state().fpsNum, 60);
+            // Same-named projects are disambiguated by parent folder!
+            const QString d0 = proj.openProjects().at(0).toMap().value("displayName").toString();
+            const QString d1 = proj.openProjects().at(1).toMap().value("displayName").toString();
+            QVERIFY(d0.contains("Reel1"));
+            QVERIFY(d1.contains("Reel2"));
+
+            // Switch back to tab 0 -> restores 24 fps & playhead 42!
+            const qint64 restoredPh = proj.switchProjectTab(0, 99);
+            QCOMPARE(restoredPh, 42);
+            QCOMPARE(tl.state().fpsNum, 24);
+
+            // Make tab 0 dirty -> non-forced close refused, forced close succeeds & switches to tab 1!
+            proj.markChanged();
+            QVERIFY(!proj.closeProjectTab(0, false));
+            QVERIFY(proj.closeProjectTab(0, true));
+            QCOMPARE(proj.openProjects().size(), 1);
+            QCOMPARE(tl.state().fpsNum, 60);
+        }
     }
 
 private:
