@@ -9,12 +9,16 @@
 #include "mediapool.h"
 #include "timeline.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocale>
@@ -504,6 +508,53 @@ void Project::setSettings(const QVariantMap &values)
     ++m_mediaEdits;
     if (!was)
         emit dirtyChanged();
+}
+
+QVariantMap Project::pasteClipboard(int binId)
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    if (!clip)
+        return {{"kind", QStringLiteral("none")}};
+    const QMimeData *mime = clip->mimeData();
+    if (!mime)
+        return {{"kind", QStringLiteral("none")}};
+    // 1) Local file URLs copied in Finder / Explorer / file manager (#82).
+    if (mime->hasUrls()) {
+        QVariantList vpaths;
+        QStringList paths;
+        for (const QUrl &url : mime->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString local = url.toLocalFile();
+            if (QFileInfo::exists(local)) {
+                paths.append(local);
+                vpaths.append(local);
+            }
+        }
+        if (!vpaths.isEmpty()) {
+            m_pool->importFiles(vpaths, binId);
+            return {{"kind", QStringLiteral("files")}, {"paths", paths}, {"path", paths.first()}};
+        }
+    }
+    // 2) Image on the clipboard -> save as PNG in <project>/Pasted/ and import (#82).
+    if (mime->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(mime->imageData());
+        if (!img.isNull()) {
+            const QString baseDir = m_path.isEmpty() ? scratchFolder(QStringLiteral("capturedVideo"))
+                                                     : QFileInfo(m_path).absolutePath();
+            const QString dir = baseDir + QStringLiteral("/Pasted");
+            QDir().mkpath(dir);
+            const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm.ss"));
+            QString outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(".png");
+            for (int n = 2; QFileInfo::exists(outPath); ++n)
+                outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(" (%1).png").arg(n);
+            if (img.save(outPath, "PNG")) {
+                m_pool->importFiles(QVariantList{outPath}, binId);
+                return {{"kind", QStringLiteral("image")}, {"path", outPath}};
+            }
+        }
+    }
+    return {{"kind", QStringLiteral("none")}};
 }
 
 QString Project::scratchFolder(const QString &kind) const

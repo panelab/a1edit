@@ -911,19 +911,19 @@ QFont graphicsFont(const QString &family)
     const effects::GraphicsOptions o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
     QFont font(fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
-    if (!o.emojiFont.isEmpty()) {
-        // Qt takes the first installed family in the list for the whole
-        // text, so when the font isn't installed either (Noto Sans on a
-        // Linux that has only Noto Color Emoji) the text would be set and
-        // measured in the emoji font. The family Qt would put in its place
-        // goes ahead of the emoji font instead.
-        QStringList families{font.family()};
-        if (!fontInstalled(font.family()))
-            if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
-                families.append(stand);
-        families.append(o.emojiFont);
+    // #75: Prioritize vector COLRv1 emoji families before bitmap fallback so scaled emoji stay razor-sharp.
+    QStringList families{font.family()};
+    if (!fontInstalled(font.family()))
+        if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
+            families.append(stand);
+    const QStringList emojiChain = {o.emojiFont, QStringLiteral("Noto Color Emoji"), QStringLiteral("Twemoji Mozilla"),
+                                    QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji")};
+    for (const QString &ef : emojiChain)
+        if (!ef.isEmpty() && !families.contains(ef) && fontInstalled(ef))
+            families.append(ef);
+    if (families.size() > 1)
         font.setFamilies(families);
-    }
+    font.setStyleStrategy(QFont::StyleStrategy(font.styleStrategy() | QFont::PreferOutline));
     if (!o.ligatures) {
         font.setFeature(QFont::Tag("liga"), 0);
         font.setFeature(QFont::Tag("clig"), 0);
@@ -1885,7 +1885,7 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
                 rounded.addRoundedRect(box, r, r);
                 painter.fillPath(rounded, bg);
             };
-            if (effects::graphicsOptions().backgroundPerLine)
+            if (e.param("bgPerLine", time) >= 0.5 || effects::graphicsOptions().backgroundPerLine)
                 for (const QRectF &box : std::as_const(lineBoxes))
                     fillBox(box);
             else
