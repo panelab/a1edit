@@ -1221,10 +1221,10 @@ static QString linkedPath(const QString &from, const QString &to)
 }
 
 namespace {
-// Each offline file's match in `folder` (walked once, by file name), with
-// image sequences matched by their run's pattern (grouped once, not every
-// file tried against every offline pattern), and the matches probed.
-QHash<QString, MediaInfo> findInFolder(const QString &folder, const QStringList &offline)
+// Each offline file's matches in `folder` (walked once, by lowercase filename).
+// Files and image-sequence runs with >1 readable candidate stay ambiguous
+// instead of letting directory traversal order silently pick the wrong take (#98).
+Project::FolderMatch findInFolder(const QString &folder, const QStringList &offline)
 {
     QHash<QString, QStringList> byName;
     QStringList all;
@@ -1234,22 +1234,70 @@ QHash<QString, MediaInfo> findInFolder(const QString &folder, const QStringList 
         byName[file.fileName().toLower()].append(file.absoluteFilePath());
         all.append(file.absoluteFilePath());
     }
-    QHash<QString, QString> runByName;
-    if (std::any_of(offline.cbegin(), offline.cend(), [](const QString &path) { return imageseq::isPattern(path); }))
+    QHash<QString, QStringList> runsByName;
+    if (std::any_of(offline.cbegin(), offline.cend(), [](const QString &path) { return imageseq::isPattern(path); })) {
+        all.sort();
         for (const QString &item : imageseq::group(all))
             if (imageseq::isPattern(item))
-                runByName.insert(QFileInfo(item).fileName().toLower(), item);
-    QHash<QString, MediaInfo> found;
+                runsByName[QFileInfo(item).fileName().toLower()].append(item);
+    }
+    Project::FolderMatch result;
     for (const QString &path : offline) {
         const QString name = QFileInfo(path).fileName().toLower();
-        QString candidate = byName.value(name).value(0);
-        if (candidate.isEmpty() && imageseq::isPattern(path))
-            candidate = runByName.value(name);
-        if (!candidate.isEmpty())
-            found.insert(path, MediaInfo::probe(linkedPath(path, candidate)));
+        QStringList raw = byName.value(name);
+        if (imageseq::isPattern(path))
+            raw.append(runsByName.value(name));
+        raw.sort();
+        raw.removeDuplicates();
+
+        QList<MediaInfo> valid;
+        for (const QString &cand : std::as_const(raw)) {
+            MediaInfo info = MediaInfo::probe(linkedPath(path, cand));
+            if (info.valid)
+                valid.append(info);
+        }
+        if (valid.size() == 1) {
+            result.unique.insert(path, valid.first());
+        } else if (valid.size() > 1) {
+            QVariantList candidates;
+            candidates.reserve(valid.size());
+            for (const MediaInfo &info : std::as_const(valid)) {
+                candidates.append(QVariantMap{
+                    {"path", info.path},
+                    {"durationUs", info.durationUs},
+                    {"timecode", info.startTimecode},
+                    {"width", info.width},
+                    {"height", info.height},
+                    {"channels", info.hasAudio ? info.channels : 0},
+                    {"hasVideo", info.hasVideo},
+                    {"hasAudio", info.hasAudio}
+                });
+            }
+            result.ambiguous.append(QVariantMap{
+                {"offlinePath", path},
+                {"fileName", QFileInfo(path).fileName()},
+                {"candidates", candidates}
+            });
+        }
     }
-    return found;
+    return result;
 }
+}
+
+void Project::skipAmbiguousRelink(const QString &offlinePath)
+{
+    const qsizetype before = m_ambiguousRelinks.size();
+    m_ambiguousRelinks.removeIf([&](const QVariant &v) { return v.toMap().value("offlinePath").toString() == offlinePath; });
+    if (m_ambiguousRelinks.size() != before)
+        emit ambiguousRelinksChanged();
+}
+
+void Project::clearAmbiguousRelinks()
+{
+    if (m_ambiguousRelinks.isEmpty())
+        return;
+    m_ambiguousRelinks.clear();
+    emit ambiguousRelinksChanged();
 }
 
 int Project::relinkFromFolder(const QString &folder)
@@ -1268,26 +1316,59 @@ bool Project::relinkFromFolderLater(const QString &folder)
     // The walk (a drive's worth of folders) and the probes on a worker.
     QPointer<Project> self(this);
     ioPool()->start([self, folder, offline] {
-        const QHash<QString, MediaInfo> found = findInFolder(folder, offline);
-        QMetaObject::invokeMethod(qApp, [self, found, total = int(offline.size())] {
+        const FolderMatch match = findInFolder(folder, offline);
+        QMetaObject::invokeMethod(qApp, [self, match, total = int(offline.size())] {
             if (self)
-                emit self->relinkedFromFolder(self->applyRelinks(found, total));
+                emit self->relinkedFromFolder(self->applyRelinks(match, total));
         }, Qt::QueuedConnection);
     });
     return true;
 }
 
-int Project::applyRelinks(const QHash<QString, MediaInfo> &found, int total)
+int Project::applyRelinks(const FolderMatch &match, int total)
 {
+    m_ambiguousRelinks = match.ambiguous;
+    emit ambiguousRelinksChanged();
+
     QHash<QString, QString> moves;
-    for (auto it = found.cbegin(); it != found.cend(); ++it)
-        if (it.value().valid && m_pool->relinkProbed(it.key(), it.value())) {
-            moves.insert(it.key(), it.value().path);
-            rememberMove(it.key(), it.value().path);
+    struct ChannelWarning { QString from, to; int had = 0, has = 0, orphaned = 0; };
+    QList<ChannelWarning> warnings;
+
+    // Sort keys for deterministic ordering independent of QHash iteration.
+    QStringList keys = match.unique.keys();
+    keys.sort();
+    for (const QString &from : std::as_const(keys)) {
+        const MediaInfo &info = match.unique.value(from);
+        if (!info.valid)
+            continue;
+        // Same Fewer Audio Channels safety check as single-file Locate (#99):
+        // never silently orphan audio clips when folder relinking.
+        const MediaInfo *old = m_pool->info(from);
+        if (old && old->hasAudio && !imageseq::isPattern(from)) {
+            const int has = info.hasAudio ? info.channels : 0;
+            if (has < old->channels) {
+                const int orphaned = m_timeline->orphanedAudioClips(from, has);
+                if (orphaned > 0) {
+                    warnings.append({from, info.path, old->channels, has, orphaned});
+                    continue;
+                }
+            }
         }
+        if (m_pool->relinkProbed(from, info)) {
+            moves.insert(from, info.path);
+            rememberMove(from, info.path);
+        }
+    }
     if (!moves.isEmpty())
         m_timeline->remapMedia(moves, true);
-    emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(total));
+    for (const ChannelWarning &w : std::as_const(warnings))
+        emit fewerAudioChannels(w.from, w.to, w.had, w.has, w.orphaned);
+    if (!m_ambiguousRelinks.isEmpty() || !warnings.isEmpty()) {
+        emit message(tr("Linked %1 of %2 offline files (%3 ambiguous, %4 need audio-channel confirmation).")
+                         .arg(moves.size()).arg(total).arg(m_ambiguousRelinks.size()).arg(warnings.size()));
+    } else {
+        emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(total));
+    }
     return int(moves.size());
 }
 
@@ -1333,6 +1414,7 @@ bool Project::relinkFileWith(const QString &from, const QString &to, const QStri
                 return false;
             m_timeline->remapMediaChannels(from, linkedPath(from, to), has, orphans);
             rememberMove(from, linkedPath(from, to));
+            skipAmbiguousRelink(from);
             return true;
         }
     }
@@ -1342,6 +1424,7 @@ bool Project::relinkFileWith(const QString &from, const QString &to, const QStri
     }
     m_timeline->remapMedia({{from, linkedPath(from, to)}}, true);
     rememberMove(from, linkedPath(from, to));
+    skipAmbiguousRelink(from);
     return true;
 }
 

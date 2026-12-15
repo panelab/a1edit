@@ -49,17 +49,22 @@ Rectangle {
     property var peakTimes: [0, 0]
 
     // The bars grow with the panel; the scale keeps its column on the right.
-    // A narrow panel keeps the ticks and drops the numbers, so the bars stay readable.
-    readonly property bool scaleNumbers: width >= 64
-    readonly property int scaleWidth: scaleNumbers ? 30 : 8
+    // Budget margins, fader and scale before sizing bars so stereo and 5.1
+    // fit cleanly even inside a 48 px dock (#114).
+    readonly property bool compact: width < 64
+    readonly property int faderWidth: showFader ? (compact ? 8 : 14) : 0
+    readonly property int leftInset: (compact ? 2 : 6) + (showFader ? faderWidth + (compact ? 2 : 3) : 0)
+    readonly property int rightInset: compact ? 2 : 4
+    readonly property bool scaleNumbers: width >= (showFader ? 76 : 64)
+    readonly property int scaleWidth: scaleNumbers ? 30 : (width >= 54 ? 6 : 4)
     readonly property int barGap: 1
-    readonly property real barWidth: Math.max(surround ? 4 : 8, Math.min(64, (area.width - scaleWidth) / count - barGap))
+    readonly property real availForBars: Math.max(count * 2, area.width - scaleWidth - 2 - (count - 1) * barGap)
+    readonly property real barWidth: Math.max(2, Math.min(64, Math.floor(availForBars / count)))
     // The scale's marks: a number every `major` dB, a tick every `minor`.
     readonly property int major: range > 60 ? 12 : range > 24 ? 6 : 3
     readonly property int minor: range > 60 ? 6 : range > 24 ? 2 : 1
     // Master volume fader, left of the bars: +12 dB at the top down to
     // -range at the bottom (silence below that).
-    readonly property int faderWidth: showFader ? 14 : 0
     readonly property real masterDb: timeline.masterVolume
     function faderY(dbValue, h) { return h * (12 - Math.max(-range, Math.min(12, dbValue))) / (12 + range) }
     function faderDb(y, h) {
@@ -126,7 +131,7 @@ Rectangle {
 
     Item {
         id: area
-        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons || meters.surround ? 26 : 10) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: 6 + (meters.showFader ? meters.faderWidth + 3 : 0); rightMargin: 4 }
+        anchors { fill: parent; topMargin: 12; bottomMargin: (meters.soloButtons || meters.surround ? 26 : 10) + (meters.showLoudness ? (meters.wideLoudness ? 48 : 26) : 0); leftMargin: meters.leftInset; rightMargin: meters.rightInset }
 
         // The scale, as Premiere's: a line down the right of the bars with a
         // tick every couple of dB, a longer one and its number every six,

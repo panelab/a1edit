@@ -163,6 +163,9 @@ private:
     bool sourceOpen() const { return m_source || m_fakeTimer; }
     std::unique_ptr<QAudioSource> m_source;
     QIODevice *m_sourceDevice = nullptr;
+    QByteArray m_activeInputId;
+    class QMediaDevices *m_mediaDevices = nullptr;
+    void handleAudioInputsChanged();
     std::unique_ptr<QAudioSink> m_playThrough;
     QIODevice *m_playThroughDevice = nullptr;
     QAudioFormat m_playThroughFormat;

@@ -132,6 +132,11 @@ public:
     // Audio output: an empty id is the system default.
     void setAudioOutput(const AudioOutputOptions &options);
     AudioOutputOptions audioOutput() const { return m_audioOptions; }
+    // Live audio device hot-switching (#90): pure decision helper + slot.
+    static bool shouldRebuildOutput(const QByteArray &configuredId, const QByteArray &activeId,
+                                    const QByteArray &defaultId, const QList<QByteArray> &availableIds);
+    Q_INVOKABLE void handleAudioOutputsChanged();
+    Q_INVOKABLE void shutdownAudio();
     // Frames read ahead while playing: at most `frames`, and no more than
     // `budgetGb` of memory for them (0 keeps the current budget).
     void setPrefetch(int frames, double budgetGb = 0);
@@ -503,6 +508,8 @@ private:
     QString m_audioError;
     // A Qt Multimedia sink, on its own thread with the feed it reads.
     AudioSinkThread *m_sink = nullptr;
+    QByteArray m_activeDeviceId;
+    class QMediaDevices *m_mediaDevices = nullptr;
     qint64 m_sinkUsBase = 0; // m_sink->processedUSecs() when the sound last started
     std::unique_ptr<AudioOut> m_native; // ALSA or JACK, in place of m_sink
     AudioFeed *m_feed = nullptr;

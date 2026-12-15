@@ -141,13 +141,32 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             interactive: false // tabs drag panels; the wheel and trackpad scroll
             clip: true
-            function ensureVisible(item) {
-                if (!item || contentWidth <= width)
+            function activeTabItem() {
+                for (let i = 0; i < tabRepeater.count; ++i) {
+                    const it = tabRepeater.itemAt(i)
+                    if (it && it.current)
+                        return it
+                }
+                return null
+            }
+            function ensureVisible(item, instant) {
+                if (!item || contentWidth <= width) {
+                    if (contentWidth <= width)
+                        contentX = 0
                     return
+                }
+                let target = contentX
                 if (item.x < contentX)
-                    scrollTo(item.x)
+                    target = item.x
                 else if (item.x + item.width > contentX + width)
-                    scrollTo(item.x + item.width - width)
+                    target = item.x + item.width - width
+                target = Math.max(0, Math.min(contentWidth - width, target))
+                if (instant) {
+                    scrollAnim.stop()
+                    contentX = target
+                } else {
+                    scrollTo(target)
+                }
             }
             function scrollTo(x) {
                 scrollAnim.stop()
@@ -155,7 +174,15 @@ Item {
                 scrollAnim.start()
             }
             NumberAnimation { id: scrollAnim; target: tabStrip; property: "contentX"; duration: Style.motion(140); easing.type: Easing.OutCubic }
-            onWidthChanged: if (contentX > Math.max(0, contentWidth - width)) contentX = Math.max(0, contentWidth - width)
+            // Keep the active tab in view when a splitter moves (#116), without
+            // overriding intentional wheel scrolling between resizes.
+            onWidthChanged: {
+                if (contentX > Math.max(0, contentWidth - width))
+                    contentX = Math.max(0, contentWidth - width)
+                const cur = activeTabItem()
+                if (cur)
+                    ensureVisible(cur, true)
+            }
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: (event) => {
@@ -210,11 +237,18 @@ Item {
                         border.color: Style.accent
                         radius: Style.radius
                     }
-                    width: Math.ceil(boldMetrics.advanceWidth) + 22
+                    readonly property real naturalWidth: Math.ceil(boldMetrics.advanceWidth) + 22
+                    width: tabStrip.width > 0 ? Math.min(naturalWidth, Math.max(48, tabStrip.width)) : naturalWidth
                     height: parent.height
                     Text {
                         id: tabLabel
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
                         text: Ui.panelTitle(tab.modelData)
                         color: tab.current ? Style.strong : tabMouse.containsMouse ? Style.text : Style.textDim
                         font.family: Style.font
@@ -222,6 +256,7 @@ Item {
                         font.weight: tab.current ? Font.DemiBold : Font.Normal
                         renderType: Text.NativeRendering
                     }
+                    PTip { visible: tabMouse.containsMouse && tabLabel.truncated; text: tabLabel.text }
                     Rectangle {
                         visible: tab.current
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 8; rightMargin: 8 }

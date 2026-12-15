@@ -114,6 +114,76 @@ PDialog {
                 }
             }
         }
+        // Ambiguous folder-relink matches (#98): keep offline until the editor picks or skips.
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            visible: project.ambiguousRelinks.length > 0
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Multiple matching files were found. Choose the right take or skip:")
+                color: Style.warn
+                font.pixelSize: Style.body
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: project.ambiguousRelinks
+                Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    implicitHeight: ambCol.implicitHeight + 12
+                    color: Style.field
+                    border.color: Style.fieldBorder
+                    radius: Style.radius
+                    ColumnLayout {
+                        id: ambCol
+                        anchors { fill: parent; margins: 6 }
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.fileName + "  (" + modelData.offlinePath + ")"
+                                color: Style.text
+                                font.pixelSize: Style.small
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideMiddle
+                            }
+                            PButton { text: qsTr("Skip"); onClicked: project.skipAmbiguousRelink(modelData.offlinePath) }
+                        }
+                        Repeater {
+                            model: modelData.candidates
+                            RowLayout {
+                                id: candRow
+                                required property var modelData
+                                readonly property string offlinePath: parent.parent.modelData.offlinePath
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: {
+                                        const c = candRow.modelData
+                                        const sec = c.durationUs > 0 ? (c.durationUs / 1e6).toFixed(1) + "s" : ""
+                                        const tc = c.timecode ? "TC " + c.timecode : ""
+                                        const ch = c.channels > 0 ? c.channels + "ch" : ""
+                                        const meta = [sec, tc, ch].filter(x => x !== "").join(" · ")
+                                        return c.path + (meta ? "  [" + meta + "]" : "")
+                                    }
+                                    color: Style.textDim
+                                    font.pixelSize: Style.small
+                                    elide: Text.ElideMiddle
+                                }
+                                PButton {
+                                    text: qsTr("Choose")
+                                    onClicked: project.relinkFileLater(candRow.offlinePath, candRow.modelData.path)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     footerLeft: [
         PButton { visible: dialog.missing > 0; text: qsTr("Search Folder…"); onClicked: Ui.run("internal.relinkFolder") },
