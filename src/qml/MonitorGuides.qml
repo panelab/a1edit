@@ -1,16 +1,7 @@
 import QtQuick
-
-// Rulers and guides over the Program Monitor (View > Show Rulers, Show
-// Guides). Guides are kept in sequence pixels, per sequence, with the
-// project; drag one out of a ruler to add it, drag it back off the picture
-// to remove it. Snap in Program Monitor pulls guides, and clips moved with
-// the transform handles, onto guides and the frame's edges and center.
 Item {
     id: root
-    required property Item picture // the ProgramView, for frameRect
-    // Whose: "program" (the sequence's frame, guides per sequence) or
-    // "source" (the Source clip's own frame, guides per clip); its settings
-    // are prefs named after it (programRulers, sourceRulers...).
+    required property Item picture
     property string prefix: "program"
     property real frameWidth: timeline.frameWidth
     property real frameHeight: timeline.frameHeight
@@ -19,46 +10,34 @@ Item {
     readonly property real frameW: Math.max(1, frameWidth)
     readonly property real frameH: Math.max(1, frameHeight)
     readonly property real s: frame.height / frameH
-    readonly property real sx: frame.width / frameW // wider with non-square pixels
+    readonly property real sx: frame.width / frameW
     readonly property bool rulers: prefs[prefix + "Rulers"] === true
     readonly property bool showGuides: prefs[prefix + "Guides"] === true
     readonly property bool locked: prefs[prefix + "GuidesLocked"] === true
     readonly property bool snapping: prefs[prefix + "SnapGuides"] === true
-    // View > Show Grid: a grid over the frame, its cells a fraction of the
-    // frame's height (square cells), which clips snap to as well.
     readonly property bool grid: prefs[prefix + "Grid"] === true
     readonly property int gridDivisions: Math.max(2, Number(prefs[prefix + "GridDivisions"]) || 8)
     readonly property real gridStep: frameH / gridDivisions
-    // While a clip is dragged: the other clips' edges and centers it can
-    // line up with ({v: [x...], h: [y...]}, sequence pixels), and the lines
-    // it lines up on right now, drawn across the monitor as in Premiere.
     property var others: ({ v: [], h: [] })
     property var hits: []
     readonly property int rulerSize: 16
     readonly property string key: storeKey
-    property var guides: []               // [{o: "h" | "v", pos, color}]
-    property var pending: null            // a guide being pulled out of a ruler
-
+    property var guides: []
+    property var pending: null
     function refresh() {
-        // The saved list comes back as a sequence, not a JS array; copy it.
         const saved = mediaPool.viewState(key)
         const list = []
         for (let i = 0; saved && i < (saved.length || 0); ++i) {
             const g = saved[i]
-            if (g && (g.o === "h" || g.o === "v") && isFinite(g.pos))
-                list.push({ o: g.o, pos: Number(g.pos), color: g.color || Style.guide })
+            if (g && (g.o === "h" || g.o === "v") && isFinite(g.pos)) list.push({ o: g.o, pos: Number(g.pos), color: g.color || Style.guide })
         }
         guides = list
     }
     Component.onCompleted: refresh()
     onKeyChanged: refresh()
     Connections { target: mediaPool; function onViewStateChanged(changed) { if (changed === "" || changed === root.key) root.refresh() } }
-
-    // On the timeline's undo stack (Cmd+Z puts a dragged-off guide back);
-    // a guide's drag is one step.
     function save(list, label, mergeKey) {
-        if (!timeline.setViewStateUndoable(key, list.length > 0 ? list : null, label || qsTr("Guides"), mergeKey || ""))
-            refresh()
+        if (!timeline.setViewStateUndoable(key, list.length > 0 ? list : null, label || qsTr("Guides"), mergeKey || "")) refresh()
     }
     function addGuide(orientation, pos, color) {
         save(guides.concat([{ o: orientation, pos: Math.round(pos * 100) / 100, color: color || Style.guide }]))
@@ -75,10 +54,6 @@ Item {
         next[index] = Object.assign({}, next[index], changes)
         save(next)
     }
-
-    // View > Guide Templates: sets of guides kept as fractions of the
-    // frame, so a template fits any frame size. Premiere's own few, then
-    // the user's (Save Guides as Template), then .guides files to share.
     readonly property var builtInTemplates: {
         const w = frameW, h = frameH
         const third = (o, size) => [{ o: o, f: 1 / 3 }, { o: o, f: 2 / 3 }]
@@ -98,33 +73,26 @@ Item {
         const saved = prefs.guideTemplates
         const list = []
         for (let i = 0; saved && i < (saved.length || 0); ++i)
-            if (saved[i] && saved[i].name)
-                list.push({ name: String(saved[i].name), guides: Array.from(saved[i].guides || []) })
+            if (saved[i] && saved[i].name) list.push({ name: String(saved[i].name), guides: Array.from(saved[i].guides || []) })
         return list
     }
     readonly property var templates: builtInTemplates.concat(userTemplates)
-    function asFractions() {
-        return guides.map(g => ({ o: g.o, f: g.pos / (g.o === "v" ? frameW : frameH), color: g.color }))
-    }
+    function asFractions() { return guides.map(g => ({ o: g.o, f: g.pos / (g.o === "v" ? frameW : frameH), color: g.color })) }
     function fromFractions(list, color) {
         return Array.from(list || []).filter(g => g && (g.o === "h" || g.o === "v") && isFinite(g.f)).map(g => ({
             o: g.o, pos: Math.round(Math.max(0, Math.min(1, g.f)) * (g.o === "v" ? frameW : frameH) * 100) / 100,
             color: g.color || color || Style.guide }))
     }
-    // Replaces the guides, or adds to them.
     function applyTemplate(name, add) {
         const t = templates.find(t => t.name === name)
-        if (!t)
-            return false
+        if (!t) return false
         save((add ? guides : []).concat(fromFractions(t.guides)))
-        if (!prefs[prefix + "Guides"])
-            prefs.set(prefix + "Guides", true)
+        if (!prefs[prefix + "Guides"]) prefs.set(prefix + "Guides", true)
         return true
     }
     function saveTemplate(name) {
         name = String(name || "").trim()
-        if (!name || guides.length === 0)
-            return false
+        if (!name || guides.length === 0) return false
         const list = userTemplates.filter(t => t.name !== name)
         list.push({ name: name, guides: asFractions() })
         prefs.set("guideTemplates", list)
@@ -135,21 +103,15 @@ Item {
         return prefs.writeJsonFile(path, { format: "a1edit-guides", version: 1, frameWidth: frameW, frameHeight: frameH,
                                            guides: asFractions() })
     }
-    // A .guides file: its guides replace these; true when it had some.
     function importGuides(path) {
         const data = prefs.readJsonFile(path)
-        if (!data || !data.guides)
-            return false
+        if (!data || !data.guides) return false
         const list = fromFractions(data.guides)
-        if (list.length === 0)
-            return false
+        if (list.length === 0) return false
         save(list)
-        if (!prefs[prefix + "Guides"])
-            prefs.set(prefix + "Guides", true)
+        if (!prefs[prefix + "Guides"]) prefs.set(prefix + "Guides", true)
         return true
     }
-
-    // Screen and sequence coordinates.
     function toFrameX(x) { return (x - frame.x) / sx }
     function toFrameY(y) { return (y - frame.y) / s }
     function targets(orientation) {
@@ -161,26 +123,20 @@ Item {
                 list.push(orientation === "v" ? size / 2 + Math.round((t - size / 2) / gridStep) * gridStep : t)
         return list
     }
-    // The other video clips at the playhead, for snapMotion to line up with.
     function collectOthers(exceptId, frame) {
         const v = [], h = []
         for (const t of timeline.tracks) {
-            if (!t.video)
-                continue
+            if (!t.video) continue
             const id = timeline.clipAt(t.index, frame)
-            if (id <= 0 || id === exceptId)
-                continue
+            if (id <= 0 || id === exceptId) continue
             const b = timeline.clipBounds(id, frame, prefs.mediaScaling === "fit")
-            if (!b.valid || Math.abs(b.rotation || 0) > 0.01)
-                continue
+            if (!b.valid || Math.abs(b.rotation || 0) > 0.01) continue
             const box = shownBox(b)
             v.push(box.cx - box.hw, box.cx, box.cx + box.hw)
             h.push(box.cy - box.hh, box.cy, box.cy + box.hh)
         }
         others = { v: v, h: h }
     }
-    // A clip's box at Motion position (x, y), unturned: a graphic's hugs
-    // what it draws (clipBounds' bx, by, bw, bh), anything else is its frame.
     function shownBox(bounds, x, y) {
         const hugs = bounds.bw !== undefined
         return { cx: frameW / 2 + (x === undefined ? bounds.x || 0 : x) + (bounds.bx || 0),
@@ -191,10 +147,8 @@ Item {
         others = { v: [], h: [] }
         hits = []
     }
-    // The nearest target within six screen pixels, or the value as it was.
     function snapValue(orientation, value) {
-        if (!snapping)
-            return value
+        if (!snapping) return value
         let best = value, distance = 6 / Math.max(0.0001, s)
         for (const t of targets(orientation))
             if (Math.abs(t - value) < distance) {
@@ -203,13 +157,6 @@ Item {
             }
         return best
     }
-    // Motion x/y for a clip being dragged, nudged so an edge or its center
-    // lands on a guide or the frame's edges and center. Bounds come from
-    // timeline.clipBounds (center cx/cy and size w/h in sequence pixels).
-    // `free` (Ctrl held) moves without snapping; the lines still show when
-    // something lines up exactly.
-    // `graphic`: a title or shape, which Snap Graphics (the monitor's
-    // wrench, on by default) snaps even with Snap in Program Monitor off.
     function snapMotion(bounds, x, y, free, graphic) {
         const on = (snapping || (graphic === true && prefs.programSnapGraphics !== false)) && !free
         const snapAxis = (orientation, offset, center, half) => {
@@ -225,7 +172,6 @@ Item {
         }
         const box = shownBox(bounds, 0, 0)
         const out = Qt.point(snapAxis("v", x, box.cx, box.hw), snapAxis("h", y, box.cy, box.hh))
-        // Every edge or center sitting on a target, after the snap.
         const lines = []
         const mark = (orientation, values) => {
             for (const t of targets(orientation))
@@ -235,16 +181,10 @@ Item {
         const cx = box.cx + out.x, cy = box.cy + out.y, hw = box.hw, hh = box.hh
         mark("v", [cx - hw, cx, cx + hw])
         mark("h", [cy - hh, cy, cy + hh])
-        // Only when the lit lines change: a fresh array every pointer move
-        // rebuilt the alignment lines about 60 times a second.
         const same = lines.length === hits.length && lines.every((l, i) => l.o === hits[i].o && Math.abs(l.pos - hits[i].pos) < 0.5)
-        if (!same)
-            hits = lines
+        if (!same) hits = lines
         return out
     }
-
-    // Guides across the whole monitor, so they line up with things outside
-    // the frame too.
     Repeater {
         model: root.showGuides ? root.guides : []
         Item {
@@ -252,41 +192,27 @@ Item {
             required property var modelData
             required property int index
             readonly property bool vertical: modelData.o === "v"
-            // A 13 px strip to grab, the 1 px line drawn in its middle.
-            x: vertical ? root.frame.x + modelData.pos * root.sx - 6 : 0
-            y: vertical ? 0 : root.frame.y + modelData.pos * root.s - 6
-            width: vertical ? 13 : root.width
-            height: vertical ? root.height : 13
-            z: 2
+            x: vertical ? root.frame.x + modelData.pos * root.sx - 6 : 0; y: vertical ? 0 : root.frame.y + modelData.pos * root.s - 6
+            width: vertical ? 13 : root.width; height: vertical ? root.height : 13; z: 2
             Rectangle {
-                anchors.centerIn: parent
-                width: guide.vertical ? 1 : parent.width
-                height: guide.vertical ? parent.height : 1
-                color: guide.modelData.color || Style.guide
-                opacity: guideMouse.containsMouse || guideMouse.pressed ? 1 : 0.8
+                anchors.centerIn: parent; width: guide.vertical ? 1 : parent.width; height: guide.vertical ? parent.height : 1
+                color: guide.modelData.color || Style.guide; opacity: guideMouse.containsMouse || guideMouse.pressed ? 1 : 0.8
             }
             MouseArea {
-                id: guideMouse
-                anchors.fill: parent
-                enabled: !root.locked
-                hoverEnabled: true
-                preventStealing: true
+                id: guideMouse; anchors.fill: parent; enabled: !root.locked; hoverEnabled: true; preventStealing: true
                 cursorShape: guide.vertical ? Qt.SplitHCursor : Qt.SplitVCursor
                 onPositionChanged: (event) => {
-                    if (!pressed)
-                        return
+                    if (!pressed) return
                     const p = mapToItem(root, event.x, event.y)
                     const value = guide.vertical ? root.toFrameX(p.x) : root.toFrameY(p.y)
                     root.pending = { o: guide.modelData.o, pos: root.snapValue(guide.modelData.o, value), color: guide.modelData.color, index: guide.index }
                 }
-                onCanceled: root.pending = null // no phantom guide left behind
+                onCanceled: root.pending = null
                 onReleased: (event) => {
                     const p = mapToItem(root, event.x, event.y)
                     const moved = root.pending
                     root.pending = null
-                    if (!moved)
-                        return
-                    // Off the picture (or onto a ruler) takes it away.
+                    if (!moved) return
                     const off = guide.vertical ? p.x < root.frame.x || p.x > root.frame.x + root.frame.width || (root.rulers && p.x < root.rulerSize)
                                                : p.y < root.frame.y || p.y > root.frame.y + root.frame.height || (root.rulers && p.y < root.rulerSize)
                     if (off)
@@ -298,18 +224,8 @@ Item {
             }
         }
     }
-    // The grid, inside the frame.
     Canvas {
-        id: gridCanvas
-        visible: root.grid
-        x: root.frame.x
-        y: root.frame.y
-        // 1 x 1 while hidden: Qt repaints a Canvas whenever its size
-        // changes, shown or not, so hidden grids and rulers redrew on every
-        // panel and window resize step.
-        width: visible ? root.frame.width : 1
-        height: visible ? root.frame.height : 1
-        z: 1
+        id: gridCanvas; visible: root.grid; x: root.frame.x; y: root.frame.y; width: visible ? root.frame.width : 1; height: visible ? root.frame.height : 1; z: 1
         property real step: root.gridStep
         onStepChanged: requestPaint()
         onWidthChanged: requestPaint()
@@ -325,72 +241,44 @@ Item {
                 ctx.strokeStyle = Math.abs(t - root.frameH / 2) < 0.5 ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.2)"
                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
             }
-            // Columns from the center out, so the middle one is always there.
             const half = root.frameW / 2
             for (let k = -Math.floor(half / root.gridStep); k <= Math.floor(half / root.gridStep); ++k) {
                 const t = half + k * root.gridStep
-                if (t <= 0.5 || t >= root.frameW - 0.5)
-                    continue
+                if (t <= 0.5 || t >= root.frameW - 0.5) continue
                 const x = Math.round(t * sx) + 0.5
                 ctx.strokeStyle = k === 0 ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.2)"
                 ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
             }
         }
     }
-
-    // Alignment lines while a clip is dragged: wherever its edges or center
-    // meet the frame's, a guide's or another clip's.
     Repeater {
         model: root.hits
         Rectangle {
             required property var modelData
             readonly property bool vertical: modelData.o === "v"
-            x: vertical ? Math.round(root.frame.x + modelData.pos * root.sx) : 0
-            y: vertical ? 0 : Math.round(root.frame.y + modelData.pos * root.s)
-            width: vertical ? 1 : root.width
-            height: vertical ? root.height : 1
-            color: Style.guideAlign
-            z: 5
+            x: vertical ? Math.round(root.frame.x + modelData.pos * root.sx) : 0; y: vertical ? 0 : Math.round(root.frame.y + modelData.pos * root.s)
+            width: vertical ? 1 : root.width; height: vertical ? root.height : 1; color: Style.guideAlign; z: 5
         }
     }
-
-    // The guide being dragged, with its position.
     Rectangle {
-        visible: root.pending !== null
-        z: 3
+        visible: root.pending !== null; z: 3
         readonly property bool vertical: root.pending !== null && root.pending.o === "v"
-        x: vertical ? root.frame.x + root.pending.pos * root.sx : 0
-        y: vertical || root.pending === null ? 0 : root.frame.y + root.pending.pos * root.s
-        width: vertical ? 1 : root.width
-        height: vertical ? root.height : 1
-        color: root.pending && root.pending.color ? root.pending.color : Style.guide
+        x: vertical ? root.frame.x + root.pending.pos * root.sx : 0; y: vertical || root.pending === null ? 0 : root.frame.y + root.pending.pos * root.s
+        width: vertical ? 1 : root.width; height: vertical ? root.height : 1; color: root.pending && root.pending.color ? root.pending.color : Style.guide
         Rectangle {
-            x: parent.vertical ? 4 : 24
-            y: parent.vertical ? 24 : 4
-            width: posLabel.implicitWidth + 8
-            height: posLabel.implicitHeight + 4
-            color: Style.labelBack
+            x: parent.vertical ? 4 : 24; y: parent.vertical ? 24 : 4; width: posLabel.implicitWidth + 8; height: posLabel.implicitHeight + 4; color: Style.labelBack
             Text {
-                id: posLabel
-                anchors.centerIn: parent
-                text: root.pending ? qsTr("%1 px").arg(Math.round(root.pending.pos)) : ""
-                color: "white"
+                id: posLabel; anchors.centerIn: parent; text: root.pending ? qsTr("%1 px").arg(Math.round(root.pending.pos)) : ""; color: "white"
                 font.pixelSize: Style.small
             }
         }
     }
-
-    // Rulers along the top and left, in sequence pixels.
     component Ruler: Rectangle {
         id: ruler
         property bool vertical: false
-        color: Style.rulerBack
-        z: 4
+        color: Style.rulerBack; z: 4
         Canvas {
-            id: ticks
-            // 1 x 1 while hidden (see the grid): only shown rulers repaint.
-            width: visible ? parent.width : 1
-            height: visible ? parent.height : 1
+            id: ticks; width: visible ? parent.width : 1; height: visible ? parent.height : 1
             property rect frame: root.frame
             onFrameChanged: if (visible) requestPaint()
             onWidthChanged: if (visible) requestPaint()
@@ -400,8 +288,7 @@ Item {
                 const ctx = getContext("2d")
                 ctx.reset()
                 const s = ruler.vertical ? root.s : root.sx
-                if (s <= 0)
-                    return
+                if (s <= 0) return
                 const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]
                 const minor = steps.find(v => v * s >= 6) || 2000
                 const major = steps.find(v => v * s >= 64 && v % minor === 0) || minor * 10
@@ -431,25 +318,17 @@ Item {
                             ctx.rotate(-Math.PI / 2)
                             ctx.fillText(String(v), 0, 0)
                             ctx.restore()
-                        } else {
-                            ctx.fillText(String(v), at + 2, 9)
-                        }
+                        } else { ctx.fillText(String(v), at + 2, 9) }
                     }
                 }
                 ctx.stroke()
             }
         }
-        // Pull a guide out: the top ruler makes horizontal guides, the
-        // left one vertical guides.
         MouseArea {
-            anchors.fill: parent
-            enabled: !root.locked
-            preventStealing: true
-            cursorShape: ruler.vertical ? Qt.SplitHCursor : Qt.SplitVCursor
+            anchors.fill: parent; enabled: !root.locked; preventStealing: true; cursorShape: ruler.vertical ? Qt.SplitHCursor : Qt.SplitVCursor
             onPressed: if (!prefs[prefix + "Guides"]) prefs.set(prefix + "Guides", true)
             onPositionChanged: (event) => {
-                if (!pressed)
-                    return
+                if (!pressed) return
                 const p = mapToItem(root, event.x, event.y)
                 const o = ruler.vertical ? "v" : "h"
                 const value = ruler.vertical ? root.toFrameX(p.x) : root.toFrameY(p.y)
@@ -460,12 +339,10 @@ Item {
                 const p = mapToItem(root, event.x, event.y)
                 const made = root.pending
                 root.pending = null
-                if (!made)
-                    return
+                if (!made) return
                 const inside = ruler.vertical ? p.x >= root.frame.x && p.x <= root.frame.x + root.frame.width && p.x > root.rulerSize
                                               : p.y >= root.frame.y && p.y <= root.frame.y + root.frame.height && p.y > root.rulerSize
-                if (inside)
-                    root.addGuide(made.o, made.pos)
+                if (inside) root.addGuide(made.o, made.pos)
             }
         }
     }

@@ -1,28 +1,18 @@
 import QtQuick
-
-// The screen recording and workflow commands (zoom, auto zoom, effect
-// bypass, safe zones, the command palette), joined into Main.qml's command
-// registry so menus, shortcuts, the keymap and the palette all reach them.
 Item {
     id: screen
     required property var registry
     required property var toast
-    required property var host // the main window, for dialogs
+    required property var host
     property alias recorderDialog: recorderDialog
     property alias areaPicker: areaPickerLoader
     property alias commandPalette: paletteBox
-
-    // The clip a zoom command works on: a selected video clip under the
-    // playhead, else the first selected video clip.
     function target() {
         const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
-        // Only start and length are needed: the clip's own JSON part, not
-        // the full clip map with every effect and key.
         for (const id of ids) {
             const parts = timeline.clipJson(id)
             const c = parts.length > 0 ? JSON.parse(parts[0]) : null
-            if (c && program.position >= c.start && program.position < c.start + c.length)
-                return id
+            if (c && program.position >= c.start && program.position < c.start + c.length) return id
         }
         return ids.length > 0 ? ids[0] : 0
     }
@@ -30,7 +20,6 @@ Item {
         const id = target()
         return id && screenTools.hasZoom(id) ? id : 0
     }
-
     readonly property var list: [
         { id: "file.recordScreen", label: qsTr("Record Screen..."), category: qsTr("File"), keys: [],
           enabled: () => screenRecorder.available, run: () => recorderDialog.open() },
@@ -65,7 +54,6 @@ Item {
         { id: "screen.removeClickSounds", label: qsTr("Remove Click Sounds"), category: qsTr("Clip"), keys: [],
           enabled: () => screen.target() > 0 && screenTools.hasClickSounds(screen.target()),
           run: () => screenTools.removeClickSounds(screen.target()) },
-        // Off unless asked for: a voice-over recording rarely wants clicks.
         { id: "screen.lookClickSounds", label: qsTr("Screen Recording Look Adds Click Sounds"), category: qsTr("Clip"), keys: [],
           checked: () => prefs.screenLookClickSounds === true,
           run: () => prefs.set("screenLookClickSounds", prefs.screenLookClickSounds !== true) },
@@ -78,12 +66,10 @@ Item {
               if (screenTools.hasSidecar(id)) {
                   timeline.addEffect([id], "cursorFx")
                   screenTools.autoZoomFromClicks(id)
-                  if (prefs.screenLookClickSounds === true)
-                      screenTools.addClickSounds(id)
+                  if (prefs.screenLookClickSounds === true) screenTools.addClickSounds(id)
               }
               timeline.endGesture()
-              if (!screenTools.hasSidecar(id))
-                  screenTools.autoZoomFromMotion(id)
+              if (!screenTools.hasSidecar(id)) screenTools.autoZoomFromMotion(id)
           } },
         { id: "screen.bypassEffects", label: qsTr("Bypass All Effects"), category: qsTr("Clip"), keys: ["Ctrl+Alt+B"],
           enabled: () => timeline.selection.length > 0,
@@ -96,39 +82,21 @@ Item {
         { id: "view.safeZoneReels", label: qsTr("Safe Zones: Instagram Reels"), category: qsTr("View"), keys: [], checked: () => prefs.screenSafeZone === "reels", run: () => prefs.set("screenSafeZone", "reels") },
         { id: "view.safeZoneTiktok", label: qsTr("Safe Zones: TikTok"), category: qsTr("View"), keys: [], checked: () => prefs.screenSafeZone === "tiktok", run: () => prefs.set("screenSafeZone", "tiktok") }
     ]
-
-    // A zoom being edited ends when its clip goes away.
     Connections {
         target: screenTools
         function onChanged() {
             const e = screenTools.editing
-            if (e.clipId > 0 && !screenTools.hasZoom(e.clipId))
-                screenTools.editing = { clipId: 0, index: -1 }
+            if (e.clipId > 0 && !screenTools.hasZoom(e.clipId)) screenTools.editing = { clipId: 0, index: -1 }
         }
     }
     Connections {
         target: screenTools
-        function onAutoZoomDone(clipId, count) {
-            screen.toast.show(count > 0 ? qsTr("Added %n zoom(s)", "", count) : qsTr("Found nothing to zoom on"))
-        }
+        function onAutoZoomDone(clipId, count) { screen.toast.show(count > 0 ? qsTr("Added %n zoom(s)", "", count) : qsTr("Found nothing to zoom on")) }
     }
-
-    RecorderDialog {
-        id: recorderDialog
-        transientParent: screen.host
-    }
-
-    // Record Screen's area picker, only while it is asked for.
+    RecorderDialog { id: recorderDialog; transientParent: screen.host }
     Loader {
-        id: areaPickerLoader
-        objectName: "areaPickerLoader"
-        active: screenRecorder.state === "area"
+        id: areaPickerLoader; objectName: "areaPickerLoader"; active: screenRecorder.state === "area"
         sourceComponent: AreaPicker {}
     }
-
-    CommandPalette {
-        id: paletteBox
-        objectName: "commandPalette"
-        registry: screen.registry
-    }
+    CommandPalette { id: paletteBox; objectName: "commandPalette"; registry: screen.registry }
 }

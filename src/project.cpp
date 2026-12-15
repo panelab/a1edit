@@ -5,10 +5,8 @@
 #include "parallel.h"
 #include "mediainfo.h"
 #include "compositor.h"
-
 #include "mediapool.h"
 #include "timeline.h"
-
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -36,302 +34,196 @@
 #include <QtConcurrent/QtConcurrentMap>
 #include <QtConcurrent/QtConcurrentRun>
 #include <optional>
-
 namespace {
 constexpr int kFormatVersion = 2;
 }
 
 Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirectory, QObject *parent)
-    : QObject(parent), m_pool(pool), m_timeline(timeline),
-      m_stateDirectory(!stateDirectory.isEmpty() ? stateDirectory
-                       : apppaths::writable(QStandardPaths::GenericStateLocation) + "/a1edit")
-{
+    : QObject(parent), m_pool(pool), m_timeline(timeline), m_stateDirectory(!stateDirectory.isEmpty() ? stateDirectory
+                       : apppaths::writable(QStandardPaths::GenericStateLocation) + "/a1edit") {
     connect(m_pool, &MediaPool::edited, this, [this] {
         const bool was = dirty();
-        m_mediaDirty = true;
-        ++m_mediaEdits;
-        if (!was)
-            emit dirtyChanged();
+        m_mediaDirty = true; ++m_mediaEdits;
+        if (!was) emit dirtyChanged();
     });
     connect(m_timeline->undoStack(), &QUndoStack::cleanChanged, this, &Project::dirtyChanged);
     connect(m_timeline, &Timeline::viewEdited, this, [this] {
-        if (!m_mediaDirty) {
-            m_mediaDirty = true;
-            ++m_mediaEdits;
-            emit dirtyChanged();
-        }
+        if (!m_mediaDirty) { m_mediaDirty = true; ++m_mediaEdits; emit dirtyChanged(); }
     });
-
-    // Each running A1Edit holds a lock beside its autosave. An autosave
-    // whose lock is free (its process is gone) is a crash to recover from;
-    // QLockFile tells live from stale on Linux, macOS and Windows alike.
     QDir().mkpath(m_stateDirectory);
     const QDir directory(m_stateDirectory);
     const qint64 pid = QCoreApplication::applicationPid();
-    m_lock = std::make_unique<QLockFile>(directory.filePath(QString("session-%1.lock").arg(pid)));
-    m_lock->setStaleLockTime(0);
-    // Without a lock (an unwritable state folder) another window would take
-    // this session's auto-save for a crash and recover (and delete) it: the
-    // auto-save then goes under a name crash recovery doesn't look at.
+    m_lock = std::make_unique<QLockFile>(directory.filePath(QString("session-%1.lock").arg(pid))); m_lock->setStaleLockTime(0);
     const bool locked = m_lock->tryLock(0);
     QDateTime newest;
     for (const QFileInfo &file : directory.entryInfoList({"autosave-*.a1edit"}, QDir::Files)) {
         const QString other = file.completeBaseName().section('-', 1);
-        if (other.toLongLong() == pid)
-            continue;
+        if (other.toLongLong() == pid) continue;
         QLockFile probe(directory.filePath(QString("session-%1.lock").arg(other)));
         probe.setStaleLockTime(0);
-        if (!probe.tryLock(0))
-            continue; // still running
+        if (!probe.tryLock(0)) continue;
         probe.unlock();
 #ifdef Q_OS_LINUX
-        if (QFileInfo::exists("/proc/" + other))
-            continue; // running, even if it predates session locks
+        if (QFileInfo::exists("/proc/" + other)) continue;
 #endif
         if (!newest.isValid() || file.lastModified() > newest) {
-            newest = file.lastModified();
-            m_recoveryFile = file.absoluteFilePath();
-            m_recoveryModified = newest;
+            newest = file.lastModified(); m_recoveryFile = file.absoluteFilePath(); m_recoveryModified = newest;
         }
     }
     m_autosaveFile = directory.filePath(QString(locked ? "autosave-%1.a1edit" : "unlocked-session-%1.a1edit").arg(pid));
-
-    m_retryTimer.setInterval(2000);
-    m_retryTimer.setSingleShot(true);
-    connect(&m_retryTimer, &QTimer::timeout, this, &Project::saveVersion);
+    m_retryTimer.setInterval(2000); m_retryTimer.setSingleShot(true); connect(&m_retryTimer, &QTimer::timeout, this, &Project::saveVersion);
     m_autosaveTimer.setInterval(30'000);
-    connect(&m_autosaveTimer, &QTimer::timeout, this, &Project::autosave);
-    m_autosaveTimer.start();
+    connect(&m_autosaveTimer, &QTimer::timeout, this, &Project::autosave); m_autosaveTimer.start();
 }
 
-Project::~Project()
-{
-    // A clean exit leaves nothing to recover, once a write in flight ends.
-    m_background.waitForFinished();
-    QFile::remove(m_autosaveFile);
-}
+Project::~Project() { m_background.waitForFinished(); QFile::remove(m_autosaveFile); }
 
-void Project::runInBackground(std::function<void()> work)
-{
-    m_background = QtConcurrent::run(std::move(work));
-}
+void Project::runInBackground(std::function<void()> work) { m_background = QtConcurrent::run(std::move(work)); }
 
-QString Project::title() const
-{
-    // Worked out once per path (the window title binds it).
+QString Project::title() const {
     if (m_titleFor != m_path || m_title.isEmpty()) {
-        m_titleFor = m_path;
-        m_title = m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).completeBaseName();
+        m_titleFor = m_path; m_title = m_path.isEmpty() ? tr("Untitled") : QFileInfo(m_path).completeBaseName();
     }
     return m_title;
 }
 
-bool Project::dirty() const
-{
-    return m_mediaDirty || !m_timeline->undoStack()->isClean();
-}
+bool Project::dirty() const { return m_mediaDirty || !m_timeline->undoStack()->isClean(); }
 
-QString Project::recoveryTime() const
-{
-    // The time found when the recovery file was picked: no stat per read.
-    if (m_recoveryFile.isEmpty())
-        return {};
+QString Project::recoveryTime() const {
+    if (m_recoveryFile.isEmpty()) return {};
     return QLocale().toString(m_recoveryModified, QLocale::ShortFormat);
 }
 
-bool Project::isProjectFile(const QString &path)
-{
-    return path.endsWith(".a1edit", Qt::CaseInsensitive);
-}
+bool Project::isProjectFile(const QString &path) { return path.endsWith(".a1edit", Qt::CaseInsensitive); }
 
-TimelineState Project::Document::state() const
-{
+TimelineState Project::Document::state() const {
     for (const SequenceEntry &entry : sequences)
-        if (entry.id == active)
-            return entry.state;
+        if (entry.id == active) return entry.state;
     return sequences.isEmpty() ? TimelineState::makeDefault() : sequences.first().state;
 }
 
-Project::Document Project::document() const
-{
-    Document document;
-    document.media = m_pool->paths();
-    document.marks = m_pool->marks();
-    document.sequences = m_timeline->library();
-    document.active = m_timeline->activeSequence();
-    document.open = m_timeline->openIds();
-    document.organization = m_pool->organization();
-    // Shared whole (a lookup per media file here before): toJson, on the
-    // writer's thread, only reads the entries of the files it writes.
-    document.history = m_history;
-    document.settings = QJsonObject::fromVariantMap(m_settings);
-    document.extra = m_unknownExtra;
+Project::Document Project::document() const {
+    Document document; document.media = m_pool->paths(); document.marks = m_pool->marks(); document.sequences = m_timeline->library();
+    document.active = m_timeline->activeSequence(); document.open = m_timeline->openIds();
+    document.organization = m_pool->organization(); document.history = m_history;
+    document.settings = QJsonObject::fromVariantMap(m_settings); document.extra = m_unknownExtra;
     for (const Section &section : m_sections)
-        if (const QJsonValue value = section.save(); !value.isUndefined() && !value.isNull())
-            document.extra.insert(section.key, value);
+        if (const QJsonValue value = section.save(); !value.isUndefined() && !value.isNull()) document.extra.insert(section.key, value);
     return document;
 }
 
-void Project::addSection(const QString &key, std::function<QJsonValue()> save, std::function<void(const QJsonValue &)> load)
-{
+void Project::addSection(const QString &key, std::function<QJsonValue()> save, std::function<void(const QJsonValue &)> load) {
     m_sections.append({key, std::move(save), std::move(load)});
 }
 
-void Project::loadSections(const QJsonObject &extra)
-{
-    for (const Section &section : m_sections)
-        section.load(extra.value(section.key));
-    // Keys nothing here reads (a newer build's, a feature not in this one)
-    // are kept and written back, not dropped by the next save.
+void Project::loadSections(const QJsonObject &extra) {
+    for (const Section &section : m_sections) section.load(extra.value(section.key));
     m_unknownExtra = extra;
-    for (const Section &section : m_sections)
-        m_unknownExtra.remove(section.key);
+    for (const Section &section : m_sections) m_unknownExtra.remove(section.key);
 }
 
-void Project::markChanged()
-{
+void Project::markChanged() {
     const bool was = dirty();
-    m_mediaDirty = true;
-    ++m_mediaEdits;
-    if (!was)
-        emit dirtyChanged();
+    m_mediaDirty = true; ++m_mediaEdits;
+    if (!was) emit dirtyChanged();
 }
 
 bool Project::writeFile(const QString &path, const QStringList &media,
-                        const QHash<QString, QPair<qint64, qint64>> &marks, const TimelineState &state, QString *error)
-{
-    Document document;
-    document.media = media;
-    document.marks = marks;
-    document.sequences = {{1, QStringLiteral("Sequence 01"), state}};
-    document.active = 1;
-    document.open = {1};
+                        const QHash<QString, QPair<qint64, qint64>> &marks, const TimelineState &state, QString *error) {
+    Document document; document.media = media; document.marks = marks; document.sequences = {{1, QStringLiteral("Sequence 01"), state}};
+    document.active = 1; document.open = {1};
     return writeFile(path, document, error);
 }
 
-QJsonObject Project::toJson(const QString &path, const Document &document)
-{
-    // Each file is stored absolute and relative to the project, so moving
-    // the project folder together with its media keeps everything linked.
+QJsonObject Project::toJson(const QString &path, const Document &document) {
     const QDir base = QFileInfo(path).absoluteDir();
     QJsonArray mediaArray;
     for (const QString &file : document.media) {
         const auto mark = document.marks.value(file, {-1, -1});
         QJsonObject entry{{"path", file}, {"relative", base.relativeFilePath(file)},
                           {"in", double(mark.first)}, {"out", double(mark.second)}};
-        if (const QStringList earlier = document.history.value(file); !earlier.isEmpty())
-            entry.insert("history", QJsonArray::fromStringList(earlier));
+        if (const QStringList earlier = document.history.value(file); !earlier.isEmpty()) entry.insert("history", QJsonArray::fromStringList(earlier));
         mediaArray.append(entry);
     }
     QJsonArray sequenceArray;
     for (const SequenceEntry &entry : document.sequences)
         sequenceArray.append(QJsonObject{{"id", entry.id}, {"name", entry.name}, {"sequence", entry.state.toJson()}});
     QJsonArray openArray;
-    for (const int id : document.open)
-        openArray.append(id);
+    for (const int id : document.open) openArray.append(id);
     QJsonObject root{{"app", "a1edit"},
-                     {"version", kFormatVersion},
-                     {"media", mediaArray},
-                     {"sequences", sequenceArray},
-                     {"activeSequence", document.active},
-                     {"openSequences", openArray},
-                     {"organization", document.organization},
-                     {"settings", document.settings}};
+                     {"version", kFormatVersion}, {"media", mediaArray}, {"sequences", sequenceArray}, {"activeSequence", document.active},
+                     {"openSequences", openArray}, {"organization", document.organization}, {"settings", document.settings}};
     for (auto it = document.extra.begin(); it != document.extra.end(); ++it)
-        if (!root.contains(it.key()))
-            root.insert(it.key(), it.value());
+        if (!root.contains(it.key())) root.insert(it.key(), it.value());
     return root;
 }
 
-bool Project::writeFile(const QString &path, const Document &document, QString *error, bool compact)
-{
+bool Project::writeFile(const QString &path, const Document &document, QString *error, bool compact) {
     const QJsonObject root = toJson(path, document);
-
-    // QSaveFile writes beside the target and renames over it, so a crash
-    // mid-save never leaves half a project.
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        if (error)
-            *error = file.errorString();
+        if (error) *error = file.errorString();
         return false;
     }
     file.write(QJsonDocument(root).toJson(compact ? QJsonDocument::Compact : QJsonDocument::Indented));
     if (!file.commit()) {
-        if (error)
-            *error = file.errorString();
+        if (error) *error = file.errorString();
         return false;
     }
     return true;
 }
 
 static QStringList defaultMountRoots();
-
-bool Project::readFile(const QString &path, Document *document, QString *error)
-{
+bool Project::readFile(const QString &path, Document *document, QString *error) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = file.errorString();
+        if (error) *error = file.errorString();
         return false;
     }
     if (file.size() > 256 * 1024 * 1024) {
-        if (error)
-            *error = QCoreApplication::translate("Project", "The file is too large to be a project.");
+        if (error) *error = QCoreApplication::translate("Project", "The file is too large to be a project.");
         return false;
     }
     QJsonParseError parse{};
     const QJsonObject root = QJsonDocument::fromJson(file.readAll(), &parse).object();
     if (parse.error != QJsonParseError::NoError || root.value("app").toString() != "a1edit") {
-        if (error)
-            *error = QCoreApplication::translate("Project", "This isn't a A1Edit project.");
+        if (error) *error = QCoreApplication::translate("Project", "This isn't a A1Edit project.");
         return false;
     }
     if (root.value("version").toInt() > kFormatVersion) {
-        if (error)
-            *error = QCoreApplication::translate("Project", "This project was saved by a newer A1Edit.");
+        if (error) *error = QCoreApplication::translate("Project", "This project was saved by a newer A1Edit.");
         return false;
     }
     *document = Document{};
     const QDir base = QFileInfo(path).absoluteDir();
     const QStringList mountRoots = defaultMountRoots();
-    // Mounted volumes, listed once and only when a file is missing.
     std::optional<QStringList> mounted;
     auto volumes = [&]() -> const QStringList & {
         if (!mounted) {
             mounted = QStringList();
             for (const QString &root : mountRoots)
-                for (const QString &name : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
-                    mounted->append(root + "/" + name);
+                for (const QString &name : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) mounted->append(root + "/" + name);
         }
         return *mounted;
     };
-    // Stills made from PSD layers live in the cache folder of whoever made
-    // them; on another machine or user that path is missing (and often not
-    // writable), so they're made again under this cache folder instead.
     QHash<QString, QString> layeredMoves;
     {
         const QString cache = Compositor::cacheDirectoryPath();
         const QJsonObject layered = root.value("organization").toObject().value("layered").toObject();
         for (auto it = layered.begin(); it != layered.end(); ++it) {
             const QString still = it.key();
-            if (still.startsWith(cache + "/") || QFileInfo::exists(still))
-                continue;
+            if (still.startsWith(cache + "/") || QFileInfo::exists(still)) continue;
             const QFileInfo info(still);
             layeredMoves.insert(still, cache + "/Layered Files/" + info.dir().dirName() + "/" + info.fileName());
         }
-        for (auto it = layeredMoves.cbegin(); it != layeredMoves.cend(); ++it)
-            document->relocated.insert(it.key(), it.value());
+        for (auto it = layeredMoves.cbegin(); it != layeredMoves.cend(); ++it) document->relocated.insert(it.key(), it.value());
     }
-    QSet<QString> listed; // document->media as a set (contains() per entry was O(n^2))
-    // Whether each candidate's folder is there, asked once per folder: 300
-    // offline files on a dead mount were thousands of stats, each waiting
-    // on the network, where one per folder says "not here".
+    QSet<QString> listed;
     QHash<QString, bool> folderThere;
     const auto inLiveFolder = [&folderThere](const QString &path) {
         const QString folder = QFileInfo(path).absolutePath();
         auto it = folderThere.constFind(folder);
-        if (it == folderThere.constEnd())
-            it = folderThere.insert(folder, QFileInfo(folder).isDir());
+        if (it == folderThere.constEnd()) it = folderThere.insert(folder, QFileInfo(folder).isDir());
         return *it;
     };
     for (const QJsonValue value : root.value("media").toArray()) {
@@ -341,202 +233,120 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         const QString relative = object.value("relative").toString();
         QStringList earlier;
         for (const QJsonValue p : object.value("history").toArray())
-            if (const QString e = p.toString(); !e.isEmpty() && e != media && earlier.size() < 2)
-                earlier.append(e);
-        // An image sequence is "there" when its run has stills (a pattern
-        // path itself never exists as a file).
+            if (const QString e = p.toString(); !e.isEmpty() && e != media && earlier.size() < 2) earlier.append(e);
         const bool pattern = imageseq::isPattern(media);
         const auto present = [pattern, &inLiveFolder](const QString &path) {
-            if (!inLiveFolder(path))
-                return false;
+            if (!inLiveFolder(path)) return false;
             return pattern ? !imageseq::scan(path)->files.isEmpty() : QFileInfo(path).isFile();
         };
         if (!media.isEmpty() && !(pattern ? present(media) : QFileInfo::exists(media))) {
-            // Next to the project as it was, then where it lived before,
-            // then the same path on this system's mounts.
             QStringList tries;
-            if (!relative.isEmpty())
-                tries.append(base.filePath(relative));
-            tries += earlier;
-            tries += crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes());
+            if (!relative.isEmpty()) tries.append(base.filePath(relative));
+            tries += earlier; tries += crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes());
             for (const QString &candidate : std::as_const(tries))
                 if (present(candidate)) {
                     const QString found = QFileInfo(candidate).absoluteFilePath();
-                    document->relocated.insert(media, found);
-                    earlier.removeAll(found);
-                    earlier.prepend(media);
-                    media = found;
-                    break;
+                    document->relocated.insert(media, found); earlier.removeAll(found); earlier.prepend(media); media = found; break;
                 }
         }
-        if (media.isEmpty() || listed.contains(media))
-            continue;
-        if (!earlier.isEmpty())
-            document->history.insert(media, earlier.mid(0, 2));
-        document->media.append(media);
-        listed.insert(media);
+        if (media.isEmpty() || listed.contains(media)) continue;
+        if (!earlier.isEmpty()) document->history.insert(media, earlier.mid(0, 2));
+        document->media.append(media); listed.insert(media);
         const qint64 in = qint64(object.value("in").toDouble(-1)), out = qint64(object.value("out").toDouble(-1));
-        if (in >= 0 || out >= 0)
-            document->marks.insert(media, {in, out});
+        if (in >= 0 || out >= 0) document->marks.insert(media, {in, out});
     }
     QString sequenceError;
     if (root.contains("sequences")) {
         QSet<int> ids;
         for (const QJsonValue value : root.value("sequences").toArray()) {
             const QJsonObject object = value.toObject();
-            SequenceEntry entry;
-            entry.id = object.value("id").toInt();
-            entry.name = object.value("name").toString().left(80);
-            // Each entry's own error: one malformed sequence mustn't skip
-            // the good ones after it (the next save would drop them).
+            SequenceEntry entry; entry.id = object.value("id").toInt(); entry.name = object.value("name").toString().left(80);
             QString entryError;
             entry.state = TimelineState::fromJson(object.value("sequence").toObject(), &entryError);
-            if (!entryError.isEmpty() && sequenceError.isEmpty())
-                sequenceError = entryError;
-            if (entry.id <= 0 || ids.contains(entry.id) || !entryError.isEmpty())
-                continue;
-            ids.insert(entry.id);
-            document->sequences.append(entry);
+            if (!entryError.isEmpty() && sequenceError.isEmpty()) sequenceError = entryError;
+            if (entry.id <= 0 || ids.contains(entry.id) || !entryError.isEmpty()) continue;
+            ids.insert(entry.id); document->sequences.append(entry);
         }
         document->active = root.value("activeSequence").toInt();
-        for (const QJsonValue value : root.value("openSequences").toArray())
-            document->open.append(value.toInt());
+        for (const QJsonValue value : root.value("openSequences").toArray()) document->open.append(value.toInt());
     } else {
-        // Version 1: a single sequence.
-        SequenceEntry entry{1, QStringLiteral("Sequence 01"),
-                            TimelineState::fromJson(root.value("sequence").toObject(), &sequenceError)};
-        if (sequenceError.isEmpty())
-            document->sequences.append(entry);
+        SequenceEntry entry{1, QStringLiteral("Sequence 01"), TimelineState::fromJson(root.value("sequence").toObject(), &sequenceError)};
+        if (sequenceError.isEmpty()) document->sequences.append(entry);
         document->active = 1;
     }
     if (document->sequences.isEmpty()) {
-        if (error)
-            *error = sequenceError.isEmpty() ? QCoreApplication::translate("Project", "The project has no sequence.") : sequenceError;
+        if (error) *error = sequenceError.isEmpty() ? QCoreApplication::translate("Project", "The project has no sequence.") : sequenceError;
         return false;
     }
-    // Clips follow media found next to the project; clips whose media isn't
-    // in the bin still play (or show offline), and the bin lists them.
     for (SequenceEntry &entry : document->sequences)
         for (Clip &clip : entry.state.clips) {
-            if (clip.kind != "media")
-                continue;
-            if (document->relocated.contains(clip.path))
-                clip.path = document->relocated.value(clip.path);
-            if (!listed.contains(clip.path)) {
-                listed.insert(clip.path);
-                document->media.append(clip.path);
-            }
+            if (clip.kind != "media") continue;
+            if (document->relocated.contains(clip.path)) clip.path = document->relocated.value(clip.path);
+            if (!listed.contains(clip.path)) { listed.insert(clip.path); document->media.append(clip.path); }
         }
     document->organization = MediaPool::remapOrganization(root.value("organization").toObject(), document->relocated);
     document->settings = root.value("settings").toObject();
-    static const QSet<QString> known{"app", "version", "media", "sequences", "sequence", "activeSequence",
-                                     "openSequences", "organization", "settings"};
+    static const QSet<QString> known{"app", "version", "media", "sequences", "sequence", "activeSequence", "openSequences", "organization", "settings"};
     for (auto it = root.begin(); it != root.end(); ++it)
-        if (!known.contains(it.key()))
-            document->extra.insert(it.key(), it.value());
+        if (!known.contains(it.key())) document->extra.insert(it.key(), it.value());
     return true;
 }
 
-QString Project::recordingsFolder() const
-{
-    // Scratch Disks > Captured Audio.
+QString Project::recordingsFolder() const {
     const QString choice = m_settings.value("scratchCapturedAudio").toString();
-    if (choice == "project" && m_path.isEmpty())
-        return apppaths::writable(QStandardPaths::MusicLocation) + "/A1Edit Recordings";
+    if (choice == "project" && m_path.isEmpty()) return apppaths::writable(QStandardPaths::MusicLocation) + "/A1Edit Recordings";
     return scratchFolder("capturedAudio");
 }
 
-QVariantMap Project::defaultSettings()
-{
+QVariantMap Project::defaultSettings() {
     return {
-        // General
-        {"videoDisplayFormat", "timecode"}, // timecode, frames, feet16, feet35
-        {"audioDisplayFormat", "samples"},  // samples, ms
-        {"titleSafeH", 20.0}, {"titleSafeV", 20.0},
-        {"actionSafeH", 10.0}, {"actionSafeV", 10.0},
-        {"previewCache", "none"},           // none, or "memory": rendered frames kept while playing
-        // Color
-        {"hdrGraphicsWhite", 203},          // nits: 100, 203 or 300
-        {"lutInterpolation", "tetrahedral"}, // tetrahedral or trilinear
-        {"viewerGamma", 2.4},               // 2.4 broadcast, 2.2 web, 1.96 QuickTime
-        {"colorManageLogRaw", false},
-        {"colorManagementOff", false},
-        {"colorSpaceAwareEffects", false},
-        // Scratch Disks: "project", "documents", "cache" or a folder
-        {"scratchCapturedVideo", "project"},
-        {"scratchCapturedAudio", "project"},
-        {"scratchVideoPreviews", "cache"},
-        {"scratchAudioPreviews", "cache"},
-        {"scratchAutoSave", "project"},
-        {"scratchTemplates", "documents"},
-        // Ingest Settings
-        {"ingestEnabled", false},
-        {"ingestMode", "copy"},             // copy, transcode, proxy, copyProxy
-        {"ingestDestination", "project"},   // "project", "documents" or a folder
-        {"ingestPreset", "prores422"},      // for Transcode: prores422, proresLt, dnxhr, h264
-        // Transcription: names given to speakers ({"1": "Ana"}) and the
-        // words whisper should know (names, product terms).
-        {"speakerNames", QVariantMap()},
+        {"videoDisplayFormat", "timecode"}, {"audioDisplayFormat", "samples"},
+        {"titleSafeH", 20.0}, {"titleSafeV", 20.0}, {"actionSafeH", 10.0}, {"actionSafeV", 10.0}, {"previewCache", "none"}, {"hdrGraphicsWhite", 203},
+        {"lutInterpolation", "tetrahedral"}, {"viewerGamma", 2.4}, {"colorManageLogRaw", false}, {"colorManagementOff", false},
+        {"colorSpaceAwareEffects", false}, {"scratchCapturedVideo", "project"}, {"scratchCapturedAudio", "project"}, {"scratchVideoPreviews", "cache"},
+        {"scratchAudioPreviews", "cache"}, {"scratchAutoSave", "project"}, {"scratchTemplates", "documents"}, {"ingestEnabled", false},
+        {"ingestMode", "copy"}, {"ingestDestination", "project"}, {"ingestPreset", "prores422"}, {"speakerNames", QVariantMap()},
         {"transcriptVocabulary", QString()},
     };
 }
 
-void Project::applySettings(const QJsonObject &saved)
-{
+void Project::applySettings(const QJsonObject &saved) {
     QVariantMap next = defaultSettings();
     for (auto it = saved.begin(); it != saved.end(); ++it)
-        if (next.contains(it.key()))
-            next.insert(it.key(), it.value().toVariant());
-    if (next == m_settings)
-        return;
-    m_settings = next;
-    emit settingsChanged();
+        if (next.contains(it.key())) next.insert(it.key(), it.value().toVariant());
+    if (next == m_settings) return;
+    m_settings = next; emit settingsChanged();
 }
 
-void Project::setSettings(const QVariantMap &values)
-{
+void Project::setSettings(const QVariantMap &values) {
     QVariantMap next = m_settings;
     for (auto it = values.begin(); it != values.end(); ++it)
-        if (next.contains(it.key()))
-            next.insert(it.key(), it.value());
-    if (next == m_settings)
-        return;
-    m_settings = next;
-    emit settingsChanged();
+        if (next.contains(it.key())) next.insert(it.key(), it.value());
+    if (next == m_settings) return;
+    m_settings = next; emit settingsChanged();
     const bool was = dirty();
-    m_mediaDirty = true;
-    ++m_mediaEdits;
-    if (!was)
-        emit dirtyChanged();
+    m_mediaDirty = true; ++m_mediaEdits;
+    if (!was) emit dirtyChanged();
 }
 
-QVariantMap Project::pasteClipboard(int binId)
-{
+QVariantMap Project::pasteClipboard(int binId) {
     QClipboard *clip = QGuiApplication::clipboard();
-    if (!clip)
-        return {{"kind", QStringLiteral("none")}};
+    if (!clip) return {{"kind", QStringLiteral("none")}};
     const QMimeData *mime = clip->mimeData();
-    if (!mime)
-        return {{"kind", QStringLiteral("none")}};
-    // 1) Local file URLs copied in Finder / Explorer / file manager (#82).
+    if (!mime) return {{"kind", QStringLiteral("none")}};
     if (mime->hasUrls()) {
         QVariantList vpaths;
         QStringList paths;
         for (const QUrl &url : mime->urls()) {
-            if (!url.isLocalFile())
-                continue;
+            if (!url.isLocalFile()) continue;
             const QString local = url.toLocalFile();
-            if (QFileInfo::exists(local)) {
-                paths.append(local);
-                vpaths.append(local);
-            }
+            if (QFileInfo::exists(local)) { paths.append(local); vpaths.append(local); }
         }
         if (!vpaths.isEmpty()) {
             m_pool->importFiles(vpaths, binId);
             return {{"kind", QStringLiteral("files")}, {"paths", paths}, {"path", paths.first()}};
         }
     }
-    // 2) Image on the clipboard -> save as PNG in <project>/Pasted/ and import (#82).
     if (mime->hasImage()) {
         const QImage img = qvariant_cast<QImage>(mime->imageData());
         if (!img.isNull()) {
@@ -546,8 +356,7 @@ QVariantMap Project::pasteClipboard(int binId)
             QDir().mkpath(dir);
             const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm.ss"));
             QString outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(".png");
-            for (int n = 2; QFileInfo::exists(outPath); ++n)
-                outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(" (%1).png").arg(n);
+            for (int n = 2; QFileInfo::exists(outPath); ++n) outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(" (%1).png").arg(n);
             if (img.save(outPath, "PNG")) {
                 m_pool->importFiles(QVariantList{outPath}, binId);
                 return {{"kind", QStringLiteral("image")}, {"path", outPath}};
@@ -557,97 +366,62 @@ QVariantMap Project::pasteClipboard(int binId)
     return {{"kind", QStringLiteral("none")}};
 }
 
-QString Project::scratchFolder(const QString &kind) const
-{
+QString Project::scratchFolder(const QString &kind) const {
     static const QHash<QString, QString> keys{{"capturedVideo", "scratchCapturedVideo"}, {"capturedAudio", "scratchCapturedAudio"},
                                               {"videoPreviews", "scratchVideoPreviews"}, {"audioPreviews", "scratchAudioPreviews"},
-                                              {"autoSave", "scratchAutoSave"}, {"templates", "scratchTemplates"},
-                                              {"ingest", "ingestDestination"}};
+                                              {"autoSave", "scratchAutoSave"}, {"templates", "scratchTemplates"}, {"ingest", "ingestDestination"}};
     static const QHash<QString, QString> names{{"capturedVideo", "Captured Video"}, {"capturedAudio", "Audio Recordings"},
                                                {"videoPreviews", "A1Edit Video Previews"}, {"audioPreviews", "A1Edit Audio Previews"},
-                                               {"autoSave", "A1Edit Auto-Save"}, {"templates", "Motion Graphics Template Media"},
-                                               {"ingest", "Ingested Media"}};
+                                               {"autoSave", "A1Edit Auto-Save"}, {"templates", "Motion Graphics Template Media"}, {"ingest", "Ingested Media"}};
     const QString choice = m_settings.value(keys.value(kind)).toString();
     const QString name = names.value(kind, kind);
     const QString cache = apppaths::writable(QStandardPaths::GenericCacheLocation) + "/a1edit";
-    if (choice == "documents")
-        return apppaths::writable(QStandardPaths::DocumentsLocation) + "/A1Edit/" + name;
+    if (choice == "documents") return apppaths::writable(QStandardPaths::DocumentsLocation) + "/A1Edit/" + name;
     if (choice == "cache" || choice.isEmpty() || (choice == "project" && m_path.isEmpty())) {
-        // The media cache folder (Preferences) holds previews by default,
-        // as it always has: previews/ for both.
-        if (kind == "videoPreviews" || kind == "audioPreviews")
-            return QString();
+        if (kind == "videoPreviews" || kind == "audioPreviews") return QString();
         return cache + "/" + name;
     }
-    if (choice == "project")
-        return QFileInfo(m_path).absoluteDir().filePath(name);
+    if (choice == "project") return QFileInfo(m_path).absoluteDir().filePath(name);
     return QDir(choice).filePath(name);
 }
 
-double Project::freeSpace(const QString &folder)
-{
-    // Asked by bindings of the scratch-disk fields: kept three seconds per
-    // folder (a walk up to an existing folder and a statfs each time).
+double Project::freeSpace(const QString &folder) {
     struct Known { qint64 at; double bytes; };
     static QHash<QString, Known> known;
     static QElapsedTimer clock;
-    if (!clock.isValid())
-        clock.start();
-    if (const auto it = known.constFind(folder); it != known.constEnd() && clock.elapsed() - it->at < 3000)
-        return it->bytes;
+    if (!clock.isValid()) clock.start();
+    if (const auto it = known.constFind(folder); it != known.constEnd() && clock.elapsed() - it->at < 3000) return it->bytes;
     const double bytes = [&]() -> double {
     QString probe = folder;
-    while (!probe.isEmpty() && !QFileInfo::exists(probe))
-        probe = QFileInfo(probe).absolutePath() == probe ? QString() : QFileInfo(probe).absolutePath();
-    if (probe.isEmpty())
-        return -1;
+    while (!probe.isEmpty() && !QFileInfo::exists(probe)) probe = QFileInfo(probe).absolutePath() == probe ? QString() : QFileInfo(probe).absolutePath();
+    if (probe.isEmpty()) return -1;
     const QStorageInfo storage(probe);
     return storage.isValid() ? double(storage.bytesAvailable()) : -1;
     }();
-    if (known.size() > 64)
-        known.clear();
+    if (known.size() > 64) known.clear();
     known.insert(folder, {clock.elapsed(), bytes});
     return bytes;
 }
 
-QString Project::versionsFolder() const
-{
-    if (m_settings.value("scratchAutoSave").toString() == "project" && !m_path.isEmpty())
-        return QFileInfo(m_path).dir().filePath("A1Edit Auto-Save");
+QString Project::versionsFolder() const {
+    if (m_settings.value("scratchAutoSave").toString() == "project" && !m_path.isEmpty()) return QFileInfo(m_path).dir().filePath("A1Edit Auto-Save");
     return scratchFolder("autoSave");
 }
 
-bool Project::save(const QString &path)
-{
+bool Project::save(const QString &path) {
     const QString target = path.isEmpty() ? m_path : path;
-    if (target.isEmpty()) {
-        emit message(tr("Choose where to save the project."));
-        return false;
-    }
+    if (target.isEmpty()) { emit message(tr("Choose where to save the project.")); return false; }
     const QString finalPath = isProjectFile(target) ? target : target + ".a1edit";
     QString error;
-    if (!writeFile(finalPath, document(), &error)) {
-        emit message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error));
-        return false;
-    }
-    if (m_path != finalPath) {
-        m_path = finalPath;
-        emit pathChanged();
-    }
-    markClean();
-    emit opened(m_path);
-    emit message(tr("Saved %1").arg(QFileInfo(finalPath).fileName()));
+    if (!writeFile(finalPath, document(), &error)) { emit message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error)); return false; }
+    if (m_path != finalPath) { m_path = finalPath; emit pathChanged(); }
+    markClean(); emit opened(m_path); emit message(tr("Saved %1").arg(QFileInfo(finalPath).fileName()));
     return true;
 }
 
-void Project::saveInBackground(const QString &path)
-{
+void Project::saveInBackground(const QString &path) {
     const QString target = path.isEmpty() ? m_path : path;
-    if (target.isEmpty() || m_background.isRunning()) {
-        const bool ok = save(path);
-        emit saveFinished(ok, m_path);
-        return;
-    }
+    if (target.isEmpty() || m_background.isRunning()) { const bool ok = save(path); emit saveFinished(ok, m_path); return; }
     const QString finalPath = isProjectFile(target) ? target : target + ".a1edit";
     const int generation = m_cleanGeneration;
     const int undoIndex = m_timeline->undoStack()->index();
@@ -657,76 +431,48 @@ void Project::saveInBackground(const QString &path)
         QString error;
         const bool ok = writeFile(finalPath, doc, &error);
         QMetaObject::invokeMethod(qApp, [self, ok, error, finalPath, generation, undoIndex, mediaEdits] {
-            if (!self)
-                return;
+            if (!self) return;
             if (!ok) {
-                emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error));
-                emit self->saveFinished(false, finalPath);
+                emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error)); emit self->saveFinished(false, finalPath);
                 return;
             }
-            if (self->m_path != finalPath) {
-                self->m_path = finalPath;
-                emit self->pathChanged();
-            }
-            // Edits made while it wrote keep the project changed.
-            if (self->m_cleanGeneration == generation && self->m_timeline->undoStack()->index() == undoIndex
-                && self->m_mediaEdits == mediaEdits)
+            if (self->m_path != finalPath) { self->m_path = finalPath; emit self->pathChanged(); }
+            if (self->m_cleanGeneration == generation && self->m_timeline->undoStack()->index() == undoIndex && self->m_mediaEdits == mediaEdits)
                 self->markClean();
-            emit self->opened(finalPath);
-            emit self->message(tr("Saved %1").arg(QFileInfo(finalPath).fileName()));
+            emit self->opened(finalPath); emit self->message(tr("Saved %1").arg(QFileInfo(finalPath).fileName()));
             emit self->saveFinished(true, finalPath);
         }, Qt::QueuedConnection);
     });
 }
 
-bool Project::saveCopy(const QString &path)
-{
+bool Project::saveCopy(const QString &path) {
     const QString target = isProjectFile(path) ? path : path + ".a1edit";
     QString error;
-    if (!writeFile(target, document(), &error)) {
-        emit message(tr("Couldn't save a copy: %1").arg(error));
-        return false;
-    }
+    if (!writeFile(target, document(), &error)) { emit message(tr("Couldn't save a copy: %1").arg(error)); return false; }
     emit message(tr("Saved a copy as %1").arg(QFileInfo(target).fileName()));
     return true;
 }
 
-void Project::ensureTabSlot()
-{
-    if (m_tabs.isEmpty()) {
-        m_tabs.append(ProjectTab{m_path, dirty(), {}, 0, {}});
-        m_activeTab = 0;
-    }
+void Project::ensureTabSlot() {
+    if (m_tabs.isEmpty()) { m_tabs.append(ProjectTab{m_path, dirty(), {}, 0, {}}); m_activeTab = 0; }
     m_activeTab = qBound(0, m_activeTab, int(m_tabs.size()) - 1);
 }
 
-void Project::snapshotActiveTab(qint64 currentPlayhead)
-{
-    ensureTabSlot();
-    ProjectTab &cur = m_tabs[m_activeTab];
-    cur.path = m_path;
-    cur.dirty = dirty();
-    cur.doc = document();
-    cur.playhead = qMax<qint64>(0, currentPlayhead);
-    cur.selection = m_timeline->selection();
+void Project::snapshotActiveTab(qint64 currentPlayhead) {
+    ensureTabSlot(); ProjectTab &cur = m_tabs[m_activeTab]; cur.path = m_path; cur.dirty = dirty();
+    cur.doc = document(); cur.playhead = qMax<qint64>(0, currentPlayhead); cur.selection = m_timeline->selection();
 }
 
-QVariantList Project::openProjects() const
-{
+QVariantList Project::openProjects() const {
     QVector<ProjectTab> list = m_tabs;
-    if (list.isEmpty())
-        list.append(ProjectTab{m_path, dirty(), {}, 0, {}});
+    if (list.isEmpty()) list.append(ProjectTab{m_path, dirty(), {}, 0, {}});
     const int active = qBound(0, m_activeTab, int(list.size()) - 1);
-    list[active].path = m_path;
-    list[active].dirty = dirty();
-
-    // Count duplicate base names so same-named projects are disambiguated by parent folder (#104).
+    list[active].path = m_path; list[active].dirty = dirty();
     QHash<QString, int> nameCounts;
     for (const ProjectTab &t : list) {
         const QString base = t.path.isEmpty() ? tr("Untitled") : QFileInfo(t.path).completeBaseName();
         nameCounts[base] += 1;
     }
-
     QVariantList out;
     out.reserve(list.size());
     for (int i = 0; i < list.size(); ++i) {
@@ -735,23 +481,17 @@ QVariantList Project::openProjects() const
         QString label = base;
         if (nameCounts.value(base) > 1 && !t.path.isEmpty()) {
             const QString parentDir = QFileInfo(QFileInfo(t.path).absolutePath()).fileName();
-            if (!parentDir.isEmpty())
-                label = QStringLiteral("%1 (%2)").arg(base, parentDir);
+            if (!parentDir.isEmpty()) label = QStringLiteral("%1 (%2)").arg(base, parentDir);
         }
         out.append(QVariantMap{
-            {"index", i}, {"name", base}, {"displayName", label},
-            {"path", t.path}, {"dirty", t.dirty}, {"active", i == active},
-            {"playhead", t.playhead}
+            {"index", i}, {"name", base}, {"displayName", label}, {"path", t.path}, {"dirty", t.dirty}, {"active", i == active}, {"playhead", t.playhead}
         });
     }
     return out;
 }
 
-bool Project::openInNewTab(const QString &path, qint64 currentPlayhead)
-{
-    if (path.isEmpty())
-        return false;
-    // If already open in an existing tab, switch directly to it.
+bool Project::openInNewTab(const QString &path, qint64 currentPlayhead) {
+    if (path.isEmpty()) return false;
     ensureTabSlot();
     const QString clean = QFileInfo(path).absoluteFilePath();
     for (int i = 0; i < m_tabs.size(); ++i) {
@@ -763,63 +503,38 @@ bool Project::openInNewTab(const QString &path, qint64 currentPlayhead)
     }
     Document doc;
     QString error;
-    if (!readFile(path, &doc, &error)) {
-        emit message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error));
-        return false;
-    }
-    snapshotActiveTab(currentPlayhead);
-    m_tabs.append(ProjectTab{path, false, doc, 0, {}});
-    m_activeTab = int(m_tabs.size()) - 1;
+    if (!readFile(path, &doc, &error)) { emit message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error)); return false; }
+    snapshotActiveTab(currentPlayhead); m_tabs.append(ProjectTab{path, false, doc, 0, {}}); m_activeTab = int(m_tabs.size()) - 1;
     const bool ok = applyOpened(path, doc, nullptr);
     emit tabsChanged();
     return ok;
 }
 
-bool Project::newProjectTab(qint64 currentPlayhead)
-{
-    snapshotActiveTab(currentPlayhead);
-    m_tabs.append(ProjectTab{{}, false, {}, 0, {}});
-    m_activeTab = int(m_tabs.size()) - 1;
-    newProject();
+bool Project::newProjectTab(qint64 currentPlayhead) {
+    snapshotActiveTab(currentPlayhead); m_tabs.append(ProjectTab{{}, false, {}, 0, {}}); m_activeTab = int(m_tabs.size()) - 1; newProject();
     emit tabsChanged();
     return true;
 }
 
-qint64 Project::switchProjectTab(int index, qint64 currentPlayhead)
-{
+qint64 Project::switchProjectTab(int index, qint64 currentPlayhead) {
     ensureTabSlot();
-    if (index < 0 || index >= m_tabs.size() || index == m_activeTab)
-        return currentPlayhead;
-    snapshotActiveTab(currentPlayhead);
-    m_activeTab = index;
+    if (index < 0 || index >= m_tabs.size() || index == m_activeTab) return currentPlayhead;
+    snapshotActiveTab(currentPlayhead); m_activeTab = index;
     const ProjectTab target = m_tabs[m_activeTab];
     if (target.doc.sequences.isEmpty() && target.path.isEmpty()) {
         newProject();
-    } else {
-        applyOpened(target.path, target.doc, nullptr);
-    }
-    if (!target.selection.isEmpty())
-        m_timeline->selectIds(target.selection);
-    m_mediaDirty = target.dirty;
-    emit dirtyChanged();
-    emit tabsChanged();
+    } else { applyOpened(target.path, target.doc, nullptr); }
+    if (!target.selection.isEmpty()) m_timeline->selectIds(target.selection);
+    m_mediaDirty = target.dirty; emit dirtyChanged(); emit tabsChanged();
     return target.playhead;
 }
 
-bool Project::closeProjectTab(int index, bool force)
-{
+bool Project::closeProjectTab(int index, bool force) {
     ensureTabSlot();
-    if (index < 0 || index >= m_tabs.size())
-        return false;
+    if (index < 0 || index >= m_tabs.size()) return false;
     const bool isDirty = (index == m_activeTab) ? dirty() : m_tabs[index].dirty;
-    if (isDirty && !force)
-        return false;
-    if (m_tabs.size() == 1) {
-        m_tabs[0] = ProjectTab{};
-        newProject();
-        emit tabsChanged();
-        return true;
-    }
+    if (isDirty && !force) return false;
+    if (m_tabs.size() == 1) { m_tabs[0] = ProjectTab{}; newProject(); emit tabsChanged(); return true; }
     const bool closingActive = (index == m_activeTab);
     m_tabs.removeAt(index);
     if (closingActive) {
@@ -827,21 +542,15 @@ bool Project::closeProjectTab(int index, bool force)
         const ProjectTab target = m_tabs[m_activeTab];
         if (target.doc.sequences.isEmpty() && target.path.isEmpty())
             newProject();
-        else
-            applyOpened(target.path, target.doc, nullptr);
-        if (!target.selection.isEmpty())
-            m_timeline->selectIds(target.selection);
-        m_mediaDirty = target.dirty;
-        emit dirtyChanged();
-    } else if (index < m_activeTab) {
-        --m_activeTab;
-    }
+        else applyOpened(target.path, target.doc, nullptr);
+        if (!target.selection.isEmpty()) m_timeline->selectIds(target.selection);
+        m_mediaDirty = target.dirty; emit dirtyChanged();
+    } else if (index < m_activeTab) { --m_activeTab; }
     emit tabsChanged();
     return true;
 }
 
-bool Project::open(const QString &path)
-{
+bool Project::open(const QString &path) {
     Document doc;
     QString error;
     if (!readFile(path, &doc, &error)) {
@@ -852,25 +561,17 @@ bool Project::open(const QString &path)
     return applyOpened(path, doc, nullptr);
 }
 
-void Project::setOpenProgress(int done, int total)
-{
-    if (m_openDone == done && m_openTotal == total)
-        return;
-    m_openDone = done;
-    m_openTotal = total;
-    emit openProgressChanged();
+void Project::setOpenProgress(int done, int total) {
+    if (m_openDone == done && m_openTotal == total) return;
+    m_openDone = done; m_openTotal = total; emit openProgressChanged();
 }
 
-// Probes `paths` on the calling (worker) thread like MediaPool::probeAll,
-// telling `self` how far it is a few times a second.
-static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const QStringList &paths)
-{
+static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const QStringList &paths) {
     auto done = std::make_shared<std::atomic<int>>(0);
     const int total = int(paths.size());
     const auto report = [self, done, total] {
         QMetaObject::invokeMethod(qApp, [self, done, total] {
-            if (self && self->opening())
-                self->setOpenProgress(done->load(), total);
+            if (self && self->opening()) self->setOpenProgress(done->load(), total);
         }, Qt::QueuedConnection);
     };
     report();
@@ -880,22 +581,13 @@ static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const Q
     return MediaPool::probeAll(paths, [&] {
         ++*done;
         QMutexLocker locker(&reportMutex);
-        if (sinceReport.elapsed() >= 150) {
-            sinceReport.restart();
-            report();
-        }
+        if (sinceReport.elapsed() >= 150) { sinceReport.restart(); report(); }
     });
 }
 
-bool Project::openLater(const QString &path)
-{
-    if (m_opening)
-        return false;
-    m_opening = true;
-    emit openingChanged();
-    // The file read and parsed, and every media file probed, on a worker
-    // (a project of 1,000 clips on a NAS froze the window for the parse and
-    // the probes); the project is put in place on the GUI thread after.
+bool Project::openLater(const QString &path) {
+    if (m_opening) return false;
+    m_opening = true; emit openingChanged();
     QPointer<Project> self(this);
     ioPool()->start([self, path] {
         auto doc = std::make_shared<Document>();
@@ -903,15 +595,11 @@ bool Project::openLater(const QString &path)
         const bool ok = readFile(path, doc.get(), &error);
         const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
         QMetaObject::invokeMethod(qApp, [self, path, doc, ok, error, infos] {
-            if (!self)
-                return;
-            self->m_opening = false;
-            self->setOpenProgress(0, 0);
-            emit self->openingChanged();
+            if (!self) return;
+            self->m_opening = false; self->setOpenProgress(0, 0); emit self->openingChanged();
             if (!ok) {
                 emit self->message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error));
-                emit self->loadProblems(tr("Couldn't open %1").arg(QFileInfo(path).fileName()), {error}, false);
-                emit self->openFinished(false, path);
+                emit self->loadProblems(tr("Couldn't open %1").arg(QFileInfo(path).fileName()), {error}, false); emit self->openFinished(false, path);
                 return;
             }
             const bool applied = self->applyOpened(path, *doc, &infos);
@@ -921,68 +609,40 @@ bool Project::openLater(const QString &path)
     return true;
 }
 
-bool Project::applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed)
-{
-    // Putting a big project in place holds the GUI thread for a while on a
-    // slow machine; the startup watchdog mustn't take that for a GPU hang.
+bool Project::applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed) {
     const gpuguard::Busy busy;
     const QStringList media = doc.media;
-    if (m_searchCancel)
-        *m_searchCancel = true;
-    m_pool->beginBatch();
-    m_pool->load(doc.media, doc.marks, probed);
-    m_pool->setOrganization(doc.organization, probed != nullptr);
-    m_pool->endBatch();
-    m_timeline->reset(doc.sequences, doc.active, doc.open);
-    m_history = doc.history;
-    m_path = QFileInfo(path).absoluteFilePath();
-    applySettings(doc.settings);
-    loadSections(doc.extra);
-    emit pathChanged();
-    markClean();
-    emit opened(m_path);
+    if (m_searchCancel) *m_searchCancel = true;
+    m_pool->beginBatch(); m_pool->load(doc.media, doc.marks, probed);
+    m_pool->setOrganization(doc.organization, probed != nullptr); m_pool->endBatch();
+    m_timeline->reset(doc.sequences, doc.active, doc.open); m_history = doc.history;
+    m_path = QFileInfo(path).absoluteFilePath(); applySettings(doc.settings); loadSections(doc.extra); emit pathChanged();
+    markClean(); emit opened(m_path);
     if (!doc.relocated.isEmpty()) {
-        m_mediaDirty = true;
-        ++m_mediaEdits;
-        emit dirtyChanged();
-        // PSD layer stills re-homed to this cache folder aren't "found".
+        m_mediaDirty = true; ++m_mediaEdits; emit dirtyChanged();
         int found = 0;
-        for (auto it = doc.relocated.cbegin(); it != doc.relocated.cend(); ++it)
-            found += it.value().contains(QStringLiteral("/Layered Files/")) ? 0 : 1;
-        if (found)
-            emit message(tr("Relinked %n file(s) found next to the project.", "", found));
+        for (auto it = doc.relocated.cbegin(); it != doc.relocated.cend(); ++it) found += it.value().contains(QStringLiteral("/Layered Files/")) ? 0 : 1;
+        if (found) emit message(tr("Relinked %n file(s) found next to the project.", "", found));
     }
     QStringList offline;
     for (const QString &file : media)
-        if (const MediaInfo *info = m_pool->info(file); !info || !info->valid)
-            offline.append(file);
+        if (const MediaInfo *info = m_pool->info(file); !info || !info->valid) offline.append(file);
     if (!offline.isEmpty()) {
         emit message(tr("%n media file(s) are offline.", "", int(offline.size())));
         emit loadProblems(tr("%n media file(s) in this project are offline.", "", int(offline.size())), offline, true);
-        if (m_autoRelink)
-            searchOffline();
+        if (m_autoRelink) searchOffline();
     }
     return true;
 }
 
-void Project::newProject()
-{
-    if (m_searchCancel)
-        *m_searchCancel = true;
-    m_history.clear();
-    m_pool->clear();
-    m_timeline->reset(TimelineState::makeDefault());
-    m_path.clear();
-    applySettings({});
-    loadSections({});
-    emit pathChanged();
-    markClean();
+void Project::newProject() {
+    if (m_searchCancel) *m_searchCancel = true;
+    m_history.clear(); m_pool->clear(); m_timeline->reset(TimelineState::makeDefault()); m_path.clear();
+    applySettings({}); loadSections({}); emit pathChanged(); markClean();
 }
 
-bool Project::restoreRecovery()
-{
-    if (m_recoveryFile.isEmpty())
-        return false;
+bool Project::restoreRecovery() {
+    if (m_recoveryFile.isEmpty()) return false;
     const gpuguard::Busy busy;
     const QString file = m_recoveryFile;
     Document doc;
@@ -991,16 +651,9 @@ bool Project::restoreRecovery()
     return applyRecovered(file, ok, doc, error, nullptr);
 }
 
-bool Project::restoreRecoveryLater()
-{
-    if (m_recoveryFile.isEmpty() || m_opening)
-        return false;
-    m_opening = true;
-    emit openingChanged();
-    // As openLater: the autosave read and its media probed on a worker. On
-    // the GUI thread a slow disk held the window long enough for the
-    // startup watchdog to end A1Edit, which left the autosave in place, so
-    // the next start offered Recover and stalled again.
+bool Project::restoreRecoveryLater() {
+    if (m_recoveryFile.isEmpty() || m_opening) return false;
+    m_opening = true; emit openingChanged();
     const QString file = m_recoveryFile;
     QPointer<Project> self(this);
     ioPool()->start([self, file] {
@@ -1009,11 +662,8 @@ bool Project::restoreRecoveryLater()
         const bool ok = readFile(file, doc.get(), &error);
         const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
         QMetaObject::invokeMethod(qApp, [self, file, doc, ok, error, infos] {
-            if (!self)
-                return;
-            self->m_opening = false;
-            self->setOpenProgress(0, 0);
-            emit self->openingChanged();
+            if (!self) return;
+            self->m_opening = false; self->setOpenProgress(0, 0); emit self->openingChanged();
             const bool applied = self->applyRecovered(file, ok, *doc, error, &infos);
             emit self->openFinished(applied, QString());
         }, Qt::QueuedConnection);
@@ -1021,98 +671,63 @@ bool Project::restoreRecoveryLater()
     return true;
 }
 
-bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, const QString &error, const QList<MediaInfo> *probed)
-{
+bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, const QString &error, const QList<MediaInfo> *probed) {
     const gpuguard::Busy busy;
     if (ok) {
-        m_history = doc.history;
-        m_pool->beginBatch();
-        m_pool->load(doc.media, doc.marks, probed);
-        m_pool->setOrganization(doc.organization, probed != nullptr);
-        m_pool->endBatch();
-        m_timeline->reset(doc.sequences, doc.active, doc.open);
-        m_path.clear();
-        applySettings(doc.settings);
-        loadSections(doc.extra);
-        emit pathChanged();
-        m_mediaDirty = true;
-        ++m_mediaEdits;
-        emit dirtyChanged();
-        emit message(tr("Recovered the unsaved project. Save it to keep it."));
+        m_history = doc.history; m_pool->beginBatch();
+        m_pool->load(doc.media, doc.marks, probed); m_pool->setOrganization(doc.organization, probed != nullptr);
+        m_pool->endBatch(); m_timeline->reset(doc.sequences, doc.active, doc.open); m_path.clear(); applySettings(doc.settings);
+        loadSections(doc.extra); emit pathChanged(); m_mediaDirty = true; ++m_mediaEdits;
+        emit dirtyChanged(); emit message(tr("Recovered the unsaved project. Save it to keep it."));
         QFile::remove(file);
     } else {
-        // The only copy of the crashed session's work: kept aside (a newer
-        // A1Edit, or a later try, may still read it), never deleted.
         const QString kept = file + ".unreadable";
         QFile::remove(kept);
         if (QFile::rename(file, kept))
             emit message(tr("Couldn't recover the project: %1. The recovery file was kept as %2.").arg(error, kept));
-        else
-            emit message(tr("Couldn't recover the project: %1").arg(error));
+        else emit message(tr("Couldn't recover the project: %1").arg(error));
     }
-    m_recoveryFile.clear();
-    emit recoveryChanged();
+    m_recoveryFile.clear(); emit recoveryChanged();
     return ok;
 }
 
-void Project::discardRecovery()
-{
-    if (m_recoveryFile.isEmpty())
-        return;
+void Project::discardRecovery() {
+    if (m_recoveryFile.isEmpty()) return;
     QFile::remove(m_recoveryFile);
-    m_recoveryFile.clear();
-    emit recoveryChanged();
+    m_recoveryFile.clear(); emit recoveryChanged();
 }
 
-void Project::openOrImport(const QVariantList &pathsOrUrls)
-{
+void Project::openOrImport(const QVariantList &pathsOrUrls) {
     QVariantList media;
     QString projectFile;
     for (const QVariant &value : pathsOrUrls) {
         const QUrl url = value.toUrl();
         const QString path = url.isLocalFile() ? url.toLocalFile() : value.toString();
         if (isProjectFile(path))
-            projectFile = path; // the last one named is the one left open, as before
-        else
-            media.append(path);
+            projectFile = path;
+        else media.append(path);
     }
     if (projectFile.isEmpty()) {
-        if (!media.isEmpty())
-            m_pool->importFiles(media);
+        if (!media.isEmpty()) m_pool->importFiles(media);
         return;
     }
-    // On a worker, like File > Open: from the command line this ran before
-    // the event loop, inside the startup watchdog's window, and a project
-    // on a slow disk froze the window on every double-click of a file.
-    if (!openLater(projectFile)) {
-        emit message(tr("A project is still opening."));
-        return;
-    }
+    if (!openLater(projectFile)) { emit message(tr("A project is still opening.")); return; }
     if (!media.isEmpty()) {
-        // The media goes into the project once it is in place.
         auto once = std::make_shared<QMetaObject::Connection>();
         *once = connect(this, &Project::openFinished, this, [this, once, media](bool, const QString &) {
-            disconnect(*once);
-            m_pool->importFiles(media);
+            disconnect(*once); m_pool->importFiles(media);
         });
     }
 }
 
-int Project::importProject(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent)
-{
+int Project::importProject(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent) {
     Document doc;
     QString error;
-    if (!readFile(path, &doc, &error)) {
-        emit message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error));
-        return -1;
-    }
+    if (!readFile(path, &doc, &error)) { emit message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error)); return -1; }
     return importDocument(path, doc, bin, folder, duplicates, hideDependent, nullptr);
 }
 
-bool Project::importProjectLater(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent)
-{
-    // The file read and its media probed on a worker; the bins, clips and
-    // sequences are added on the GUI thread after, then projectImported.
+bool Project::importProjectLater(const QString &path, int bin, bool folder, bool duplicates, bool hideDependent) {
     QPointer<Project> self(this);
     ioPool()->start([self, path, bin, folder, duplicates, hideDependent] {
         auto doc = std::make_shared<Document>();
@@ -1121,16 +736,12 @@ bool Project::importProjectLater(const QString &path, int bin, bool folder, bool
         auto probed = std::make_shared<QHash<QString, MediaInfo>>();
         if (ok) {
             const QList<MediaInfo> infos = MediaPool::probeAll(doc->media);
-            for (int i = 0; i < infos.size(); ++i)
-                probed->insert(doc->media[i], infos[i]);
+            for (int i = 0; i < infos.size(); ++i) probed->insert(doc->media[i], infos[i]);
         }
         QMetaObject::invokeMethod(qApp, [self, path, bin, folder, duplicates, hideDependent, doc, ok, error, probed] {
-            if (!self)
-                return;
+            if (!self) return;
             if (!ok) {
-                emit self->message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error));
-                emit self->projectImported(-1, path);
-                return;
+                emit self->message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error)); emit self->projectImported(-1, path); return;
             }
             emit self->projectImported(self->importDocument(path, *doc, bin, folder, duplicates, hideDependent, probed.get()), path);
         }, Qt::QueuedConnection);
@@ -1139,69 +750,51 @@ bool Project::importProjectLater(const QString &path, int bin, bool folder, bool
 }
 
 int Project::importDocument(const QString &path, const Document &doc, int bin, bool folder, bool duplicates, bool hideDependent,
-                            const QHash<QString, MediaInfo> *alreadyProbed)
-{
+                            const QHash<QString, MediaInfo> *alreadyProbed) {
     const gpuguard::Busy busy;
     int count = 0;
     const int root = folder ? m_pool->newBin(QFileInfo(path).completeBaseName(), bin) : bin;
-    // The project's bins, rebuilt under the root (parents before children).
-    // One pass down the tree from the top (a repeated scan of what was left
-    // was quadratic); a bin whose parent isn't there isn't made, as before.
     QHash<int, int> bins;
     QHash<int, QList<QJsonObject>> children;
-    for (const QJsonValue value : doc.organization.value("bins").toArray())
-        children[value.toObject().value("parent").toInt()].append(value.toObject());
+    for (const QJsonValue value : doc.organization.value("bins").toArray()) children[value.toObject().value("parent").toInt()].append(value.toObject());
     QList<int> parents{0};
     for (int at = 0; at < parents.size(); ++at) {
         const int parent = parents[at];
         for (const QJsonObject &b : children.value(parent)) {
             const int id = b.value("id").toInt();
-            if (bins.contains(id) || id == 0)
-                continue; // a repeated id or a cycle
-            bins.insert(id, m_pool->newBin(b.value("name").toString(), parent ? bins.value(parent) : root));
-            parents.append(id);
+            if (bins.contains(id) || id == 0) continue;
+            bins.insert(id, m_pool->newBin(b.value("name").toString(), parent ? bins.value(parent) : root)); parents.append(id);
         }
     }
     const QJsonObject placement = doc.organization.value("placement").toObject();
     auto binFor = [&](const QString &key) { return bins.value(placement.value(key).toInt(), root); };
-
-    // Media the imported sequences use, for Hide Dependent Clips.
     QSet<QString> used;
     for (const SequenceEntry &entry : doc.sequences)
         for (const Clip &clip : entry.state.clips)
-            if (!clip.path.isEmpty())
-                used.insert(clip.path);
+            if (!clip.path.isEmpty()) used.insert(clip.path);
     QStringList hide;
-    // The files new to this project probed once each, side by side on the
-    // pool's threads (one probe after another before).
     QStringList fresh;
     for (const QString &file : doc.media)
-        if (!m_pool->info(file))
-            fresh.append(file);
+        if (!m_pool->info(file)) fresh.append(file);
     QHash<QString, MediaInfo> probed;
     if (alreadyProbed) {
         probed = *alreadyProbed;
     } else {
         const QList<MediaInfo> probedList = QtConcurrent::blockingMapped<QList<MediaInfo>>(fresh, &MediaInfo::probe);
-        for (int i = 0; i < fresh.size(); ++i)
-            probed.insert(fresh[i], probedList[i]);
+        for (int i = 0; i < fresh.size(); ++i) probed.insert(fresh[i], probedList[i]);
     }
     for (const QString &file : doc.media) {
         if (m_pool->info(file)) {
             if (duplicates) {
                 const MediaInfo *info = m_pool->info(file);
-                const QString key = m_pool->makeSubclip(file, QFileInfo(file).completeBaseName(), 0,
-                                                        info->durationUs > 0 ? info->durationUs : 1, binFor(file));
-                if (!key.isEmpty())
-                    ++count;
+                const QString key = m_pool->makeSubclip(file, QFileInfo(file).completeBaseName(), 0, info->durationUs > 0 ? info->durationUs : 1, binFor(file));
+                if (!key.isEmpty()) ++count;
             }
             continue;
         }
-        if (!m_pool->addProbed(probed.value(file), binFor(file)))
-            continue;
+        if (!m_pool->addProbed(probed.value(file), binFor(file))) continue;
         ++count;
-        if (hideDependent && used.contains(file))
-            hide.append(file);
+        if (hideDependent && used.contains(file)) hide.append(file);
     }
     for (const QJsonValue value : doc.organization.value("subclips").toArray()) {
         const QJsonObject o = value.toObject();
@@ -1215,122 +808,75 @@ int Project::importDocument(const QString &path, const Document &doc, int bin, b
         m_pool->moveToBin({QString("sequence://%1").arg(it.value())}, binFor(QString("sequence://%1").arg(it.key())));
         ++count;
     }
-    if (!hide.isEmpty())
-        m_pool->setHidden(hide, true);
+    if (!hide.isEmpty()) m_pool->setHidden(hide, true);
     emit message(tr("Imported %n item(s) from %1.", "", count).arg(QFileInfo(path).fileName()));
     return count;
 }
 
-void Project::autosave()
-{
-    // Writing a big project takes long enough to hitch playback or a drag:
-    // the document is copied here (its parts are shared, so that's cheap)
-    // and serialized and written on a pool thread.
-    if (!dirty())
-        return;
-    // A write still running (a slow disk): this one follows as soon as it
-    // ends, rather than waiting for the next tick (which could starve).
-    if (m_background.isRunning()) {
-        m_autosavePending = true;
-        return;
-    }
+void Project::autosave() {
+    if (!dirty()) return;
+    if (m_background.isRunning()) { m_autosavePending = true; return; }
     m_autosavePending = false;
     const QString path = m_autosaveFile;
     const int generation = m_cleanGeneration;
     QPointer<Project> self(this);
     runInBackground([doc = document(), path, generation, self] {
         QString error;
-        writeFile(path, doc, &error, true); // compact: a third smaller, and quicker
+        writeFile(path, doc, &error, true);
         QMetaObject::invokeMethod(qApp, [self, path, generation] {
-            if (!self)
-                return;
-            // Saved (clean) while this was writing: nothing to recover.
-            if (self->m_cleanGeneration != generation)
-                QFile::remove(path);
-            if (self->m_autosavePending)
-                self->autosave();
+            if (!self) return;
+            if (self->m_cleanGeneration != generation) QFile::remove(path);
+            if (self->m_autosavePending) self->autosave();
         }, Qt::QueuedConnection);
     });
 }
 
-void Project::markClean()
-{
-    ++m_cleanGeneration;
-    m_mediaDirty = false;
-    m_timeline->undoStack()->setClean();
+void Project::markClean() {
+    ++m_cleanGeneration; m_mediaDirty = false; m_timeline->undoStack()->setClean();
     QFile::remove(m_autosaveFile);
     emit dirtyChanged();
 }
 
-void Project::setAutosaveInterval(int seconds)
-{
-    // setInterval restarts a running timer: only when it really changes.
+void Project::setAutosaveInterval(int seconds) {
     const int ms = qBound(10, seconds, 3600) * 1000;
-    if (m_autosaveTimer.interval() != ms)
-        m_autosaveTimer.setInterval(ms);
+    if (m_autosaveTimer.interval() != ms) m_autosaveTimer.setInterval(ms);
 }
 
-void Project::setVersions(bool enabled, int minutes, int keep)
-{
+void Project::setVersions(bool enabled, int minutes, int keep) {
     m_keepVersions = qBound(1, keep, 500);
-    // The same settings again keep the running timer's phase; restarting it
-    // on every preference change could keep versions from ever saving.
     const int ms = qBound(1, minutes, 240) * 60'000;
-    if (enabled == m_versionTimer.isActive() && (!enabled || m_versionTimer.interval() == ms))
-        return;
-    disconnect(&m_versionTimer, nullptr, this, nullptr);
-    m_versionTimer.stop();
-    if (!enabled)
-        return;
-    m_versionTimer.setInterval(ms);
-    connect(&m_versionTimer, &QTimer::timeout, this, &Project::saveVersion);
-    m_versionTimer.start();
+    if (enabled == m_versionTimer.isActive() && (!enabled || m_versionTimer.interval() == ms)) return;
+    disconnect(&m_versionTimer, nullptr, this, nullptr); m_versionTimer.stop();
+    if (!enabled) return;
+    m_versionTimer.setInterval(ms); connect(&m_versionTimer, &QTimer::timeout, this, &Project::saveVersion); m_versionTimer.start();
 }
 
-bool Project::eventFilter(QObject *watched, QEvent *event)
-{
+bool Project::eventFilter(QObject *watched, QEvent *event) {
     switch (event->type()) {
     case QEvent::KeyPress:
     case QEvent::MouseButtonPress:
     case QEvent::Wheel:
-        m_lastInput.start();
-        break;
+        m_lastInput.start(); break;
     case QEvent::MouseMove:
-        if (static_cast<QMouseEvent *>(event)->buttons() != Qt::NoButton)
-            m_lastInput.start();
+        if (static_cast<QMouseEvent *>(event)->buttons() != Qt::NoButton) m_lastInput.start();
         break;
-    default:
-        break;
+    default: break;
     }
     return QObject::eventFilter(watched, event);
 }
 
-void Project::saveVersion()
-{
-    if (!dirty() || m_path.isEmpty()) {
-        m_pendingSince.invalidate();
-        return;
-    }
+void Project::saveVersion() {
+    if (!dirty() || m_path.isEmpty()) { m_pendingSince.invalidate(); return; }
     const bool busy = (m_busy && m_busy()) || (m_lastInput.isValid() && m_lastInput.elapsed() < 3000);
-    if (!m_pendingSince.isValid())
-        m_pendingSince.start();
+    if (!m_pendingSince.isValid()) m_pendingSince.start();
     const bool forced = m_pendingSince.elapsed() >= m_versionTimer.interval();
-    // An auto-save still writing: try again in a moment rather than wait
-    // for it on the GUI thread.
     if ((busy && !forced) || m_background.isRunning()) {
-        if (!m_retryTimer.isActive())
-            m_retryTimer.start();
+        if (!m_retryTimer.isActive()) m_retryTimer.start();
         return;
     }
-    m_retryTimer.stop();
-    m_pendingSince.invalidate();
+    m_retryTimer.stop(); m_pendingSince.invalidate();
     const QFileInfo info(m_path);
-    const QString name = QString("%1-%2.a1edit").arg(info.completeBaseName(),
-                                                   QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss"));
-    // The version and its backup are serialized, written and pruned on a
-    // pool thread; with Save Project on, the project file is written there
-    // too, from the same copy, and marked clean once it's on disk (if
-    // nothing changed meanwhile).
+    const QString name = QString("%1-%2.a1edit").arg(info.completeBaseName(), QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss"));
     const QString projectPath = m_autosaveProject ? m_path : QString();
     const int generation = m_cleanGeneration;
     const int undoIndex = m_timeline->undoStack()->index();
@@ -1342,17 +888,11 @@ void Project::saveVersion()
             QString error;
             const bool saved = writeFile(projectPath, doc, &error);
             QMetaObject::invokeMethod(qApp, [self, saved, error, projectPath, generation, undoIndex, mediaEdits] {
-                if (!self)
-                    return;
-                if (!saved) {
-                    emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(projectPath).fileName(), error));
-                    return;
-                }
-                // Clean only if what was written is still what's open.
+                if (!self) return;
+                if (!saved) { emit self->message(tr("Couldn't save %1: %2").arg(QFileInfo(projectPath).fileName(), error)); return; }
                 if (self->m_path == projectPath && self->m_cleanGeneration == generation
                     && self->m_timeline->undoStack()->index() == undoIndex && self->m_mediaEdits == mediaEdits) {
-                    self->markClean();
-                    emit self->opened(projectPath);
+                    self->markClean(); emit self->opened(projectPath);
                 }
             }, Qt::QueuedConnection);
         }
@@ -1361,100 +901,72 @@ void Project::saveVersion()
         QString error;
         if (!writeFile(folder.filePath(name), doc, &error, true)) {
             QMetaObject::invokeMethod(qApp, [self, error] {
-                if (self)
-                    emit self->message(tr("Couldn't save an auto-save version: %1").arg(error));
+                if (self) emit self->message(tr("Couldn't save an auto-save version: %1").arg(error));
             }, Qt::QueuedConnection);
             return;
         }
-        // This project's versions only: base, a dash, then the date and time
-        // saveVersion writes ("Promo-*" also matched another project's
-        // "Promo-Cut-..." versions in a shared folder, and pruned them).
-        const QRegularExpression ours(QStringLiteral("^%1-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.a1edit$")
-                                          .arg(QRegularExpression::escape(base)));
+        const QRegularExpression ours(QStringLiteral("^%1-\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.a1edit$") .arg(QRegularExpression::escape(base)));
         const auto onlyOurs = [&](QFileInfoList list) {
             list.removeIf([&](const QFileInfo &f) { return !ours.match(f.fileName()).hasMatch(); });
             return list;
         };
         const QFileInfoList versions = onlyOurs(folder.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
-        for (int i = keep; i < versions.size(); ++i)
-            QFile::remove(versions[i].absoluteFilePath());
-        // A backup that can't be written is said (a full or unplugged drive
-        // left people believing their versions were backed up).
+        for (int i = keep; i < versions.size(); ++i) QFile::remove(versions[i].absoluteFilePath());
         const auto tell = [self](const QString &text) {
             QMetaObject::invokeMethod(qApp, [self, text] {
-                if (self)
-                    emit self->message(text);
+                if (self) emit self->message(text);
             }, Qt::QueuedConnection);
         };
         if (!backupFolder.isEmpty() && !QDir().mkpath(backupFolder)) {
             tell(tr("Couldn't back up the version: %1 isn't reachable.").arg(backupFolder));
         } else if (!backupFolder.isEmpty()) {
             QDir backups(backupFolder);
-            if (!writeFile(backups.filePath(name), doc, &error, true))
-                tell(tr("Couldn't back up the version to %1: %2").arg(backupFolder, error));
+            if (!writeFile(backups.filePath(name), doc, &error, true)) tell(tr("Couldn't back up the version to %1: %2").arg(backupFolder, error));
             const QFileInfoList old = onlyOurs(backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
-            for (int i = keep; i < old.size(); ++i)
-                QFile::remove(old[i].absoluteFilePath());
+            for (int i = keep; i < old.size(); ++i) QFile::remove(old[i].absoluteFilePath());
         }
     });
 }
 
-// Folders that hold mounted volumes on this system.
-static QStringList defaultMountRoots()
-{
+static QStringList defaultMountRoots() {
     const QString user = qEnvironmentVariable("USER");
     QStringList roots{"/Volumes", "/mnt"};
-    if (!user.isEmpty())
-        roots << "/media/" + user << "/run/media/" + user;
+    if (!user.isEmpty()) roots << "/media/" + user << "/run/media/" + user;
     roots << "/media";
     return roots;
 }
 
-// Where a relinked item now lives: an image sequence takes the run of the
-// still that was picked (as MediaPool::relink does).
-static QString linkedPath(const QString &from, const QString &to)
-{
+static QString linkedPath(const QString &from, const QString &to) {
     if (imageseq::isPattern(from) && !imageseq::isPattern(to))
-        if (const QString pattern = imageseq::patternFor(to); !pattern.isEmpty())
-            return pattern;
+        if (const QString pattern = imageseq::patternFor(to); !pattern.isEmpty()) return pattern;
     return to;
 }
 
 namespace {
-// Each offline file's matches in `folder` (walked once, by lowercase filename).
-// Files and image-sequence runs with >1 readable candidate stay ambiguous
-// instead of letting directory traversal order silently pick the wrong take (#98).
-Project::FolderMatch findInFolder(const QString &folder, const QStringList &offline)
-{
+Project::FolderMatch findInFolder(const QString &folder, const QStringList &offline) {
     QHash<QString, QStringList> byName;
     QStringList all;
     QDirIterator it(folder, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo file = it.nextFileInfo();
-        byName[file.fileName().toLower()].append(file.absoluteFilePath());
-        all.append(file.absoluteFilePath());
+        byName[file.fileName().toLower()].append(file.absoluteFilePath()); all.append(file.absoluteFilePath());
     }
     QHash<QString, QStringList> runsByName;
     if (std::any_of(offline.cbegin(), offline.cend(), [](const QString &path) { return imageseq::isPattern(path); })) {
         all.sort();
         for (const QString &item : imageseq::group(all))
-            if (imageseq::isPattern(item))
-                runsByName[QFileInfo(item).fileName().toLower()].append(item);
+            if (imageseq::isPattern(item)) runsByName[QFileInfo(item).fileName().toLower()].append(item);
     }
     Project::FolderMatch result;
     for (const QString &path : offline) {
         const QString name = QFileInfo(path).fileName().toLower();
         QStringList raw = byName.value(name);
-        if (imageseq::isPattern(path))
-            raw.append(runsByName.value(name));
-        raw.sort();
-        raw.removeDuplicates();
-
+        if (imageseq::isPattern(path)) raw.append(runsByName.value(name));
+        raw.sort(); raw.removeDuplicates();
         QList<MediaInfo> valid;
         for (const QString &cand : std::as_const(raw)) {
             MediaInfo info = MediaInfo::probe(linkedPath(path, cand));
-            if (info.valid)
-                valid.append(info);
+            if (info.valid) valid.append(info);
         }
         if (valid.size() == 1) {
             result.unique.insert(path, valid.first());
@@ -1463,20 +975,12 @@ Project::FolderMatch findInFolder(const QString &folder, const QStringList &offl
             candidates.reserve(valid.size());
             for (const MediaInfo &info : std::as_const(valid)) {
                 candidates.append(QVariantMap{
-                    {"path", info.path},
-                    {"durationUs", info.durationUs},
-                    {"timecode", info.startTimecode},
-                    {"width", info.width},
-                    {"height", info.height},
-                    {"channels", info.hasAudio ? info.channels : 0},
-                    {"hasVideo", info.hasVideo},
-                    {"hasAudio", info.hasAudio}
+                    {"path", info.path}, {"durationUs", info.durationUs}, {"timecode", info.startTimecode}, {"width", info.width},
+                    {"height", info.height}, {"channels", info.hasAudio ? info.channels : 0}, {"hasVideo", info.hasVideo}, {"hasAudio", info.hasAudio}
                 });
             }
             result.ambiguous.append(QVariantMap{
-                {"offlinePath", path},
-                {"fileName", QFileInfo(path).fileName()},
-                {"candidates", candidates}
+                {"offlinePath", path}, {"fileName", QFileInfo(path).fileName()}, {"candidates", candidates}
             });
         }
     }
@@ -1484,120 +988,84 @@ Project::FolderMatch findInFolder(const QString &folder, const QStringList &offl
 }
 }
 
-void Project::skipAmbiguousRelink(const QString &offlinePath)
-{
+void Project::skipAmbiguousRelink(const QString &offlinePath) {
     const qsizetype before = m_ambiguousRelinks.size();
     m_ambiguousRelinks.removeIf([&](const QVariant &v) { return v.toMap().value("offlinePath").toString() == offlinePath; });
-    if (m_ambiguousRelinks.size() != before)
-        emit ambiguousRelinksChanged();
+    if (m_ambiguousRelinks.size() != before) emit ambiguousRelinksChanged();
 }
 
-void Project::clearAmbiguousRelinks()
-{
-    if (m_ambiguousRelinks.isEmpty())
-        return;
-    m_ambiguousRelinks.clear();
-    emit ambiguousRelinksChanged();
+void Project::clearAmbiguousRelinks() {
+    if (m_ambiguousRelinks.isEmpty()) return;
+    m_ambiguousRelinks.clear(); emit ambiguousRelinksChanged();
 }
 
-int Project::relinkFromFolder(const QString &folder)
-{
+int Project::relinkFromFolder(const QString &folder) {
     const QStringList offline = m_pool->offlinePaths();
-    if (offline.isEmpty())
-        return 0;
+    if (offline.isEmpty()) return 0;
     return applyRelinks(findInFolder(folder, offline), int(offline.size()));
 }
 
-bool Project::relinkFromFolderLater(const QString &folder)
-{
+bool Project::relinkFromFolderLater(const QString &folder) {
     const QStringList offline = m_pool->offlinePaths();
-    if (offline.isEmpty())
-        return false;
-    // The walk (a drive's worth of folders) and the probes on a worker.
+    if (offline.isEmpty()) return false;
     QPointer<Project> self(this);
     ioPool()->start([self, folder, offline] {
         const FolderMatch match = findInFolder(folder, offline);
         QMetaObject::invokeMethod(qApp, [self, match, total = int(offline.size())] {
-            if (self)
-                emit self->relinkedFromFolder(self->applyRelinks(match, total));
+            if (self) emit self->relinkedFromFolder(self->applyRelinks(match, total));
         }, Qt::QueuedConnection);
     });
     return true;
 }
 
-int Project::applyRelinks(const FolderMatch &match, int total)
-{
-    m_ambiguousRelinks = match.ambiguous;
-    emit ambiguousRelinksChanged();
-
+int Project::applyRelinks(const FolderMatch &match, int total) {
+    m_ambiguousRelinks = match.ambiguous; emit ambiguousRelinksChanged();
     QHash<QString, QString> moves;
     struct ChannelWarning { QString from, to; int had = 0, has = 0, orphaned = 0; };
     QList<ChannelWarning> warnings;
-
-    // Sort keys for deterministic ordering independent of QHash iteration.
     QStringList keys = match.unique.keys();
     keys.sort();
     for (const QString &from : std::as_const(keys)) {
         const MediaInfo &info = match.unique.value(from);
-        if (!info.valid)
-            continue;
-        // Same Fewer Audio Channels safety check as single-file Locate (#99):
-        // never silently orphan audio clips when folder relinking.
+        if (!info.valid) continue;
         const MediaInfo *old = m_pool->info(from);
         if (old && old->hasAudio && !imageseq::isPattern(from)) {
             const int has = info.hasAudio ? info.channels : 0;
             if (has < old->channels) {
                 const int orphaned = m_timeline->orphanedAudioClips(from, has);
-                if (orphaned > 0) {
-                    warnings.append({from, info.path, old->channels, has, orphaned});
-                    continue;
-                }
+                if (orphaned > 0) { warnings.append({from, info.path, old->channels, has, orphaned}); continue; }
             }
         }
-        if (m_pool->relinkProbed(from, info)) {
-            moves.insert(from, info.path);
-            rememberMove(from, info.path);
-        }
+        if (m_pool->relinkProbed(from, info)) { moves.insert(from, info.path); rememberMove(from, info.path); }
     }
-    if (!moves.isEmpty())
-        m_timeline->remapMedia(moves, true);
-    for (const ChannelWarning &w : std::as_const(warnings))
-        emit fewerAudioChannels(w.from, w.to, w.had, w.has, w.orphaned);
+    if (!moves.isEmpty()) m_timeline->remapMedia(moves, true);
+    for (const ChannelWarning &w : std::as_const(warnings)) emit fewerAudioChannels(w.from, w.to, w.had, w.has, w.orphaned);
     if (!m_ambiguousRelinks.isEmpty() || !warnings.isEmpty()) {
         emit message(tr("Linked %1 of %2 offline files (%3 ambiguous, %4 need audio-channel confirmation).")
                          .arg(moves.size()).arg(total).arg(m_ambiguousRelinks.size()).arg(warnings.size()));
-    } else {
-        emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(total));
-    }
+    } else { emit message(tr("Linked %1 of %2 offline files.").arg(moves.size()).arg(total)); }
     return int(moves.size());
 }
 
-bool Project::relinkFile(const QString &from, const QString &to, const QString &orphans)
-{
+bool Project::relinkFile(const QString &from, const QString &to, const QString &orphans) {
     const MediaInfo *old = m_pool->info(from);
     return relinkFileWith(from, to, orphans, old && old->hasAudio && !imageseq::isPattern(from) ? MediaInfo::probe(to) : MediaInfo());
 }
 
-bool Project::relinkFileLater(const QString &from, const QString &to, const QString &orphans)
-{
-    // The probe of the new file on a worker (a network volume made Link
-    // Media wait); the link itself on the GUI thread, then fileRelinked.
+bool Project::relinkFileLater(const QString &from, const QString &to, const QString &orphans) {
     const MediaInfo *old = m_pool->info(from);
     const bool probeFirst = old && old->hasAudio && !imageseq::isPattern(from);
     QPointer<Project> self(this);
     ioPool()->start([self, from, to, orphans, probeFirst] {
         const MediaInfo next = probeFirst ? MediaInfo::probe(to) : MediaInfo();
         QMetaObject::invokeMethod(qApp, [self, from, to, orphans, next] {
-            if (self)
-                emit self->fileRelinked(from, to, self->relinkFileWith(from, to, orphans, next));
+            if (self) emit self->fileRelinked(from, to, self->relinkFileWith(from, to, orphans, next));
         }, Qt::QueuedConnection);
     });
     return true;
 }
 
-bool Project::relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed)
-{
-    // Premiere's Fewer Audio Channels check, before anything changes.
+bool Project::relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed) {
     const MediaInfo *old = m_pool->info(from);
     MediaInfo next = probed;
     if (old && old->hasAudio && !imageseq::isPattern(from)) {
@@ -1608,12 +1076,8 @@ bool Project::relinkFileWith(const QString &from, const QString &to, const QStri
                 emit fewerAudioChannels(from, to, old->channels, has, orphaned);
                 return false;
             }
-            // The clips learn the new count (and lose what it orphans) in
-            // the same undo step as the link.
-            if (!m_pool->relinkProbed(from, next))
-                return false;
-            m_timeline->remapMediaChannels(from, linkedPath(from, to), has, orphans);
-            rememberMove(from, linkedPath(from, to));
+            if (!m_pool->relinkProbed(from, next)) return false;
+            m_timeline->remapMediaChannels(from, linkedPath(from, to), has, orphans); rememberMove(from, linkedPath(from, to));
             skipAmbiguousRelink(from);
             return true;
         }
@@ -1622,42 +1086,30 @@ bool Project::relinkFileWith(const QString &from, const QString &to, const QStri
         emit message(tr("%1 can't be used: it isn't a readable media file.").arg(QFileInfo(to).fileName()));
         return false;
     }
-    m_timeline->remapMedia({{from, linkedPath(from, to)}}, true);
-    rememberMove(from, linkedPath(from, to));
-    skipAmbiguousRelink(from);
+    m_timeline->remapMedia({{from, linkedPath(from, to)}}, true); rememberMove(from, linkedPath(from, to)); skipAmbiguousRelink(from);
     return true;
 }
 
-void Project::rememberMove(const QString &from, const QString &to)
-{
-    if (from == to)
-        return;
+void Project::rememberMove(const QString &from, const QString &to) {
+    if (from == to) return;
     QStringList earlier = m_history.take(from);
-    earlier.prepend(from);
-    earlier.removeAll(to);
-    earlier.removeDuplicates();
-    m_history.insert(to, earlier.mid(0, 2));
+    earlier.prepend(from); earlier.removeAll(to); earlier.removeDuplicates(); m_history.insert(to, earlier.mid(0, 2));
 }
 
-void Project::resetOffline(const QString &path)
-{
-    if (!m_pool->isForcedOffline(path))
-        return;
-    if (!m_pool->relink(path, path))
-        emit message(tr("%1 is still missing.").arg(QFileInfo(path).fileName()));
+void Project::resetOffline(const QString &path) {
+    if (!m_pool->isForcedOffline(path)) return;
+    if (!m_pool->relink(path, path)) emit message(tr("%1 is still missing.").arg(QFileInfo(path).fileName()));
 }
 
-QStringList Project::crossPlatformCandidates(const QString &path, const QString &projectFolder, const QStringList &mountRoots,
-                                             const QStringList &volumes)
-{
+QStringList Project::crossPlatformCandidates(const QString &path, const QString &projectFolder, const QStringList &mountRoots, const QStringList &volumes) {
     QString p = path;
     p.replace('\\', '/');
-    QString volume; // the volume's name when the path says it
+    QString volume;
     QStringList rest;
     static const QRegularExpression drive("^[A-Za-z]:/");
     if (drive.match(p).hasMatch()) {
         rest = p.mid(3).split('/', Qt::SkipEmptyParts);
-    } else if (p.startsWith("//")) { // \\server\share\...
+    } else if (p.startsWith("//")) {
         rest = p.mid(2).split('/', Qt::SkipEmptyParts).mid(2);
     } else {
         const QStringList parts = p.split('/', Qt::SkipEmptyParts);
@@ -1665,74 +1117,52 @@ QStringList Project::crossPlatformCandidates(const QString &path, const QString 
         if (parts.value(0) == "Volumes" || parts.value(0) == "mnt")
             skip = 2;
         else if (parts.value(0) == "media")
-            skip = parts.size() > 3 ? 3 : 2; // /media/user/NAME or /media/NAME
-        else if (parts.value(0) == "run" && parts.value(1) == "media")
-            skip = 4;
+            skip = parts.size() > 3 ? 3 : 2;
+        else if (parts.value(0) == "run" && parts.value(1) == "media") skip = 4;
         if (skip > 0 && parts.size() > skip) {
-            volume = parts[skip - 1];
-            rest = parts.mid(skip);
-        } else {
-            rest = parts;
-        }
+            volume = parts[skip - 1]; rest = parts.mid(skip);
+        } else { rest = parts; }
     }
-    if (rest.isEmpty())
-        return {};
+    if (rest.isEmpty()) return {};
     const QString tail = rest.join('/');
     QStringList out;
     auto add = [&](const QString &candidate) {
-        if (candidate != p && !out.contains(candidate) && out.size() < 24)
-            out.append(candidate);
+        if (candidate != p && !out.contains(candidate) && out.size() < 24) out.append(candidate);
     };
     if (!volume.isEmpty())
-        for (const QString &root : mountRoots)
-            add(root + "/" + volume + "/" + tail);
-    // Drive letters and UNC shares carry no volume name: try each mounted one.
+        for (const QString &root : mountRoots) add(root + "/" + volume + "/" + tail);
     if (volume.isEmpty() && (drive.match(p).hasMatch() || p.startsWith("//")))
-        for (const QString &mounted : volumes)
-            add(mounted + "/" + tail);
-    // The longest end of the path that sits under the project's folder.
+        for (const QString &mounted : volumes) add(mounted + "/" + tail);
     if (!projectFolder.isEmpty())
-        for (int i = 0; i < rest.size(); ++i)
-            add(projectFolder + "/" + rest.mid(i).join('/'));
+        for (int i = 0; i < rest.size(); ++i) add(projectFolder + "/" + rest.mid(i).join('/'));
     return out;
 }
 
-QHash<QString, QString> Project::searchFolders(const QStringList &offline, const QStringList &folders, int budget,
-                                               const std::atomic<bool> *cancel)
-{
-    QHash<QString, QStringList> wanted; // file name, lower case -> offline paths
+QHash<QString, QString> Project::searchFolders(const QStringList &offline, const QStringList &folders, int budget, const std::atomic<bool> *cancel) {
+    QHash<QString, QStringList> wanted;
     for (const QString &path : offline)
-        if (!imageseq::isPattern(path))
-            wanted[QFileInfo(QString(path).replace('\\', '/')).fileName().toLower()].append(path);
+        if (!imageseq::isPattern(path)) wanted[QFileInfo(QString(path).replace('\\', '/')).fileName().toLower()].append(path);
     QHash<QString, QString> found;
     QSet<QString> searched;
     for (const QString &top : folders) {
         const QString start = QDir(top).absolutePath();
-        if (top.isEmpty() || searched.contains(start))
-            continue;
+        if (top.isEmpty() || searched.contains(start)) continue;
         QStringList stack{start};
         while (!stack.isEmpty() && budget > 0 && !wanted.isEmpty()) {
-            if (cancel && *cancel)
-                return found;
+            if (cancel && *cancel) return found;
             const QString folder = stack.takeLast();
-            if (searched.contains(folder))
-                continue;
+            if (searched.contains(folder)) continue;
             searched.insert(folder);
-            const QFileInfoList entries = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable,
-                                                                     QDir::Name | QDir::DirsLast);
+            const QFileInfoList entries = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable, QDir::Name | QDir::DirsLast);
             for (const QFileInfo &entry : entries) {
-                if (--budget <= 0)
-                    break;
+                if (--budget <= 0) break;
                 if (entry.isDir()) {
-                    if (!entry.isSymLink())
-                        stack.prepend(entry.absoluteFilePath()); // breadth first: near folders first
+                    if (!entry.isSymLink()) stack.prepend(entry.absoluteFilePath());
                     continue;
                 }
                 const auto it = wanted.find(entry.fileName().toLower());
-                if (it == wanted.end())
-                    continue;
-                for (const QString &path : it.value())
-                    found.insert(path, entry.absoluteFilePath());
+                if (it == wanted.end()) continue;
+                for (const QString &path : it.value()) found.insert(path, entry.absoluteFilePath());
                 wanted.erase(it);
             }
         }
@@ -1740,42 +1170,30 @@ QHash<QString, QString> Project::searchFolders(const QStringList &offline, const
     return found;
 }
 
-void Project::searchOffline()
-{
-    if (m_path.isEmpty())
-        return;
+void Project::searchOffline() {
+    if (m_path.isEmpty()) return;
     QStringList offline;
     for (const QString &path : m_pool->offlinePaths())
-        if (!m_pool->isForcedOffline(path))
-            offline.append(path);
-    if (offline.isEmpty())
-        return;
-    if (m_searchCancel)
-        *m_searchCancel = true;
+        if (!m_pool->isForcedOffline(path)) offline.append(path);
+    if (offline.isEmpty()) return;
+    if (m_searchCancel) *m_searchCancel = true;
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     m_searchCancel = cancel;
     const QString folder = QFileInfo(m_path).absolutePath();
     const QString parent = QFileInfo(folder).absolutePath();
     QPointer<Project> self(this);
     QThreadPool::globalInstance()->start([self, cancel, offline, folder, parent] {
-        // Two passes: the project's folder, then its parent (that part
-        // only), at most 200,000 entries.
         const QHash<QString, QString> found = searchFolders(offline, {folder, parent}, 200'000, cancel.get());
         QHash<QString, MediaInfo> probed;
         for (auto it = found.cbegin(); it != found.cend() && !*cancel; ++it)
-            if (const MediaInfo info = MediaInfo::probe(it.value()); info.valid)
-                probed.insert(it.key(), info);
-        if (*cancel)
-            return;
+            if (const MediaInfo info = MediaInfo::probe(it.value()); info.valid) probed.insert(it.key(), info);
+        if (*cancel) return;
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, cancel, probed, total = int(offline.size())] {
-            if (!self || *cancel)
-                return;
+            if (!self || *cancel) return;
             QHash<QString, QString> moves;
             for (auto it = probed.cbegin(); it != probed.cend(); ++it)
-                if (self->m_pool->isOffline(it.key()) && !self->m_pool->isForcedOffline(it.key())
-                    && self->m_pool->relinkProbed(it.key(), it.value())) {
-                    moves.insert(it.key(), it.value().path);
-                    self->rememberMove(it.key(), it.value().path);
+                if (self->m_pool->isOffline(it.key()) && !self->m_pool->isForcedOffline(it.key()) && self->m_pool->relinkProbed(it.key(), it.value())) {
+                    moves.insert(it.key(), it.value().path); self->rememberMove(it.key(), it.value().path);
                 }
             if (!moves.isEmpty()) {
                 self->m_timeline->remapMedia(moves, true);
@@ -1787,64 +1205,46 @@ void Project::searchOffline()
 }
 
 namespace {
-// Each path's canonical spelling (realpath: slow on network volumes).
-QHash<QString, QString> canonicalPaths(const QStringList &paths)
-{
+QHash<QString, QString> canonicalPaths(const QStringList &paths) {
     const QList<QString> reals = QtConcurrent::blockingMapped<QList<QString>>(paths, [](const QString &path) {
         return QFileInfo(path).canonicalFilePath();
     });
     QHash<QString, QString> out;
-    for (int i = 0; i < paths.size(); ++i)
-        out.insert(paths[i], reals[i]);
+    for (int i = 0; i < paths.size(); ++i) out.insert(paths[i], reals[i]);
     return out;
 }
 }
 
-int Project::consolidateDuplicates()
-{
-    return consolidateWith(canonicalPaths(m_pool->paths()));
-}
+int Project::consolidateDuplicates() { return consolidateWith(canonicalPaths(m_pool->paths())); }
 
-bool Project::consolidateDuplicatesLater()
-{
+bool Project::consolidateDuplicatesLater() {
     QPointer<Project> self(this);
     ioPool()->start([self, paths = m_pool->paths()] {
         const QHash<QString, QString> canonical = canonicalPaths(paths);
         QMetaObject::invokeMethod(qApp, [self, canonical] {
-            if (self)
-                emit self->duplicatesConsolidated(self->consolidateWith(canonical));
+            if (self) emit self->duplicatesConsolidated(self->consolidateWith(canonical));
         }, Qt::QueuedConnection);
     });
     return true;
 }
 
-int Project::consolidateWith(const QHash<QString, QString> &canonical)
-{
+int Project::consolidateWith(const QHash<QString, QString> &canonical) {
     int removed = 0;
-    // The same file under two paths (a symlink, a ../ spelling).
     QHash<QString, QString> keepFor, moves;
     for (const QString &path : m_pool->paths()) {
         const QString real = canonical.value(path);
-        if (real.isEmpty())
-            continue;
+        if (real.isEmpty()) continue;
         if (!keepFor.contains(real))
             keepFor.insert(real, path);
-        else
-            moves.insert(path, keepFor.value(real));
+        else moves.insert(path, keepFor.value(real));
     }
     if (!moves.isEmpty()) {
         m_timeline->remapMedia(moves, true);
         for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
-            if (const int bin = m_pool->binOf(it.key()); bin && !m_pool->binOf(it.value()))
-                m_pool->moveToBin({it.value()}, bin);
-            // Its subclips cut from the kept spelling, or they'd go offline
-            // with the removed one.
-            m_pool->repointSubclips(it.key(), it.value());
-            m_pool->remove(it.key());
-            ++removed;
+            if (const int bin = m_pool->binOf(it.key()); bin && !m_pool->binOf(it.value())) m_pool->moveToBin({it.value()}, bin);
+            m_pool->repointSubclips(it.key(), it.value()); m_pool->remove(it.key()); ++removed;
         }
     }
-    // Subclips that duplicate the whole file or one another.
     QSet<QString> seen;
     for (const QVariant &value : m_pool->subclips()) {
         const QVariantMap sub = value.toMap();
@@ -1855,8 +1255,7 @@ int Project::consolidateWith(const QHash<QString, QString> &canonical)
         const bool whole = info && in <= 0 && (out >= info->durationUs || info->durationUs <= 0);
         const QString key = QString("%1|%2|%3").arg(path).arg(in).arg(out);
         if (whole || seen.contains(key)) {
-            if (m_pool->removeSubclip(sub.value("key").toString()))
-                ++removed;
+            if (m_pool->removeSubclip(sub.value("key").toString())) ++removed;
             continue;
         }
         seen.insert(key);
@@ -1865,39 +1264,29 @@ int Project::consolidateWith(const QHash<QString, QString> &canonical)
     return removed;
 }
 
-QString Project::collectFiles(const QString &folder)
-{
+QString Project::collectFiles(const QString &folder) {
     const QString report = collectInto(folder, document(), title());
     emit message(report);
     return report;
 }
 
-bool Project::collectFilesLater(const QString &folder)
-{
-    // Copying many gigabytes: on a worker, from a copy of the document.
+bool Project::collectFilesLater(const QString &folder) {
     QPointer<Project> self(this);
     ioPool()->start([self, folder, doc = document(), name = title()] {
         const QString report = collectInto(folder, doc, name);
         QMetaObject::invokeMethod(qApp, [self, report] {
-            if (!self)
-                return;
-            emit self->message(report);
-            emit self->filesCollected(report);
+            if (!self) return;
+            emit self->message(report); emit self->filesCollected(report);
         }, Qt::QueuedConnection);
     });
     return true;
 }
 
-QString Project::collectInto(const QString &folder, Document doc, const QString &name)
-{
+QString Project::collectInto(const QString &folder, Document doc, const QString &name) {
     QDir target(folder);
-    if (!target.mkpath("Media"))
-        return tr("Couldn't create %1.").arg(folder);
+    if (!target.mkpath("Media")) return tr("Couldn't create %1.").arg(folder);
     QHash<QString, QString> copies;
     QStringList failed;
-    // Destinations already given to a file of this project: two different
-    // files with the same name (A/clip.mov, B/clip.mov) never share one,
-    // even at the same size.
     QSet<QString> claimed;
     auto freeName = [&](const QString &stem, const QString &suffix, auto &&usable) {
         QString destination = target.filePath("Media/" + stem + (suffix.isEmpty() ? QString() : "." + suffix));
@@ -1907,8 +1296,6 @@ QString Project::collectInto(const QString &folder, Document doc, const QString 
         return destination;
     };
     for (const QString &file : doc.media) {
-        // An image sequence copies every still of its run into a folder of
-        // its own: two shots' render.0001.png never land on one another.
         if (imageseq::isPattern(file)) {
             const auto run = imageseq::scan(file);
             const QString folderName = QFileInfo(QFileInfo(file).absolutePath()).fileName();
@@ -1921,42 +1308,27 @@ QString Project::collectInto(const QString &folder, Document doc, const QString 
             }
             if (copied)
                 copies.insert(file, sub + "/" + QFileInfo(file).fileName());
-            else
-                failed.append(QFileInfo(file).fileName());
+            else failed.append(QFileInfo(file).fileName());
             continue;
         }
-        if (!QFileInfo::exists(file)) {
-            failed.append(QFileInfo(file).fileName());
-            continue;
-        }
-        // A file left by an earlier collect of this project (same name and
-        // size, not claimed by another file now) is reused.
+        if (!QFileInfo::exists(file)) { failed.append(QFileInfo(file).fileName()); continue; }
         const qint64 size = QFileInfo(file).size();
         const QString destination = freeName(QFileInfo(file).completeBaseName(), QFileInfo(file).suffix(),
                                              [size](const QString &path) { return !QFileInfo::exists(path) || QFileInfo(path).size() == size; });
-        if (!QFileInfo::exists(destination) && !QFile::copy(file, destination)) {
-            failed.append(QFileInfo(file).fileName());
-            continue;
-        }
+        if (!QFileInfo::exists(destination) && !QFile::copy(file, destination)) { failed.append(QFileInfo(file).fileName()); continue; }
         copies.insert(file, destination);
     }
-    for (QString &file : doc.media)
-        file = copies.value(file, file);
+    for (QString &file : doc.media) file = copies.value(file, file);
     QHash<QString, QPair<qint64, qint64>> marks;
-    for (auto it = doc.marks.begin(); it != doc.marks.end(); ++it)
-        marks.insert(copies.value(it.key(), it.key()), it.value());
-    doc.marks = marks;
-    doc.organization = MediaPool::remapOrganization(doc.organization, copies);
+    for (auto it = doc.marks.begin(); it != doc.marks.end(); ++it) marks.insert(copies.value(it.key(), it.key()), it.value());
+    doc.marks = marks; doc.organization = MediaPool::remapOrganization(doc.organization, copies);
     for (SequenceEntry &entry : doc.sequences)
         for (Clip &clip : entry.state.clips)
-            if (clip.kind == "media")
-                clip.path = copies.value(clip.path, clip.path);
+            if (clip.kind == "media") clip.path = copies.value(clip.path, clip.path);
     const QString projectPath = target.filePath(name + ".a1edit");
     QString error;
-    if (!writeFile(projectPath, doc, &error))
-        return tr("Couldn't write the project: %1").arg(error);
+    if (!writeFile(projectPath, doc, &error)) return tr("Couldn't write the project: %1").arg(error);
     QString report = tr("Collected %n file(s) into %1.", "", int(copies.size())).arg(folder);
-    if (!failed.isEmpty())
-        report += " " + tr("Missing or unreadable: %1.").arg(failed.join(", "));
+    if (!failed.isEmpty()) report += " " + tr("Missing or unreadable: %1.").arg(failed.join(", "));
     return report;
 }

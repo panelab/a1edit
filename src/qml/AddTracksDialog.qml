@@ -1,19 +1,11 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Sequence > Add Tracks: how many video, audio and submix tracks, and where
-// the video and audio ones go among the tracks already there.
 PDialog {
-    id: dialog
-    objectName: "addTracksDialog"
-    title: qsTr("Add Tracks")
-    width: 440
+    id: dialog; objectName: "addTracksDialog"; title: qsTr("Add Tracks"); width: 440
     readonly property var videoNames: timeline.tracks.filter(t => t.video).map(t => t.name).reverse()
     readonly property var audioNames: timeline.tracks.filter(t => !t.video).map(t => t.name)
     readonly property var submixNames: timeline.submixes.map(t => t.name)
-    function placements(names) {
-        return [qsTr("Before First Track")].concat(names.map(n => qsTr("After %1").arg(n)))
-    }
+    function placements(names) { return [qsTr("Before First Track")].concat(names.map(n => qsTr("After %1").arg(n))) }
     function openWith(video, audio) {
         videoCount.text = String(video === undefined ? 1 : video)
         audioCount.text = String(audio === undefined ? 1 : audio)
@@ -34,7 +26,6 @@ PDialog {
                                submixPlace.currentIndex, ["", "mono", "adaptive", "5.1"][submixKind.currentIndex])
         close()
     }
-
     component CountRow: RowLayout {
         property alias field: input
         property string label
@@ -44,15 +35,10 @@ PDialog {
         Text { text: parent.label; color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
     }
     component Heading: Text {
-        color: Style.strong
-        font.pixelSize: Style.body
-        font.weight: Font.DemiBold
-        renderType: Text.NativeRendering
+        color: Style.strong; font.pixelSize: Style.body; font.weight: Font.DemiBold; renderType: Text.NativeRendering
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Heading { text: qsTr("Video Tracks") }
         CountRow { id: videoRow; label: qsTr("video track(s)") }
         RowLayout {

@@ -1,21 +1,15 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// Productions, Team Projects, review notes and the Libraries panel: their
-// commands, joined into Main.qml's registry like ScreenCommands', their
-// messages, and the Team Project conflict dialog.
 Item {
     id: collab
     required property var registry
     required property var toast
-    required property var host // the main window: file choosers, unsaved-changes guard
+    required property var host
     required property var prompt
     property alias conflictDialog: conflictDialog
     Component.onCompleted: Ui.collab = collab
-
     function chooseFolder(heading, done) {
-        // Scripts (the UI tests) answer through Ui.transitionClipboard.
         if (scripted && Ui.transitionClipboard && Ui.transitionClipboard.folder !== undefined) {
             done(Ui.transitionClipboard.folder)
             return
@@ -36,7 +30,6 @@ Item {
         }
         prompt.ask(heading, value, done)
     }
-
     function newProduction() {
         host.guardUnsaved(() => chooseFolder(qsTr("Where to make the production"), (folder) =>
             ask(qsTr("New Production"), qsTr("Production"), (name) => {
@@ -44,8 +37,6 @@ Item {
                     Ui.showPanel("production")
             })))
     }
-    // File > Convert Project to Production: the saved project, copied into
-    // a new production folder, opens from there.
     function convertToProduction() {
         if (project.path === "") {
             toast.show(qsTr("Save the project first, then convert it."))
@@ -76,13 +67,10 @@ Item {
             })
         }))
     }
-    function shareChanges() {
-        ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChangesLater(comment))
-    }
+    function shareChanges() { ask(qsTr("Share My Changes: what did I change?"), "", (comment) => teamProject.shareChangesLater(comment)) }
     function addNote() {
         ask(qsTr("Review note at %1").arg(timeline.timecode(Math.round(program.position))), "", (text) => {
-            if (text.trim() === "")
-                return
+            if (text.trim() === "") return
             const range = timeline.inPoint >= 0 && timeline.outPoint > timeline.inPoint
                           && program.position >= timeline.inPoint && program.position <= timeline.outPoint
             reviewNotes.add(text, range ? timeline.inPoint : Math.round(program.position), range ? timeline.outPoint : -1)
@@ -91,12 +79,10 @@ Item {
     }
     function jumpToNote(forward) {
         const frame = reviewNotes.nextNote(Math.round(program.position), forward)
-        if (frame < 0)
-            return
+        if (frame < 0) return
         program.seek(frame)
         const note = reviewNotes.current.find(n => n.frame === frame)
-        if (note)
-            reviewNotes.selected = note.id
+        if (note) reviewNotes.selected = note.id
     }
     function addSelectionToLibrary() {
         const ids = timeline.selection
@@ -106,12 +92,10 @@ Item {
         }
         let added = 0
         for (const id of ids)
-            if (assetLibrary.addClip(id) !== "")
-                ++added
+            if (assetLibrary.addClip(id) !== "") ++added
         if (added > 0)
             Ui.showPanel("libraries")
     }
-
     readonly property var list: [
         { id: "file.newProduction", label: qsTr("New Production..."), category: qsTr("File"), keys: [], run: () => collab.newProduction() },
         { id: "file.openProduction", label: qsTr("Open Production..."), category: qsTr("File"), keys: [],
@@ -158,7 +142,6 @@ Item {
         { id: "window.review", label: qsTr("Review Notes"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("review") },
         { id: "window.libraries", label: qsTr("Libraries"), category: qsTr("Window"), keys: [], run: () => Ui.showPanel("libraries") }
     ]
-
     Connections { target: production; function onMessage(text) { collab.toast.show(text) } }
     Connections { target: projectLock; function onMessage(text) { collab.toast.show(text) } }
     Connections { target: teamProject; function onMessage(text) { collab.toast.show(text) } }
@@ -169,25 +152,14 @@ Item {
         function onConflictsChanged() {
             if (teamProject.conflicts.length > 0)
                 conflictDialog.open()
-            else if (teamProject.conflicts.length === 0)
-                conflictDialog.close()
+            else if (teamProject.conflicts.length === 0) conflictDialog.close()
         }
     }
-
-    // Get Latest found the same things changed both here and in the shared
-    // version: pick, per change, which to keep.
     PDialog {
-        id: conflictDialog
-        title: qsTr("Resolve Conflicts")
-        width: 640
-        bodyHeight: 360
+        id: conflictDialog; title: qsTr("Resolve Conflicts"); width: 640; bodyHeight: 360
         property var choices: ({})
-        // Closed any way but Merge (Escape, the title bar): the half-done Get
-        // Latest is cancelled, as the Cancel button does.
         property bool merged: false
         onAboutToShow: { choices = ({}); merged = false }
-        // Checked once the close has run its course: a resolve() that
-        // follows the close at once (Merge, scripts) clears the conflicts first.
         onClosed: Qt.callLater(() => { if (!merged && !visible && teamProject.conflicts.length > 0) teamProject.cancelResolve() })
         function choose(path, side) {
             const next = Object.assign({}, choices)
@@ -196,67 +168,41 @@ Item {
         }
         function chooseAll(side) {
             const next = {}
-            for (const c of teamProject.conflicts)
-                next[c.path] = side
+            for (const c of teamProject.conflicts) next[c.path] = side
             choices = next
         }
         ColumnLayout {
-            anchors.fill: parent
-            spacing: 8
+            anchors.fill: parent; spacing: 8
             Text {
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
+                Layout.fillWidth: true; wrapMode: Text.WordWrap
                 text: qsTr("These were changed both in my copy and in version %1. Everything else merged by itself.").arg(teamProject.latestVersion)
-                color: Style.text
-                font.family: Style.font
-                font.pixelSize: Style.body
+                color: Style.text; font.family: Style.font; font.pixelSize: Style.body
             }
             ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                spacing: 4
-                model: teamProject.conflicts
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4; model: teamProject.conflicts
                 ScrollBar.vertical: PScrollBar {}
                 delegate: Rectangle {
                     required property var modelData
                     readonly property string side: conflictDialog.choices[modelData.path] || "mine"
-                    width: ListView.view.width
-                    height: col.implicitHeight + 12
-                    radius: 4
-                    color: Style.panelAlt
+                    width: ListView.view.width; height: col.implicitHeight + 12; radius: 4; color: Style.panelAlt
                     ColumnLayout {
-                        id: col
-                        x: 8
-                        y: 6
-                        width: parent.width - 16
-                        spacing: 4
+                        id: col; x: 8; y: 6; width: parent.width - 16; spacing: 4
                         Text {
-                            Layout.fillWidth: true
-                            text: modelData.label
-                            elide: Text.ElideRight
-                            color: Style.text
-                            font.family: Style.font
-                            font.pixelSize: Style.body
-                            font.weight: Font.DemiBold
+                            Layout.fillWidth: true; text: modelData.label; elide: Text.ElideRight; color: Style.text; font.family: Style.font
+                            font.pixelSize: Style.body; font.weight: Font.DemiBold
                         }
                         RowLayout {
                             Layout.fillWidth: true
                             PRadio {
-                                text: qsTr("Mine: %1").arg(modelData.mine)
-                                checked: side === "mine"
+                                text: qsTr("Mine: %1").arg(modelData.mine); checked: side === "mine"
                                 onClicked: conflictDialog.choose(modelData.path, "mine")
-                                // Half the row each, elided, the whole value in the tip.
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
+                                Layout.fillWidth: true; Layout.preferredWidth: 1
                                 PTip { visible: parent.hovered; text: parent.text }
                             }
                             PRadio {
-                                text: qsTr("Theirs: %1").arg(modelData.theirs)
-                                checked: side === "theirs"
+                                text: qsTr("Theirs: %1").arg(modelData.theirs); checked: side === "theirs"
                                 onClicked: conflictDialog.choose(modelData.path, "theirs")
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
+                                Layout.fillWidth: true; Layout.preferredWidth: 1
                                 PTip { visible: parent.hovered; text: parent.text }
                             }
                         }

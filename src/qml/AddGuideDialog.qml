@@ -1,12 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// View > Add Guide…: a guide at an exact place, in pixels or percent of the
-// frame, in one of a few colors.
 PDialog {
-    id: dialog
-    title: qsTr("Add Guide")
-    width: 400
+    id: dialog; title: qsTr("Add Guide"); width: 400
     property Item guides: null
     readonly property var colors: [
         { name: qsTr("Cyan"), value: "#36c5f0" }, { name: qsTr("Magenta"), value: "#e14fbf" },
@@ -22,35 +17,25 @@ PDialog {
         positionField.selectAll()
     }
     function add() {
-        if (!guides)
-            return
+        if (!guides) return
         const vertical = orientationBox.currentIndex === 1
         const size = vertical ? timeline.frameWidth : timeline.frameHeight
         let value = parseFloat(positionField.text)
-        if (isNaN(value))
-            return
-        if (unitBox.currentIndex === 1)
-            value = value / 100 * size
+        if (isNaN(value)) return
+        if (unitBox.currentIndex === 1) value = value / 100 * size
         guides.addGuide(vertical ? "v" : "h", Math.max(0, Math.min(size, value)), colors[colorBox.currentIndex].value)
-        if (!prefs.programGuides)
-            prefs.set("programGuides", true)
+        if (!prefs.programGuides) prefs.set("programGuides", true)
         close()
     }
-
     GridLayout {
-        width: parent.width
-        columns: 2
-        columnSpacing: 12
-        rowSpacing: 10
+        width: parent.width; columns: 2; columnSpacing: 12; rowSpacing: 10
         Text { text: qsTr("Orientation:"); color: Style.text; font.pixelSize: Style.body }
         PComboBox { id: orientationBox; Layout.fillWidth: true; model: [qsTr("Horizontal"), qsTr("Vertical")] }
         Text { text: qsTr("Position:"); color: Style.text; font.pixelSize: Style.body }
         RowLayout {
             spacing: 6
             PTextField {
-                id: positionField
-                objectName: "guidePosition"
-                Layout.preferredWidth: 90
+                id: positionField; objectName: "guidePosition"; Layout.preferredWidth: 90
                 validator: DoubleValidator { bottom: 0 }
                 onAccepted: dialog.add()
             }

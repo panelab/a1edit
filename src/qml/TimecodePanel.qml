@@ -1,11 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// Premiere's Timecode panel: big, readable times for the Program or
-// Source Monitor, in layers I pick. The first layer is drawn large; the
-// rest sit under it. Layers, their monitor and the time display are saved
-// with the preferences.
 Item {
     id: panel
     readonly property var kinds: [
@@ -24,8 +19,7 @@ Item {
     readonly property var settings: {
         try {
             const s = JSON.parse(prefs.timecodePanel || "")
-            if (s && Array.isArray(s.layers))
-                return s
+            if (s && Array.isArray(s.layers)) return s
         } catch (e) {}
         return defaultSettings
     }
@@ -38,8 +32,7 @@ Item {
     }
     function removeLayer(index) {
         const next = copy()
-        if (next.layers.length <= 1)
-            return
+        if (next.layers.length <= 1) return
         next.layers.splice(index, 1)
         save(next)
     }
@@ -51,8 +44,7 @@ Item {
     function moveLayer(index, delta) {
         const next = copy()
         const to = index + delta
-        if (to < 0 || to >= next.layers.length)
-            return
+        if (to < 0 || to >= next.layers.length) return
         const layer = next.layers.splice(index, 1)[0]
         next.layers.splice(to, 0, layer)
         save(next)
@@ -63,19 +55,13 @@ Item {
         save(next)
     }
     function reset() { prefs.set("timecodePanel", "") }
-
     function kindName(kind) { const k = kinds.find(o => o.id === kind); return k ? k.name : kind }
     function playerOf(monitor) { return monitor === "source" ? source : program }
-    // A frame count in the chosen display: timecode, or plain frames.
     function show(monitor, frames) {
-        if (frames < 0)
-            return qsTr("Not Set")
-        // "Timecode" is SMPTE timecode for the Program side whatever the
-        // project's display format (with Frames set, it read frames anyway).
+        if (frames < 0) return qsTr("Not Set")
         return settings.format === "frames" ? String(Math.round(frames))
              : monitor === "source" ? playerOf(monitor).timecode(frames) : timeline.smpteTimecode(Math.round(frames))
     }
-    // What a layer reads, as text; the bindings below re-run on any change.
     function value(layer) {
         const player = playerOf(layer.monitor)
         const isSource = layer.monitor === "source"
@@ -90,36 +76,25 @@ Item {
         case "out": return show(layer.monitor, markOut)
         case "clip":
         case "track": {
-            if (isSource)
-                return layer.kind === "clip" ? (session.sourceName || qsTr("(no clip)")) : qsTr("Source")
+            if (isSource) return layer.kind === "clip" ? (session.sourceName || qsTr("(no clip)")) : qsTr("Source")
             const id = timeline.topVideoClipAt(player.position)
-            if (id <= 0)
-                return layer.kind === "clip" ? qsTr("(no clip)") : "–"
+            if (id <= 0) return layer.kind === "clip" ? qsTr("(no clip)") : "–"
             const c = timeline.clip(id, player.position)
             return (layer.kind === "clip" ? c.name : c.trackName) || ""
         }
         }
         return ""
     }
-    function label(layer) {
-        return (layer.monitor === "source" ? qsTr("Source") : qsTr("Program")) + " · " + kindName(layer.kind)
-    }
-    // A tick so the clip and track layers follow edits as well as the playhead.
+    function label(layer) { return (layer.monitor === "source" ? qsTr("Source") : qsTr("Program")) + " · " + kindName(layer.kind) }
     property int edits: 0
-    // Hidden, it counts nothing: shown again, one tick catches it up.
     Connections { target: timeline; function onChanged() { if (panel.visible) panel.edits++ } }
     onVisibleChanged: if (visible) edits++
-
     MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.RightButton
+        anchors.fill: parent; acceptedButtons: Qt.RightButton
         onPressed: (event) => { panel.menuIndex = -1; settingsMenu.popup() }
     }
-
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 10
-        spacing: 6
+        anchors.fill: parent; anchors.margins: 10; spacing: 6
         Repeater {
             model: panel.settings.layers
             Item {
@@ -127,60 +102,41 @@ Item {
                 required property var modelData
                 required property int index
                 readonly property bool big: index === 0
-                Layout.fillWidth: true
-                Layout.preferredHeight: big ? Math.max(48, Math.min(panel.height * 0.4, panel.width / 6)) : 34
+                Layout.fillWidth: true; Layout.preferredHeight: big ? Math.max(48, Math.min(panel.height * 0.4, panel.width / 6)) : 34
                 Text {
                     id: layerLabel
                     anchors { left: parent.left; top: parent.top }
-                    text: panel.label(layerItem.modelData)
-                    color: Style.textDim
-                    font.pixelSize: Style.small
+                    text: panel.label(layerItem.modelData); color: Style.textDim; font.pixelSize: Style.small
                 }
                 Text {
                     objectName: "timecodeLayer" + layerItem.index
                     anchors { left: parent.left; right: parent.right; top: layerLabel.bottom; bottom: parent.bottom }
                     text: {
-                        // A docked tab behind another reads nothing on each frame.
-                        if (!panel.visible)
-                            return ""
+                        if (!panel.visible) return ""
                         panel.edits
-                        // Only the monitor this layer reads: a Program layer
-                        // doesn't re-run on Source's frames and back.
                         if (layerItem.modelData.monitor === "source") {
                             source.position; source.duration; session.sourceIn; session.sourceOut; session.sourceName
-                        } else {
-                            program.position; program.duration; timeline.inPoint; timeline.outPoint
-                        }
+                        } else { program.position; program.duration; timeline.inPoint; timeline.outPoint }
                         panel.settings
                         return panel.value(layerItem.modelData)
                     }
-                    color: layerItem.big ? Style.accent : Style.text
-                    font.family: Style.font
-                    font.pixelSize: layerItem.big ? Math.max(18, height * 0.8) : 16
+                    color: layerItem.big ? Style.accent : Style.text; font.family: Style.font; font.pixelSize: layerItem.big ? Math.max(18, height * 0.8) : 16
                     font.features: { "tnum": 1 }
-                    fontSizeMode: Text.HorizontalFit
-                    minimumPixelSize: 10
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
+                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 10; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
                 }
                 MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.RightButton
+                    anchors.fill: parent; acceptedButtons: Qt.RightButton
                     onPressed: { panel.menuIndex = layerItem.index; settingsMenu.popup() }
                 }
             }
         }
         Item { Layout.fillHeight: true }
     }
-
-    // Right-click: change the layer under the pointer, add or remove layers,
-    // and choose how times read.
     property int menuIndex: -1
     PMenu {
         id: settingsMenu
         PMenu {
-            title: qsTr("Show")
-            enabled: panel.menuIndex >= 0
+            title: qsTr("Show"); enabled: panel.menuIndex >= 0
             PMenuItem { text: panel.kindName("position"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "position"; onTriggered: panel.setLayer(panel.menuIndex, "position", panel.settings.layers[panel.menuIndex].monitor) }
             PMenuItem { text: panel.kindName("duration"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "duration"; onTriggered: panel.setLayer(panel.menuIndex, "duration", panel.settings.layers[panel.menuIndex].monitor) }
             PMenuItem { text: panel.kindName("inOut"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "inOut"; onTriggered: panel.setLayer(panel.menuIndex, "inOut", panel.settings.layers[panel.menuIndex].monitor) }
@@ -191,18 +147,13 @@ Item {
             PMenuItem { text: panel.kindName("track"); checkable: true; checked: panel.menuIndex >= 0 && (panel.settings.layers[panel.menuIndex] || {}).kind === "track"; onTriggered: panel.setLayer(panel.menuIndex, "track", panel.settings.layers[panel.menuIndex].monitor) }
         }
         PMenu {
-            title: qsTr("Monitor")
-            enabled: panel.menuIndex >= 0
+            title: qsTr("Monitor"); enabled: panel.menuIndex >= 0
             PMenuItem {
-                text: qsTr("Program Monitor")
-                checkable: true
-                checked: panel.menuIndex >= 0 && panel.settings.layers[panel.menuIndex].monitor === "program"
+                text: qsTr("Program Monitor"); checkable: true; checked: panel.menuIndex >= 0 && panel.settings.layers[panel.menuIndex].monitor === "program"
                 onTriggered: panel.setLayer(panel.menuIndex, panel.settings.layers[panel.menuIndex].kind, "program")
             }
             PMenuItem {
-                text: qsTr("Source Monitor")
-                checkable: true
-                checked: panel.menuIndex >= 0 && panel.settings.layers[panel.menuIndex].monitor === "source"
+                text: qsTr("Source Monitor"); checkable: true; checked: panel.menuIndex >= 0 && panel.settings.layers[panel.menuIndex].monitor === "source"
                 onTriggered: panel.setLayer(panel.menuIndex, panel.settings.layers[panel.menuIndex].kind, "source")
             }
         }

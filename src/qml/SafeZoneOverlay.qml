@@ -1,10 +1,4 @@
 import QtQuick
-
-// View > Safe Zones: where YouTube Shorts, Instagram Reels and TikTok lay
-// their buttons, captions and profile row over a vertical video. The
-// covered strips are tinted and the area that stays clear is outlined, so
-// text and faces can be kept inside it. The margins are fractions of the
-// frame, measured from each app's own 1080 x 1920 layout.
 Item {
     id: zones
     required property Item picture
@@ -17,11 +11,9 @@ Item {
     })
     readonly property var m: margins[platform] || null
     visible: m !== null
-
     readonly property rect safe: m ? Qt.rect(frame.x + m.left * frame.width, frame.y + m.top * frame.height,
                                              frame.width * (1 - m.left - m.right), frame.height * (1 - m.top - m.bottom))
                                    : Qt.rect(0, 0, 0, 0)
-
     Repeater {
         model: zones.m ? [
             Qt.rect(zones.frame.x, zones.frame.y, zones.frame.width, zones.safe.y - zones.frame.y),
@@ -31,27 +23,15 @@ Item {
         ] : []
         Rectangle {
             required property rect modelData
-            x: modelData.x; y: modelData.y
-            width: Math.max(0, modelData.width); height: Math.max(0, modelData.height)
-            color: Qt.rgba(0.94, 0.35, 0.32, 0.22)
+            x: modelData.x; y: modelData.y; width: Math.max(0, modelData.width); height: Math.max(0, modelData.height); color: Qt.rgba(0.94, 0.35, 0.32, 0.22)
         }
     }
     Rectangle {
-        x: zones.safe.x; y: zones.safe.y
-        width: zones.safe.width; height: zones.safe.height
-        color: "transparent"
-        border.color: Qt.rgba(1, 1, 1, 0.8)
+        x: zones.safe.x; y: zones.safe.y; width: zones.safe.width; height: zones.safe.height; color: "transparent"; border.color: Qt.rgba(1, 1, 1, 0.8)
         border.width: 1
     }
     Text {
-        x: zones.safe.x + 4
-        y: zones.safe.y + 3
-        text: zones.m ? qsTr("%1 safe zone").arg(zones.m.name) : ""
-        color: "white"
-        style: Text.Outline
-        styleColor: Qt.rgba(0, 0, 0, 0.6)
-        font.family: Style.font
-        font.pixelSize: Style.small
-        renderType: Text.NativeRendering
+        x: zones.safe.x + 4; y: zones.safe.y + 3; text: zones.m ? qsTr("%1 safe zone").arg(zones.m.name) : ""; color: "white"; style: Text.Outline
+        styleColor: Qt.rgba(0, 0, 0, 0.6); font.family: Style.font; font.pixelSize: Style.small; renderType: Text.NativeRendering
     }
 }

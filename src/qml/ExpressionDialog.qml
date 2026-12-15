@@ -1,22 +1,14 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// A property's modifiers, as After Effects layers them over keyframes: an
-// expression (JavaScript, with a pick whip that writes the link to another
-// property), Loop Keyframes and Wiggle. Errors show with their line number
-// as I type, and the property row in Effect Controls shows them too.
 PDialog {
-    id: dialog
-    title: qsTr("Expression: %1").arg(label)
-    width: 560
+    id: dialog; title: qsTr("Expression: %1").arg(label); width: 560
     property int clipId: 0
     property int effectIndex: -1
     property string key: ""
     property string label: ""
     property string error: ""
     readonly property var loopModes: ["", "cycle", "pingpong", "continue"]
-
     function edit(id, index, paramKey, paramLabel) {
         clipId = id
         effectIndex = index
@@ -33,8 +25,7 @@ PDialog {
         source.forceActiveFocus()
     }
     Timer {
-        id: syntaxCheck
-        interval: 300
+        id: syntaxCheck; interval: 300
         onTriggered: {
             const text = source.text.trim()
             if (text === "") {
@@ -44,12 +35,9 @@ PDialog {
             try {
                 new Function("value", "time", "wiggle", "loopOut", "linear", "ease", "effect", "thisComp", text)
                 dialog.error = ""
-            } catch (e) {
-                dialog.error = String(e.message || e)
-            }
+            } catch (e) { dialog.error = String(e.message || e) }
         }
     }
-    // Writes everything back as one undo step each, then reads the error.
     function apply() {
         timeline.beginGesture()
         motionTools.setExpression(clipId, effectIndex, key, source.text)
@@ -58,41 +46,24 @@ PDialog {
         timeline.endGesture()
         error = motionTools.modifiers(clipId, effectIndex, key, program.position).error || ""
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Text {
-            text: qsTr("Expression (JavaScript: value, time, wiggle(), loopOut(), linear(), ease(), effect(), thisComp.layer())")
-            color: Style.textDim
-            font.pixelSize: Style.small
-            wrapMode: Text.Wrap
-            Layout.fillWidth: true
-            renderType: Text.NativeRendering
+            text: qsTr("Expression (JavaScript: value, time, wiggle(), loopOut(), linear(), ease(), effect(), thisComp.layer())"); color: Style.textDim
+            font.pixelSize: Style.small; wrapMode: Text.Wrap; Layout.fillWidth: true; renderType: Text.NativeRendering
         }
         ScrollView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 110
+            Layout.fillWidth: true; Layout.preferredHeight: 110
             TextArea {
-                id: source
-                // The app's own context menu, not Qt's default (Ui.openTextMenu).
-                ContextMenu.menu: null
+                id: source; ContextMenu.menu: null
                 ContextMenu.onRequested: (position) => Ui.openTextMenu(source, position)
-                objectName: "expressionSource"
-                color: Style.text
-                font.family: "monospace"
-                font.pixelSize: Style.body
-                wrapMode: TextArea.Wrap
-                placeholderText: qsTr("value + wiggle(2, 10)")
-                placeholderTextColor: Style.textFaint
-                // A syntax mistake shows while typing (it showed only after
-                // Apply); Ctrl/Cmd+Enter is OK.
+                objectName: "expressionSource"; color: Style.text; font.family: "monospace"; font.pixelSize: Style.body; wrapMode: TextArea.Wrap
+                placeholderText: qsTr("value + wiggle(2, 10)"); placeholderTextColor: Style.textFaint
                 onTextChanged: syntaxCheck.restart()
                 Keys.onPressed: (event) => {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.ControlModifier)) {
                         dialog.apply()
-                        if (!dialog.error)
-                            dialog.close()
+                        if (!dialog.error) dialog.close()
                         event.accepted = true
                     }
                 }
@@ -100,54 +71,33 @@ PDialog {
             }
         }
         PComboBox {
-            id: targets
-            objectName: "expressionPickWhip"
-            Layout.fillWidth: true
-            boxed: true
+            id: targets; objectName: "expressionPickWhip"; Layout.fillWidth: true; boxed: true
             onActivated: (index) => {
-                if (index <= 0)
-                    return
+                if (index <= 0) return
                 const link = motionTools.linkTargets(dialog.clipId)[index - 1]
-                if (link)
-                    source.insert(source.cursorPosition, link.expression)
+                if (link) source.insert(source.cursorPosition, link.expression)
                 currentIndex = 0
             }
         }
         Text {
-            objectName: "expressionError"
-            visible: dialog.error !== ""
-            text: dialog.error
-            color: Style.danger
-            font.pixelSize: Style.small
-            wrapMode: Text.Wrap
-            Layout.fillWidth: true
-            renderType: Text.NativeRendering
+            objectName: "expressionError"; visible: dialog.error !== ""; text: dialog.error; color: Style.danger; font.pixelSize: Style.small; wrapMode: Text.Wrap
+            Layout.fillWidth: true; renderType: Text.NativeRendering
         }
         GridLayout {
-            columns: 4
-            columnSpacing: 8
-            rowSpacing: 6
+            columns: 4; columnSpacing: 8; rowSpacing: 6
             Text { text: qsTr("Loop Keyframes:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
             PComboBox {
-                id: loop
-                objectName: "expressionLoop"
-                Layout.columnSpan: 3
-                Layout.preferredWidth: 160
-                boxed: true
+                id: loop; objectName: "expressionLoop"; Layout.columnSpan: 3; Layout.preferredWidth: 160; boxed: true
                 model: [qsTr("Off"), qsTr("Cycle"), qsTr("Ping-Pong"), qsTr("Continue")]
             }
             Text { text: qsTr("Wiggle:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
             PTextField {
-                id: frequency
-                objectName: "wiggleFrequency"
-                Layout.preferredWidth: 60
+                id: frequency; objectName: "wiggleFrequency"; Layout.preferredWidth: 60
                 validator: DoubleValidator { bottom: 0; top: 100 }
             }
             Text { text: qsTr("per second, amount"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
             PTextField {
-                id: amount
-                objectName: "wiggleAmount"
-                Layout.preferredWidth: 60
+                id: amount; objectName: "wiggleAmount"; Layout.preferredWidth: 60
                 validator: DoubleValidator {}
             }
         }

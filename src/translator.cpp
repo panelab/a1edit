@@ -1,5 +1,4 @@
 #include "translator.h"
-
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,31 +7,23 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
-
 Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
-    : QTranslator(parent),
-      m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
+    : QTranslator(parent), m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
       m_catalogDirectory(catalogDirectory) {
-    m_debounce.setSingleShot(true);
-    m_debounce.setInterval(80);
+    m_debounce.setSingleShot(true); m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
-    connect(&m_debounce, &QTimer::timeout, this, &Translator::reload);
-    reload();
+    connect(&m_debounce, &QTimer::timeout, this, &Translator::reload); reload();
 }
 
-// One registry code on the first line; anything else, or no file, is English.
 QString Translator::readLanguage(const QString &path) {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return "en";
+    if (!file.open(QIODevice::ReadOnly)) return "en";
     const QString code = QString::fromUtf8(file.readLine()).trimmed();
     static const QRegularExpression valid("^[a-z]{2,3}(-[A-Za-z]{2})?$");
     return valid.match(code).hasMatch() ? code : "en";
 }
 
-// CLDR cardinal plural categories for whole counts, for Omarchy's languages
-// (the same rules as Omarchy's shell/Commons/Plural.js).
 QString Translator::pluralCategory(const QString &language, long long count) {
     const long long n = count < 0 ? -count : count, n10 = n % 10, n100 = n % 100;
     const bool millions = n != 0 && n % 1000000 == 0;
@@ -65,28 +56,20 @@ QString Translator::pluralCategory(const QString &language, long long count) {
     return n == 1 ? "one" : "other";
 }
 
-// The locale Omarchy formats this language with, from its registry, so the
-// app's numbers and dates match the desktop's (Arabic there uses Western
-// digits); without Omarchy, Qt's own locale for the code.
 QLocale Translator::formatLocale(const QString &language) {
     QFile registry(qEnvironmentVariable("OMARCHY_PATH") + "/default/i18n/locales.json");
     if (registry.open(QIODevice::ReadOnly)) {
         const QString name = QJsonDocument::fromJson(registry.readAll()).object()
                                  .value(language).toObject().value("formatLocale").toString();
-        if (!name.isEmpty())
-            return QLocale(name);
+        if (!name.isEmpty()) return QLocale(name);
     }
     return QLocale(language);
 }
 
 QString Translator::translate(const char *, const char *sourceText, const char *, int n) const {
-    // A null string tells Qt there is no translation, so it shows the English.
-    // Keyed by the UTF-8 bytes: no QString made per qsTr evaluation.
-    if (!sourceText)
-        return {};
+    if (!sourceText) return {};
     const QJsonValue value = m_strings.value(QByteArray::fromRawData(sourceText, qsizetype(qstrlen(sourceText))));
-    if (value.isString())
-        return value.toString();
+    if (value.isString()) return value.toString();
     if (value.isObject()) {
         const QJsonObject forms = value.toObject();
         const QString form = forms.value(n < 0 ? "other" : pluralCategory(m_language, n)).toString();
@@ -97,79 +80,47 @@ QString Translator::translate(const char *, const char *sourceText, const char *
 
 void Translator::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
-    if (!paths.isEmpty())
-        m_watcher.removePaths(paths);
-
-    // omarchy-language replaces the file, which drops it from the watch, and a
-    // first pick creates it; watch its directory too and re-arm every time.
+    if (!paths.isEmpty()) m_watcher.removePaths(paths);
     const QString directory = QFileInfo(m_languageFile).absolutePath();
-    if (QFileInfo::exists(directory))
-        m_watcher.addPath(directory);
-    if (QFileInfo::exists(m_languageFile))
-        m_watcher.addPath(m_languageFile);
-
-    // Catalogs are compiled in, so only a different language needs a reload.
-    // A language picked in Preferences wins; without one, Omarchy's file, and
-    // without that the system locale when there's a catalog for it.
+    if (QFileInfo::exists(directory)) m_watcher.addPath(directory);
+    if (QFileInfo::exists(m_languageFile)) m_watcher.addPath(m_languageFile);
     QString language = m_override;
-    if (language.isEmpty())
-        language = readLanguage(m_languageFile);
+    if (language.isEmpty()) language = readLanguage(m_languageFile);
     if (language == "en" && !QFileInfo::exists(m_languageFile)) {
         const QString system = QLocale::system().name().section('_', 0, 0);
-        if (!system.isEmpty() && QFileInfo::exists(m_catalogDirectory + "/" + system + ".json"))
-            language = system;
+        if (!system.isEmpty() && QFileInfo::exists(m_catalogDirectory + "/" + system + ".json")) language = system;
     }
-    if (language == m_language)
-        return;
-
-    // English first (it carries the plural forms of counted strings), then
-    // the base language and the regional file over it (pt, then pt-BR), so a
-    // missing string falls back toward English one step at a time.
+    if (language == m_language) return;
     QHash<QByteArray, QJsonValue> strings;
     QStringList codes{"en", language.section('-', 0, 0), language};
     codes.removeDuplicates();
     for (const auto &code : codes) {
         QFile catalog(m_catalogDirectory + "/" + code + ".json");
-        if (!catalog.open(QIODevice::ReadOnly))
-            continue;
+        if (!catalog.open(QIODevice::ReadOnly)) continue;
         const QJsonObject object = QJsonDocument::fromJson(catalog.readAll()).object();
         for (auto it = object.begin(); it != object.end(); ++it)
-            if ((it.value().isString() && !it.value().toString().isEmpty()) || it.value().isObject())
-                strings.insert(it.key().toUtf8(), it.value());
+            if ((it.value().isString() && !it.value().toString().isEmpty()) || it.value().isObject()) strings.insert(it.key().toUtf8(), it.value());
     }
-
-    m_language = language;
-    m_strings = strings;
-    // Dates, numbers, and Qt's own day and month names follow the language
-    // too, and right-to-left languages mirror the window.
+    m_language = language; m_strings = strings;
     const QLocale locale = formatLocale(language);
     QLocale::setDefault(locale);
     QGuiApplication::setLayoutDirection(locale.textDirection());
     emit changed();
 }
 
-void Translator::setLanguageOverride(const QString &code)
-{
+void Translator::setLanguageOverride(const QString &code) {
     static const QRegularExpression valid("^([a-z]{2,3}(-[A-Za-z]{2})?)?$");
     const QString next = valid.match(code).hasMatch() ? code : QString();
-    if (next == m_override)
-        return;
+    if (next == m_override) return;
     m_override = next;
-    // reload() announces a new language itself (and so retranslates); only
-    // an override that resolves to the same language needs the signal here.
     const QString before = m_language;
     reload();
-    if (m_language == before)
-        emit changed();
+    if (m_language == before) emit changed();
 }
 
-QVariantList Translator::languages() const
-{
-    // Each language under its own name, so I can find mine whatever the
-    // interface is showing right now.
+QVariantList Translator::languages() const {
     static const QHash<QString, QString> names{
-        {"en", "English"}, {"de", "Deutsch"}, {"es", "Español"}, {"fr", "Français"},
-        {"ja", "日本語"}, {"ne", "नेपाली"}};
+        {"en", "English"}, {"de", "Deutsch"}, {"es", "Español"}, {"fr", "Français"}, {"ja", "日本語"}, {"ne", "नेपाली"}};
     QVariantList list;
     const QStringList files = QDir(m_catalogDirectory).entryList({"*.json"}, QDir::Files, QDir::Name);
     for (const QString &file : files) {

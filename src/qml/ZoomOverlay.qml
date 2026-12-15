@@ -1,10 +1,4 @@
 import QtQuick
-
-// The Program Monitor's zoom rectangle for the zoom block picked on a
-// clip's zoom lane: the part of the frame the camera will show, drawn over
-// the unzoomed picture. Drag inside it to move it, drag a corner to zoom
-// further or less, or drag out a new rectangle anywhere else. A click
-// outside, or Escape, ends the edit.
 Item {
     id: overlay
     required property Item picture
@@ -13,34 +7,22 @@ Item {
     readonly property int clipId: editing.clipId || 0
     readonly property var block: {
         screenTools.revision
-        if (!clipId)
-            return null
+        if (!clipId) return null
         const list = screenTools.zoomBlocks(clipId)
         return list.find(b => b.index === editing.index) || null
     }
-    // Where the clip's picture is (after its canvas), refreshed with edits.
-    // It composes the frame (screenTools copies the scene): held while a
-    // drag edits the block or the playhead plays, not re-worked out per
-    // pointer move and per frame.
     readonly property var pictureRect: {
-        if ((live !== null || program.playing) && heldRect !== null)
-            return heldRect
+        if ((live !== null || program.playing) && heldRect !== null) return heldRect
         screenTools.revision
         return clipId && block ? screenTools.pictureRect(clipId, Math.round(Math.max(block.start, Math.min(block.start + block.length - 1, program.position)))) : null
     }
     property var heldRect: null
     onPictureRectChanged: heldRect = pictureRect
     visible: block !== null && pictureRect !== null && pictureRect.w > 0
-
-    // While a corner or the box is dragged, the rectangle follows the
-    // pointer at once; the edit lands behind it.
     property var live: null
     readonly property var shown: live || (block ? { x: block.x, y: block.y, scale: block.scale } : { x: 0.5, y: 0.5, scale: 2 })
-
-    // The view rectangle in frame fractions, as screenfx::camera() clamps it.
     function viewRect(v) {
-        if (!pictureRect)
-            return Qt.rect(0, 0, 1, 1)
+        if (!pictureRect) return Qt.rect(0, 0, 1, 1)
         const spot = block && block.spotlight
         const w = spot ? pictureRect.w / v.scale : 1 / v.scale
         const h = spot ? pictureRect.h / v.scale : 1 / v.scale
@@ -53,9 +35,6 @@ Item {
     }
     readonly property rect viewArea: viewRect(shown)
     readonly property rect box: Qt.rect(frame.x + viewArea.x * frame.width, frame.y + viewArea.y * frame.height, viewArea.width * frame.width, viewArea.height * frame.height)
-
-    // Frame fractions of a point in this item, and the block values for a
-    // view centered there at `scale`.
     function toFrame(px, py) { return { x: (px - frame.x) / frame.width, y: (py - frame.y) / frame.height } }
     function valuesFor(cx, cy, scale) {
         return { x: Math.max(0, Math.min(1, (cx - pictureRect.x) / pictureRect.w)),
@@ -67,10 +46,7 @@ Item {
         screenTools.setZoomBlock(clipId, editing.index, values, merge)
     }
     function stop() { screenTools.editing = { clipId: 0, index: -1 } }
-
     Keys.onEscapePressed: stop()
-
-    // The rest of the frame, dimmed, so the view reads as what will show.
     Repeater {
         model: [
             Qt.rect(overlay.frame.x, overlay.frame.y, overlay.frame.width, overlay.box.y - overlay.frame.y),
@@ -80,17 +56,11 @@ Item {
         ]
         Rectangle {
             required property rect modelData
-            x: modelData.x; y: modelData.y
-            width: Math.max(0, modelData.width); height: Math.max(0, modelData.height)
-            color: Qt.rgba(0, 0, 0, 0.45)
+            x: modelData.x; y: modelData.y; width: Math.max(0, modelData.width); height: Math.max(0, modelData.height); color: Qt.rgba(0, 0, 0, 0.45)
         }
     }
-
-    // Anywhere outside the box: drag out a new view, or click to finish.
     MouseArea {
-        id: rubber
-        anchors.fill: parent
-        cursorShape: Qt.CrossCursor
+        id: rubber; anchors.fill: parent; cursorShape: Qt.CrossCursor
         property point from
         property bool dragging
         onPressed: (event) => {
@@ -100,13 +70,11 @@ Item {
         }
         onPositionChanged: (event) => {
             const dx = event.x - from.x, dy = event.y - from.y
-            if (!dragging && Math.hypot(dx, dy) < 6)
-                return
+            if (!dragging && Math.hypot(dx, dy) < 6) return
             if (!dragging) {
                 dragging = true
                 timeline.beginGesture()
             }
-            // Square in frame fractions, as the camera's view is.
             const a = overlay.toFrame(from.x, from.y), b = overlay.toFrame(event.x, event.y)
             const size = Math.max(0.05, Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)))
             const cx = a.x + Math.sign(b.x - a.x || 1) * size / 2, cy = a.y + Math.sign(b.y - a.y || 1) * size / 2
@@ -122,46 +90,26 @@ Item {
             dragging = false
             overlay.live = null
         }
-        // A drag that loses its grab still closes its gesture.
         onCanceled: {
-            if (dragging)
-                timeline.endGesture()
+            if (dragging) timeline.endGesture()
             dragging = false
             overlay.live = null
         }
     }
-
     Rectangle {
-        id: frameBox
-        x: overlay.box.x; y: overlay.box.y
-        width: overlay.box.width; height: overlay.box.height
-        color: "transparent"
-        border.color: overlay.block && overlay.block.spotlight ? Style.spotBlock : Style.zoomBlock
-        border.width: 2
-
+        id: frameBox; x: overlay.box.x; y: overlay.box.y; width: overlay.box.width; height: overlay.box.height; color: "transparent"
+        border.color: overlay.block && overlay.block.spotlight ? Style.spotBlock : Style.zoomBlock; border.width: 2
         Rectangle {
             anchors { left: parent.left; top: parent.top; margins: 4 }
-            width: label.implicitWidth + 10
-            height: label.implicitHeight + 4
-            radius: 2
-            color: Qt.rgba(0, 0, 0, 0.7)
+            width: label.implicitWidth + 10; height: label.implicitHeight + 4; radius: 2; color: Qt.rgba(0, 0, 0, 0.7)
             Text {
-                id: label
-                anchors.centerIn: parent
-                text: (overlay.block && overlay.block.spotlight ? qsTr("Spotlight") + " " : qsTr("Zoom") + " ")
+                id: label; anchors.centerIn: parent; text: (overlay.block && overlay.block.spotlight ? qsTr("Spotlight") + " " : qsTr("Zoom") + " ")
                       + (Math.round(overlay.shown.scale * 100) / 100) + "×"
-                color: "white"
-                font.family: Style.font
-                font.pixelSize: Style.small
-                renderType: Text.NativeRendering
+                color: "white"; font.family: Style.font; font.pixelSize: Style.small; renderType: Text.NativeRendering
             }
         }
-
-        // Drag inside to move the view.
         MouseArea {
-            anchors.fill: parent
-            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.SizeAllCursor
-            preventStealing: true
+            anchors.fill: parent; cursorShape: pressed ? Qt.ClosedHandCursor : Qt.SizeAllCursor; preventStealing: true
             property point from
             property var start
             property bool dragged
@@ -173,8 +121,7 @@ Item {
             }
             onPositionChanged: (event) => {
                 const p = mapToItem(overlay, event.x, event.y)
-                if (!dragged && Math.hypot(p.x - from.x, p.y - from.y) < 3)
-                    return
+                if (!dragged && Math.hypot(p.x - from.x, p.y - from.y) < 3) return
                 if (!dragged) {
                     dragged = true
                     timeline.beginGesture()
@@ -185,23 +132,16 @@ Item {
             onReleased: { if (dragged) timeline.endGesture(); dragged = false; overlay.live = null }
             onCanceled: { if (dragged) timeline.endGesture(); dragged = false; overlay.live = null }
         }
-
-        // Corners: zoom about the view's center.
         Repeater {
             model: 4
             Rectangle {
                 required property int index
                 readonly property bool atRight: index === 1 || index === 2
                 readonly property bool atBottom: index >= 2
-                x: (atRight ? frameBox.width : 0) - 4
-                y: (atBottom ? frameBox.height : 0) - 4
-                width: 8; height: 8
-                color: "white"
-                border.color: "black"
+                x: (atRight ? frameBox.width : 0) - 4; y: (atBottom ? frameBox.height : 0) - 4; width: 8; height: 8; color: "white"; border.color: "black"
                 MouseArea {
                     anchors { fill: parent; margins: -4 }
-                    cursorShape: (parent.atRight !== parent.atBottom) ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
-                    preventStealing: true
+                    cursorShape: (parent.atRight !== parent.atBottom) ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor; preventStealing: true
                     property var center
                     property bool dragged
                     onPressed: {

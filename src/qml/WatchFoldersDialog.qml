@@ -1,14 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// File > Watch Folders… (and the Export dialog's queue): media dropped into
-// a watched folder is encoded with that folder's preset into its Output
-// folder, through the export queue (watchfolders.h). Add Folder uses the
-// preset the Export dialog has set up.
 PDialog {
-    id: dialog
-    title: qsTr("Watch Folders")
-    width: 620
+    id: dialog; title: qsTr("Watch Folders"); width: 620
     function openNow() { open() }
     function addFolder() {
         win.chooseFolder(qsTr("Folder to watch"), (folder) => {
@@ -18,34 +11,20 @@ PDialog {
                 toast.show(qsTr("%1 is watched already, or isn't a folder.").arg(folder))
         })
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
+            Layout.fillWidth: true; wrapMode: Text.Wrap
             text: qsTr("New media in a watched folder is encoded once it has finished copying. Files already there when the folder is added are left alone; Encode Existing queues them.")
-            color: Style.textDim
-            font.pixelSize: Style.small
+            color: Style.textDim; font.pixelSize: Style.small
         }
         Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 200
-            color: Style.field
-            border.color: Style.fieldBorder
+            Layout.fillWidth: true; Layout.preferredHeight: 200; color: Style.field; border.color: Style.fieldBorder
             ListView {
-                id: list
-                objectName: "watchFolderList"
-                anchors.fill: parent
-                anchors.margins: 1
-                clip: true
-                model: watchFolders.folders
+                id: list; objectName: "watchFolderList"; anchors.fill: parent; anchors.margins: 1; clip: true; model: watchFolders.folders
                 delegate: Rectangle {
                     required property var modelData
-                    width: ListView.view.width
-                    height: 44
-                    color: "transparent"
+                    width: ListView.view.width; height: 44; color: "transparent"
                     PCheckBox {
                         id: enabledBox
                         anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
@@ -66,33 +45,21 @@ PDialog {
                         IconButton { icon: "close"; iconSize: 8; tip: qsTr("Stop Watching"); onClicked: watchFolders.remove(modelData.folder) }
                     }
                 }
-                Text {
-                    anchors.centerIn: parent
-                    visible: list.count === 0
-                    text: qsTr("No watch folders yet.")
-                    color: Style.textDim
-                    font.pixelSize: Style.small
-                }
+                Text { anchors.centerIn: parent; visible: list.count === 0; text: qsTr("No watch folders yet."); color: Style.textDim; font.pixelSize: Style.small }
             }
         }
         Text {
-            Layout.fillWidth: true
-            visible: watchFolders.pending > 0 || watchFolders.recent.length > 0
-            elide: Text.ElideRight
-            color: Style.textDim
-            font.pixelSize: Style.small
-            text: watchFolders.pending > 0 ? qsTr("%1 files waiting or encoding").arg(watchFolders.pending)
+            Layout.fillWidth: true; visible: watchFolders.pending > 0 || watchFolders.recent.length > 0; elide: Text.ElideRight; color: Style.textDim
+            font.pixelSize: Style.small; text: watchFolders.pending > 0 ? qsTr("%1 files waiting or encoding").arg(watchFolders.pending)
                   : watchFolders.recent.length > 0 ? (watchFolders.recent[0].status === "done" ? qsTr("Last: %1 done").arg(watchFolders.recent[0].output.split("/").pop())
                                                                                              : qsTr("Last: %1").arg(watchFolders.recent[0].message)) : ""
         }
         RowLayout {
-            Layout.fillWidth: true
-            spacing: 6
+            Layout.fillWidth: true; spacing: 6
             PButton { objectName: "watchFolderAdd"; text: qsTr("Add Folder…"); onClicked: dialog.addFolder() }
             PButton { text: qsTr("Check Now"); onClicked: watchFolders.rescan() }
             Item { Layout.fillWidth: true }
         }
     }
-    // In the footer, as every dialog's, and the default (Enter closes it).
     buttons: [ PButton { text: qsTr("Close"); primary: true; onClicked: dialog.close() } ]
 }

@@ -1,8 +1,6 @@
 #include "expressions.h"
-
 #include "expressions_bridge.h"
 #include "timelinestate.h"
-
 #include <QCoreApplication>
 #include <QHash>
 #include <QJSEngine>
@@ -16,98 +14,57 @@
 #include <mutex>
 #include <thread>
 #include <vector>
-
 namespace expressions {
-
 namespace {
-
-// What the expression being run on this thread works on, for the bridge.
 struct Context {
     const TimelineState *state = nullptr;
     const Clip *clip = nullptr;
-    const Param *param = nullptr; // the property's own keyframes
+    const Param *param = nullptr;
     double fps = 30;
     double value = 0;
-    int depth = 0; // properties linking to properties, stopped at a cycle
+    int depth = 0;
 };
 thread_local Context t_context;
-
 constexpr int kMaxDepth = 8;
 constexpr int kTimeLimitMs = 400;
+double clipSeconds(const Clip *clip, double time, double fps) { return (clip ? clip->frameAt(time) : time) / std::max(1e-6, fps); }
 
-double clipSeconds(const Clip *clip, double time, double fps)
-{
-    // Sequence time when the clip is known, so links across clips agree.
-    return (clip ? clip->frameAt(time) : time) / std::max(1e-6, fps);
-}
+double clipTime(const Clip *clip, double seconds, double fps) { return clip ? clip->sourceAt(seconds * fps) : seconds * fps; }
 
-double clipTime(const Clip *clip, double seconds, double fps)
-{
-    return clip ? clip->sourceAt(seconds * fps) : seconds * fps;
-}
-
-// An expression that never ends (a `while (true)`) would hang the render
-// thread; a watchdog interrupts any engine running one longer than the
-// limit.
 class Watchdog {
 public:
-    static Watchdog &instance()
-    {
-        static Watchdog *dog = new Watchdog; // lives as long as the process
-        return *dog;
-    }
+    static Watchdog &instance() { static Watchdog *dog = new Watchdog; return *dog; }
     struct Entry {
         QJSEngine *engine = nullptr;
-        std::atomic<qint64> since{0}; // ms on the steady clock, 0 idle
-        // Held while the watchdog interrupts and while an evaluation starts
-        // or ends, so a late interrupt never lands on the next expression.
+        std::atomic<qint64> since{0};
         std::mutex mutex;
     };
-    Entry *add(QJSEngine *engine)
-    {
+    Entry *add(QJSEngine *engine) {
         std::lock_guard lock(m_mutex);
-        m_entries.push_back(std::make_unique<Entry>());
-        m_entries.back()->engine = engine;
-        if (!m_thread.joinable())
-            m_thread = std::thread([this] { run(); });
+        m_entries.push_back(std::make_unique<Entry>()); m_entries.back()->engine = engine;
+        if (!m_thread.joinable()) m_thread = std::thread([this] { run(); });
         return m_entries.back().get();
     }
-    void remove(Entry *entry)
-    {
+    void remove(Entry *entry) {
         std::lock_guard lock(m_mutex);
         std::erase_if(m_entries, [entry](const std::unique_ptr<Entry> &e) { return e.get() == entry; });
     }
-    static qint64 now()
-    {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    }
-
+    static qint64 now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 private:
 public:
-    // An evaluation started: the watchdog wakes to watch it.
-    void armed()
-    {
+    void armed() {
         m_armed.fetch_add(1, std::memory_order_release);
-        {
-            // Taken and let go so the wake can't fall between the watchdog's
-            // check and its wait.
-            std::lock_guard lock(m_mutex);
-        }
+        { std::lock_guard lock(m_mutex); }
         m_wake.notify_one();
     }
-
 private:
-    void run()
-    {
+    void run() {
         for (;;) {
             {
-                // Asleep while nothing evaluates (it woke every 50 ms for
-                // the life of the process before).
                 std::unique_lock lock(m_mutex);
                 m_wake.wait(lock, [this] {
                     for (const auto &e : m_entries)
-                        if (e->since.load() > 0)
-                            return true;
+                        if (e->since.load() > 0) return true;
                     return false;
                 });
             }
@@ -117,8 +74,7 @@ private:
             for (const auto &e : m_entries) {
                 std::lock_guard entryLock(e->mutex);
                 const qint64 since = e->since.load();
-                if (since > 0 && t - since > kTimeLimitMs)
-                    e->engine->setInterrupted(true);
+                if (since > 0 && t - since > kTimeLimitMs) e->engine->setInterrupted(true);
             }
         }
     }
@@ -128,7 +84,6 @@ private:
     std::vector<std::unique_ptr<Entry>> m_entries;
     std::thread m_thread;
 };
-
 const char *kPrelude = R"JS(
 function __layer(id) {
     return {
@@ -167,138 +122,90 @@ function easeOut(t, t1, t2, v1, v2) { return __map(t, t1, t2, v1, v2, function (
 function degreesToRadians(d) { return d * Math.PI / 180 }
 function radiansToDegrees(r) { return r * 180 / Math.PI }
 )JS";
-
 struct Engine {
     std::unique_ptr<QJSEngine> js;
-    Bridge *bridge = nullptr;
-    Watchdog::Entry *watch = nullptr;
-    Engine()
-    {
-        js = std::make_unique<QJSEngine>();
-        bridge = new Bridge(js.get());
-        js->globalObject().setProperty("__a1", js->newQObject(bridge));
-        js->evaluate(QString::fromUtf8(kPrelude), "prelude");
+    Bridge *bridge = nullptr; Watchdog::Entry *watch = nullptr;
+    Engine() {
+        js = std::make_unique<QJSEngine>(); bridge = new Bridge(js.get());
+        js->globalObject().setProperty("__a1", js->newQObject(bridge)); js->evaluate(QString::fromUtf8(kPrelude), "prelude");
         watch = Watchdog::instance().add(js.get());
     }
     ~Engine() { Watchdog::instance().remove(watch); }
 };
+Engine &engine() { thread_local Engine e; return e; }
 
-Engine &engine()
-{
-    thread_local Engine e;
-    return e;
-}
-
-const Effect *findEffect(const Clip &clip, const QString &name)
-{
+const Effect *findEffect(const Clip &clip, const QString &name) {
     for (const Effect &e : clip.effects)
-        if (e.type.compare(name, Qt::CaseInsensitive) == 0)
-            return &e;
+        if (e.type.compare(name, Qt::CaseInsensitive) == 0) return &e;
     for (const Effect &e : clip.effects)
-        if (const EffectDef *def = effects::find(e.type); def && def->name.compare(name, Qt::CaseInsensitive) == 0)
-            return &e;
-    // Premiere calls Motion's properties Transform in places.
-    if (name.compare("Transform", Qt::CaseInsensitive) == 0)
-        return clip.effect("motion");
+        if (const EffectDef *def = effects::find(e.type); def && def->name.compare(name, Qt::CaseInsensitive) == 0) return &e;
+    if (name.compare("Transform", Qt::CaseInsensitive) == 0) return clip.effect("motion");
     return nullptr;
 }
 
-QString paramKey(const Effect &effect, const QString &key)
-{
+QString paramKey(const Effect &effect, const QString &key) {
     const EffectDef *def = effects::find(effect.type);
-    if (!def || def->params.isEmpty())
-        return key;
-    if (key.isEmpty())
-        return def->params.first().key;
+    if (!def || def->params.isEmpty()) return key;
+    if (key.isEmpty()) return def->params.first().key;
     bool number = false;
     const int index = key.toInt(&number);
-    if (number)
-        return index >= 1 && index <= def->params.size() ? def->params[index - 1].key : QString();
+    if (number) return index >= 1 && index <= def->params.size() ? def->params[index - 1].key : QString();
     for (const ParamDef &p : def->params)
-        if (p.key == key)
-            return p.key;
+        if (p.key == key) return p.key;
     for (const ParamDef &p : def->params)
-        if (p.label.compare(key, Qt::CaseInsensitive) == 0)
-            return p.key;
+        if (p.label.compare(key, Qt::CaseInsensitive) == 0) return p.key;
     return {};
 }
-
 }
 
-// ---- Bridge -------------------------------------------------------------------
-
-double Bridge::param(int clipId, const QString &effectName, const QString &key, double seconds) const
-{
+double Bridge::param(int clipId, const QString &effectName, const QString &key, double seconds) const {
     const Context &c = t_context;
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const Clip *clip = clipId < 0 ? c.clip : (c.state ? c.state->find(clipId) : nullptr);
-    if (!clip || c.depth >= kMaxDepth)
-        return nan;
+    if (!clip || c.depth >= kMaxDepth) return nan;
     const Effect *effect = findEffect(*clip, effectName);
-    if (!effect)
-        return nan;
+    if (!effect) return nan;
     const QString k = paramKey(*effect, key);
-    if (k.isEmpty())
-        return nan;
-    // The linked property runs its own modifiers with its clip as thisLayer.
-    Context saved = c;
-    t_context.clip = clip;
-    t_context.depth = c.depth + 1;
+    if (k.isEmpty()) return nan;
+    Context saved = c; t_context.clip = clip; t_context.depth = c.depth + 1;
     const double v = effect->param(k, clipTime(clip, seconds, saved.fps));
     t_context = saved;
     return v;
 }
 
-int Bridge::layerId(const QString &name) const
-{
+int Bridge::layerId(const QString &name) const {
     const Context &c = t_context;
-    if (!c.state)
-        return 0;
-    // The first video clip of that name.
+    if (!c.state) return 0;
     for (const Clip &clip : c.state->clips)
-        if (clip.video && clip.name == name)
-            return clip.id;
+        if (clip.video && clip.name == name) return clip.id;
     return 0;
 }
 
-QString Bridge::layerName(int clipId) const
-{
+QString Bridge::layerName(int clipId) const {
     const Context &c = t_context;
     const Clip *clip = clipId < 0 ? c.clip : (c.state ? c.state->find(clipId) : nullptr);
     return clip ? clip->name : QString();
 }
 
-double Bridge::loop(const QString &type, int side) const
-{
+double Bridge::loop(const QString &type, int side) const {
     const Context &c = t_context;
     const double time = clipTime(c.clip, engine().js->globalObject().property("time").toNumber(), c.fps);
-    if (!c.param || c.param->keys.size() < 2)
-        return c.param ? c.param->at(time) : c.value;
+    if (!c.param || c.param->keys.size() < 2) return c.param ? c.param->at(time) : c.value;
     return loopedValue(*c.param, time, std::max(1, loopMode(type)), side);
 }
 
-double Bridge::valueAtTime(double seconds) const
-{
+double Bridge::valueAtTime(double seconds) const {
     const Context &c = t_context;
     return c.param ? c.param->at(clipTime(c.clip, seconds, c.fps)) : c.value;
 }
 
 double Bridge::noise(double x, double seed) const { return expressions::noise(x, quint32(seed)); }
-
-// ---- Expression Controls ------------------------------------------------------
-
-QVector<EffectDef> controlDefinitions()
-{
+QVector<EffectDef> controlDefinitions() {
     auto tr = [](const char *text) { return QCoreApplication::translate("Effects", text); };
     const QString category = QStringLiteral("Video Effects/Expression Controls");
     QVector<EffectDef> d;
     auto add = [&](const QString &type, const QString &name, const QVector<ParamDef> &params) {
-        EffectDef def;
-        def.type = type;
-        def.name = name;
-        def.category = category;
-        def.params = params;
-        d.append(def);
+        EffectDef def; def.type = type; def.name = name; def.category = category; def.params = params; d.append(def);
     };
     add("sliderControl", tr("Slider Control"), {{"slider", tr("Slider"), 0, -1e6, 1e6, 0.1, 2, ""}});
     add("angleControl", tr("Angle Control"), {{"angle", tr("Angle"), 0, -36000, 36000, 1, 1, "°"}});
@@ -307,63 +214,40 @@ QVector<EffectDef> controlDefinitions()
     return d;
 }
 
-bool isControl(const QString &type)
-{
-    return type == "sliderControl" || type == "angleControl" || type == "checkboxControl" || type == "pointControl";
-}
-
-// ---- Modifiers ----------------------------------------------------------------
+bool isControl(const QString &type) { return type == "sliderControl" || type == "angleControl" || type == "checkboxControl" || type == "pointControl"; }
 
 QString loopKey(const QString &param) { return "@loop." + param; }
 QString wiggleKey(const QString &param) { return "@wiggle." + param; }
 QString expressionKey(const QString &param) { return "@expr." + param; }
+bool any(const QVariantMap &strings) { const auto it = strings.lowerBound(QStringLiteral("@")); return it != strings.end() && it.key().startsWith('@'); }
 
-bool any(const QVariantMap &strings)
-{
-    const auto it = strings.lowerBound(QStringLiteral("@"));
-    return it != strings.end() && it.key().startsWith('@');
-}
-
-int loopMode(const QString &name)
-{
-    if (name == "cycle")
-        return 1;
-    if (name == "pingpong")
-        return 2;
-    if (name == "continue")
-        return 3;
+int loopMode(const QString &name) {
+    if (name == "cycle") return 1;
+    if (name == "pingpong") return 2;
+    if (name == "continue") return 3;
     return 0;
 }
 
-double loopedValue(const Param &param, double time, int mode, int side)
-{
-    if (mode <= 0 || param.keys.size() < 2)
-        return param.at(time);
+double loopedValue(const Param &param, double time, int mode, int side) {
+    if (mode <= 0 || param.keys.size() < 2) return param.at(time);
     const double first = param.keys.first().time, last = param.keys.last().time, span = last - first;
     const bool after = time > last && side >= 0, before = time < first && side <= 0;
-    if (span <= 0 || (!after && !before))
-        return param.at(time);
+    if (span <= 0 || (!after && !before)) return param.at(time);
     if (mode == 3) {
-        // Continue: on at the speed it had at the end (or the start).
         const double h = std::min(0.5, span / 2);
-        if (after)
-            return param.at(last) + (param.at(last) - param.at(last - h)) / h * (time - last);
+        if (after) return param.at(last) + (param.at(last) - param.at(last - h)) / h * (time - last);
         return param.at(first) - (param.at(first + h) - param.at(first)) / h * (first - time);
     }
     const double into = time - first;
     const double cycles = std::floor(into / span);
     double r = into - cycles * span;
-    if (mode == 2 && std::fmod(std::abs(cycles), 2.0) == 1.0)
-        r = span - r;
+    if (mode == 2 && std::fmod(std::abs(cycles), 2.0) == 1.0) r = span - r;
     return param.at(first + r);
 }
 
-double noise(double x, quint32 seed)
-{
+double noise(double x, quint32 seed) {
     auto lattice = [seed](qint64 i) {
-        quint32 h = quint32(i) * 374761393u + seed * 668265263u;
-        h = (h ^ (h >> 13)) * 1274126177u;
-        h ^= h >> 16;
+        quint32 h = quint32(i) * 374761393u + seed * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16;
         return double(h) / 4294967295.0 * 2 - 1;
     };
     auto octave = [&](double v) {
@@ -375,55 +259,25 @@ double noise(double x, quint32 seed)
 }
 
 Scope::Scope(const TimelineState *state, const Clip *clip)
-    : m_state(t_context.state), m_clip(t_context.clip)
-{
-    t_context.state = state;
-    t_context.clip = clip;
-}
+    : m_state(t_context.state), m_clip(t_context.clip) { t_context.state = state; t_context.clip = clip; }
 
-Scope::~Scope()
-{
-    t_context.state = m_state;
-    t_context.clip = m_clip;
-}
+Scope::~Scope() { t_context.state = m_state; t_context.clip = m_clip; }
 
-double evaluate(const QString &source, double value, double time, double fps, quint32 seed, QString *error)
-{
+double evaluate(const QString &source, double value, double time, double fps, quint32 seed, QString *error) {
     Engine &e = engine();
     QJSValue global = e.js->globalObject();
     const double seconds = clipSeconds(t_context.clip, time, fps);
-    // A nested evaluation (thisComp.layer(...).effect(...) of a parameter
-    // with its own expression) runs on this same engine: the outer one's
-    // globals come back afterwards, and only the outermost arms and disarms
-    // the watchdog (a nested one disarmed it for the rest of the outer).
     static const char *const names[] = {"value", "time", "frame", "fps", "__seed"};
     const bool outermost = e.watch->since.load() == 0;
     QJSValue saved[5];
     if (!outermost)
-        for (int i = 0; i < 5; ++i)
-            saved[i] = global.property(QString::fromLatin1(names[i]));
-    global.setProperty("value", value);
-    global.setProperty("time", seconds);
-    global.setProperty("frame", std::round(seconds * fps));
-    global.setProperty("fps", fps);
-    global.setProperty("__seed", double(seed));
-    if (outermost) {
-        std::lock_guard lock(e.watch->mutex);
-        e.js->setInterrupted(false);
-        e.watch->since = Watchdog::now();
-    }
-    if (outermost)
-        Watchdog::instance().armed(); // outside the entry lock (the watchdog takes its own lock first)
+        for (int i = 0; i < 5; ++i) saved[i] = global.property(QString::fromLatin1(names[i]));
+    global.setProperty("value", value); global.setProperty("time", seconds);
+    global.setProperty("frame", std::round(seconds * fps)); global.setProperty("fps", fps); global.setProperty("__seed", double(seed));
+    if (outermost) { std::lock_guard lock(e.watch->mutex); e.js->setInterrupted(false); e.watch->since = Watchdog::now(); }
+    if (outermost) Watchdog::instance().armed();
     static thread_local QJSValue run;
-    if (run.isUndefined())
-        run = global.property("__run");
-    // A plain expression (the usual "value + wiggle(2, 10)") is compiled
-    // once into a function returning it; eval() parsed and compiled the
-    // source again on every frame. Scripts with statements (var, if, ;)
-    // keep eval, whose "the last statement is the value" they rely on, and
-    // so do sources that read differently as an expression: a leading {
-    // is a block to eval but an object in parentheses, a leading function
-    // or class a declaration.
+    if (run.isUndefined()) run = global.property("__run");
     static thread_local QHash<QString, QJSValue> compiled;
     auto found = compiled.constFind(source);
     if (found == compiled.constEnd()) {
@@ -431,14 +285,11 @@ double evaluate(const QString &source, double value, double time, double fps, qu
         QJSValue made(QJSValue::NullValue);
         if (!lead.startsWith(QLatin1Char('{')) && !lead.startsWith(QLatin1String("function")) && !lead.startsWith(QLatin1String("class"))) {
             const QJSValue wrapped = e.js->evaluate(QStringLiteral("(function () { return (") + source + QStringLiteral("\n); })"), "expression", 1);
-            if (wrapped.isCallable())
-                made = wrapped;
+            if (wrapped.isCallable()) made = wrapped;
         }
-        if (compiled.size() >= 512) // a bound: typed-in drafts each add one
-            compiled.clear();
+        if (compiled.size() >= 512) compiled.clear();
         found = compiled.insert(source, made);
     }
-    // A copy: a nested expression may add to (or clear) the table mid-call.
     QJSValue function = *found;
     QJSValue result = function.isCallable() ? function.call()
                     : run.isCallable()    ? run.call({QJSValue(source)})
@@ -446,13 +297,10 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     bool interrupted = false;
     if (outermost) {
         std::lock_guard lock(e.watch->mutex);
-        e.watch->since = 0;
-        interrupted = e.js->isInterrupted();
-        e.js->setInterrupted(false);
+        e.watch->since = 0; interrupted = e.js->isInterrupted(); e.js->setInterrupted(false);
     } else {
         interrupted = e.js->isInterrupted();
-        for (int i = 0; i < 5; ++i)
-            global.setProperty(QString::fromLatin1(names[i]), saved[i]);
+        for (int i = 0; i < 5; ++i) global.setProperty(QString::fromLatin1(names[i]), saved[i]);
     }
     QString problem;
     if (interrupted) {
@@ -462,106 +310,70 @@ double evaluate(const QString &source, double value, double time, double fps, qu
     } else if (result.isBool()) {
         return result.toBool() ? 1 : 0;
     } else if (result.isArray()) {
-        // A point gives its first value, as a one-value property takes it.
         const double v = result.property(0).toNumber();
-        if (std::isfinite(v))
-            return v;
+        if (std::isfinite(v)) return v;
         problem = QObject::tr("The expression's result isn't a number");
     } else {
         const double v = result.toNumber();
-        if (std::isfinite(v))
-            return v;
+        if (std::isfinite(v)) return v;
         problem = result.isUndefined() ? QObject::tr("The expression gives no value")
                                        : QObject::tr("The expression's result isn't a number");
     }
-    if (error)
-        *error = problem;
+    if (error) *error = problem;
     return value;
 }
 
-double apply(const Effect &effect, const QString &key, const Param *param, double base, double time)
-{
+double apply(const Effect &effect, const QString &key, const Param *param, double base, double time) {
     const QVariantMap &strings = effect.strings;
-    // One pass over the '@' entries (sorted together at the front of the
-    // map's '@' range): this param's loop, wiggle or expression, if any.
-    // Every param of an effect with any '@' string built three key strings
-    // and looked each up before.
     const QVariant *loop = nullptr, *wiggleEntry = nullptr, *expressionEntry = nullptr;
     double fps = 0;
     for (auto it = strings.lowerBound(QStringLiteral("@")); it != strings.end() && it.key().startsWith(QLatin1Char('@')); ++it) {
         const QString &k = it.key();
-        if (k == QLatin1String("@fps")) {
-            fps = it->toDouble();
-            continue;
-        }
-        if (k.size() <= key.size() + 1 || !k.endsWith(key) || k.at(k.size() - key.size() - 1) != QLatin1Char('.'))
-            continue;
+        if (k == QLatin1String("@fps")) { fps = it->toDouble(); continue; }
+        if (k.size() <= key.size() + 1 || !k.endsWith(key) || k.at(k.size() - key.size() - 1) != QLatin1Char('.')) continue;
         const QStringView kind = QStringView(k).mid(1, k.size() - key.size() - 2);
         if (kind == QLatin1String("loop"))
             loop = &*it;
         else if (kind == QLatin1String("wiggle"))
             wiggleEntry = &*it;
-        else if (kind == QLatin1String("expr"))
-            expressionEntry = &*it;
+        else if (kind == QLatin1String("expr")) expressionEntry = &*it;
     }
-    if (!loop && !wiggleEntry && !expressionEntry)
-        return base;
-    if (!(fps > 0))
-        fps = 30;
+    if (!loop && !wiggleEntry && !expressionEntry) return base;
+    if (!(fps > 0)) fps = 30;
     double v = base;
     if (param && loop) {
-        if (const int mode = loopMode(loop->toString()))
-            v = loopedValue(*param, time, mode);
+        if (const int mode = loopMode(loop->toString())) v = loopedValue(*param, time, mode);
     }
-    // Per clip too: two clips wiggling the same property shake each their
-    // own way, not in lockstep.
     const quint32 seed = qHash(effect.type + '.' + key) ^ (t_context.clip ? quint32(t_context.clip->id) * 2654435761u : 0u);
     if (const QString wiggle = wiggleEntry ? wiggleEntry->toString() : QString(); !wiggle.isEmpty()) {
         const QStringList parts = wiggle.split(';');
         const double frequency = parts.value(0).toDouble(), amount = parts.value(1).toDouble();
-        if (frequency > 0 && amount != 0)
-            v += amount * noise(clipSeconds(t_context.clip, time, fps) * frequency, seed);
+        if (frequency > 0 && amount != 0) v += amount * noise(clipSeconds(t_context.clip, time, fps) * frequency, seed);
     }
     if (const QString source = expressionEntry ? expressionEntry->toString() : QString(); !source.trimmed().isEmpty()) {
-        if (t_context.depth >= kMaxDepth)
-            return v;
-        Context saved = t_context;
-        t_context.param = param;
-        t_context.fps = fps;
-        t_context.value = v;
-        ++t_context.depth;
-        v = evaluate(source, v, time, fps, seed);
-        t_context = saved;
+        if (t_context.depth >= kMaxDepth) return v;
+        Context saved = t_context; t_context.param = param; t_context.fps = fps; t_context.value = v;
+        ++t_context.depth; v = evaluate(source, v, time, fps, seed); t_context = saved;
     }
     return v;
 }
 
-QString check(const TimelineState &state, const Clip &clip, const Effect &effect, const QString &key, double time)
-{
+QString check(const TimelineState &state, const Clip &clip, const Effect &effect, const QString &key, double time) {
     const QString source = effect.strings.value(expressionKey(key)).toString();
-    if (source.trimmed().isEmpty())
-        return {};
+    if (source.trimmed().isEmpty()) return {};
     Scope scope(&state, &clip);
     double fps = effect.strings.value(fpsKey()).toDouble();
-    if (!(fps > 0))
-        fps = state.fps();
+    if (!(fps > 0)) fps = state.fps();
     const auto it = effect.params.find(key);
     const Param *param = it != effect.params.end() ? &*it : nullptr;
     double base = param ? param->at(time) : 0;
     if (!param)
         if (const EffectDef *def = effects::find(effect.type))
             for (const ParamDef &p : def->params)
-                if (p.key == key)
-                    base = p.defaultValue;
-    Context saved = t_context;
-    t_context.param = param;
-    t_context.fps = fps;
-    t_context.value = base;
-    ++t_context.depth;
+                if (p.key == key) base = p.defaultValue;
+    Context saved = t_context; t_context.param = param; t_context.fps = fps; t_context.value = base; ++t_context.depth;
     QString error;
-    evaluate(source, base, time, fps, qHash(effect.type + '.' + key) ^ quint32(clip.id) * 2654435761u, &error);
-    t_context = saved;
+    evaluate(source, base, time, fps, qHash(effect.type + '.' + key) ^ quint32(clip.id) * 2654435761u, &error); t_context = saved;
     return error;
 }
-
 }

@@ -1,43 +1,18 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Help > About A1Edit.
 PDialog {
-    id: dialog
-    title: qsTr("About A1Edit")
-    width: 440
+    id: dialog; title: qsTr("About A1Edit"); width: 440
     RowLayout {
-        width: parent.width
-        spacing: 18
-        Image {
-            source: "qrc:/icon.svg"
-            sourceSize: Qt.size(72, 72)
-            Layout.alignment: Qt.AlignTop
-        }
+        width: parent.width; spacing: 18
+        Image { source: "qrc:/icon.svg"; sourceSize: Qt.size(72, 72); Layout.alignment: Qt.AlignTop }
         ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 6
+            Layout.fillWidth: true; spacing: 6
+            Text { text: "A1Edit " + Qt.application.version; color: Style.text; font.pixelSize: Style.title + 4; font.weight: Font.DemiBold; renderType: Text.NativeRendering }
             Text {
-                text: "A1Edit " + Qt.application.version
-                color: Style.text
-                font.pixelSize: Style.title + 4
-                font.weight: Font.DemiBold
-                renderType: Text.NativeRendering
+                Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("A non-linear video editor with dockable panels, built with Qt Quick and FFmpeg.")
+                color: Style.textDim; font.pixelSize: Style.body; renderType: Text.NativeRendering
             }
-            Text {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("A non-linear video editor with dockable panels, built with Qt Quick and FFmpeg.")
-                color: Style.textDim
-                font.pixelSize: Style.body
-                renderType: Text.NativeRendering
-            }
-            Text {
-                text: qsTr("Qt %1 · FFmpeg · %2").arg(qtVersion).arg(platformName)
-                color: Style.textFaint
-                font.pixelSize: Style.small
-                renderType: Text.NativeRendering
-            }
+            Text { text: qsTr("Qt %1 · FFmpeg · %2").arg(qtVersion).arg(platformName); color: Style.textFaint; font.pixelSize: Style.small; renderType: Text.NativeRendering }
         }
     }
     buttons: [

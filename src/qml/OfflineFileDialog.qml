@@ -1,35 +1,23 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// File > New > Offline File and File > Edit Offline: a placeholder for
-// media I don't have yet, with its format, length and log notes. It cuts
-// into sequences like any clip and shows "Media offline" until Link Media
-// finds the real file.
 PDialog {
-    id: dialog
-    title: editing === "" ? qsTr("New Offline File") : qsTr("Edit Offline File")
-    width: 480
-    property string editing: "" // the item's path when editing one
+    id: dialog; title: editing === "" ? qsTr("New Offline File") : qsTr("Edit Offline File"); width: 480
+    property string editing: ""
     readonly property var rates: [[24000, 1001], [24, 1], [25, 1], [30000, 1001], [30, 1], [50, 1], [60000, 1001], [60, 1]]
     readonly property var notes: [{ id: "tapeName", name: qsTr("Tape Name") }, { id: "description", name: qsTr("Description") },
                                   { id: "scene", name: qsTr("Scene") }, { id: "shot", name: qsTr("Shot/Take") },
                                   { id: "logNote", name: qsTr("Log Note") }]
     property var values: ({})
     property string error: ""
-
     function rateName(r) { return r[1] === 1 ? String(r[0]) : (r[0] / r[1]).toFixed(3) }
     function fps() { const r = rates[rateBox.currentIndex] || [30, 1]; return r[0] / r[1] }
-    // "00:00:10:00", "10:00" or plain seconds, in microseconds; -1 if it doesn't read.
     function parseDuration(text) {
         const t = text.trim()
-        if (/^\d+(\.\d+)?$/.test(t))
-            return Math.round(parseFloat(t) * 1e6)
+        if (/^\d+(\.\d+)?$/.test(t)) return Math.round(parseFloat(t) * 1e6)
         const parts = t.split(/[:;]/).map(p => parseInt(p, 10))
-        if (parts.length < 2 || parts.some(p => isNaN(p) || p < 0))
-            return -1
-        while (parts.length < 4)
-            parts.unshift(0)
+        if (parts.length < 2 || parts.some(p => isNaN(p) || p < 0)) return -1
+        while (parts.length < 4) parts.unshift(0)
         const frames = ((parts[0] * 60 + parts[1]) * 60 + parts[2]) * Math.round(fps()) + parts[3]
         return Math.round(frames / fps() * 1e6)
     }
@@ -51,8 +39,7 @@ PDialog {
         sampleBox.currentIndex = (spec.sampleRate || 48000) === 44100 ? 0 : (spec.sampleRate || 48000) === 96000 ? 2 : 1
         channelsBox.currentIndex = (spec.channels || 2) === 1 ? 0 : (spec.channels || 2) === 6 ? 2 : 1
         const v = {}
-        for (const n of notes)
-            v[n.id] = (meta || {})[n.id] || ""
+        for (const n of notes) v[n.id] = (meta || {})[n.id] || ""
         values = v
         error = ""
     }
@@ -64,8 +51,7 @@ PDialog {
     }
     function openEdit(path) {
         const spec = mediaPool.offlineSpec(path)
-        if (!spec.path)
-            return
+        if (!spec.path) return
         editing = path
         load(spec, projectPanel.metadata[path] || {})
         nameField.enabled = false
@@ -91,18 +77,13 @@ PDialog {
             error = qsTr("Only an offline item can be edited this way.")
             return false
         }
-        for (const n of notes)
-            projectPanel.setMetadata(path, n.id, values[n.id] || "")
+        for (const n of notes) projectPanel.setMetadata(path, n.id, values[n.id] || "")
         close()
         return true
     }
-
     component Label2: Text { color: Style.textDim; font.pixelSize: Style.body; Layout.alignment: Qt.AlignRight }
     GridLayout {
-        width: parent.width
-        columns: 2
-        columnSpacing: 10
-        rowSpacing: 6
+        width: parent.width; columns: 2; columnSpacing: 10; rowSpacing: 6
         Label2 { text: qsTr("Name:") }
         PTextField { id: nameField; objectName: "offlineName"; Layout.fillWidth: true }
         Label2 { text: qsTr("Contains:") }
@@ -128,35 +109,19 @@ PDialog {
             model: dialog.notes
             delegate: Item {
                 required property var modelData
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                implicitHeight: noteRow.implicitHeight
+                Layout.columnSpan: 2; Layout.fillWidth: true; implicitHeight: noteRow.implicitHeight
                 RowLayout {
-                    id: noteRow
-                    width: parent.width
-                    spacing: 10
-                    Text {
-                        Layout.preferredWidth: 72
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.name + ":"
-                        color: Style.textDim
-                        font.pixelSize: Style.body
-                    }
+                    id: noteRow; width: parent.width; spacing: 10
+                    Text { Layout.preferredWidth: 72; horizontalAlignment: Text.AlignRight; text: modelData.name + ":"; color: Style.textDim; font.pixelSize: Style.body }
                     PTextField {
-                        Layout.fillWidth: true
-                        text: dialog.values[modelData.id] || ""
+                        Layout.fillWidth: true; text: dialog.values[modelData.id] || ""
                         onTextEdited: { const v = Object.assign({}, dialog.values); v[modelData.id] = text; dialog.values = v }
                     }
                 }
             }
         }
         Text {
-            Layout.columnSpan: 2
-            Layout.fillWidth: true
-            visible: dialog.error !== ""
-            text: dialog.error
-            color: Style.warning
-            wrapMode: Text.Wrap
+            Layout.columnSpan: 2; Layout.fillWidth: true; visible: dialog.error !== ""; text: dialog.error; color: Style.warning; wrapMode: Text.Wrap
             font.pixelSize: Style.small
         }
     }

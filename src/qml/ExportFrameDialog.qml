@@ -1,14 +1,8 @@
 import QtCore
 import QtQuick
 import QtQuick.Layouts
-
-// Export Frame (the camera button): the frame under the playhead as a
-// still, named, in one of Premiere's formats, in a folder, and optionally
-// imported into the project.
 PDialog {
-    id: dialog
-    title: qsTr("Export Frame")
-    width: 460
+    id: dialog; title: qsTr("Export Frame"); width: 460
     property int frame: 0
     readonly property var formats: [
         { id: "bmp", label: "BMP", ext: "bmp" }, { id: "dpx", label: "DPX", ext: "dpx" },
@@ -21,7 +15,6 @@ PDialog {
     property alias formatIndex: formatBox.currentIndex
     property alias importIntoProject: importBox.checked
     readonly property string path: folder.replace(/\/$/, "") + "/" + name + "." + formats[formatIndex].ext
-
     function openAt(position) {
         frame = position
         name = timeline.activeName + " " + timeline.smpteTimecode(position).replace(/[:;]/g, "-")
@@ -30,17 +23,13 @@ PDialog {
         formatIndex = Math.max(0, formats.findIndex(f => f.id === prefs.exportFrameFormat))
         importIntoProject = prefs.exportFrameImport
         open()
-        // The one value it is for has the keyboard at once.
         Qt.callLater(() => { nameField.forceActiveFocus(); nameField.selectAll() })
     }
     function picked(paths) {
-        if (paths.length > 0)
-            folder = paths[0]
+        if (paths.length > 0) folder = paths[0]
     }
-    // An existing file asks first (true: it's saved, or the question is up).
     function save(replace) {
-        if (name.trim() === "")
-            return false
+        if (name.trim() === "") return false
         if (!replace && prefs.fileExists(path)) {
             const file = path
             confirm.ask(qsTr("Replace the existing file?"), file, qsTr("Replace"), () => dialog.save(true))
@@ -49,57 +38,42 @@ PDialog {
         prefs.set("exportFrameFolder", folder)
         prefs.set("exportFrameFormat", formats[formatIndex].id)
         prefs.set("exportFrameImport", importIntoProject)
-        // Rendered and encoded on a worker; frameExported finishes up.
         pending = path
         pendingImport = importIntoProject
         exporter.exportFrameLater(frame, pending, formats[formatIndex].id)
         return true
     }
-    // The file being exported ("" when none): the dialog shows busy meanwhile.
     property string pending: ""
     property bool pendingImport: false
     Connections {
         target: exporter
         function onFrameExported(ok, file, error) {
-            if (file !== dialog.pending)
-                return
+            if (file !== dialog.pending) return
             dialog.pending = ""
             if (!ok) {
                 Ui.toast(qsTr("Couldn't export the frame. %1").arg(error))
                 return
             }
-            if (dialog.pendingImport)
-                mediaPool.importFiles([file], Ui.projectBin)
+            if (dialog.pendingImport) mediaPool.importFiles([file], Ui.projectBin)
             Ui.toast(qsTr("Saved %1").arg(file.split("/").pop()))
             dialog.close()
         }
     }
-
     GridLayout {
-        width: parent.width
-        columns: 3
-        rowSpacing: 10
-        columnSpacing: 10
+        width: parent.width; columns: 3; rowSpacing: 10; columnSpacing: 10
         Text { text: qsTr("Name:"); color: Style.text; font.pixelSize: Style.small; renderType: Text.NativeRendering }
         PTextField { id: nameField; objectName: "exportFrameName"; Layout.fillWidth: true; Layout.columnSpan: 2 }
         Text { text: qsTr("Format:"); color: Style.text; font.pixelSize: Style.small; renderType: Text.NativeRendering }
         PComboBox {
-            id: formatBox
-            objectName: "exportFrameFormat"
-            Layout.preferredWidth: 160
-            Layout.columnSpan: 2
+            id: formatBox; objectName: "exportFrameFormat"; Layout.preferredWidth: 160; Layout.columnSpan: 2
             model: dialog.formats.map(f => f.label)
         }
         Text { text: qsTr("Path:"); color: Style.text; font.pixelSize: Style.small; renderType: Text.NativeRendering }
         PTextField { id: folderField; objectName: "exportFramePath"; Layout.fillWidth: true }
         PButton { text: qsTr("Browse…"); onClicked: win.openFolder("frame:folder", qsTr("Export Frame to…")) }
         Item { width: 1 }
-        // Said here, before rendering (it came as a toast behind the dialog).
         Text {
-            Layout.columnSpan: 2
-            visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder)
-            text: qsTr("This folder doesn't exist.")
-            color: Style.danger
+            Layout.columnSpan: 2; visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder); text: qsTr("This folder doesn't exist."); color: Style.danger
             font.pixelSize: Style.small
         }
         Item { width: 1; visible: dialog.folder !== "" && !prefs.fileExists(dialog.folder) }

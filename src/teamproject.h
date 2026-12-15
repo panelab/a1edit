@@ -1,7 +1,5 @@
 #pragma once
-
 #include "teammerge.h"
-
 #include <QFileSystemWatcher>
 #include <functional>
 #include <QJsonObject>
@@ -9,18 +7,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QVariantList>
-
 class Project;
-
-// Team Projects on a shared folder (a NAS, a synced Dropbox or Syncthing
-// folder, or a local disk for several windows). The team project is a
-// folder, NAME.a1team, holding every shared version as a numbered project
-// file with who shared it and what changed. Each collaborator edits their
-// own copy (an ordinary .a1edit that remembers the team folder and the
-// version it last took). Share My Changes publishes a new version; Get
-// Latest merges the newest version into my copy, three-way against the
-// version I last took, so both sides' edits combine and only real
-// conflicts are asked about.
 class TeamProject : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool shared READ shared NOTIFY stateChanged)
@@ -35,13 +22,9 @@ class TeamProject : public QObject {
     Q_PROPERTY(QVariantList conflicts READ conflicts NOTIFY conflictsChanged)
     Q_PROPERTY(QVariantMap locks READ locks NOTIFY stateChanged)
     Q_PROPERTY(QStringList collaborators READ collaborators NOTIFY stateChanged)
-    // Live saving: while shared, my copy is saved (and a copy put in the
-    // team folder under my name) this many seconds after an edit; 0 is off.
     Q_PROPERTY(int autoSaveSeconds READ autoSaveSeconds WRITE setAutoSaveSeconds NOTIFY stateChanged)
-
 public:
     explicit TeamProject(Project *project, QObject *parent = nullptr);
-
     bool shared() const { return !m_folder.isEmpty(); }
     QString folder() const { return m_folder; }
     QString name() const;
@@ -57,63 +40,30 @@ public:
     QStringList collaborators() const;
     int autoSaveSeconds() const { return m_autoSaveSeconds; }
     void setAutoSaveSeconds(int seconds);
-
-    // Edit > Team Project > Share Project: makes `parentFolder`/NAME.a1team
-    // from the open project (which must be saved) as version 1. Returns the
-    // team folder, empty on failure.
     Q_INVOKABLE QString shareProject(const QString &parentFolder);
-    // Join: copies the newest version of the team project in `teamFolder`
-    // to `localPath` and opens it.
     Q_INVOKABLE bool join(const QString &teamFolder, const QString &localPath);
-    // Stops sharing this copy (the team folder stays).
     Q_INVOKABLE void leave();
-    // Get Latest: merges the newest version into the open project. When
-    // something conflicts nothing changes yet: `conflicts` lists it and
-    // resolve() finishes. Returns false on conflicts or failure.
     Q_INVOKABLE bool getLatest();
-    // Share My Changes: Get Latest when someone shared since, then a new
-    // version with `comment`. Refused while a sequence I changed is
-    // locked by someone else.
     Q_INVOKABLE bool shareChanges(const QString &comment = {});
-    // The conflict dialog's answer: path to "mine" or "theirs" (missing
-    // paths keep mine). Finishes the Get Latest (and the share) that hit
-    // the conflicts.
     Q_INVOKABLE bool resolve(const QVariantMap &choices);
     Q_INVOKABLE void cancelResolve();
-    // The same three with the reading, the merging, the comparing and the
-    // writing on workers (a network share made each a long wait on the GUI
-    // thread); busy meanwhile, then the messages and conflicts as above.
     Q_INVOKABLE void getLatestLater();
     Q_INVOKABLE void shareChangesLater(const QString &comment = {});
     Q_INVOKABLE void resolveLater(const QVariantMap &choices);
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     bool busy() const { return m_busy; }
-    // Restore: version `n` becomes my working copy, to share as the next
-    // version (nothing shared is lost; the history keeps every version).
     Q_INVOKABLE bool restoreVersion(int n);
-    // Sequence locks: while a sequence is locked, only its locker can share
-    // changes to it.
     Q_INVOKABLE bool lockSequence(int id);
     Q_INVOKABLE bool unlockSequence(int id);
     Q_INVOKABLE QString lockedBy(int id) const;
     Q_INVOKABLE void refresh();
-
-    // The JSON of version `n` (empty when it can't be read).
     QJsonObject versionJson(int n) const;
     static QString versionFile(const QString &folder, int n);
-
 signals:
-    void stateChanged();
-    void authorChanged();
-    void versionsChanged();
-    void conflictsChanged();
-    void message(const QString &text);
-    void busyChanged();
-
+    void stateChanged(); void authorChanged(); void versionsChanged(); void conflictsChanged(); void message(const QString &text); void busyChanged();
 private:
     bool m_busy = false;
     void setBusy(bool on);
-    // mergeLatest's work that needs no GUI object (any thread).
     struct MergeWork {
         int latest = 0;
         QJsonObject theirs, base, mine, merged;
@@ -121,29 +71,19 @@ private:
         QStringList changes;
         bool fastForward = false;
     };
-    static MergeWork computeMerge(const QString &folder, int latest, int baseVersion, const QJsonObject &mine,
-                                  const QHash<QString, QString> &choices);
+    static MergeWork computeMerge(const QString &folder, int latest, int baseVersion, const QJsonObject &mine, const QHash<QString, QString> &choices);
     static QJsonObject readVersion(const QString &folder, int n);
-    // The conflicts as the dialog lists them; false.
     bool showConflicts(const QList<teammerge::Conflict> &conflicts, int latest);
     void afterMerge(int latest, bool keepDirty, const QStringList &changes);
     void mergeLatestLater(const QHash<QString, QString> &choices, const std::function<void(bool)> &then);
-    void applyLater(const QJsonObject &json, int base, const std::function<void(bool)> &then);
-    void shareRestLater(const QString &comment);
+    void applyLater(const QJsonObject &json, int base, const std::function<void(bool)> &then); void shareRestLater(const QString &comment);
     QJsonObject currentJson() const;
-    mutable bool m_outgoingKnown = false, m_outgoing = false;
-    mutable int m_outgoingBase = -1;
-    mutable QString m_outgoingFolder;
-    mutable QString m_versionJsonFile; // versionJson's last read
-    mutable QString m_name, m_nameFolder; // name(), from team.json
-    QHash<int, QVariantMap> m_versionMeta; // each version's notes, read once
+    mutable bool m_outgoingKnown = false, m_outgoing = false; mutable int m_outgoingBase = -1;
+    mutable QString m_outgoingFolder; mutable QString m_versionJsonFile; mutable QString m_name, m_nameFolder;
+    QHash<int, QVariantMap> m_versionMeta;
     QString m_versionMetaFolder;
-    // Who I am to sequence locks: an id kept in my own copy of the project
-    // (never shared), so a renamed author keeps their locks and two people
-    // with one name or login don't share them.
     QString m_member;
     bool m_versionMetaMissing = false;
-    // A scan of the team folder, made on a worker by the poll and the watch.
     struct Scan {
         QString folder;
         int latest = 0;
@@ -152,20 +92,13 @@ private:
         QHash<int, QVariantMap> metas;
     };
     static Scan scanFolder(const QString &folder, const QSet<int> &known);
-    void applyScan(const Scan &scan);
-    void refreshLater();
-    bool m_scanning = false, m_rescan = false; // a version's notes weren't written yet: read again
+    void applyScan(const Scan &scan); void refreshLater();
+    bool m_scanning = false, m_rescan = false;
     mutable QJsonObject m_versionJson;
-    // Writes `json`, based on team version `base`, over the open project's
-    // file and reopens it; checks it loads first and keeps the old file if not.
     bool apply(const QJsonObject &json, int base);
     bool publish(const QJsonObject &json, const QString &comment, const QJsonObject &previous);
     bool mergeLatest(const QHash<QString, QString> &choices);
-    void loadSection(const QJsonValue &value);
-    void watch();
-    void liveSave();
-
-    Project *m_project;
+    void loadSection(const QJsonValue &value); void watch(); void liveSave(); Project *m_project;
     QString m_folder;
     int m_base = 0;
     int m_latest = 0;

@@ -1,24 +1,12 @@
 import QtQuick
 import QtQuick.Controls.Basic
-
-// The emoji picker for titles: a sheet of emoji by category with a search
-// field and the ones used lately first. Picking one emits `picked` and the
-// text editor puts it at the caret; the renderer draws it in the emoji font
-// (Preferences > Graphics).
 Popup {
     id: picker
     signal picked(string emoji)
-    // Most recent first, kept for the session.
     property var recent: []
     property string query: ""
     property int category: 0
-    padding: 8
-    width: 8 * 34 + 2 * padding
-    height: 300
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    focus: true
-
-    // Each entry: the emoji, then the words it's found by.
+    padding: 8; width: 8 * 34 + 2 * padding; height: 300; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside; focus: true
     readonly property var categories: [
         { name: qsTr("Smileys"), icon: "😀", items: [
             ["😀", QT_TR_NOOP("grinning smile happy")], ["😃", QT_TR_NOOP("smiley happy")], ["😄", QT_TR_NOOP("smile happy laugh")], ["😁", QT_TR_NOOP("grin beaming")],
@@ -109,8 +97,6 @@ Popup {
             ["🆕", QT_TR_NOOP("new")], ["🆗", QT_TR_NOOP("ok button")], ["🔝", QT_TR_NOOP("top")], ["™️", QT_TR_NOOP("trademark")],
             ["©️", QT_TR_NOOP("copyright")], ["®️", QT_TR_NOOP("registered")], ["💬", QT_TR_NOOP("speech bubble chat")], ["💤", QT_TR_NOOP("zzz sleep")] ] }
     ]
-    // Each emoji with its words in English and in the interface's language
-    // (the keywords are translatable), lower case, made once per language.
     readonly property var searchable: {
         const out = []
         for (const c of categories)
@@ -120,19 +106,15 @@ Popup {
             }
         return out
     }
-    // What the grid shows: search matches over every category, or the
-    // category picked (Recent is -1).
     readonly property var shown: {
         const q = query.trim().toLowerCase()
         if (q !== "") {
             const out = []
             for (const e of searchable)
-                if (e[1].indexOf(q) >= 0)
-                    out.push(e[0])
+                if (e[1].indexOf(q) >= 0) out.push(e[0])
             return out
         }
-        if (category < 0)
-            return recent
+        if (category < 0) return recent
         return categories[category].items.map(e => e[0])
     }
     function use(emoji) {
@@ -146,72 +128,41 @@ Popup {
         category = recent.length > 0 ? -1 : 0
         search.forceActiveFocus()
     }
-
     background: Rectangle {
-        color: Style.menu
-        radius: Style.menuRadius
-        border.color: Style.menuRim
-        border.width: 1
+        color: Style.menu; radius: Style.menuRadius; border.color: Style.menuRim; border.width: 1
     }
     contentItem: Column {
         spacing: 6
         PTextField {
-            id: search
-            objectName: "emojiSearch"
-            width: parent.width
-            placeholderText: qsTr("Search emoji")
+            id: search; objectName: "emojiSearch"; width: parent.width; placeholderText: qsTr("Search emoji")
             onTextChanged: picker.query = text
             Keys.onReturnPressed: if (picker.shown.length > 0) picker.use(picker.shown[0])
             Keys.onEnterPressed: if (picker.shown.length > 0) picker.use(picker.shown[0])
-            // Down goes into the grid; the arrows move there and Enter
-            // inserts the highlighted one.
             Keys.onDownPressed: if (grid.count > 0) { grid.currentIndex = 0; grid.forceActiveFocus() }
         }
         Row {
-            visible: picker.query === ""
-            spacing: 2
+            visible: picker.query === ""; spacing: 2
             Repeater {
                 model: picker.categories.length + 1
                 Rectangle {
                     readonly property int cat: index - 1
-                    width: 30; height: 24; radius: 4
-                    visible: cat >= 0 || picker.recent.length > 0
+                    width: 30; height: 24; radius: 4; visible: cat >= 0 || picker.recent.length > 0
                     color: picker.category === cat ? Style.selection : catArea.containsMouse ? Style.hover : "transparent"
-                    Text {
-                        anchors.centerIn: parent
-                        text: parent.cat < 0 ? "🕘" : picker.categories[parent.cat].icon
-                        font.pixelSize: 15
-                    }
-                    MouseArea {
-                        id: catArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: picker.category = parent.cat
-                    }
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.PageTab
-                    Accessible.name: cat < 0 ? qsTr("Recently used") : picker.categories[cat].name
+                    Text { anchors.centerIn: parent; text: parent.cat < 0 ? "🕘" : picker.categories[parent.cat].icon; font.pixelSize: 15 }
+                    MouseArea { id: catArea; anchors.fill: parent; hoverEnabled: true; onClicked: picker.category = parent.cat }
+                    activeFocusOnTab: true; Accessible.role: Accessible.PageTab; Accessible.name: cat < 0 ? qsTr("Recently used") : picker.categories[cat].name
                     Keys.onSpacePressed: picker.category = cat
                     Keys.onReturnPressed: picker.category = cat
-                    border.width: activeFocus ? 1 : 0
-                    border.color: Style.accent
+                    border.width: activeFocus ? 1 : 0; border.color: Style.accent
                     PTip { visible: catArea.containsMouse; text: parent.cat < 0 ? qsTr("Recently used") : picker.categories[parent.cat].name }
                 }
             }
         }
         GridView {
-            id: grid
-            objectName: "emojiGrid"
-            width: parent.width
-            height: picker.availableHeight - search.height - (picker.query === "" ? 30 : 0) - 12
-            cellWidth: 34
-            cellHeight: 34
-            clip: true
-            model: picker.shown
-            boundsBehavior: Flickable.StopAtBounds
+            id: grid; objectName: "emojiGrid"; width: parent.width; height: picker.availableHeight - search.height - (picker.query === "" ? 30 : 0) - 12
+            cellWidth: 34; cellHeight: 34; clip: true; model: picker.shown; boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
-            keyNavigationEnabled: true
-            currentIndex: -1
+            keyNavigationEnabled: true; currentIndex: -1
             Keys.onReturnPressed: if (currentIndex >= 0) picker.use(picker.shown[currentIndex])
             Keys.onEnterPressed: if (currentIndex >= 0) picker.use(picker.shown[currentIndex])
             Keys.onUpPressed: (event) => {
@@ -223,26 +174,13 @@ Popup {
                 required property int index
                 width: 32; height: 32; radius: 5
                 color: cell.containsMouse ? Style.hover : grid.activeFocus && grid.currentIndex === index ? Style.selection : "transparent"
-                Accessible.role: Accessible.Button
-                Accessible.name: modelData
-                Text {
-                    anchors.centerIn: parent
-                    text: parent.modelData
-                    font.pixelSize: 20
-                }
-                MouseArea {
-                    id: cell
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: picker.use(parent.modelData)
-                }
+                Accessible.role: Accessible.Button; Accessible.name: modelData
+                Text { anchors.centerIn: parent; text: parent.modelData; font.pixelSize: 20 }
+                MouseArea { id: cell; anchors.fill: parent; hoverEnabled: true; onClicked: picker.use(parent.modelData) }
             }
             Text {
-                anchors.centerIn: parent
-                visible: grid.count === 0
-                text: picker.category < 0 && picker.query === "" ? qsTr("No emoji used yet") : qsTr("No matches")
-                color: Style.textDim
-                font.pixelSize: Style.body
+                anchors.centerIn: parent; visible: grid.count === 0
+                text: picker.category < 0 && picker.query === "" ? qsTr("No emoji used yet") : qsTr("No matches"); color: Style.textDim; font.pixelSize: Style.body
             }
         }
     }

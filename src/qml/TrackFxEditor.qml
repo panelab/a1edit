@@ -2,20 +2,12 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Window
-
-// Premiere's Track Fx Editor: one effect in one insert slot, in its own
-// window. DeNoise and the Multiband Compressor get their full panels over a
-// live spectrum of the track; every other effect gets its controls in rows.
-// The EQs and loudness meters have their own panels (EqEditorPanel,
-// LoudnessPanel). It also opens on a clip's effect (Custom Setup in Effect
-// Controls), where edits go through the clip's keyframes.
 Window {
     id: editor
-    // Escape or Cmd+W closes it, as the app's dialogs.
     Shortcut { sequences: [StandardKey.Cancel, StandardKey.Close]; context: Qt.WindowShortcut; onActivated: editor.close() }
     property int track: -1
     property int slot: 0
-    property int clipId: 0        // a clip's effect instead of a track's
+    property int clipId: 0
     property int effectIndex: -1
     property var fx: null
     property var loudness: ({})
@@ -23,14 +15,9 @@ Window {
     readonly property bool eqType: ["parametricEq", "graphicEq10", "graphicEq20", "graphicEq30", "fftFilter"].includes(type)
     readonly property bool meterType: type === "loudnessRadar" || type === "loudnessMeter"
     readonly property bool dynamicsType: ["compressor", "singleBand", "tubeCompressor", "expander", "limiter", "noiseGate", "dynamics", "loudnessMaximizer"].includes(type)
-    // The last ten seconds of gain reduction and input level (dB, one a tick),
-    // for the dynamics graphs and the gate's noise floor.
     property var reductionHistory: []
     property var inputHistory: []
-    property int historyRevision: 0 // bumped as the histories grow in place
-    // The effect's values by key, for the curve functions.
-    // The repeats a delay makes, for its tap display: [{t (s), db, side}]
-    // where side is -1 left, 1 right, 0 both; down to -60 dB.
+    property int historyRevision: 0
     function delayTaps() {
         const v = (k) => value(k)
         const out = []
@@ -38,8 +25,7 @@ Window {
             let db = firstDb
             for (let k = 1; k <= 32 && db > -60 && t > 0; ++k) {
                 out.push({ t: t * k, db: db, side: alternate ? (k % 2 ? -1 : 1) : side })
-                if (gain <= 0)
-                    break
+                if (gain <= 0) break
                 db += 20 * Math.log10(Math.min(gain, 0.999))
             }
         }
@@ -62,24 +48,19 @@ Window {
     function valueMap() {
         const m = {}
         if (fx) {
-            for (const p of fx.params)
-                m[p.key] = p.value
+            for (const p of fx.params) m[p.key] = p.value
             for (const s of fx.strings || [])
-                if (s.value !== undefined)
-                    m[s.key] = s.value
+                if (s.value !== undefined) m[s.key] = s.value
         }
         return m
     }
-    // User presets, every effect's own list in prefs (audioUserPresets:
-    // {type: [{name, values}]}), offered after the built-in ones.
     function userPresets(kind) {
         const all = prefs.audioUserPresets || {}
         return (all[kind] || []).map(p => ({ name: p.name, values: p.values, user: true }))
     }
     function saveUserPreset(name) {
         name = name.trim()
-        if (!fx || name === "")
-            return
+        if (!fx || name === "") return
         const all = Object.assign({}, prefs.audioUserPresets || {})
         const list = (all[type] || []).filter(p => p.name !== name)
         list.push({ name: name, values: valueMap() })
@@ -90,24 +71,18 @@ Window {
     function deleteUserPreset(name) {
         const all = Object.assign({}, prefs.audioUserPresets || {})
         all[type] = (all[type] || []).filter(p => p.name !== name)
-        if (all[type].length === 0)
-            delete all[type]
+        if (all[type].length === 0) delete all[type]
         prefs.set("audioUserPresets", all)
     }
-    // Noise floor: the quietest tenth of the input heard so far (dB), or
-    // NaN with under two seconds heard.
     function noiseFloor() {
         const heard = inputHistory.filter(v => v > -89)
-        if (heard.length < 30)
-            return NaN
+        if (heard.length < 30) return NaN
         const sorted = heard.slice().sort((a, b) => a - b)
         return sorted[Math.floor(sorted.length * 0.1)]
     }
-    // Noise Gate: the threshold 6 dB over the noise floor.
     function setGateFromNoise() {
         const floor = noiseFloor()
-        if (isNaN(floor))
-            return false
+        if (isNaN(floor)) return false
         const def = param("threshold")
         set("threshold", Math.round(Math.max(def ? def.min : -96, Math.min(def ? def.max : 0, floor + 6)) * 2) / 2)
         return true
@@ -117,16 +92,11 @@ Window {
     readonly property string trackName: { const t = timeline.tracks.find(t => t.index === track); return t ? t.name : "" }
     property var spectrum: []
     property var inputLevels: [-90, -90]
-    // Stereo image effects show the phase correlation going in and out.
     readonly property bool stereoType: ["stereo", "haas", "midSide", "stereoRotation", "monoSum", "polarity", "phaseAlign",
                                         "autoPan", "vocalReduction", "doppler", "audioInvert", "swapChannels"].includes(type) || modulationType
-    // Effects that widen with modulated or offset copies: the editor checks
-    // that their output still holds up summed to mono.
     readonly property bool modulationType: ["chorus", "ensemble", "flanger", "rotary", "vibrato", "stereoDelay", "phaser"].includes(type)
     property real monoLoss: 0
     property var scopePoints: []
-    // Spectral repair effects: how much each band is turned down right now,
-    // measured as output over input and smoothed, with the input under it.
     readonly property bool spectralType: ["noiseReduction", "denoise", "adaptiveNoise", "dehiss", "windReduction", "dereverb", "dehummer",
                                           "decrackle", "debreath", "deplosive", "vocalReduction", "fftFilter", "filterCurve"].includes(type)
     property var maskDb: []
@@ -134,22 +104,15 @@ Window {
     property var correlation: [0, 0]
     property var outputLevels: [-90, -90]
     property var reduction: [0, 0, 0, 0]
-
     title: !fx ? qsTr("Track Fx Editor")
              : clipId ? qsTr("Clip Fx Editor - %1: %2, %3, Effect %4").arg(fx.name).arg(trackName).arg(clipName).arg(effectIndex + 1)
              : qsTr("Track Fx Editor - %1: %2, Slot %3").arg(fx.name).arg(trackName).arg(slot + 1)
-    flags: Qt.Tool
-    color: Style.panel
+    flags: Qt.Tool; color: Style.panel
     readonly property int defaultWidth: type === "dynamics" ? 640 : type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "graphicEq30" ? 980
          : type === "graphicEq20" ? 760 : eqType ? 600 : meterType ? 520 : 460
     readonly property int defaultHeight: type === "dynamics" ? 560 : type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 640 : type === "compressor" ? 760 : eqType ? 480
           : type === "loudnessRadar" ? 600 : meterType ? 520 : Math.min(560, 120 + (fx ? fx.params.length : 0) * 30)
-    width: defaultWidth
-    height: defaultHeight
-    minimumWidth: 360
-    minimumHeight: 200
-    // Each effect's editor opens at the size it was last left at
-    // (prefs fxEditorSizes: {type: [width, height]}), else its own default.
+    width: defaultWidth; height: defaultHeight; minimumWidth: 360; minimumHeight: 200
     property bool sizing: false
     function applySize() {
         sizing = true
@@ -165,11 +128,9 @@ Window {
         applySize()
     }
     Timer {
-        id: sizeSave
-        interval: 400
+        id: sizeSave; interval: 400
         onTriggered: {
-            if (!editor.type || (editor.width === editor.defaultWidth && editor.height === editor.defaultHeight))
-                return
+            if (!editor.type || (editor.width === editor.defaultWidth && editor.height === editor.defaultHeight)) return
             const all = Object.assign({}, prefs.fxEditorSizes || {})
             all[editor.type] = [editor.width, editor.height]
             prefs.set("fxEditorSizes", all)
@@ -177,19 +138,13 @@ Window {
     }
     onWidthChanged: if (visible && !sizing) sizeSave.restart()
     onHeightChanged: if (visible && !sizing) sizeSave.restart()
-
-    // A/B compare: two sets of settings to flip between; switching stores
-    // what's on now in its slot and brings back the other (a first switch
-    // starts B as a copy of A).
     property string abSlot: "a"
     property var abStore: ({})
     function switchAb(to) {
-        if (to === abSlot || !fx)
-            return
+        if (to === abSlot || !fx) return
         const store = Object.assign({}, abStore)
         store[abSlot] = valueMap()
-        if (store[to])
-            applyPreset(store[to])
+        if (store[to]) applyPreset(store[to])
         abStore = store
         abSlot = to
     }
@@ -202,13 +157,10 @@ Window {
         abStore = {}
         abSlot = "a"
     }
-    // Listen (an EQ band solo) is for while the editor is open.
     onVisibleChanged: {
-        analysed = false // a fresh reading when it shows again
-        if (!visible && fx && param("listen") && value("listen") !== 0)
-            set("listen", 0)
+        analysed = false
+        if (!visible && fx && param("listen") && value("listen") !== 0) set("listen", 0)
     }
-
     function show(trackIndex, slotIndex) {
         resetAb()
         clipId = 0
@@ -225,13 +177,11 @@ Window {
         requestActivate()
     }
     function showClip(id, index) {
-        if (id !== clipId || index !== effectIndex)
-            resetAb()
+        if (id !== clipId || index !== effectIndex) resetAb()
         reductionHistory = []
         inputHistory = []
         const c = timeline.clip(id)
-        if (!c.clipId)
-            return
+        if (!c.clipId) return
         clipId = id
         effectIndex = index
         track = c.track
@@ -253,24 +203,17 @@ Window {
             const list = timeline.trackEffects(track, program.position)
             fx = list[slot] || null
         }
-        if (!fx && visible)
-            close()
+        if (!fx && visible) close()
     }
-    // The rows' model: only a different effect or row count rebuilds them.
     readonly property int paramCount: fx ? fx.params.length : 0
     readonly property var emptyParam: ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1, decimals: 0, suffix: "",
                                          choices: [], animatable: false })
-    // Whether a value can change with the playhead (keyframes on a clip's
-    // effect, automation on a track's): only then does playback refresh it.
     readonly property bool followsPlayhead: !!fx && fx.params.some(p => p.animated === true || p.automated === true)
     function value(key) {
         const p = fx ? fx.params.find(p => p.key === key) : null
         return p ? p.value : 0
     }
     function param(key) { return fx ? fx.params.find(p => p.key === key) : null }
-    // An effect's text (Dynamics Processing's curve, the Channel Map).
-    // With `label` it is an undo step of its own; without, quick edits in
-    // a row (a drag) merge into one.
     function setText(key, v, label) {
         if (label) {
             const values = {}
@@ -281,19 +224,12 @@ Window {
                 timeline.setTrackEffectParams(track, slot, values, label)
         } else if (clipId) {
             timeline.setString(clipId, effectIndex, key, v)
-        } else {
-            timeline.setTrackEffectString(track, slot, key, v)
-        }
+        } else { timeline.setTrackEffectString(track, slot, key, v) }
     }
-    // The footer, as Premiere's: how many channels go in and come out, by
-    // the clip's or track's layout and the Channel Map ("In: 1 | Out: 1"
-    // for a mono clip, 6 for 5.1 in a 5.1 mix).
     readonly property string ioText: {
         const io = fx ? (timeline.historyIndex, fx, timeline.effectChannels(clipId, track, clipId ? effectIndex : slot)) : ({})
         return io.in !== undefined ? qsTr("In: %1 | Out: %2").arg(io.in).arg(io.out) : ""
     }
-    // Sets a multiband band's value (key without the band number, band 1-4);
-    // with Link Band Controls on, every band moves by the same amount.
     function setBand(key, band, v) {
         const bands = value("link") >= 0.5 ? [1, 2, 3, 4] : [band]
         const delta = v - value(key + band)
@@ -303,8 +239,6 @@ Window {
             set(key + b, def ? Math.max(def.min, Math.min(def.max, moved)) : moved)
         }
     }
-    // The track (or submix) the slot is on, for its automation mode and
-    // Safe During Write.
     readonly property var busInfo: track >= 1000 ? (timeline.submixes.find(s => s.index === track) || {})
                                                  : (timeline.tracks.find(t => t.index === track) || {})
     function safeId(key) { return "fx:" + slot + ":" + key }
@@ -314,36 +248,27 @@ Window {
             timeline.setParam(clipId, effectIndex, key, v, program.position)
             return
         }
-        // As the mixer's faders: Write, Latch and Touch record the move
-        // while playing; an automated parameter takes a point; a safe one
-        // isn't written over.
         const p = param(key)
         const mode = busInfo.automation || "read"
         const writing = program.playing && ["write", "latch", "touch"].includes(mode)
         const automated = p && p.automated === true
-        if (writing && isSafe(key) && automated)
-            return
+        if (writing && isSafe(key) && automated) return
         if (p && p.animatable && ((writing && !isSafe(key)) || (automated && mode !== "off")))
             timeline.writeTrackEffectAutomation(track, slot, key, v, program.position)
         else
             timeline.setTrackEffectParam(track, slot, key, v)
     }
     PMenu {
-        id: safeMenu
-        objectName: "fxSafeMenu"
+        id: safeMenu; objectName: "fxSafeMenu"
         property string key
         PMenuItem {
-            objectName: "fxSafeDuringWrite"
-            text: qsTr("Safe During Write")
-            checkable: true
-            checked: editor.isSafe(safeMenu.key)
+            objectName: "fxSafeDuringWrite"; text: qsTr("Safe During Write"); checkable: true; checked: editor.isSafe(safeMenu.key)
             onTriggered: timeline.setTrackSafe(editor.track, editor.safeId(safeMenu.key), !editor.isSafe(safeMenu.key))
         }
     }
     function safeMenuItem() { return safeMenu.itemAt(0) }
     function openSafeMenu(key) {
-        if (clipId)
-            return
+        if (clipId) return
         safeMenu.key = key
         safeMenu.popup()
     }
@@ -355,40 +280,24 @@ Window {
     }
     onClosing: audioTap.track = -1
     Connections { target: timeline; function onChanged() { if (editor.visible) editor.refresh() } }
-    // Keyframed and automated values follow the playhead.
-    // Only when one is: refreshing every frame of playback rebuilt the
-    // editor's bindings 30 times a second for values that don't move.
     Connections { target: program; function onPositionChanged() { if (editor.visible && editor.followsPlayhead) editor.refresh() } }
-    // 30 times a second: what one tick reads is cheap (a 120-band Goertzel
-    // spectrum of 2048 samples, peak levels; under a millisecond).
-    // Only while the sound moves and the window can be seen: stopped or
-    // minimised, each tick still built and handed over new arrays. One
-    // reading is still taken after opening or switching effect, so a still
-    // picture has its spectrum and meters.
     property bool analysed: false
     onTypeChanged: analysed = false
     Timer {
-        interval: 33
-        repeat: true
-        running: editor.visible && editor.visibility !== Window.Minimized && (program.playing || !editor.analysed)
+        interval: 33; repeat: true; running: editor.visible && editor.visibility !== Window.Minimized && (program.playing || !editor.analysed)
         onTriggered: {
             editor.analysed = true
             const input = editor.type === "multiband" && editor.value("spectrumInput") >= 0.5
             editor.spectrum = audioTap.spectrum(input, 120)
             editor.inputLevels = audioTap.levels(true)
             editor.outputLevels = audioTap.levels(false)
-            if (editor.stereoType)
-                editor.correlation = [audioTap.correlation(true), audioTap.correlation(false)]
-            if (editor.modulationType)
-                editor.monoLoss = audioTap.monoLoss(false)
-            if (editor.stereoType)
-                editor.scopePoints = audioTap.goniometer(false, 1024)
+            if (editor.stereoType) editor.correlation = [audioTap.correlation(true), audioTap.correlation(false)]
+            if (editor.modulationType) editor.monoLoss = audioTap.monoLoss(false)
+            if (editor.stereoType) editor.scopePoints = audioTap.goniometer(false, 1024)
             if (editor.spectralType) {
                 const before = audioTap.spectrum(true, 120), after = input ? audioTap.spectrum(false, 120) : editor.spectrum
                 const old = editor.maskDb, mask = []
                 for (let b = 0; b < before.length; ++b) {
-                    // Only where there is something to measure; bands of
-                    // silence keep their last reading.
                     const now = before[b] > -80 ? Math.max(-48, Math.min(6, after[b] - before[b])) : (old.length > b ? old[b] : 0)
                     mask.push(old.length > b ? old[b] * 0.8 + now * 0.2 : now)
                 }
@@ -397,8 +306,6 @@ Window {
             }
             editor.reduction = audioTap.reduction()
             if (editor.dynamicsType) {
-                // In place, then one revision bump for the history canvas
-                // (two fresh 150-value arrays 30 times a second before).
                 const keep = 150
                 const r = editor.reductionHistory, inp = editor.inputHistory
                 r.push(editor.reduction[0] || 0)
@@ -408,15 +315,11 @@ Window {
                 ++editor.historyRevision
             }
             if (editor.meterType) {
-                // Nothing measured yet (or not playing): keep the last reading.
                 const reading = audioTap.loudness(editor.meterKey)
-                if (reading.seconds !== undefined)
-                    editor.loudness = reading
+                if (reading.seconds !== undefined) editor.loudness = reading
             }
         }
     }
-
-    // ---- Presets: the effect's own, then (Default) resets everything ------------------
     readonly property var presets: ({
         denoise: [{ name: qsTr("Light Noise Reduction"), values: { amount: 20, focus: 0 } },
                   { name: qsTr("Heavy Noise Reduction"), values: { amount: 80, focus: 0 } },
@@ -514,20 +417,14 @@ Window {
         binauralizer: [{ name: qsTr("Turn Left"), values: { pan: 90, tilt: 0, roll: 0 } }, { name: qsTr("Turn Right"), values: { pan: -90, tilt: 0, roll: 0 } },
                        { name: qsTr("Look Up"), values: { pan: 0, tilt: 45, roll: 0 } }]
     })
-    // The built-in presets (audiopresets.cpp) and this editor's own, by name.
     function presetList(kind) {
         const list = audioTap.presets(kind)
         for (const p of (presets[kind] || []))
-            if (!list.some(q => q.name === p.name))
-                list.push(p)
+            if (!list.some(q => q.name === p.name)) list.push(p)
         return list.concat(userPresets(kind))
     }
-    // Which of `list` ({name, values}; null values is (Default)) the
-    // effect's values now equal, -1 for none. A preset names only the
-    // values it sets; the first that fits wins.
     function matchingPreset(list) {
-        if (!fx)
-            return -1
+        if (!fx) return -1
         const same = (a, b) => typeof a === "number" || typeof b === "number" ? Math.abs(Number(a) - Number(b)) < 1e-6 : String(a) === String(b)
         const skip = { bypass: true, channelMap: true }
         for (let i = 0; i < list.length; ++i) {
@@ -538,52 +435,33 @@ Window {
                     if (!skip[p.key] && !same(p.value, p.defaultValue)) { fits = false; break }
             } else {
                 for (const key of Object.keys(values)) {
-                    if (skip[key])
-                        continue
+                    if (skip[key]) continue
                     const p = fx.params.find(q => q.key === key)
                     const t = p ? null : (fx.strings || []).find(q => q.key === key)
                     if (p ? !same(p.value, values[key]) : t ? !same(t.value, values[key]) : false) { fits = false; break }
                 }
             }
-            if (fits)
-                return i
+            if (fits) return i
         }
         return -1
     }
-    // Every value at once, as one undo step: (Default) puts them all back.
     function applyPreset(values) {
         const all = {}
-        for (const p of fx.params)
-            all[p.key] = values === null ? p.defaultValue : (values[p.key] !== undefined ? values[p.key] : p.value)
+        for (const p of fx.params) all[p.key] = values === null ? p.defaultValue : (values[p.key] !== undefined ? values[p.key] : p.value)
         for (const s of fx.strings || [])
-            if (values === null || values[s.key] !== undefined)
-                all[s.key] = values === null ? s.defaultValue : values[s.key]
+            if (values === null || values[s.key] !== undefined) all[s.key] = values === null ? s.defaultValue : values[s.key]
         if (clipId)
             timeline.setParams(clipId, effectIndex, all, program.position, qsTr("Apply Preset"))
         else
             timeline.setTrackEffectParams(track, slot, all, qsTr("Apply Preset"))
     }
-
     ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
+        anchors.fill: parent; spacing: 0
         RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 8
-            spacing: 8
-            IconButton {
-                icon: "power"
-                checked: editor.fx ? editor.fx.enabled : false
-                tip: qsTr("Turn the effect on or off")
-                onClicked: editor.toggleEnabled()
-            }
-            // A clip's editor switches between the clip's effects.
+            Layout.fillWidth: true; Layout.margins: 8; spacing: 8
+            IconButton { icon: "power"; checked: editor.fx ? editor.fx.enabled : false; tip: qsTr("Turn the effect on or off"); onClicked: editor.toggleEnabled() }
             PComboBox {
-                objectName: "clipFxBox"
-                visible: editor.clipId > 0
-                Layout.preferredWidth: 160
-                boxed: true
-                // historyIndex: added, removed or reordered effects show.
+                objectName: "clipFxBox"; visible: editor.clipId > 0; Layout.preferredWidth: 160; boxed: true
                 readonly property var list: editor.clipId ? (timeline.historyIndex, timeline.clip(editor.clipId).effects || []) : []
                 model: list.map(e => e.name)
                 currentIndex: list.findIndex(e => e.index === editor.effectIndex)
@@ -595,48 +473,26 @@ Window {
                     model: ["a", "b"]
                     PButton {
                         required property string modelData
-                        objectName: "ab" + modelData.toUpperCase()
-                        compact: true
-                        checkable: true
-                        checked: editor.abSlot === modelData
-                        text: modelData.toUpperCase()
-                        implicitWidth: 26
+                        objectName: "ab" + modelData.toUpperCase(); compact: true; checkable: true; checked: editor.abSlot === modelData
+                        text: modelData.toUpperCase(); implicitWidth: 26
                         onClicked: { editor.switchAb(modelData); checked = Qt.binding(() => editor.abSlot === modelData) }
                     }
                 }
-                PButton {
-                    compact: true
-                    text: editor.abSlot === "a" ? qsTr("A→B") : qsTr("B→A")
-                    implicitWidth: 44
-                    onClicked: editor.copyAb()
-                }
+                PButton { compact: true; text: editor.abSlot === "a" ? qsTr("A→B") : qsTr("B→A"); implicitWidth: 44; onClicked: editor.copyAb() }
             }
             Text { text: qsTr("Presets:"); color: Style.textDim; font.pixelSize: Style.body }
             PComboBox {
-                Layout.fillWidth: true
-                boxed: true
-                objectName: "fxPresetBox"
+                Layout.fillWidth: true; boxed: true; objectName: "fxPresetBox"
                 readonly property var list: [{ name: qsTr("(Default)"), values: null }].concat(editor.presetList(editor.type))
                 model: list.map(p => p.user ? "★ " + p.name : p.name)
-                // The preset the values now match shows as picked, as in
-                // Premiere; once a value is changed by hand, "(Custom)". The
-                // box used to stay on whatever was last clicked (or blank).
                 readonly property int matching: editor.matchingPreset(list)
-                currentIndex: matching
-                displayText: matching >= 0 ? currentText : qsTr("(Custom)")
+                currentIndex: matching; displayText: matching >= 0 ? currentText : qsTr("(Custom)")
                 onActivated: (index) => {
                     editor.applyPreset(list[index].values)
-                    // A click sets currentIndex itself; follow the values again.
                     Qt.callLater(() => { currentIndex = Qt.binding(() => matching) })
                 }
             }
-            IconButton {
-                objectName: "fxPresetMenu"
-                icon: "more"
-                iconSize: 14
-                tip: qsTr("Save or delete your presets")
-                onClicked: userPresetMenu.popup()
-            }
+            IconButton { objectName: "fxPresetMenu"; icon: "more"; iconSize: 14; tip: qsTr("Save or delete your presets"); onClicked: userPresetMenu.popup() }
             PMenu {
                 id: userPresetMenu
                 PMenuItem {
@@ -644,8 +500,7 @@ Window {
                     onTriggered: presetPrompt.ask(qsTr("Save Preset"), "", (text) => editor.saveUserPreset(text))
                 }
                 PMenu {
-                    title: qsTr("Delete Preset")
-                    enabled: editor.userPresets(editor.type).length > 0
+                    title: qsTr("Delete Preset"); enabled: editor.userPresets(editor.type).length > 0
                     Repeater {
                         model: editor.userPresets(editor.type)
                         PMenuItem {
@@ -657,37 +512,23 @@ Window {
                 }
             }
         }
-
         Loader {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.leftMargin: 10
-            Layout.rightMargin: 10
+            Layout.fillWidth: true; Layout.fillHeight: true; Layout.leftMargin: 10; Layout.rightMargin: 10
             sourceComponent: editor.type === "denoise" ? denoisePanel : editor.type === "multiband" ? multibandPanel
                            : editor.type === "compressor" ? dpPanel
                            : editor.type === "dynamics" ? knobDynamicsPanel
                            : editor.eqType ? eqPanel : editor.meterType ? loudnessPanel
                            : editor.dynamicsType ? dynamicsPanel : genericPanel
         }
-        Text {
-            objectName: "fxInOut"
-            Layout.margins: 8
-            text: editor.ioText
-            color: Style.textDim
-            font.pixelSize: Style.small
-        }
+        Text { objectName: "fxInOut"; Layout.margins: 8; text: editor.ioText; color: Style.textDim; font.pixelSize: Style.small }
     }
-
-    // ---- Spectrum ----------------------------------------------------------------------
-    // A live spectrum on a log frequency axis (20 Hz to 20 kHz) and a dB axis
-    // (0 to -80), filled per band when `colors` are given.
     component Spectrum: Item {
         id: graph
         property var levels: editor.spectrum
-        property var crossovers: []   // Hz
-        property var colors: []       // one per band (crossovers.length + 1)
+        property var crossovers: []
+        property var colors: []
         property color fill: Style.meterLow
-        property var thresholds: []   // dB per band, drawn as draggable lines when given
+        property var thresholds: []
         signal crossoverMoved(int index, real hz)
         signal thresholdMoved(int index, real db)
         function xOf(hz) { return width * Math.log(hz / 20) / Math.log(1000) }
@@ -697,9 +538,7 @@ Window {
         onWidthChanged: canvas.requestPaint()
         Rectangle { anchors.fill: parent; color: Style.gray(0.078); border.color: Style.line }
         Canvas {
-            id: canvas
-            anchors.fill: parent
-            renderStrategy: Canvas.Cooperative
+            id: canvas; anchors.fill: parent; renderStrategy: Canvas.Cooperative
             onPaint: {
                 const ctx = getContext("2d")
                 ctx.reset()
@@ -714,8 +553,7 @@ Window {
                     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
                 }
                 const levels = graph.levels
-                if (!levels || levels.length < 2)
-                    return
+                if (!levels || levels.length < 2) return
                 const bands = Math.max(1, graph.colors.length)
                 for (let b = 0; b < bands; ++b) {
                     const lo = b === 0 ? 20 : graph.crossovers[b - 1], hi = b === bands - 1 ? 20000 : graph.crossovers[b]
@@ -725,8 +563,7 @@ Window {
                     ctx.moveTo(graph.xOf(lo), height)
                     for (let i = 0; i < levels.length; ++i) {
                         const hz = 20 * Math.pow(1000, (i + 0.5) / levels.length)
-                        if (hz < lo || hz > hi)
-                            continue
+                        if (hz < lo || hz > hi) continue
                         ctx.lineTo(graph.xOf(hz), graph.yOf(levels[i]))
                     }
                     ctx.lineTo(graph.xOf(hi), height)
@@ -740,94 +577,59 @@ Window {
             model: graph.crossovers.length
             Rectangle {
                 required property int index
-                x: graph.xOf(graph.crossovers[index]) - 1
-                width: 2
-                height: graph.height
+                x: graph.xOf(graph.crossovers[index]) - 1; width: 2; height: graph.height
                 color: crossMouse.containsMouse || crossMouse.pressed ? "white" : Style.textDim
                 MouseArea {
-                    id: crossMouse
-                    x: -4
-                    width: 10
-                    height: parent.height
-                    hoverEnabled: true
-                    preventStealing: true
-                    cursorShape: Qt.SizeHorCursor
+                    id: crossMouse; x: -4; width: 10; height: parent.height; hoverEnabled: true; preventStealing: true; cursorShape: Qt.SizeHorCursor
                     onPositionChanged: (e) => { if (pressed) graph.crossoverMoved(index, Math.round(graph.hzAt(mapToItem(graph, e.x, 0).x))) }
                 }
             }
         }
-        // A band's threshold: a line across the band, dragged up and down.
         Repeater {
             model: graph.thresholds.length
             Rectangle {
                 required property int index
                 readonly property real lo: index === 0 ? 20 : graph.crossovers[index - 1]
                 readonly property real hi: index === graph.thresholds.length - 1 ? 20000 : graph.crossovers[index]
-                x: graph.xOf(lo) + 2
-                width: Math.max(4, graph.xOf(hi) - graph.xOf(lo) - 4)
-                y: graph.yOf(graph.thresholds[index]) - 1
-                height: 2
+                x: graph.xOf(lo) + 2; width: Math.max(4, graph.xOf(hi) - graph.xOf(lo) - 4); y: graph.yOf(graph.thresholds[index]) - 1; height: 2
                 color: threshMouse.containsMouse || threshMouse.pressed ? "white" : (graph.colors[index] || Style.text)
                 MouseArea {
-                    id: threshMouse
-                    y: -4
-                    width: parent.width
-                    height: 10
-                    hoverEnabled: true
-                    preventStealing: true
-                    cursorShape: Qt.SizeVerCursor
+                    id: threshMouse; y: -4; width: parent.width; height: 10; hoverEnabled: true; preventStealing: true; cursorShape: Qt.SizeVerCursor
                     onPositionChanged: (e) => {
-                        if (!pressed)
-                            return
+                        if (!pressed) return
                         const y = mapToItem(graph, 0, e.y).y
                         graph.thresholdMoved(index, Math.round(-80 * Math.max(0, Math.min(1, y / graph.height)) * 10) / 10)
                     }
                 }
                 Text {
                     anchors { left: parent.left; bottom: parent.top; leftMargin: 2 }
-                    visible: threshMouse.containsMouse || threshMouse.pressed
-                    text: graph.thresholds[parent.index].toFixed(1) + " dB"
-                    color: "white"
+                    visible: threshMouse.containsMouse || threshMouse.pressed; text: graph.thresholds[parent.index].toFixed(1) + " dB"; color: "white"
                     font.pixelSize: 9
                 }
             }
         }
-        // Axis labels: Hz under, dB on the right.
         Repeater {
             model: [["Hz", 20], ["30", 30], ["40", 40], ["60", 60], ["100", 100], ["200", 200], ["300", 300], ["500", 500], ["1k", 1000],
                     ["2k", 2000], ["3k", 3000], ["4k", 4000], ["6k", 6000], ["10k", 10000], ["20k", 20000]]
             Text {
                 required property var modelData
-                x: Math.max(0, graph.xOf(modelData[1]) - width / 2)
-                y: graph.height + 2
-                text: modelData[0]
-                color: Style.textFaint
-                font.pixelSize: 9
+                x: Math.max(0, graph.xOf(modelData[1]) - width / 2); y: graph.height + 2; text: modelData[0]; color: Style.textFaint; font.pixelSize: 9
             }
         }
         Repeater {
             model: graph.height > 180 ? [0, -10, -20, -30, -40, -50, -60, -70, -80] : [0, -20, -40, -60, -80]
             Text {
                 required property real modelData
-                x: graph.width + 4
-                y: graph.yOf(modelData) - 6
-                text: modelData === 0 ? "dB" : modelData
-                color: Style.textFaint
-                font.pixelSize: 9
+                x: graph.width + 4; y: graph.yOf(modelData) - 6; text: modelData === 0 ? "dB" : modelData; color: Style.textFaint; font.pixelSize: 9
             }
         }
     }
-
-    // A small vertical meter (dB, 0 to -60).
     component DbMeter: Rectangle {
         id: dbMeter
         property real level: -90
-        width: 6
-        color: Style.meterWell
+        width: 6; color: Style.meterWell
         Rectangle {
-            anchors.bottom: parent.bottom
-            width: parent.width
-            height: parent.height * Math.max(0, Math.min(1, 1 + dbMeter.level / 60))
+            anchors.bottom: parent.bottom; width: parent.width; height: parent.height * Math.max(0, Math.min(1, 1 + dbMeter.level / 60))
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Style.meterWarm }
                 GradientStop { position: 0.25; color: Style.meterOk }
@@ -835,8 +637,6 @@ Window {
             }
         }
     }
-
-    // A gain fader with a meter beside it, as the editors' Output Gain.
     component GainFader: ColumnLayout {
         id: gainFader
         property string key
@@ -845,31 +645,18 @@ Window {
         property var levels: [-90, -90]
         spacing: 4
         RowLayout {
-            Layout.fillHeight: true
-            spacing: 6
+            Layout.fillHeight: true; spacing: 6
             Slider {
-                id: gainSlider
-                orientation: Qt.Vertical
-                Layout.fillHeight: true
-                from: gainFader.from
-                to: gainFader.to
-                value: editor.value(gainFader.key)
+                id: gainSlider; orientation: Qt.Vertical; Layout.fillHeight: true; from: gainFader.from; to: gainFader.to; value: editor.value(gainFader.key)
                 onMoved: editor.set(gainFader.key, Math.round(value * 10) / 10)
                 handle: Rectangle {
                     x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - width / 2
-                    y: gainSlider.topPadding + gainSlider.visualPosition * (gainSlider.availableHeight - height)
-                    width: 12; height: 12; radius: 6
+                    y: gainSlider.topPadding + gainSlider.visualPosition * (gainSlider.availableHeight - height); width: 12; height: 12; radius: 6
                     color: gainSlider.pressed ? "white" : Style.textDim
-                    // Reset on the handle only: a press there doesn't move the
-                    // value, so the reset is the one undo step (a double-click
-                    // on the track jumped there first, a second step).
                     TapHandler { onDoubleTapped: editor.set(gainFader.key, 0) }
                 }
                 background: Rectangle {
-                    x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - 1
-                    width: 2
-                    height: gainSlider.availableHeight
-                    y: gainSlider.topPadding
+                    x: gainSlider.leftPadding + gainSlider.availableWidth / 2 - 1; width: 2; height: gainSlider.availableHeight; y: gainSlider.topPadding
                     color: Style.fieldBorder
                 }
             }
@@ -880,32 +667,21 @@ Window {
             spacing: 4
             Text { text: qsTr("Gain:"); color: Style.textDim; font.pixelSize: Style.small }
             HotNumber {
-                value: editor.value(gainFader.key)
-                from: gainFader.from; to: gainFader.to; decimals: 1; step: 0.1; suffix: " dB"
+                value: editor.value(gainFader.key); from: gainFader.from; to: gainFader.to; decimals: 1; step: 0.1; suffix: " dB"
                 onEdited: (v) => editor.set(gainFader.key, v)
             }
         }
     }
-
-    // ---- DeNoise -------------------------------------------------------------------------
     Component {
         id: denoisePanel
         RowLayout {
             spacing: 14
             ColumnLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 10
-                Spectrum {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.rightMargin: 24
-                    Layout.bottomMargin: 14
-                }
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 10
+                Spectrum { Layout.fillWidth: true; Layout.fillHeight: true; Layout.rightMargin: 24; Layout.bottomMargin: 14 }
                 RowLayout {
                     spacing: 6
                     Text { text: qsTr("Processing Focus:"); color: Style.textDim; font.pixelSize: Style.body }
-                    // All, lower, middle, low and high, higher: drawn as their curves.
                     Repeater {
                         model: [{ tip: qsTr("Focus on all frequencies"), path: "M2 9 H22" },
                                 { tip: qsTr("Focus on lower frequencies"), path: "M2 4 H9 C12 4 12 14 15 14 H22" },
@@ -915,13 +691,10 @@ Window {
                         Rectangle {
                             required property var modelData
                             required property int index
-                            width: 30
-                            height: 22
-                            radius: 3
+                            width: 30; height: 22; radius: 3
                             color: editor.value("focus") === index ? Qt.alpha(Style.accent, 0.25) : focusMouse.containsMouse ? Style.hover : "transparent"
                             Canvas {
-                                anchors.centerIn: parent
-                                width: 24; height: 18
+                                anchors.centerIn: parent; width: 24; height: 18
                                 property bool on: editor.value("focus") === index
                                 onOnChanged: requestPaint()
                                 onPaint: {
@@ -942,72 +715,45 @@ Window {
                     spacing: 8
                     Text { text: qsTr("Amount:"); color: Style.textDim; font.pixelSize: Style.body }
                     Item {
-                        Layout.fillWidth: true
-                        height: 30
+                        Layout.fillWidth: true; height: 30
                         PSlider {
                             id: amountSlider
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                            from: 0; to: 100
-                            value: editor.value("amount")
+                            from: 0; to: 100; value: editor.value("amount")
                             onMoved: editor.set("amount", Math.round(value))
                         }
                         Repeater {
                             model: [0, 50, 100]
                             Text {
                                 required property real modelData
-                                x: amountSlider.leftPadding + (amountSlider.availableWidth - 11) * modelData / 100 + 5.5 - width / 2
-                                y: 0
-                                text: modelData
-                                color: Style.textFaint
-                                font.pixelSize: 9
+                                x: amountSlider.leftPadding + (amountSlider.availableWidth - 11) * modelData / 100 + 5.5 - width / 2; y: 0; text: modelData
+                                color: Style.textFaint; font.pixelSize: 9
                             }
                         }
                     }
                     HotNumber {
-                        value: editor.value("amount")
-                        from: 0; to: 100; decimals: 0; suffix: " %"
+                        value: editor.value("amount"); from: 0; to: 100; decimals: 0; suffix: " %"
                         onEdited: (v) => editor.set("amount", v)
                     }
                 }
             }
             ColumnLayout {
-                Layout.preferredWidth: 130
-                Layout.fillHeight: true
-                spacing: 8
-                PCheckBox {
-                    text: qsTr("Output Noise Only")
-                    checked: editor.value("noiseOnly") >= 0.5
-                    onToggled: editor.set("noiseOnly", checked ? 1 : 0)
-                }
-                GainFader {
-                    Layout.fillHeight: true
-                    Layout.alignment: Qt.AlignHCenter
-                    key: "gain"
-                    from: -24; to: 24
-                    levels: editor.outputLevels
-                }
+                Layout.preferredWidth: 130; Layout.fillHeight: true; spacing: 8
+                PCheckBox { text: qsTr("Output Noise Only"); checked: editor.value("noiseOnly") >= 0.5; onToggled: editor.set("noiseOnly", checked ? 1 : 0) }
+                GainFader { Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter; key: "gain"; from: -24; to: 24; levels: editor.outputLevels }
             }
         }
     }
-
-    // ---- Multiband Compressor ----------------------------------------------------------
     Component {
         id: multibandPanel
         ColumnLayout {
-            id: mb
-            spacing: 8
+            id: mb; spacing: 8
             readonly property var bandColors: ["#2f7d95", "#c8811f", "#6e9a2c", "#9a43a8"]
             RowLayout {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 210
-                spacing: 12
+                Layout.fillWidth: true; Layout.preferredHeight: 210; spacing: 12
                 Spectrum {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.rightMargin: 24
-                    Layout.bottomMargin: 14
-                    crossovers: [editor.value("low"), editor.value("mid"), editor.value("high")]
-                    colors: mb.bandColors
+                    Layout.fillWidth: true; Layout.fillHeight: true; Layout.rightMargin: 24; Layout.bottomMargin: 14
+                    crossovers: [editor.value("low"), editor.value("mid"), editor.value("high")]; colors: mb.bandColors
                     thresholds: [editor.value("thresh1"), editor.value("thresh2"), editor.value("thresh3"), editor.value("thresh4")]
                     onThresholdMoved: (index, db) => editor.setBand("thresh", index + 1, db)
                     onCrossoverMoved: (index, hz) => {
@@ -1017,8 +763,7 @@ Window {
                     }
                 }
                 ColumnLayout {
-                    Layout.preferredWidth: 110
-                    Layout.fillHeight: true
+                    Layout.preferredWidth: 110; Layout.fillHeight: true
                     Text { text: qsTr("Output Gain"); color: Style.textDim; font.pixelSize: Style.small }
                     GainFader { Layout.fillHeight: true; Layout.minimumHeight: 150; key: "output"; levels: editor.outputLevels }
                 }
@@ -1033,38 +778,27 @@ Window {
                         spacing: 3
                         Text { text: modelData[1]; color: Style.textDim; font.pixelSize: Style.body }
                         HotNumber {
-                            value: editor.value(modelData[0])
-                            from: editor.param(modelData[0]) ? editor.param(modelData[0]).min : 20
-                            to: editor.param(modelData[0]) ? editor.param(modelData[0]).max : 20000
-                            decimals: 0; step: 5; suffix: " Hz"
+                            value: editor.value(modelData[0]); from: editor.param(modelData[0]) ? editor.param(modelData[0]).min : 20
+                            to: editor.param(modelData[0]) ? editor.param(modelData[0]).max : 20000; decimals: 0; step: 5; suffix: " Hz"
                             onEdited: (v) => editor.set(modelData[0], v)
                         }
                     }
                 }
             }
             RowLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 6
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 6
                 Repeater {
                     model: 4
                     Rectangle {
                         id: band
                         required property int index
                         readonly property string n: String(index + 1)
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        color: Style.panelAlt
-                        border.color: Style.line
+                        Layout.fillWidth: true; Layout.fillHeight: true; color: Style.panelAlt; border.color: Style.line
                         function setBand(key, v) { editor.setBand(key, index + 1, v) }
                         ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 4
-                            spacing: 4
+                            anchors.fill: parent; anchors.margins: 4; spacing: 4
                             Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 20
-                                color: mb.bandColors[band.index]
+                                Layout.fillWidth: true; Layout.preferredHeight: 20; color: mb.bandColors[band.index]
                                 opacity: editor.value("bypass" + band.n) >= 0.5 ? 0.4 : 1
                                 Row {
                                     anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
@@ -1074,83 +808,55 @@ Window {
                                 }
                             }
                             RowLayout {
-                                Layout.fillHeight: true
-                                Layout.alignment: Qt.AlignHCenter
-                                spacing: 6
-                                // Level in the band and its gain reduction.
+                                Layout.fillHeight: true; Layout.alignment: Qt.AlignHCenter; spacing: 6
                                 DbMeter {
                                     Layout.fillHeight: true
                                     level: {
                                         const s = editor.spectrum
-                                        if (!s || !s.length)
-                                            return -90
+                                        if (!s || !s.length) return -90
                                         const lo = band.index === 0 ? 20 : editor.value(["low", "mid", "high"][band.index - 1])
                                         const hi = band.index === 3 ? 20000 : editor.value(["low", "mid", "high"][band.index])
                                         let peak = -90
                                         for (let i = 0; i < s.length; ++i) {
                                             const hz = 20 * Math.pow(1000, (i + 0.5) / s.length)
-                                            if (hz >= lo && hz < hi)
-                                                peak = Math.max(peak, s[i])
+                                            if (hz >= lo && hz < hi) peak = Math.max(peak, s[i])
                                         }
                                         return peak
                                     }
                                 }
                                 Slider {
-                                    id: threshSlider
-                                    orientation: Qt.Vertical
-                                    Layout.fillHeight: true
-                                    from: -60; to: 0
-                                    value: editor.value("thresh" + band.n)
+                                    id: threshSlider; orientation: Qt.Vertical; Layout.fillHeight: true; from: -60; to: 0; value: editor.value("thresh" + band.n)
                                     onMoved: band.setBand("thresh", Math.round(value * 10) / 10)
                                     handle: Rectangle {
                                         x: threshSlider.leftPadding + threshSlider.availableWidth / 2 - width / 2
                                         y: threshSlider.topPadding + threshSlider.visualPosition * (threshSlider.availableHeight - height)
-                                        width: 12; height: 12; radius: 6
-                                        color: threshSlider.pressed ? "white" : Style.textDim
+                                        width: 12; height: 12; radius: 6; color: threshSlider.pressed ? "white" : Style.textDim
                                     }
                                     background: Rectangle {
-                                        x: threshSlider.leftPadding + threshSlider.availableWidth / 2 - 1
-                                        y: threshSlider.topPadding
-                                        width: 2; height: threshSlider.availableHeight
-                                        color: Style.fieldBorder
+                                        x: threshSlider.leftPadding + threshSlider.availableWidth / 2 - 1; y: threshSlider.topPadding
+                                        width: 2; height: threshSlider.availableHeight; color: Style.fieldBorder
                                     }
                                 }
-                                // Gain reduction, hanging down from the top.
                                 Rectangle {
-                                    Layout.fillHeight: true
-                                    width: 6
-                                    color: Style.meterWell
-                                    Rectangle {
-                                        width: parent.width
-                                        height: parent.height * Math.min(1, (editor.reduction[band.index] || 0) / 24)
-                                        color: Style.meterWarm
-                                    }
+                                    Layout.fillHeight: true; width: 6; color: Style.meterWell
+                                    Rectangle { width: parent.width; height: parent.height * Math.min(1, (editor.reduction[band.index] || 0) / 24); color: Style.meterWarm }
                                 }
                             }
                             GridLayout {
-                                columns: 2
-                                rowSpacing: 0
-                                columnSpacing: 4
-                                Layout.alignment: Qt.AlignHCenter
+                                columns: 2; rowSpacing: 0; columnSpacing: 4; Layout.alignment: Qt.AlignHCenter
                                 Repeater {
                                     model: [["thresh", qsTr("Thresh:"), " dB", 1], ["gain", qsTr("Gain:"), " dB", 1], ["ratio", qsTr("Ratio:"), ":1", 1],
                                             ["attack", qsTr("Attack:"), " ms", 0], ["release", qsTr("Release:"), " ms", 0]]
                                     Item {
                                         id: cell
                                         required property var modelData
-                                        Layout.columnSpan: 2
-                                        implicitWidth: 112
-                                        implicitHeight: 18
+                                        Layout.columnSpan: 2; implicitWidth: 112; implicitHeight: 18
                                         Text { anchors.right: number.left; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter; text: cell.modelData[1]; color: Style.textDim; font.pixelSize: Style.small }
                                         HotNumber {
-                                            id: number
-                                            x: 58
-                                            anchors.verticalCenter: parent.verticalCenter
+                                            id: number; x: 58; anchors.verticalCenter: parent.verticalCenter
                                             readonly property var def: editor.param(cell.modelData[0] + band.n)
-                                            value: editor.value(cell.modelData[0] + band.n)
-                                            from: def ? def.min : 0; to: def ? def.max : 100
-                                            decimals: cell.modelData[3]; suffix: cell.modelData[2]
-                                            step: def ? def.step : 1
+                                            value: editor.value(cell.modelData[0] + band.n); from: def ? def.min : 0; to: def ? def.max : 100
+                                            decimals: cell.modelData[3]; suffix: cell.modelData[2]; step: def ? def.step : 1
                                             onEdited: (v) => band.setBand(cell.modelData[0], v)
                                         }
                                     }
@@ -1159,16 +865,11 @@ Window {
                         }
                     }
                 }
-                // Limiter and options.
                 ColumnLayout {
-                    Layout.preferredWidth: 126
-                    Layout.fillHeight: true
-                    spacing: 3
+                    Layout.preferredWidth: 126; Layout.fillHeight: true; spacing: 3
                     Text { text: qsTr("Limiter"); color: Style.textDim; font.pixelSize: Style.small }
                     IconButton {
-                        implicitWidth: 22; text: "B"; flat: false
-                        checked: editor.value("limitBypass") >= 0.5
-                        tip: qsTr("Bypass Limiter")
+                        implicitWidth: 22; text: "B"; flat: false; checked: editor.value("limitBypass") >= 0.5; tip: qsTr("Bypass Limiter")
                         onClicked: editor.set("limitBypass", checked ? 0 : 1)
                     }
                     Repeater {
@@ -1180,8 +881,7 @@ Window {
                             Text { Layout.preferredWidth: 52; horizontalAlignment: Text.AlignRight; text: modelData[1]; color: Style.textDim; font.pixelSize: Style.small }
                             HotNumber {
                                 readonly property var def: editor.param(modelData[0])
-                                value: editor.value(modelData[0])
-                                from: def ? def.min : 0; to: def ? def.max : 100
+                                value: editor.value(modelData[0]); from: def ? def.min : 0; to: def ? def.max : 100
                                 decimals: modelData[3]; suffix: modelData[2]; step: def ? def.step : 1
                                 onEdited: (v) => editor.set(modelData[0], v)
                             }
@@ -1196,30 +896,19 @@ Window {
             }
         }
     }
-
     Component { id: eqPanel; EqEditorPanel { host: editor } }
     Component { id: dpPanel; DynamicsProcessingPanel { host: editor } }
     Component { id: knobDynamicsPanel; DynamicsPanel { host: editor } }
     Component { id: loudnessPanel; LoudnessPanel { host: editor } }
-
-    // ---- Dynamics: transfer curve with a live dot, gain reduction history, controls ----
     Component {
         id: dynamicsPanel
         ColumnLayout {
             spacing: 8
             RowLayout {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 170
-                Layout.maximumHeight: 170
-                spacing: 12
-                // Input dB across, output dB up, both -60 to +6.
+                Layout.fillWidth: true; Layout.preferredHeight: 170; Layout.maximumHeight: 170; spacing: 12
                 Item {
-                    id: curve
-                    objectName: "dynamicsCurve"
-                    Layout.preferredWidth: height
-                    Layout.fillHeight: true
+                    id: curve; objectName: "dynamicsCurve"; Layout.preferredWidth: height; Layout.fillHeight: true
                     readonly property var inputs: Array.from({ length: 67 }, (_, i) => -60 + i)
-                    // The settings map once per edit, not once per level tick.
                     readonly property var settingsMap: editor.fx ? editor.valueMap() : ({})
                     readonly property var outputs: editor.fx ? audioTap.transfer(editor.type, settingsMap, inputs) : []
                     readonly property real liveIn: Math.max(editor.inputLevels[0], editor.inputLevels[1])
@@ -1233,9 +922,7 @@ Window {
                     onWidthChanged: curveCanvas.requestPaint()
                     Rectangle { anchors.fill: parent; color: Style.gray(0.078); border.color: Style.line }
                     Canvas {
-                        id: curveCanvas
-                        anchors.fill: parent
-                        renderStrategy: Canvas.Cooperative
+                        id: curveCanvas; anchors.fill: parent; renderStrategy: Canvas.Cooperative
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
@@ -1249,8 +936,7 @@ Window {
                             ctx.strokeStyle = Style.fieldBorder
                             ctx.beginPath(); ctx.moveTo(curve.xOf(-60), curve.yOf(-60)); ctx.lineTo(curve.xOf(6), curve.yOf(6)); ctx.stroke()
                             const out = curve.outputs
-                            if (!out.length)
-                                return
+                            if (!out.length) return
                             ctx.strokeStyle = Style.meterWarm
                             ctx.lineWidth = 2
                             ctx.beginPath()
@@ -1261,29 +947,18 @@ Window {
                             ctx.stroke()
                         }
                     }
-                    Rectangle {
-                        visible: curve.liveIn > -60
-                        width: 8; height: 8; radius: 4
-                        x: curve.xOf(curve.liveIn) - 4
-                        y: curve.yOf(curve.liveOut) - 4
-                        color: "white"
-                    }
+                    Rectangle { visible: curve.liveIn > -60; width: 8; height: 8; radius: 4; x: curve.xOf(curve.liveIn) - 4; y: curve.yOf(curve.liveOut) - 4; color: "white" }
                     Text { x: 4; y: 2; text: qsTr("Out"); color: Style.textFaint; font.pixelSize: 9 }
                     Text { anchors { right: parent.right; bottom: parent.bottom; margins: 3 } text: qsTr("In"); color: Style.textFaint; font.pixelSize: 9 }
                 }
-                // Gain reduction over the last ten seconds, hanging from the top (0 to 24 dB).
                 Item {
-                    id: history
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    id: history; Layout.fillWidth: true; Layout.fillHeight: true
                     readonly property var values: (editor.historyRevision, editor.reductionHistory)
                     onValuesChanged: historyCanvas.requestPaint()
                     Connections { target: editor; function onHistoryRevisionChanged() { historyCanvas.requestPaint() } }
                     Rectangle { anchors.fill: parent; color: Style.gray(0.078); border.color: Style.line }
                     Canvas {
-                        id: historyCanvas
-                        anchors.fill: parent
-                        renderStrategy: Canvas.Cooperative
+                        id: historyCanvas; anchors.fill: parent; renderStrategy: Canvas.Cooperative
                         onPaint: {
                             const ctx = getContext("2d")
                             ctx.reset()
@@ -1293,16 +968,14 @@ Window {
                                 ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
                             }
                             const v = history.values
-                            if (!v.length)
-                                return
+                            if (!v.length) return
                             const step = width / 149
                             const x0 = width - (v.length - 1) * step
                             ctx.fillStyle = Style.meterWarm
                             ctx.globalAlpha = 0.6
                             ctx.beginPath()
                             ctx.moveTo(x0, 0)
-                            for (let i = 0; i < v.length; ++i)
-                                ctx.lineTo(x0 + i * step, height * Math.min(1, Math.max(0, v[i]) / 24))
+                            for (let i = 0; i < v.length; ++i) ctx.lineTo(x0 + i * step, height * Math.min(1, Math.max(0, v[i]) / 24))
                             ctx.lineTo(width, 0)
                             ctx.closePath()
                             ctx.fill()
@@ -1311,63 +984,34 @@ Window {
                     Text { anchors { left: parent.left; bottom: parent.bottom; margins: 3 } text: qsTr("Gain Reduction"); color: Style.textFaint; font.pixelSize: 9 }
                     Text {
                         anchors { right: parent.right; top: parent.top; margins: 3 }
-                        text: (editor.reduction[0] || 0).toFixed(1) + " dB"
-                        color: Style.textDim
-                        font.pixelSize: Style.small
+                        text: (editor.reduction[0] || 0).toFixed(1) + " dB"; color: Style.textDim; font.pixelSize: Style.small
                     }
                 }
             }
             RowLayout {
-                visible: editor.type === "noiseGate"
-                spacing: 8
-                PButton {
-                    text: qsTr("Set Threshold from Noise Floor")
-                    enabled: !isNaN(editor.noiseFloor())
-                    onClicked: editor.setGateFromNoise()
-                }
+                visible: editor.type === "noiseGate"; spacing: 8
+                PButton { text: qsTr("Set Threshold from Noise Floor"); enabled: !isNaN(editor.noiseFloor()); onClicked: editor.setGateFromNoise() }
                 Text {
                     text: isNaN(editor.noiseFloor()) ? qsTr("Play the track for a few seconds to measure its noise floor.")
                                                      : qsTr("Noise floor: %1 dB").arg(editor.noiseFloor().toFixed(1))
-                    color: Style.textDim
-                    font.pixelSize: Style.small
+                    color: Style.textDim; font.pixelSize: Style.small
                 }
             }
-            Loader {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 120
-                sourceComponent: genericPanel
-            }
+            Loader { Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 120; sourceComponent: genericPanel }
         }
     }
-
-    // ---- Every other effect: its controls in rows -------------------------------------
     Component {
         id: genericPanel
         Flickable {
             WheelScroller {}
-            clip: true
-            contentHeight: rows.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
+            clip: true; contentHeight: rows.implicitHeight; boundsBehavior: Flickable.StopAtBounds
             Column {
-                id: rows
-                width: parent.width
-                spacing: 4
-                // DeHummer on a clip: learn the hum's base and harmonics from
-                // the In/Out range (or the clip), as Get Noise Profile does.
+                id: rows; width: parent.width; spacing: 4
                 RowLayout {
-                    objectName: "learnHumRow"
-                    visible: editor.type === "dehummer" && editor.clipId > 0
-                    width: rows.width
-                    height: visible ? 24 : 0
-                    spacing: 8
+                    objectName: "learnHumRow"; visible: editor.type === "dehummer" && editor.clipId > 0; width: rows.width; height: visible ? 24 : 0; spacing: 8
                     property string note: ""
                     PButton {
-                        id: learnHumButton
-                        objectName: "learnHum"
-                        implicitHeight: 20
-                        text: qsTr("Learn Hum")
-                        // On a worker; noiseProfileCaptured says how it went.
+                        id: learnHumButton; objectName: "learnHum"; implicitHeight: 20; text: qsTr("Learn Hum")
                         property bool listening: false
                         enabled: !listening
                         onClicked: {
@@ -1378,8 +1022,7 @@ Window {
                             target: timeline
                             function onNoiseProfileCaptured(id, index, seconds) {
                                 const button = learnHumButton
-                                if (!button.listening || id !== editor.clipId || index !== editor.effectIndex)
-                                    return
+                                if (!button.listening || id !== editor.clipId || index !== editor.effectIndex) return
                                 button.listening = false
                                 button.parent.note = seconds > 0 ? qsTr("Learnt from %1 s").arg(seconds.toFixed(1))
                                                                  : qsTr("No hum found: set In/Out over a part with hum")
@@ -1388,13 +1031,8 @@ Window {
                     }
                     Text { Layout.fillWidth: true; text: parent.note; color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight }
                 }
-                // Spectral repair: the input spectrum, and over it the gain
-                // each band gets right now (0 dB at the top line).
                 Canvas {
-                    objectName: "gainMask"
-                    visible: editor.spectralType
-                    width: rows.width
-                    height: visible ? 110 : 0
+                    objectName: "gainMask"; visible: editor.spectralType; width: rows.width; height: visible ? 110 : 0
                     readonly property var mask: editor.maskDb
                     onMaskChanged: if (visible) requestPaint()
                     onPaint: {
@@ -1435,20 +1073,15 @@ Window {
                         }
                     }
                 }
-                // Noise Reduction: the captured noise print over frequency.
                 Canvas {
-                    id: printCanvas
-                    objectName: "noisePrint"
+                    id: printCanvas; objectName: "noisePrint"
                     readonly property string profile: {
-                        if (editor.type !== "noiseReduction" || !editor.fx || !editor.fx.strings)
-                            return ""
+                        if (editor.type !== "noiseReduction" || !editor.fx || !editor.fx.strings) return ""
                         const s = editor.fx.strings.find(s => s.key === "profile")
                         return s && s.value ? String(s.value) : ""
                     }
                     readonly property var curve: profile !== "" ? audioTap.noiseProfileCurve(profile, 160) : []
-                    visible: curve.length > 0
-                    width: rows.width
-                    height: visible ? 100 : 0
+                    visible: curve.length > 0; width: rows.width; height: visible ? 100 : 0
                     onCurveChanged: requestPaint()
                     onPaint: {
                         const ctx = getContext("2d")
@@ -1456,8 +1089,7 @@ Window {
                         ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
                         const c = curve
-                        if (c.length < 2)
-                            return
+                        if (c.length < 2) return
                         const top = Math.max(...c), bottom = top - 60
                         const yOf = (db) => height * (1 - Math.max(0, Math.min(1, (db - bottom) / 60)))
                         ctx.fillStyle = Style.textFaint
@@ -1470,27 +1102,20 @@ Window {
                         ctx.fillText(qsTr("Noise print"), 3, 11)
                         ctx.beginPath()
                         ctx.moveTo(0, height)
-                        for (let i = 0; i < c.length; ++i)
-                            ctx.lineTo(i / (c.length - 1) * width, yOf(c[i]))
+                        for (let i = 0; i < c.length; ++i) ctx.lineTo(i / (c.length - 1) * width, yOf(c[i]))
                         ctx.lineTo(width, height)
                         ctx.closePath()
                         ctx.fillStyle = Qt.rgba(0.35, 0.55, 0.95, 0.45)
                         ctx.fill()
                     }
                 }
-                // Reverbs: the measured energy decay (the effect run on an
-                // impulse), with the -60 dB line where RT60 is read.
                 Canvas {
-                    id: decayCanvas
-                    objectName: "reverbDecay"
+                    id: decayCanvas; objectName: "reverbDecay"
                     readonly property bool shown: ["reverb", "plateReverb", "springReverb", "gatedReverb", "shimmerReverb", "audacityReverb",
                                                    "surroundReverb", "convolutionReverb", "reverbLegacy"].includes(editor.type)
-                    visible: shown
-                    width: rows.width
-                    height: shown ? 120 : 0
+                    visible: shown; width: rows.width; height: shown ? 120 : 0
                     readonly property real span: Math.min(12, Math.max(1.5, (editor.value("decay") > 50 ? editor.value("decay") / 1000 : editor.value("decay") || 2) * 1.6))
                     property var curve: []
-                    // Measured off the UI's back: at most every 150 ms while a slider moves.
                     Timer { id: decayMeasure; interval: 150; onTriggered: decayCanvas.curve = audioTap.decayCurve(editor.type, editor.valueMap(), decayCanvas.span, 120) }
                     Connections { target: editor; function onFxChanged() { if (decayCanvas.shown) decayMeasure.restart() } }
                     onShownChanged: if (shown) decayMeasure.restart()
@@ -1508,8 +1133,7 @@ Window {
                         ctx.fillText("-60 dB", 3, yOf(-60) - 3)
                         ctx.fillText(span.toFixed(1) + " s", width - 30, height - 3)
                         const c = curve
-                        if (c.length < 2)
-                            return
+                        if (c.length < 2) return
                         ctx.strokeStyle = Style.accent
                         ctx.lineWidth = 2
                         ctx.beginPath()
@@ -1518,21 +1142,14 @@ Window {
                             if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
                         }
                         ctx.stroke()
-                        // RT60: where the curve crosses -60 dB.
                         const cross = c.findIndex(v => v <= -60)
-                        if (cross > 0)
-                            ctx.fillText(qsTr("RT60 %1 s").arg((cross / (c.length - 1) * span).toFixed(2)), 3, 12)
+                        if (cross > 0) ctx.fillText(qsTr("RT60 %1 s").arg((cross / (c.length - 1) * span).toFixed(2)), 3, 12)
                     }
                 }
-                // Delays: where the repeats land and how loud, side by side
-                // (left above the line, right below; both for mono taps).
                 Canvas {
-                    id: tapCanvas
-                    objectName: "delayTaps"
+                    id: tapCanvas; objectName: "delayTaps"
                     readonly property bool shown: ["delay", "stereoDelay", "analogDelay", "multitapDelay", "audioEcho"].includes(editor.type)
-                    visible: shown
-                    width: rows.width
-                    height: shown ? 120 : 0
+                    visible: shown; width: rows.width; height: shown ? 120 : 0
                     property var taps: shown && editor.fx ? editor.delayTaps() : []
                     onTapsChanged: requestPaint()
                     onPaint: {
@@ -1556,27 +1173,18 @@ Window {
                             const x = tap.t / span * width
                             const h = Math.max(0, (tap.db + 60) / 60) * (mid - 6)
                             ctx.fillStyle = Style.accent
-                            if (tap.side <= 0)
-                                ctx.fillRect(x - 1, mid - h, 3, h)
-                            if (tap.side >= 0)
-                                ctx.fillRect(x - 1, mid, 3, h)
+                            if (tap.side <= 0) ctx.fillRect(x - 1, mid - h, 3, h)
+                            if (tap.side >= 0) ctx.fillRect(x - 1, mid, 3, h)
                         }
                     }
                 }
-                // Distortion: its waveshaper, output against input, with
-                // the straight line it bends away from.
                 Canvas {
-                    id: shapeCanvas
-                    objectName: "distortionCurve"
-                    visible: editor.type === "distortion"
-                    width: Math.min(rows.width, 260)
+                    id: shapeCanvas; objectName: "distortionCurve"; visible: editor.type === "distortion"; width: Math.min(rows.width, 260)
                     height: visible ? 160 : 0
                     property var curve: {
-                        if (!visible || !editor.fx)
-                            return []
+                        if (!visible || !editor.fx) return []
                         const xs = []
-                        for (let i = 0; i <= 128; ++i)
-                            xs.push(-1 + i / 64)
+                        for (let i = 0; i <= 128; ++i) xs.push(-1 + i / 64)
                         return audioTap.waveshape("distortion", editor.valueMap(), xs)
                     }
                     onCurveChanged: requestPaint()
@@ -1592,8 +1200,7 @@ Window {
                         ctx.strokeStyle = Style.textFaint
                         ctx.beginPath(); ctx.moveTo(xOf(-1), yOf(-1)); ctx.lineTo(xOf(1), yOf(1)); ctx.stroke()
                         const c = curve
-                        if (c.length < 2)
-                            return
+                        if (c.length < 2) return
                         ctx.strokeStyle = Style.accent
                         ctx.lineWidth = 2
                         ctx.beginPath()
@@ -1604,28 +1211,18 @@ Window {
                         ctx.stroke()
                     }
                 }
-                // Phaser: the response of its all-pass cascade at the
-                // sweep's current point, so the notches move as it plays.
                 Canvas {
                     id: phaserCanvas
                     property bool previewing: true
                     Timer { id: previewStop; interval: 4000; running: true; onTriggered: phaserCanvas.previewing = false }
                     onVisibleChanged: if (visible) { previewing = true; previewStop.restart() }
                     Connections { target: editor; function onFxChanged() { phaserCanvas.previewing = true; previewStop.restart() } }
-                    objectName: "phaserNotches"
-                    visible: editor.type === "phaser"
-                    width: Math.min(rows.width, 320)
-                    height: visible ? 140 : 0
+                    objectName: "phaserNotches"; visible: editor.type === "phaser"; width: Math.min(rows.width, 320); height: visible ? 140 : 0
                     property real lfo: 0
                     property real cornerHz: 0
                     property int notchCount: 0
                     Timer {
-                        interval: 33
-                        repeat: true
-                        // While the sound plays; stopped, for a few seconds after it
-                        // shows or a setting changes (enough to see the sweep), not
-                        // for as long as the window is open; never minimised.
-                        running: phaserCanvas.visible && editor.visible && editor.visibility !== Window.Minimized
+                        interval: 33; repeat: true; running: phaserCanvas.visible && editor.visible && editor.visibility !== Window.Minimized
                                  && (program.playing || phaserCanvas.previewing)
                         onTriggered: {
                             const v = editor.valueMap()
@@ -1633,12 +1230,9 @@ Window {
                             phaserCanvas.requestPaint()
                         }
                     }
-                    // |H| of the whole effect at hz: the cascade A^N inside
-                    // the feedback loop, blended with the dry signal.
                     function response(v, a, hz) {
                         const fs = 48000, w = 2 * Math.PI * hz / fs
-                        const cr = Math.cos(w), ci = -Math.sin(w)   // z^-1
-                        // A = (a + z^-1) / (1 + a z^-1)
+                        const cr = Math.cos(w), ci = -Math.sin(w)
                         const nr = a + cr, ni = ci, dr = 1 + a * cr, di = a * ci
                         const dd = dr * dr + di * di
                         const ar = (nr * dr + ni * di) / dd, ai = (ni * dr - nr * di) / dd
@@ -1663,8 +1257,7 @@ Window {
                         ctx.reset()
                         ctx.fillStyle = Style.meterWell
                         ctx.fillRect(0, 0, width, height)
-                        if (!editor.fx)
-                            return
+                        if (!editor.fx) return
                         const v = editor.valueMap()
                         const p = lfo + (v.startPhase || 0) / 360
                         const triangle = (v.wave || 0) >= 0.5
@@ -1689,10 +1282,8 @@ Window {
                         for (let i = 0; i <= width; i += 2) {
                             const f = Math.exp(lo + i / width * (hi - lo))
                             const g = response(v, a, f), db = 20 * Math.log(Math.max(1e-6, g)) / Math.LN10
-                            if (i > 0 && db > prev && falling && prev < -6)
-                                ++notches
-                            if (i > 0)
-                                falling = db < prev
+                            if (i > 0 && db > prev && falling && prev < -6) ++notches
+                            if (i > 0) falling = db < prev
                             prev = db
                             if (i === 0) ctx.moveTo(i, yOf(db)); else ctx.lineTo(i, yOf(db))
                         }
@@ -1704,31 +1295,21 @@ Window {
                     }
                 }
                 RowLayout {
-                    objectName: "stereoCorrelation"
-                    visible: editor.stereoType
-                    width: rows.width
-                    height: visible ? 26 : 0
-                    spacing: 8
+                    objectName: "stereoCorrelation"; visible: editor.stereoType; width: rows.width; height: visible ? 26 : 0; spacing: 8
                     Text { Layout.preferredWidth: 140; text: qsTr("Correlation"); color: Style.text; font.pixelSize: Style.body }
                     Repeater {
                         model: [[qsTr("In"), 0], [qsTr("Out"), 1]]
                         RowLayout {
                             required property var modelData
                             readonly property real value: editor.correlation[modelData[1]] || 0
-                            Layout.fillWidth: true
-                            spacing: 4
+                            Layout.fillWidth: true; spacing: 4
                             Text { text: parent.modelData[0]; color: Style.textDim; font.pixelSize: Style.small }
                             Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 8
-                                color: Style.meterWell
-                                border.color: Style.line
+                                Layout.fillWidth: true; Layout.preferredHeight: 8; color: Style.meterWell; border.color: Style.line
                                 Rectangle { x: parent.width / 2; width: 1; height: parent.height; color: Style.textFaint }
                                 Rectangle {
                                     readonly property real at: (parent.parent.value + 1) / 2 * parent.width
-                                    x: Math.min(at, parent.width / 2)
-                                    width: Math.max(2, Math.abs(at - parent.width / 2))
-                                    height: parent.height
+                                    x: Math.min(at, parent.width / 2); width: Math.max(2, Math.abs(at - parent.width / 2)); height: parent.height
                                     color: parent.parent.value < 0 ? Style.danger : Style.meterOk
                                 }
                             }
@@ -1736,14 +1317,8 @@ Window {
                         }
                     }
                 }
-                // Goniometer: the output's left/right as a Lissajous figure,
-                // mono a vertical line, wide a cloud, out of phase sideways.
                 Canvas {
-                    id: goniometer
-                    objectName: "goniometer"
-                    visible: editor.stereoType
-                    width: visible ? 150 : 0
-                    height: visible ? 150 : 0
+                    id: goniometer; objectName: "goniometer"; visible: editor.stereoType; width: visible ? 150 : 0; height: visible ? 150 : 0
                     readonly property var points: editor.scopePoints
                     onPointsChanged: if (visible) requestPaint()
                     onPaint: {
@@ -1773,58 +1348,35 @@ Window {
                     }
                 }
                 RowLayout {
-                    objectName: "monoCompatibility"
-                    visible: editor.modulationType
-                    width: rows.width
-                    height: visible ? 22 : 0
-                    spacing: 8
+                    objectName: "monoCompatibility"; visible: editor.modulationType; width: rows.width; height: visible ? 22 : 0; spacing: 8
                     readonly property bool risky: editor.monoLoss > 4.5
                     Text { Layout.preferredWidth: 140; text: qsTr("Mono sum"); color: Style.text; font.pixelSize: Style.body }
                     Text {
                         Layout.fillWidth: true
                         text: parent.risky ? qsTr("%1 dB quieter in mono: the copies cancel, lower Spread or Feedback").arg(editor.monoLoss.toFixed(1))
                                            : qsTr("%1 dB quieter in mono: safe").arg(editor.monoLoss.toFixed(1))
-                        color: parent.risky ? Style.danger : Style.textDim
-                        font.pixelSize: Style.small
-                        elide: Text.ElideRight
+                        color: parent.risky ? Style.danger : Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight
                     }
                 }
-                // Keyed by the effect and its row count, rows reading their
-                // entry: a fresh params array each refresh (every edit, so
-                // every step of a drag) destroyed and rebuilt every row,
-                // the slider being dragged with it, so drags stuck.
                 Repeater {
                     model: editor.paramCount
                     Item {
                         id: paramRow
                         required property int index
                         readonly property var modelData: editor.fx && editor.fx.params[index] ? editor.fx.params[index] : editor.emptyParam
-                        width: rows.width
-                        height: 26
-                        // Right-click: Safe During Write (amber label when on).
+                        width: rows.width; height: 26
                         MouseArea {
-                            anchors.fill: parent
-                            z: 10
-                            acceptedButtons: Qt.RightButton
-                            enabled: !editor.clipId && paramRow.modelData.animatable
+                            anchors.fill: parent; z: 10; acceptedButtons: Qt.RightButton; enabled: !editor.clipId && paramRow.modelData.animatable
                             onClicked: editor.openSafeMenu(paramRow.modelData.key)
                         }
                         RowLayout {
-                            anchors.fill: parent
-                            spacing: 8
+                            anchors.fill: parent; spacing: 8
                             Text {
-                                Layout.preferredWidth: 140
-                                text: modelData.label
-                                color: editor.isSafe(modelData.key) ? "#e3b65a" : Style.text
-                                font.pixelSize: Style.body
-                                elide: Text.ElideRight
+                                Layout.preferredWidth: 140; text: modelData.label; color: editor.isSafe(modelData.key) ? "#e3b65a" : Style.text
+                                font.pixelSize: Style.body; elide: Text.ElideRight
                             }
                             PComboBox {
-                                visible: modelData.choices.length > 0
-                                Layout.fillWidth: true
-                                boxed: true
-                                model: modelData.choices
-                                currentIndex: modelData.value
+                                visible: modelData.choices.length > 0; Layout.fillWidth: true; boxed: true; model: modelData.choices; currentIndex: modelData.value
                                 onActivated: (index) => editor.set(modelData.key, index)
                             }
                             PCheckBox {
@@ -1834,44 +1386,32 @@ Window {
                             }
                             PSlider {
                                 objectName: "fxSlider_" + modelData.key
-                                visible: modelData.choices.length === 0 && (modelData.animatable || modelData.max - modelData.min > 1)
-                                Layout.fillWidth: true
-                                from: modelData.min; to: modelData.max
-                                value: modelData.value
+                                visible: modelData.choices.length === 0 && (modelData.animatable || modelData.max - modelData.min > 1); Layout.fillWidth: true
+                                from: modelData.min; to: modelData.max; value: modelData.value
                                 resetValue: modelData.defaultValue !== undefined ? modelData.defaultValue : NaN
                                 onMoved: editor.set(modelData.key, Math.round(value / modelData.step) * modelData.step)
                             }
                             HotNumber {
-                                visible: modelData.choices.length === 0 && (modelData.animatable || modelData.max - modelData.min > 1)
-                                Layout.preferredWidth: 64
-                                value: modelData.value
-                                resetValue: modelData.defaultValue !== undefined ? modelData.defaultValue : NaN
-                                from: modelData.min; to: modelData.max
-                                decimals: modelData.decimals; step: modelData.step; suffix: modelData.suffix
+                                visible: modelData.choices.length === 0 && (modelData.animatable || modelData.max - modelData.min > 1); Layout.preferredWidth: 64
+                                value: modelData.value; resetValue: modelData.defaultValue !== undefined ? modelData.defaultValue : NaN
+                                from: modelData.min; to: modelData.max; decimals: modelData.decimals; step: modelData.step; suffix: modelData.suffix
                                 onEdited: (v) => editor.set(modelData.key, v)
                             }
                         }
                     }
                 }
-                // Files the effect reads (Convolution Reverb's impulse).
                 Repeater {
                     model: editor.fx && editor.fx.strings ? editor.fx.strings.filter(s => s.kind === "file") : []
                     RowLayout {
                         required property var modelData
-                        width: rows.width
-                        height: 26
-                        spacing: 8
+                        width: rows.width; height: 26; spacing: 8
                         Text { Layout.preferredWidth: 140; text: modelData.label; color: Style.text; font.pixelSize: Style.body }
                         Text {
-                            Layout.fillWidth: true
-                            text: modelData.value ? String(modelData.value).split(/[\\/]/).pop() : qsTr("None")
-                            color: modelData.value ? Style.text : Style.textFaint
-                            font.pixelSize: Style.body
-                            elide: Text.ElideMiddle
+                            Layout.fillWidth: true; text: modelData.value ? String(modelData.value).split(/[\\/]/).pop() : qsTr("None")
+                            color: modelData.value ? Style.text : Style.textFaint; font.pixelSize: Style.body; elide: Text.ElideMiddle
                         }
                         PButton {
-                            implicitHeight: 22
-                            text: qsTr("Load…")
+                            implicitHeight: 22; text: qsTr("Load…")
                             onClicked: win.openFiles("effectFile:" + (editor.clipId ? editor.clipId + ":" + editor.effectIndex : "t" + editor.track + ":" + editor.slot)
                                                      + ":" + modelData.key, qsTr("Load Impulse"), false, qsTr("Audio files"),
                                                      ["*.wav", "*.aif", "*.aiff", "*.flac", "*.mp3", "*.ogg"])
@@ -1881,6 +1421,5 @@ Window {
             }
         }
     }
-
     PromptDialog { id: presetPrompt }
 }

@@ -1,26 +1,18 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Reset Options: from Edit or Preferences, and at launch when Alt is held
-// (or with --reset), where it reads Continue/Quit like Premiere's.
 PDialog {
-    id: dialog
-    title: qsTr("Reset Options")
-    width: 460
+    id: dialog; title: qsTr("Reset Options"); width: 460
     property bool atLaunch: false
-    // Alt at launch ticks the preferences; Alt+Shift the media cache too.
     function openAtLaunch(both) {
         atLaunch = true
-        for (const box of [prefsBox, cacheBox, proxyBox, keysBox, layoutBox])
-            box.checked = false
+        for (const box of [prefsBox, cacheBox, proxyBox, keysBox, layoutBox]) box.checked = false
         prefsBox.checked = true
         cacheBox.checked = both
         open()
     }
     onAboutToHide: atLaunch = false
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Text { text: qsTr("Select one or more options to perform:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
         PCheckBox { id: prefsBox; objectName: "resetPrefs"; text: qsTr("Reset app preferences (keeps custom keyboard shortcuts)") }
         PCheckBox { id: cacheBox; objectName: "resetCache"; text: qsTr("Clear media cache files") }
@@ -31,8 +23,7 @@ PDialog {
     buttons: [
         PButton { text: dialog.atLaunch ? qsTr("Quit") : qsTr("Cancel"); onClicked: { if (dialog.atLaunch) Qt.quit(); dialog.close() } },
         PButton {
-            text: dialog.atLaunch ? qsTr("Continue") : qsTr("Reset")
-            primary: true
+            text: dialog.atLaunch ? qsTr("Continue") : qsTr("Reset"); primary: true
             enabled: dialog.atLaunch || prefsBox.checked || cacheBox.checked || proxyBox.checked || keysBox.checked || layoutBox.checked
             onClicked: {
                 const any = prefsBox.checked || cacheBox.checked || proxyBox.checked || keysBox.checked || layoutBox.checked
@@ -44,8 +35,7 @@ PDialog {
                     Ui.resetWorkspace()
                     win.applySizes()
                 }
-                if (any)
-                    toast.show(qsTr("Reset done."))
+                if (any) toast.show(qsTr("Reset done."))
                 dialog.close()
             }
         }

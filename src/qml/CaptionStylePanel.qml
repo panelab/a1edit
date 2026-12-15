@@ -1,25 +1,16 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-
-// The Text panel's caption controls: which caption track is active, its
-// Track Style, a style for the picked caption, and the style's look (font,
-// size, colors, box, outline, alignment and position). Editing the look
-// edits the style in use; with none yet, it makes one for the track.
 ColumnLayout {
-    id: root
-    spacing: 4
+    id: root; spacing: 4
     property bool expanded: false
     readonly property var tracks: timeline.captionTracks
     readonly property var styles: timeline.captionStyles
     readonly property var track: tracks[timeline.activeCaptionTrack] || null
     readonly property var picked: { const list = timeline.captions; return list.find(c => c.id === Ui.selectedCaption) || null }
-    // The style the editor shows: the picked caption's own, else the track's.
     readonly property int styleId: picked && picked.style ? picked.style : track ? track.style : 0
     readonly property var look: { timeline.captionStyles; Ui.selectedCaption; return timeline.captionStyleOf(picked ? picked.id : 0) }
     readonly property var families: Ui.fontFamilies()
-
-    // One undo step, the style (and track) it may make first included.
     function edit(key, value) {
         timeline.beginGesture()
         editInGesture(key, value)
@@ -28,87 +19,59 @@ ColumnLayout {
     function editInGesture(key, value) {
         let id = styleId
         if (!id) {
-            // The default look: give the active track a style to hold the change.
             const values = Object.assign({}, look)
             delete values.id
             id = timeline.newCaptionStyle(qsTr("%1 Style").arg(track ? track.name : qsTr("Subtitle")), values)
-            if (timeline.captionTracks.length === 0)
-                timeline.addCaptionTrack("")
+            if (timeline.captionTracks.length === 0) timeline.addCaptionTrack("")
             timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, id)
         }
         const change = {}
         change[key] = value
         timeline.updateCaptionStyle(id, change)
     }
-
     RowLayout {
-        Layout.fillWidth: true
-        Layout.leftMargin: 6
-        Layout.rightMargin: 6
-        spacing: 4
+        Layout.fillWidth: true; Layout.leftMargin: 6; Layout.rightMargin: 6; spacing: 4
         Text { text: qsTr("Track"); color: Style.textDim; font.pixelSize: Style.small }
         PComboBox {
-            objectName: "captionTrackBox"
-            Layout.fillWidth: true
-            enabled: root.tracks.length > 0
+            objectName: "captionTrackBox"; Layout.fillWidth: true; enabled: root.tracks.length > 0
             model: root.tracks.length ? root.tracks.map(t => t.name + "  (" + t.count + ")") : [qsTr("Subtitle")]
             currentIndex: timeline.activeCaptionTrack
             onActivated: (index) => timeline.setActiveCaptionTrack(index)
         }
         IconButton { icon: "plus"; iconSize: 11; tip: qsTr("New Captions Track"); onClicked: Ui.run("captions.newTrack") }
         IconButton {
-            icon: "trash"
-            iconSize: 11
-            enabled: root.tracks.length > 1
-            tip: qsTr("Delete Caption Track")
+            icon: "trash"; iconSize: 11; enabled: root.tracks.length > 1; tip: qsTr("Delete Caption Track")
             onClicked: timeline.removeCaptionTrack(timeline.activeCaptionTrack)
         }
         IconButton { icon: root.expanded ? "chevronDown" : "chevronRight"; iconSize: 10; tip: qsTr("Caption Style"); onClicked: root.expanded = !root.expanded }
     }
     RowLayout {
-        visible: root.expanded
-        Layout.fillWidth: true
-        Layout.leftMargin: 6
-        Layout.rightMargin: 6
-        spacing: 4
+        visible: root.expanded; Layout.fillWidth: true; Layout.leftMargin: 6; Layout.rightMargin: 6; spacing: 4
         Text { text: qsTr("Track Style"); color: Style.textDim; font.pixelSize: Style.small }
         PComboBox {
-            objectName: "trackStyleBox"
-            Layout.fillWidth: true
+            objectName: "trackStyleBox"; Layout.fillWidth: true
             model: [qsTr("None")].concat(root.styles.map(s => s.trackUses + s.captionUses > 0
                                          ? qsTr("%1   %n track(s), %2 caption(s)", "", s.trackUses).arg(s.name).arg(s.captionUses) : qsTr("%1   (unused)").arg(s.name)))
             displayText: currentIndex > 0 && currentIndex <= root.styles.length ? root.styles[currentIndex - 1].name : currentText
             readonly property int wanted: root.track ? Math.max(0, root.styles.findIndex(s => s.id === root.track.style) + 1) : 0
             currentIndex: wanted
-            // A new model resets the index, so I put the wanted one back.
             onWantedChanged: currentIndex = wanted
             onModelChanged: Qt.callLater(() => currentIndex = wanted)
             onActivated: (index) => timeline.setCaptionTrackStyle(timeline.activeCaptionTrack, index === 0 ? 0 : root.styles[index - 1].id)
         }
-        // Usage indicator: tracks and captions using the style; a click
-        // goes to the first caption showing it (its track made active).
         Text {
-            id: captionStyleUsage
-            objectName: "captionStyleUsage"
+            id: captionStyleUsage; objectName: "captionStyleUsage"
             readonly property var style: root.styleId ? root.styles.find(s => s.id === root.styleId) || null : null
-            visible: style !== null
-            text: style ? "◆ " + (style.trackUses + style.captionUses) : ""
-            color: Style.textDim
-            font.pixelSize: Style.small
+            visible: style !== null; text: style ? "◆ " + (style.trackUses + style.captionUses) : ""; color: Style.textDim; font.pixelSize: Style.small
             function jump() {
-                if (!style || style.firstCaption === undefined)
-                    return
-                // Copied first: picking the caption rebinds `style`.
+                if (!style || style.firstCaption === undefined) return
                 const id = style.firstCaption, at = style.firstCaptionStart, track = style.firstCaptionTrack
-                if (track !== timeline.activeCaptionTrack)
-                    timeline.setActiveCaptionTrack(track)
+                if (track !== timeline.activeCaptionTrack) timeline.setActiveCaptionTrack(track)
                 program.seek(at)
                 Ui.selectedCaption = id
             }
             MouseArea {
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
+                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                 onClicked: captionStyleUsage.jump()
                 PTip {
                     visible: parent.containsMouse
@@ -118,9 +81,7 @@ ColumnLayout {
             }
         }
         IconButton {
-            icon: "star"
-            iconSize: 11
-            tip: qsTr("Create Style from this look")
+            icon: "star"; iconSize: 11; tip: qsTr("Create Style from this look")
             onClicked: prompt.ask(qsTr("New Text Style"), qsTr("Caption Style %1").arg(root.styles.length + 1), (text) => {
                 const values = Object.assign({}, root.look)
                 delete values.id
@@ -132,57 +93,38 @@ ColumnLayout {
             })
         }
         IconButton {
-            objectName: "styleAllTracks"
-            icon: "layers"; iconSize: 11
-            visible: timeline.captionTracks.length > 1
-            enabled: root.track !== null && root.track !== undefined
-            tip: qsTr("Use this Track Style on every caption track")
+            objectName: "styleAllTracks"; icon: "layers"; iconSize: 11; visible: timeline.captionTracks.length > 1
+            enabled: root.track !== null && root.track !== undefined; tip: qsTr("Use this Track Style on every caption track")
             onClicked: timeline.setStyleOnAllCaptionTracks(root.track.style)
         }
         IconButton { icon: "trash"; iconSize: 11; enabled: root.styleId !== 0; tip: qsTr("Delete Style"); onClicked: timeline.deleteCaptionStyle(root.styleId) }
     }
     RowLayout {
-        visible: root.expanded && root.picked !== null
-        Layout.fillWidth: true
-        Layout.leftMargin: 6
-        Layout.rightMargin: 6
-        spacing: 4
+        visible: root.expanded && root.picked !== null; Layout.fillWidth: true; Layout.leftMargin: 6; Layout.rightMargin: 6; spacing: 4
         Text { text: qsTr("Caption Style"); color: Style.textDim; font.pixelSize: Style.small }
         PComboBox {
-            objectName: "captionStyleBox"
-            Layout.fillWidth: true
+            objectName: "captionStyleBox"; Layout.fillWidth: true
             model: [qsTr("Track Style")].concat(root.styles.map(s => s.name))
             readonly property int wanted: root.picked ? Math.max(0, root.styles.findIndex(s => s.id === root.picked.style) + 1) : 0
             currentIndex: wanted
-            // A new model resets the index, so I put the wanted one back.
             onWantedChanged: currentIndex = wanted
             onModelChanged: Qt.callLater(() => currentIndex = wanted)
             onActivated: (index) => timeline.setCaptionsStyle([root.picked.id], index === 0 ? 0 : root.styles[index - 1].id)
         }
     }
     GridLayout {
-        visible: root.expanded
-        Layout.fillWidth: true
-        Layout.leftMargin: 6
-        Layout.rightMargin: 6
-        columns: 4
-        rowSpacing: 4
-        columnSpacing: 6
+        visible: root.expanded; Layout.fillWidth: true; Layout.leftMargin: 6; Layout.rightMargin: 6; columns: 4; rowSpacing: 4; columnSpacing: 6
         Text { text: qsTr("Font"); color: Style.text; font.pixelSize: Style.small }
         PComboBox {
-            Layout.columnSpan: 3
-            Layout.fillWidth: true
-            // A font the system lacks still shows, first, as the one in use.
+            Layout.columnSpan: 3; Layout.fillWidth: true
             readonly property var names: root.families.includes(root.look.font) ? root.families : [root.look.font].concat(root.families)
-            model: names
-            currentIndex: Math.max(0, names.indexOf(root.look.font))
+            model: names; currentIndex: Math.max(0, names.indexOf(root.look.font))
             onActivated: (index) => root.edit("font", names[index])
         }
         Text { text: qsTr("Size"); color: Style.text; font.pixelSize: Style.small }
         HotNumber { value: root.look.size || 4.5; from: 1; to: 30; step: 0.1; decimals: 1; suffix: " %"; onEdited: (v) => root.edit("size", v) }
         Row {
-            Layout.columnSpan: 2
-            spacing: 6
+            Layout.columnSpan: 2; spacing: 6
             PCheckBox { text: qsTr("Bold"); checked: root.look.bold === true; onToggled: root.edit("bold", checked) }
             PCheckBox { text: qsTr("Italic"); checked: root.look.italic === true; onToggled: root.edit("italic", checked) }
         }
@@ -201,36 +143,23 @@ ColumnLayout {
         Text { text: qsTr("Align"); color: Style.text; font.pixelSize: Style.small }
         PComboBox {
             readonly property var values: ["Left", "Center", "Right"]
-            Layout.fillWidth: true
-            model: [qsTr("Left"), qsTr("Center"), qsTr("Right")]
-            currentIndex: Math.max(0, values.indexOf(root.look.align))
+            Layout.fillWidth: true; model: [qsTr("Left"), qsTr("Center"), qsTr("Right")]; currentIndex: Math.max(0, values.indexOf(root.look.align))
             onActivated: (index) => root.edit("align", values[index])
         }
         Text { text: qsTr("Position"); color: Style.text; font.pixelSize: Style.small }
         PComboBox {
             readonly property var values: ["Bottom", "Top"]
-            Layout.fillWidth: true
-            model: [qsTr("Bottom"), qsTr("Top")]
-            currentIndex: Math.max(0, values.indexOf(root.look.position))
+            Layout.fillWidth: true; model: [qsTr("Bottom"), qsTr("Top")]; currentIndex: Math.max(0, values.indexOf(root.look.position))
             onActivated: (index) => root.edit("position", values[index])
         }
         Text { text: qsTr("Margin"); color: Style.text; font.pixelSize: Style.small }
         HotNumber { value: root.look.margin !== undefined ? root.look.margin : 7; from: 0; to: 45; step: 0.5; decimals: 1; suffix: " %"; onEdited: (v) => root.edit("margin", v) }
-        PButton {
-            Layout.columnSpan: 2
-            text: qsTr("Upgrade to Graphic")
-            enabled: root.picked !== null
-            onClicked: Ui.run("graphics.upgradeCaption")
-        }
-
-        // Word-by-word animation. Captions with word timings (made from a
-        // transcript) light up each word as it's spoken.
+        PButton { Layout.columnSpan: 2; text: qsTr("Upgrade to Graphic"); enabled: root.picked !== null; onClicked: Ui.run("graphics.upgradeCaption") }
         Text { text: qsTr("Animation"); color: Style.text; font.pixelSize: Style.small }
         PComboBox {
             objectName: "captionAnimationBox"
             readonly property var values: ["none", "pop", "bounce", "typewriter", "box", "karaoke"]
-            Layout.fillWidth: true
-            model: [qsTr("None"), qsTr("Pop"), qsTr("Bounce"), qsTr("Typewriter"), qsTr("Highlight Box"), qsTr("Karaoke")]
+            Layout.fillWidth: true; model: [qsTr("None"), qsTr("Pop"), qsTr("Bounce"), qsTr("Typewriter"), qsTr("Highlight Box"), qsTr("Karaoke")]
             currentIndex: Math.max(0, values.indexOf(root.look.animation || "none"))
             onActivated: (index) => root.edit("animation", values[index])
         }
@@ -243,17 +172,13 @@ ColumnLayout {
             HotNumber { value: root.look.emphasisScale || 1.25; from: 1; to: 3; step: 0.05; decimals: 2; suffix: "x"; onEdited: (v) => root.edit("emphasisScale", v) }
         }
         Row {
-            Layout.columnSpan: 2
-            spacing: 6
+            Layout.columnSpan: 2; spacing: 6
             PCheckBox { text: qsTr("Auto Emphasis"); checked: root.look.autoEmphasis === true; onToggled: root.edit("autoEmphasis", checked) }
             PCheckBox { text: qsTr("Uppercase"); checked: root.look.uppercase === true; onToggled: root.edit("uppercase", checked) }
         }
         Text { text: qsTr("Keywords"); color: Style.text; font.pixelSize: Style.small }
         PTextField {
-            objectName: "captionKeywords"
-            Layout.columnSpan: 3
-            Layout.fillWidth: true
-            placeholderText: qsTr("launch, free, word=emoji")
+            objectName: "captionKeywords"; Layout.columnSpan: 3; Layout.fillWidth: true; placeholderText: qsTr("launch, free, word=emoji")
             text: (root.look.keywords || []).join(", ")
             onEditingFinished: root.edit("keywords", text.split(",").map(s => s.trim()).filter(s => s.length > 0))
         }
@@ -262,9 +187,7 @@ ColumnLayout {
         Text { text: qsTr("Lines"); color: Style.text; font.pixelSize: Style.small }
         HotNumber { id: linesPer; value: 1; from: 1; to: 3; step: 1; decimals: 0; onEdited: (v) => value = v }
         PButton {
-            objectName: "animateCaptions"
-            Layout.columnSpan: 2
-            text: qsTr("Animated Captions")
+            objectName: "animateCaptions"; Layout.columnSpan: 2; text: qsTr("Animated Captions")
             PTip { visible: parent.hovered; text: qsTr("Rebuild this track's captions from the transcript, a few words at a time") }
             onClicked: {
                 const animation = root.look.animation && root.look.animation !== "none" ? root.look.animation : "pop"
@@ -272,12 +195,8 @@ ColumnLayout {
                 Ui.toast(r.ok ? qsTr("%1 animated captions").arg(r.result.captions) : r.error)
             }
         }
-        // Finding faces under every caption takes a while: it runs as a
-        // background job, the button showing how far it's got (click to stop).
         PButton {
-            id: dodgeButton
-            objectName: "dodgeFaces"
-            Layout.columnSpan: 2
+            id: dodgeButton; objectName: "dodgeFaces"; Layout.columnSpan: 2
             property int job: 0
             property real progress: 0
             text: job > 0 ? qsTr("Stop (%1%)").arg(Math.round(progress * 100)) : qsTr("Move Off Faces")
@@ -291,14 +210,11 @@ ColumnLayout {
                 job = agentBridge.startJob("dodgeFaces", {})
             }
             Timer {
-                interval: 150
-                repeat: true
-                running: dodgeButton.job > 0
+                interval: 150; repeat: true; running: dodgeButton.job > 0
                 onTriggered: {
                     const s = agentBridge.jobStatus(dodgeButton.job)
                     dodgeButton.progress = s.progress || 0
-                    if (s.state === "running")
-                        return
+                    if (s.state === "running") return
                     dodgeButton.job = 0
                     if (s.state === "done")
                         Ui.toast(qsTr("Moved %1 captions").arg(s.result.moved))

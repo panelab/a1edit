@@ -1,7 +1,5 @@
 #include "aimodels.h"
-
 #include "apppaths.h"
-
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -19,22 +17,15 @@
 #include <QThread>
 #include <QThreadPool>
 #include <QTimer>
-
 #include <atomic>
 #include <chrono>
 #include <map>
-
 namespace aimodels {
-
 namespace {
-
 QString tr(const char *text) { return QCoreApplication::translate("AiModels", text); }
-
 const QString kOrtVersion = QStringLiteral("1.22.0");
 const QString kOrtBase = QStringLiteral("https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/");
-
-QVector<Model> makeCatalog()
-{
+QVector<Model> makeCatalog() {
     return {
         {"sam", tr("Object Selection (MobileSAM)"),
          tr("Object Mask tool: hover to see the object, click to mask it, brush to add or take away. Remove Background: Clicked Object."),
@@ -54,17 +45,13 @@ QVector<Model> makeCatalog()
          "GPL-3.0",
          {{"rvm_mobilenetv3_fp32.onnx", "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx",
            "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828", 14975696}}},
-        {"modnet", tr("Person, Fast (MODNet)"),
-         tr("Remove Background: portraits and webcam shots, light enough for older computers."),
-         "Apache-2.0",
+        {"modnet", tr("Person, Fast (MODNet)"), tr("Remove Background: portraits and webcam shots, light enough for older computers."), "Apache-2.0",
          {{"modnet.onnx", "https://huggingface.co/Xenova/modnet/resolve/main/onnx/model.onnx",
            "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9", 25888640}}},
     };
 }
 
-// ONNX Runtime's release for this computer.
-Model makeRuntime()
-{
+Model makeRuntime() {
     Model m{"runtime", tr("ONNX Runtime %1").arg(kOrtVersion), tr("Runs the AI models on the processor."), "MIT", {}};
     const QString arch = QSysInfo::currentCpuArchitecture();
 #if defined(Q_OS_WIN)
@@ -88,15 +75,9 @@ Model makeRuntime()
     return m;
 }
 
-// The GPU pack: ONNX Runtime 1.22.0's CUDA 12 build and, from NVIDIA's
-// Python wheels (zip archives), the CUDA 12.8 and cuDNN 9.10 libraries it
-// links against (libonnxruntime_providers_cuda names cudart, cublas,
-// cublasLt, cufft, curand, nvrtc and cudnn).
-Model makeGpu()
-{
+Model makeGpu() {
     Model m{"gpu", tr("GPU Acceleration (NVIDIA CUDA)"), {}, tr("MIT and NVIDIA software"), {}};
-    if (QSysInfo::currentCpuArchitecture() != "x86_64")
-        return m;
+    if (QSysInfo::currentCpuArchitecture() != "x86_64") return m;
     const QString pypi = QStringLiteral("https://files.pythonhosted.org/packages/");
 #if defined(Q_OS_WIN)
     m.files = {
@@ -151,58 +132,36 @@ Model makeGpu()
     return m;
 }
 
-// The files of an unpacked GPU pack archive worth keeping (the rest of a
-// wheel is Python packaging, headers and libraries the provider doesn't
-// use), under the name they're kept as; empty to leave it.
-QString gpuKeep(const QString &name)
-{
-    if (name.contains(".alt."))
-        return {};
+QString gpuKeep(const QString &name) {
+    if (name.contains(".alt.")) return {};
 #if defined(Q_OS_WIN)
-    if (!name.endsWith(".dll"))
-        return {};
-    if (name == "onnxruntime.dll" || name == "onnxruntime_providers_shared.dll" || name == "onnxruntime_providers_cuda.dll")
-        return name;
+    if (!name.endsWith(".dll")) return {};
+    if (name == "onnxruntime.dll" || name == "onnxruntime_providers_shared.dll" || name == "onnxruntime_providers_cuda.dll") return name;
     for (const char *prefix : {"cudart64_", "cublas64_", "cublasLt64_", "cufft64_", "curand64_", "nvrtc64_", "nvrtc-builtins64_", "cudnn"})
-        if (name.startsWith(QLatin1String(prefix)))
-            return name;
+        if (name.startsWith(QLatin1String(prefix))) return name;
 #else
-    if (name.startsWith("libonnxruntime.so.1.") || name == "libonnxruntime.so.1")
-        return QStringLiteral("libonnxruntime.so.1");
-    if (name == "libonnxruntime_providers_shared.so" || name == "libonnxruntime_providers_cuda.so")
-        return name;
+    if (name.startsWith("libonnxruntime.so.1.") || name == "libonnxruntime.so.1") return QStringLiteral("libonnxruntime.so.1");
+    if (name == "libonnxruntime_providers_shared.so" || name == "libonnxruntime_providers_cuda.so") return name;
     for (const char *prefix : {"libcudart.so.", "libcublas.so.", "libcublasLt.so.", "libcufft.so.", "libcurand.so.", "libnvrtc.so.",
                                "libnvrtc-builtins.so.", "libcudnn"})
-        if (name.startsWith(QLatin1String(prefix)) && name.contains(".so"))
-            return name;
+        if (name.startsWith(QLatin1String(prefix)) && name.contains(".so")) return name;
 #endif
     return {};
 }
 
-// What unpacks an archive: tar for a .tgz (and for anything on Windows,
-// whose tar is bsdtar); a .whl is a zip, which GNU tar can't read, so
-// bsdtar, unzip or Python's zipfile, the first one there that works.
-QList<QStringList> unpackers(const QString &archive, const QString &into)
-{
+QList<QStringList> unpackers(const QString &archive, const QString &into) {
 #if !defined(Q_OS_WIN)
     if (archive.endsWith(".whl") || archive.endsWith(".zip")) {
         QList<QStringList> list;
-        if (!QStandardPaths::findExecutable("bsdtar").isEmpty())
-            list.append({"bsdtar", "-xf", archive, "-C", into});
-        if (!QStandardPaths::findExecutable("unzip").isEmpty())
-            list.append({"unzip", "-q", "-o", archive, "-d", into});
+        if (!QStandardPaths::findExecutable("bsdtar").isEmpty()) list.append({"bsdtar", "-xf", archive, "-C", into});
+        if (!QStandardPaths::findExecutable("unzip").isEmpty()) list.append({"unzip", "-q", "-o", archive, "-d", into});
         for (const char *python : {"python3", "python"})
-            if (!QStandardPaths::findExecutable(python).isEmpty()) {
-                list.append({python, "-I", "-m", "zipfile", "-e", archive, into});
-                break;
-            }
+            if (!QStandardPaths::findExecutable(python).isEmpty()) { list.append({python, "-I", "-m", "zipfile", "-e", archive, into}); break; }
         return list;
     }
 #endif
     return {{"tar", "-xf", archive, "-C", into}};
 }
-
-// ---- Sessions ---------------------------------------------------------------------
 
 struct Loaded {
     std::shared_ptr<onnx::Session> session;
@@ -213,92 +172,57 @@ struct Sessions {
     std::map<QString, Loaded> loaded;
     bool trimQueued = false;
 };
-Sessions &sessions()
-{
-    static Sessions s;
-    return s;
-}
+Sessions &sessions() { static Sessions s; return s; }
 
-// Every cached session let go while the application still stands. Left to
-// exit(), they were released after the runtime library had torn down its
-// own statics, and a process that had used CoreML aborted on the way out
-// ("mutex lock failed", seen on an M3 Pro).
-void releaseSessions()
-{
+void releaseSessions() {
     std::map<QString, Loaded> gone;
-    {
-        QMutexLocker lock(&sessions().mutex);
-        gone.swap(sessions().loaded);
-    }
+    { QMutexLocker lock(&sessions().mutex); gone.swap(sessions().loaded); }
 }
 
-// A check every minute while any session is loaded; none at idle.
-void queueTrim()
-{
+void queueTrim() {
     {
         QMutexLocker lock(&sessions().mutex);
-        if (sessions().trimQueued)
-            return;
+        if (sessions().trimQueued) return;
         sessions().trimQueued = true;
     }
-    if (!QCoreApplication::instance())
-        return;
+    if (!QCoreApplication::instance()) return;
     QMetaObject::invokeMethod(QCoreApplication::instance(), [] {
         QTimer::singleShot(60'000, QCoreApplication::instance(), [] {
-            {
-                QMutexLocker lock(&sessions().mutex);
-                sessions().trimQueued = false;
-            }
-            if (trim(120'000))
-                queueTrim();
+            { QMutexLocker lock(&sessions().mutex); sessions().trimQueued = false; }
+            if (trim(120'000)) queueTrim();
         });
     }, Qt::QueuedConnection);
 }
+}
 
-} // namespace
-
-qint64 Model::size() const
-{
+qint64 Model::size() const {
     qint64 sum = 0;
-    for (const File &f : files)
-        sum += f.size;
+    for (const File &f : files) sum += f.size;
     return sum;
 }
 
-QString folder()
-{
+QString folder() {
     const QString env = qEnvironmentVariable("A1EDIT_MODELS");
-    if (!env.isEmpty())
-        return env;
+    if (!env.isEmpty()) return env;
     return apppaths::writable(QStandardPaths::AppDataLocation) + "/AI Models";
 }
 
 QString runtimeFolder() { return folder() + "/runtime"; }
 QString gpuFolder() { return folder() + "/runtime-gpu"; }
-
 namespace {
-// Written last into gpuFolder(), and per archive once it is unpacked.
 const QString kGpuDone = QStringLiteral("installed");
 QString gpuMarker(const QString &archive) { return QDir(gpuFolder()).filePath(archive + ".unpacked"); }
-
 std::atomic<bool> g_useGpu{true};
 }
 
-const Model *gpuDownload()
-{
-    static const Model gpu = makeGpu();
-    return gpu.files.isEmpty() ? nullptr : &gpu;
-}
+const Model *gpuDownload() { static const Model gpu = makeGpu(); return gpu.files.isEmpty() ? nullptr : &gpu; }
 
-bool gpuPresent()
-{
+bool gpuPresent() {
     const QByteArray env = qgetenv("A1EDIT_CUDA");
-    if (env == "0" || env == "1")
-        return env == "1";
+    if (env == "0" || env == "1") return env == "1";
     static const bool present = [] {
 #if defined(Q_OS_LINUX)
-        if (QFileInfo::exists("/proc/driver/nvidia/version"))
-            return true;
+        if (QFileInfo::exists("/proc/driver/nvidia/version")) return true;
         return QLibrary(QStringLiteral("libcuda.so.1")).load();
 #elif defined(Q_OS_WIN)
         return QLibrary(QStringLiteral("nvcuda")).load();
@@ -309,19 +233,15 @@ bool gpuPresent()
     return present;
 }
 
-QString gpuName()
-{
+QString gpuName() {
     static const QString name = [] {
 #if defined(Q_OS_LINUX)
-        // The driver's own note, without starting CUDA.
         QDirIterator it("/proc/driver/nvidia/gpus", {"information"}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             QFile file(it.next());
-            if (!file.open(QIODevice::ReadOnly))
-                continue;
+            if (!file.open(QIODevice::ReadOnly)) continue;
             for (const QByteArray &line : file.readAll().split('\n'))
-                if (line.startsWith("Model:"))
-                    return QString::fromUtf8(line.mid(6)).trimmed();
+                if (line.startsWith("Model:")) return QString::fromUtf8(line.mid(6)).trimmed();
         }
         QLibrary driver(QStringLiteral("libcuda.so.1"));
 #elif defined(Q_OS_WIN)
@@ -337,75 +257,48 @@ QString gpuName()
         const auto name = reinterpret_cast<Name>(driver.resolve("cuDeviceGetName"));
         char text[256] = {};
         int device = 0;
-        if (init && get && name && init(0) == 0 && get(&device, 0) == 0 && name(text, sizeof text - 1, device) == 0)
-            return QString::fromUtf8(text);
+        if (init && get && name && init(0) == 0 && get(&device, 0) == 0 && name(text, sizeof text - 1, device) == 0) return QString::fromUtf8(text);
         return tr("NVIDIA GPU");
     }();
     return name;
 }
 
 bool useGpu() { return g_useGpu.load(); }
-
-// The cheap checks first: gpuPresent() loads the CUDA library.
 bool gpuWanted() { return useGpu() && gpuDownload() && installed("gpu") && gpuPresent(); }
+const QVector<Model> &catalog() { static const QVector<Model> list = makeCatalog(); return list; }
 
-const QVector<Model> &catalog()
-{
-    static const QVector<Model> list = makeCatalog();
-    return list;
-}
-
-const Model *find(const QString &id)
-{
+const Model *find(const QString &id) {
     for (const Model &m : catalog())
-        if (m.id == id)
-            return &m;
+        if (m.id == id) return &m;
     return nullptr;
 }
 
-const Model *runtimeDownload()
-{
-    static const Model runtime = makeRuntime();
-    return runtime.files.isEmpty() ? nullptr : &runtime;
-}
+const Model *runtimeDownload() { static const Model runtime = makeRuntime(); return runtime.files.isEmpty() ? nullptr : &runtime; }
 
-QString filePath(const QString &id, int file)
-{
+QString filePath(const QString &id, int file) {
     const Model *m = find(id);
-    if (!m || file < 0 || file >= m->files.size())
-        return {};
+    if (!m || file < 0 || file >= m->files.size()) return {};
     return QDir(folder()).filePath(m->files[file].name);
 }
 
-bool installed(const QString &id)
-{
-    if (id == "gpu")
-        return QFileInfo::exists(QDir(gpuFolder()).filePath(kGpuDone));
+bool installed(const QString &id) {
+    if (id == "gpu") return QFileInfo::exists(QDir(gpuFolder()).filePath(kGpuDone));
     const Model *m = find(id);
-    if (!m)
-        return false;
+    if (!m) return false;
     for (int i = 0; i < m->files.size(); ++i)
-        if (QFileInfo(filePath(id, i)).size() != m->files[i].size)
-            return false;
+        if (QFileInfo(filePath(id, i)).size() != m->files[i].size) return false;
     return true;
 }
 
 int interactiveThreads() { return std::clamp(QThread::idealThreadCount() - 1, 1, 8); }
 int backgroundThreads() { return std::clamp(QThread::idealThreadCount() / 2, 1, 6); }
-
-std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads, QString *error)
-{
-    // A GPU session is its own (a CUDA one that fell back to the processor
-    // stays under its key, so the GPU isn't tried again on every call).
+std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads, QString *error) {
     const onnx::Provider provider = gpuWanted() ? onnx::Provider::Cuda : onnx::Provider::Cpu;
     const QString key = QString("%1#%2#%3#%4").arg(id).arg(file).arg(threads).arg(provider == onnx::Provider::Cuda ? "cuda" : "cpu");
     {
         QMutexLocker lock(&sessions().mutex);
         auto it = sessions().loaded.find(key);
-        if (it != sessions().loaded.end()) {
-            it->second.used = std::chrono::steady_clock::now();
-            return it->second.session;
-        }
+        if (it != sessions().loaded.end()) { it->second.used = std::chrono::steady_clock::now(); return it->second.session; }
     }
     static const bool hooked = [] {
         qAddPostRoutine(releaseSessions);
@@ -413,186 +306,123 @@ std::shared_ptr<onnx::Session> session(const QString &id, int file, int threads,
     }();
     Q_UNUSED(hooked);
     if (!installed(id)) {
-        if (error)
-            *error = tr("The %1 model isn't installed (AI Models in Preferences downloads it).").arg(find(id) ? find(id)->name : id);
+        if (error) *error = tr("The %1 model isn't installed (AI Models in Preferences downloads it).").arg(find(id) ? find(id)->name : id);
         return {};
     }
-    // Opened outside the lock (a large model takes seconds); a second
-    // caller racing here opens its own and the first one kept wins.
-    // BiRefNet's run peaks at gigabytes: given back after each run.
     std::shared_ptr<onnx::Session> opened = onnx::Session::open(filePath(id, file), threads, id != "birefnet", error, provider);
-    if (!opened)
-        return {};
+    if (!opened) return {};
     {
         QMutexLocker lock(&sessions().mutex);
         auto [it, added] = sessions().loaded.emplace(key, Loaded{opened, std::chrono::steady_clock::now()});
-        if (!added)
-            opened = it->second.session;
+        if (!added) opened = it->second.session;
     }
     queueTrim();
     return opened;
 }
 
-bool trim(qint64 idleMs)
-{
-    std::vector<std::shared_ptr<onnx::Session>> gone; // released outside the lock
+bool trim(qint64 idleMs) {
+    std::vector<std::shared_ptr<onnx::Session>> gone;
     QMutexLocker lock(&sessions().mutex);
     const auto now = std::chrono::steady_clock::now();
     for (auto it = sessions().loaded.begin(); it != sessions().loaded.end();) {
         const qint64 idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second.used).count();
         if (idle >= idleMs && it->second.session.use_count() == 1) {
-            gone.push_back(std::move(it->second.session));
-            it = sessions().loaded.erase(it);
-        } else {
-            ++it;
-        }
+            gone.push_back(std::move(it->second.session)); it = sessions().loaded.erase(it);
+        } else { ++it; }
     }
     const bool any = !sessions().loaded.empty();
-    lock.unlock();
-    gone.clear();
+    lock.unlock(); gone.clear();
     return any;
 }
 
-// ---- AiModels ---------------------------------------------------------------------
-
 namespace {
 AiModels *g_instance = nullptr;
-
-QString sizeString(qint64 bytes)
-{
-    if (bytes >= 1'000'000'000)
-        return QString::number(bytes / 1e9, 'f', 1) + " GB";
+QString sizeString(qint64 bytes) {
+    if (bytes >= 1'000'000'000) return QString::number(bytes / 1e9, 'f', 1) + " GB";
     return QString::number(std::max<qint64>(1, std::llround(bytes / 1e6))) + " MB";
 }
 
-// Every loaded session let go (its holders keep theirs until they're done).
-void dropSessions()
-{
+void dropSessions() {
     std::map<QString, Loaded> gone;
     QMutexLocker lock(&sessions().mutex);
-    gone.swap(sessions().loaded);
-    lock.unlock();
+    gone.swap(sessions().loaded); lock.unlock();
 }
 }
 
-void setUseGpu(bool on)
-{
-    if (g_useGpu.exchange(on) == on)
-        return;
-    dropSessions();
-    onnx::clearGpuProblem();
+void setUseGpu(bool on) {
+    if (g_useGpu.exchange(on) == on) return;
+    dropSessions(); onnx::clearGpuProblem();
     if (g_instance) {
         QMetaObject::invokeMethod(g_instance, [] {
-            if (g_instance) {
-                g_instance->warmGpu();
-                emit g_instance->changed();
-            }
+            if (g_instance) { g_instance->warmGpu(); emit g_instance->changed(); }
         }, Qt::QueuedConnection);
     }
 }
 
-AiModels::AiModels(QObject *parent) : QObject(parent)
-{
-    g_instance = this;
-    m_lastTick.start();
-    // A GPU problem found on any thread shows in "Runs on".
+AiModels::AiModels(QObject *parent) : QObject(parent) {
+    g_instance = this; m_lastTick.start();
     onnx::setGpuProblemListener([] {
-        if (AiModels *self = g_instance)
-            QMetaObject::invokeMethod(self, [self] { emit self->changed(); }, Qt::QueuedConnection);
+        if (AiModels *self = g_instance) QMetaObject::invokeMethod(self, [self] { emit self->changed(); }, Qt::QueuedConnection);
     });
-    // With a model here, the runtime's library is loaded now on a worker
-    // (tens of ms), not on the interface thread when a tool first asks.
-    // The look for installed models stats files too, so all of it is on
-    // the worker: nothing here touches the disk on the GUI thread at start.
     QThreadPool::globalInstance()->start([] {
         for (const Model &m : catalog())
-            if (aimodels::installed(m.id)) {
-                onnx::available();
-                break;
-            }
-        if (gpuWanted())
-            onnx::gpuAvailable();
+            if (aimodels::installed(m.id)) { onnx::available(); break; }
+        if (gpuWanted()) onnx::gpuAvailable();
     });
 }
 
-void AiModels::warmGpu()
-{
-    if (gpuWanted())
-        QThreadPool::globalInstance()->start([] { onnx::gpuAvailable(); });
+void AiModels::warmGpu() {
+    if (gpuWanted()) QThreadPool::globalInstance()->start([] { onnx::gpuAvailable(); });
 }
 
-AiModels::~AiModels()
-{
+AiModels::~AiModels() {
     onnx::setGpuProblemListener({});
     for (auto &job : std::as_const(m_jobs))
-        if (job->reply)
-            job->reply->abort();
-    if (g_instance == this)
-        g_instance = nullptr;
-    // Loaded models go before the application does.
+        if (job->reply) job->reply->abort();
+    if (g_instance == this) g_instance = nullptr;
     std::map<QString, Loaded> gone;
-    {
-        QMutexLocker lock(&sessions().mutex);
-        gone.swap(sessions().loaded);
-    }
+    { QMutexLocker lock(&sessions().mutex); gone.swap(sessions().loaded); }
 }
 
 AiModels *AiModels::instance() { return g_instance; }
-
-QVariantList AiModels::models() const
-{
+QVariantList AiModels::models() const {
     QVariantList list;
     for (const Model &m : catalog())
         list.append(QVariantMap{{"id", m.id},
-                                {"name", m.name},
-                                {"purpose", m.purpose},
-                                {"license", m.license},
-                                {"size", sizeString(m.size())},
-                                {"installed", aimodels::installed(m.id)},
-                                {"downloading", m_jobs.contains(m.id)}});
-    // The GPU pack, only where there's one for this computer and its GPU.
+                                {"name", m.name}, {"purpose", m.purpose}, {"license", m.license}, {"size", sizeString(m.size())},
+                                {"installed", aimodels::installed(m.id)}, {"downloading", m_jobs.contains(m.id)}});
     if (const Model *gpu = gpuDownload(); gpu && gpuPresent())
         list.append(QVariantMap{{"id", gpu->id},
-                                {"name", gpu->name},
-                                {"purpose", tr("Runs the models on this computer's %1 instead of the processor: ONNX Runtime's CUDA build "
+                                {"name", gpu->name}, {"purpose", tr("Runs the models on this computer's %1 instead of the processor: ONNX Runtime's CUDA build "
                                                "with NVIDIA's CUDA 12 and cuDNN 9 libraries. Needs about %2 of disk once unpacked.")
                                                 .arg(gpuName(), sizeString(2'800'000'000))},
-                                {"license", gpu->license},
-                                {"size", sizeString(gpu->size())},
-                                {"installed", aimodels::installed(gpu->id)},
-                                {"downloading", m_jobs.contains(gpu->id)}});
+                                {"license", gpu->license}, {"size", sizeString(gpu->size())},
+                                {"installed", aimodels::installed(gpu->id)}, {"downloading", m_jobs.contains(gpu->id)}});
     return list;
 }
 
 bool AiModels::runtimeReady() const { return onnx::available(); }
-
-QString AiModels::runtimeStatus() const
-{
+QString AiModels::runtimeStatus() const {
     QString why;
     if (!onnx::available(&why)) {
-        if (m_jobs.contains("runtime"))
-            return tr("Downloading ONNX Runtime…");
+        if (m_jobs.contains("runtime")) return tr("Downloading ONNX Runtime…");
         return why;
     }
     const QString version = onnx::version();
     if (gpuWanted()) {
         const QString problem = onnx::gpuProblem();
-        if (problem.isEmpty())
-            return tr("GPU (CUDA): %1, ONNX Runtime %2").arg(gpuName(), version);
+        if (problem.isEmpty()) return tr("GPU (CUDA): %1, ONNX Runtime %2").arg(gpuName(), version);
         return tr("Processor (GPU unavailable: %1), ONNX Runtime %2").arg(problem, version);
     }
     return tr("Processor, ONNX Runtime %1").arg(version);
 }
 
-QVariantMap AiModels::progressMap() const
-{
+QVariantMap AiModels::progressMap() const {
     QVariantMap map;
     for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it) {
         const Job &job = *it.value();
-        // A model waiting for the runtime shows the runtime's progress.
         const Job *shown = job.waitingFor.isEmpty() ? &job : m_jobs.value(job.waitingFor).get();
-        if (!shown)
-            shown = &job;
+        if (!shown) shown = &job;
         map.insert(it.key(), shown->total > 0 ? double(shown->done) / double(shown->total) : 0.0);
     }
     return map;
@@ -600,100 +430,58 @@ QVariantMap AiModels::progressMap() const
 
 bool AiModels::isInstalled(const QString &id) const { return aimodels::installed(id); }
 bool AiModels::isDownloading(const QString &id) const { return m_jobs.contains(id); }
+QString AiModels::sizeText(const QString &id) const { const Model *m = find(id); return m ? sizeString(m->size()) : QString(); }
 
-QString AiModels::sizeText(const QString &id) const
-{
-    const Model *m = find(id);
-    return m ? sizeString(m->size()) : QString();
-}
-
-bool AiModels::install(const QString &id)
-{
-    const bool pack = id == "runtime" || id == "gpu"; // archives, unpacked
+bool AiModels::install(const QString &id) {
+    const bool pack = id == "runtime" || id == "gpu";
     const Model *m = id == "runtime" ? runtimeDownload() : id == "gpu" ? gpuDownload() : find(id);
-    if (!m || m_jobs.contains(id))
-        return false;
-    if (id == "gpu" && aimodels::installed(id))
-        return true;
-    if (!pack && aimodels::installed(id) && onnx::available())
-        return true;
-    if (!m_net) {
-        m_net = new QNetworkAccessManager(this);
-        m_net->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
-    }
+    if (!m || m_jobs.contains(id)) return false;
+    if (id == "gpu" && aimodels::installed(id)) return true;
+    if (!pack && aimodels::installed(id) && onnx::available()) return true;
+    if (!m_net) { m_net = new QNetworkAccessManager(this); m_net->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy); }
     QDir().mkpath(folder());
     auto job = std::make_shared<Job>();
-    job->id = id;
-    job->files = m->files;
-    for (const File &f : m->files)
-        job->total += f.size;
-    // The runtime first, when this computer has none (the GPU pack brings
-    // its own).
+    job->id = id; job->files = m->files;
+    for (const File &f : m->files) job->total += f.size;
     if (!pack && !onnx::available()) {
         if (!runtimeDownload()) {
             emit failed(id, tr("There is no ONNX Runtime download for this computer; install ONNX Runtime and set A1EDIT_ONNXRUNTIME."));
             return false;
         }
-        job->waitingFor = "runtime";
-        m_jobs.insert(id, job);
-        if (!m_jobs.contains("runtime"))
-            install("runtime");
+        job->waitingFor = "runtime"; m_jobs.insert(id, job);
+        if (!m_jobs.contains("runtime")) install("runtime");
         emit changed();
         return true;
     }
-    m_jobs.insert(id, job);
-    emit changed();
-    next(id);
+    m_jobs.insert(id, job); emit changed(); next(id);
     return true;
 }
 
-void AiModels::next(const QString &id)
-{
+void AiModels::next(const QString &id) {
     const std::shared_ptr<Job> job = m_jobs.value(id);
-    if (!job)
-        return;
-    // Files already there (a model downloaded half way, the GPU pack's
-    // archives already unpacked) are skipped.
+    if (!job) return;
     auto there = [&](int i) {
-        if (id == "gpu")
-            return QFileInfo::exists(gpuMarker(job->files[i].name));
+        if (id == "gpu") return QFileInfo::exists(gpuMarker(job->files[i].name));
         return id != "runtime" && QFileInfo(filePath(id, i)).size() == job->files[i].size;
     };
-    while (job->index < job->files.size() && there(job->index))
-        job->done += job->files[job->index++].size;
+    while (job->index < job->files.size() && there(job->index)) job->done += job->files[job->index++].size;
     if (job->index >= job->files.size()) {
         if (id == "gpu") {
-            // All of it: the pack counts as installed from here.
             QFile done(QDir(gpuFolder()).filePath(kGpuDone));
-            if (!done.open(QIODevice::WriteOnly)) {
-                fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(done.fileName())));
-                return;
-            }
-            done.write(kOrtVersion.toUtf8() + "\n");
-            done.close();
-            onnx::reset();
-            onnx::clearGpuProblem();
-            dropSessions();
-            warmGpu();
+            if (!done.open(QIODevice::WriteOnly)) { fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(done.fileName()))); return; }
+            done.write(kOrtVersion.toUtf8() + "\n"); done.close(); onnx::reset(); onnx::clearGpuProblem(); dropSessions(); warmGpu();
         }
-        m_jobs.remove(id);
-        emit changed();
-        emit progressChanged();
-        emit installed(id);
-        return;
+        m_jobs.remove(id); emit changed(); emit progressChanged(); emit installed(id); return;
     }
     const File &file = job->files[job->index];
     const QString target = id == "runtime" || id == "gpu" ? QDir(folder()).filePath(file.name) : filePath(id, job->index);
     job->out = std::make_unique<QFile>(target + ".part");
     if (!job->out->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(job->out->fileName())));
-        return;
+        fail(id, tr("Can't write %1.").arg(QDir::toNativeSeparators(job->out->fileName()))); return;
     }
     job->hash = std::make_unique<QCryptographicHash>(QCryptographicHash::Sha256);
     QNetworkRequest request{QUrl(file.url)};
     request.setHeader(QNetworkRequest::UserAgentHeader, QByteArray("a1edit"));
-    // A stalled transfer fails (and says so) after a minute; HTTP/1.1, as
-    // GitHub's release servers end long HTTP/2 downloads with GOAWAY.
     request.setTransferTimeout(60'000);
     request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     QNetworkReply *reply = m_net->get(request);
@@ -701,110 +489,78 @@ void AiModels::next(const QString &id)
     const qint64 base = job->done;
     connect(reply, &QNetworkReply::readyRead, this, [this, id, reply] {
         const std::shared_ptr<Job> job = m_jobs.value(id);
-        if (!job || job->reply != reply)
-            return;
+        if (!job || job->reply != reply) return;
         const QByteArray chunk = reply->readAll();
         job->hash->addData(chunk);
         if (job->out->write(chunk) != chunk.size()) {
-            reply->abort();
-            fail(id, tr("Can't write %1 (is the disk full?).").arg(QDir::toNativeSeparators(job->out->fileName())));
-            return;
+            reply->abort(); fail(id, tr("Can't write %1 (is the disk full?).").arg(QDir::toNativeSeparators(job->out->fileName()))); return;
         }
         tick();
     });
     connect(reply, &QNetworkReply::downloadProgress, this, [this, id, reply, base](qint64 received, qint64) {
         const std::shared_ptr<Job> job = m_jobs.value(id);
-        if (job && job->reply == reply)
-            job->done = base + received;
+        if (job && job->reply == reply) job->done = base + received;
     });
     connect(reply, &QNetworkReply::finished, this, [this, id, reply] {
         reply->deleteLater();
         const std::shared_ptr<Job> job = m_jobs.value(id);
-        if (!job || job->reply != reply)
-            return;
+        if (!job || job->reply != reply) return;
         if (reply->error() != QNetworkReply::NoError) {
-            if (reply->error() != QNetworkReply::OperationCanceledError)
-                fail(id, tr("Download failed: %1").arg(reply->errorString()));
+            if (reply->error() != QNetworkReply::OperationCanceledError) fail(id, tr("Download failed: %1").arg(reply->errorString()));
             return;
         }
         const QByteArray rest = reply->readAll();
-        job->hash->addData(rest);
-        job->out->write(rest);
-        finishFile(id);
+        job->hash->addData(rest); job->out->write(rest); finishFile(id);
     });
 }
 
-void AiModels::finishFile(const QString &id)
-{
+void AiModels::finishFile(const QString &id) {
     const std::shared_ptr<Job> job = m_jobs.value(id);
-    if (!job)
-        return;
+    if (!job) return;
     const File file = job->files[job->index];
     const QString part = job->out->fileName();
     job->out->close();
     const QString sum = QString::fromLatin1(job->hash->result().toHex());
     if (QFileInfo(part).size() != file.size || sum != file.sha256) {
         QFile::remove(part);
-        fail(id, tr("%1 didn't download correctly (its checksum doesn't match); try again.").arg(file.name));
-        return;
+        fail(id, tr("%1 didn't download correctly (its checksum doesn't match); try again.").arg(file.name)); return;
     }
     const QString target = part.chopped(5);
     QFile::remove(target);
-    if (!QFile::rename(part, target)) {
-        fail(id, tr("Can't save %1.").arg(QDir::toNativeSeparators(target)));
-        return;
-    }
+    if (!QFile::rename(part, target)) { fail(id, tr("Can't save %1.").arg(QDir::toNativeSeparators(target))); return; }
     job->done = 0;
-    for (int i = 0; i <= job->index; ++i)
-        job->done += job->files[i].size;
+    for (int i = 0; i <= job->index; ++i) job->done += job->files[i].size;
     ++job->index;
-    if (id == "runtime") {
-        unpackRuntime(target);
-        return;
-    }
-    if (id == "gpu") {
-        unpackGpu(target);
-        return;
-    }
+    if (id == "runtime") { unpackRuntime(target); return; }
+    if (id == "gpu") { unpackGpu(target); return; }
     next(id);
 }
 
-// One archive of the GPU pack: unpacked into a scratch folder, its
-// libraries kept in gpuFolder() (a wheel holds much else), the archive and
-// scratch deleted, then the next archive.
-void AiModels::unpackGpu(const QString &archive)
-{
+void AiModels::unpackGpu(const QString &archive) {
     const QString scratch = QDir(folder()).filePath("runtime-gpu-unpack");
     QDir(scratch).removeRecursively();
     QDir().mkpath(scratch);
     auto tools = std::make_shared<QList<QStringList>>(unpackers(archive, scratch));
     auto attempt = std::make_shared<std::function<void()>>();
-    std::weak_ptr<std::function<void()>> weak = attempt; // (no cycle through its own capture)
+    std::weak_ptr<std::function<void()>> weak = attempt;
     *attempt = [this, tools, weak, scratch, archive] {
         const auto attempt = weak.lock();
         if (tools->isEmpty()) {
             QDir(scratch).removeRecursively();
-            fail("gpu", tr("Couldn't unpack %1: install bsdtar (libarchive), unzip or Python 3.").arg(QFileInfo(archive).fileName()));
-            return;
+            fail("gpu", tr("Couldn't unpack %1: install bsdtar (libarchive), unzip or Python 3.").arg(QFileInfo(archive).fileName())); return;
         }
         const QStringList command = tools->takeFirst();
         auto *process = new QProcess(this);
-        process->setProgram(command.first());
-        process->setArguments(command.mid(1));
-        process->setProcessChannelMode(QProcess::MergedChannels);
+        process->setProgram(command.first()); process->setArguments(command.mid(1)); process->setProcessChannelMode(QProcess::MergedChannels);
         auto done = [this, process, attempt, scratch, archive, command](bool ok) {
             process->deleteLater();
-            if (!m_jobs.contains("gpu")) { // cancelled meanwhile
-                QDir(scratch).removeRecursively();
-                return;
-            }
+            if (!m_jobs.contains("gpu")) { QDir(scratch).removeRecursively(); return; }
             if (!ok) {
                 qWarning("AI models: %s couldn't unpack %s: %s", qPrintable(command.first()), qPrintable(archive),
                          qPrintable(QString::fromLocal8Bit(process->readAll()).trimmed().left(300)));
                 QDir(scratch).removeRecursively();
                 QDir().mkpath(scratch);
-                (*attempt)(); // the next tool
-                return;
+                (*attempt)(); return;
             }
             QDir().mkpath(gpuFolder());
             int kept = 0;
@@ -813,57 +569,45 @@ void AiModels::unpackGpu(const QString &archive)
             while (it.hasNext()) {
                 const QFileInfo info(it.next());
                 const QString to = gpuKeep(info.fileName());
-                if (to.isEmpty() || seen.contains(to))
-                    continue;
+                if (to.isEmpty() || seen.contains(to)) continue;
                 seen.insert(to);
                 const QString target = QDir(gpuFolder()).filePath(to);
                 QFile::remove(target);
                 if (!QFile::rename(info.canonicalFilePath(), target) && !QFile::copy(info.canonicalFilePath(), target)) {
                     QDir(scratch).removeRecursively();
-                    fail("gpu", tr("Can't save %1 (is the disk full?).").arg(QDir::toNativeSeparators(target)));
-                    return;
+                    fail("gpu", tr("Can't save %1 (is the disk full?).").arg(QDir::toNativeSeparators(target))); return;
                 }
                 ++kept;
             }
             QDir(scratch).removeRecursively();
             QFile::remove(archive);
-            if (!kept) {
-                fail("gpu", tr("%1 had none of the libraries the GPU needs.").arg(QFileInfo(archive).fileName()));
-                return;
-            }
+            if (!kept) { fail("gpu", tr("%1 had none of the libraries the GPU needs.").arg(QFileInfo(archive).fileName())); return; }
             QFile marker(gpuMarker(QFileInfo(archive).fileName()));
-            if (marker.open(QIODevice::WriteOnly))
-                marker.write(QStringList(seen.values()).join('\n').toUtf8());
+            if (marker.open(QIODevice::WriteOnly)) marker.write(QStringList(seen.values()).join('\n').toUtf8());
             next("gpu");
         };
         connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
             done(status == QProcess::NormalExit && code == 0);
         });
         connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
-            if (error == QProcess::FailedToStart)
-                done(false);
+            if (error == QProcess::FailedToStart) done(false);
         });
         process->start();
     };
     (*attempt)();
 }
 
-// The archive's library files into the runtime folder, by the system's
-// tar (bsdtar on macOS and Windows 10 and later reads .zip too).
-void AiModels::unpackRuntime(const QString &archive)
-{
+void AiModels::unpackRuntime(const QString &archive) {
     const QString scratch = QDir(folder()).filePath("runtime-unpack");
     QDir(scratch).removeRecursively();
     QDir().mkpath(scratch);
     auto *tar = new QProcess(this);
-    tar->setProgram("tar");
-    tar->setArguments({"-xf", archive, "-C", scratch});
+    tar->setProgram("tar"); tar->setArguments({"-xf", archive, "-C", scratch});
     connect(tar, &QProcess::finished, this, [this, tar, scratch, archive](int code, QProcess::ExitStatus status) {
         tar->deleteLater();
         if (status != QProcess::NormalExit || code != 0) {
             QDir(scratch).removeRecursively();
-            fail("runtime", tr("Couldn't unpack ONNX Runtime (tar failed)."));
-            return;
+            fail("runtime", tr("Couldn't unpack ONNX Runtime (tar failed).")); return;
         }
         QDir().mkpath(runtimeFolder());
         int copied = 0;
@@ -874,98 +618,60 @@ void AiModels::unpackRuntime(const QString &archive)
             const QString name = info.fileName();
             const bool wanted = name == "onnxruntime.dll" || name == "onnxruntime_providers_shared.dll"
                                 || name.startsWith("libonnxruntime.so") || (name.startsWith("libonnxruntime.") && name.endsWith(".dylib"));
-            if (!wanted || !info.absolutePath().endsWith("/lib"))
-                continue;
-            // Under the names onnxrt.cpp looks for: the versioned file as
-            // libonnxruntime.so.1 / libonnxruntime.dylib.
+            if (!wanted || !info.absolutePath().endsWith("/lib")) continue;
             QString to = name;
             if (name.startsWith("libonnxruntime.so.1.") || name == "libonnxruntime.so")
                 to = "libonnxruntime.so.1";
-            else if (name.endsWith(".dylib"))
-                to = "libonnxruntime.dylib";
+            else if (name.endsWith(".dylib")) to = "libonnxruntime.dylib";
             const QString target = QDir(runtimeFolder()).filePath(to);
-            if (done.contains(to))
-                continue; // a link to the same library
+            if (done.contains(to)) continue;
             done.insert(to);
             QFile::remove(target);
-            if (QFile::copy(info.canonicalFilePath(), target))
-                ++copied;
+            if (QFile::copy(info.canonicalFilePath(), target)) ++copied;
         }
         QDir(scratch).removeRecursively();
         QFile::remove(archive);
         onnx::reset();
         QString why;
-        if (!copied || !onnx::available(&why)) {
-            fail("runtime", why.isEmpty() ? tr("ONNX Runtime's library wasn't in the download.") : why);
-            return;
-        }
-        m_jobs.remove("runtime");
-        emit installed("runtime");
-        // The models that waited for it go on.
+        if (!copied || !onnx::available(&why)) { fail("runtime", why.isEmpty() ? tr("ONNX Runtime's library wasn't in the download.") : why); return; }
+        m_jobs.remove("runtime"); emit installed("runtime");
         const QStringList waiting = m_jobs.keys();
         for (const QString &id : waiting)
-            if (const std::shared_ptr<Job> job = m_jobs.value(id); job && job->waitingFor == "runtime") {
-                job->waitingFor.clear();
-                next(id);
-            }
-        emit changed();
-        emit progressChanged();
+            if (const std::shared_ptr<Job> job = m_jobs.value(id); job && job->waitingFor == "runtime") { job->waitingFor.clear(); next(id); }
+        emit changed(); emit progressChanged();
     });
     tar->start();
 }
 
-void AiModels::fail(const QString &id, const QString &error)
-{
+void AiModels::fail(const QString &id, const QString &error) {
     const std::shared_ptr<Job> job = m_jobs.take(id);
-    if (job && job->out) {
-        job->out->close();
-        job->out->remove();
-    }
-    if (job && job->reply)
-        job->reply->abort();
+    if (job && job->out) { job->out->close(); job->out->remove(); }
+    if (job && job->reply) job->reply->abort();
     emit failed(id, error);
-    // Models waiting for a runtime that failed fail with it.
     if (id == "runtime")
         for (const QString &other : m_jobs.keys())
-            if (m_jobs.value(other)->waitingFor == "runtime")
-                fail(other, error);
-    emit changed();
-    emit progressChanged();
+            if (m_jobs.value(other)->waitingFor == "runtime") fail(other, error);
+    emit changed(); emit progressChanged();
 }
 
-void AiModels::cancel(const QString &id)
-{
+void AiModels::cancel(const QString &id) {
     const std::shared_ptr<Job> job = m_jobs.take(id);
-    if (!job)
-        return;
-    if (job->reply)
-        job->reply->abort();
-    if (job->out) {
-        job->out->close();
-        job->out->remove();
-    }
-    emit changed();
-    emit progressChanged();
+    if (!job) return;
+    if (job->reply) job->reply->abort();
+    if (job->out) { job->out->close(); job->out->remove(); }
+    emit changed(); emit progressChanged();
 }
 
-bool AiModels::remove(const QString &id)
-{
+bool AiModels::remove(const QString &id) {
     if (id == "gpu") {
-        cancel(id);
-        // The libraries stay loaded while the app runs (a loaded one can't
-        // be let go of); new sessions open on the processor.
-        dropSessions();
+        cancel(id); dropSessions();
         const bool ok = QDir(gpuFolder()).removeRecursively();
-        onnx::reset();
-        onnx::clearGpuProblem();
-        emit changed();
+        onnx::reset(); onnx::clearGpuProblem(); emit changed();
         return ok;
     }
     const Model *m = find(id);
-    if (!m)
-        return false;
+    if (!m) return false;
     cancel(id);
-    // Sessions holding it close first (Windows can't delete an open file).
     {
         QMutexLocker lock(&sessions().mutex);
         for (auto it = sessions().loaded.begin(); it != sessions().loaded.end();)
@@ -973,25 +679,17 @@ bool AiModels::remove(const QString &id)
     }
     bool ok = true;
     for (int i = 0; i < m->files.size(); ++i)
-        if (QFileInfo::exists(filePath(id, i)))
-            ok = QFile::remove(filePath(id, i)) && ok;
+        if (QFileInfo::exists(filePath(id, i))) ok = QFile::remove(filePath(id, i)) && ok;
     emit changed();
     return ok;
 }
 
-// Progress at most ten times a second: a download's readyRead comes many
-// times a second, and every listener re-reads the whole map.
-void AiModels::tick()
-{
-    if (m_tickQueued)
-        return;
+void AiModels::tick() {
+    if (m_tickQueued) return;
     const qint64 wait = std::max<qint64>(0, 100 - m_lastTick.elapsed());
     m_tickQueued = true;
     QTimer::singleShot(int(wait), this, [this] {
-        m_tickQueued = false;
-        m_lastTick.restart();
-        emit progressChanged();
+        m_tickQueued = false; m_lastTick.restart(); emit progressChanged();
     });
 }
-
 }

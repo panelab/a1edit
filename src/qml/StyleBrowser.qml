@@ -1,33 +1,17 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import A1Edit
-
-// Color Mode's Style Browser: Style Presets by category and the Modules
-// one by one. Clicking a preset previews it in the monitor (the operation
-// takes it at once, as one undo step); OK keeps it, Cancel takes it back.
-// Shift-click picks several modules to add together. Opened to add a new
-// Style operation ("add"), to replace a style's modules ("swap") or to add
-// to them ("append").
 Popup {
-    id: browser
-    objectName: "styleBrowser"
-    width: 700
-    height: 480
-    padding: 10
-    modal: false
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    id: browser; objectName: "styleBrowser"; width: 700; height: 480; padding: 10; modal: false; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle { color: Style.menu; radius: Style.menuRadius; border.color: Style.menuRim }
-
     property var panel
-    property string mode: "add"   // add, swap, append
+    property string mode: "add"
     property string level: "clip"
-    property int tab: 0           // 0 presets, 1 modules
+    property int tab: 0
     property var pickedModules: []
     property string previewName: ""
     property bool previewed: false
     property int startHistory: 0
-
-    // Built-in presets: modules and the values they move.
     readonly property var builtIn: [
         { category: qsTr("Film"), name: qsTr("Print Film"), modules: "film,cc", values: { filmPrint: 0.8, filmStrength: 0.9, ccSaturation: 0.95 } },
         { category: qsTr("Film"), name: qsTr("Soft Negative"), modules: "film,kit", values: { filmNegative: 0.9, kitCompression: 0.3 } },
@@ -41,7 +25,6 @@ Popup {
         { category: qsTr("Black & White"), name: qsTr("High Contrast Mono"), modules: "cc,kit,vig", values: { ccSaturation: 0, ccContrast: 1.5, kitShadows: -0.15, vigAmount: -0.35 } },
         { category: qsTr("Portrait"), name: qsTr("Warm Skin"), modules: "shift,mid,vib", values: { shSat2: 0.12, shLum2: 0.1, midComp: 0.15, vibAmount: 60 } },
         { category: qsTr("Natural"), name: qsTr("Gentle Pop"), modules: "vib,mid,detail", values: { vibAmount: 70, midSlope: 1.15, dtTexture: 0.2 } },
-        // More of each, all from the same modules (values inside their ranges).
         { category: qsTr("Film"), name: qsTr("Kodak-style Warm Print"), modules: "film,cc,kit", values: { filmPrint: 0.7, ccTemperature: 0.18, ccSaturation: 1.08, kitHighlights: -0.15 } },
         { category: qsTr("Film"), name: qsTr("Cool Fuji-style Print"), modules: "film,cc,shift", values: { filmPrint: 0.65, ccTemperature: -0.12, ccTint: -0.06, shSat3: 0.15 } },
         { category: qsTr("Film"), name: qsTr("Dense Negative"), modules: "film,kit,mid", values: { filmNegative: 1, filmStrength: 0.85, kitShadows: -0.2, midSlope: 1.1 } },
@@ -86,7 +69,6 @@ Popup {
                                                                                     values: p.values || {}, lookPath: p.lookPath || "", path: p.path })))
     readonly property var categories: { const list = []; for (const p of presets) if (!list.includes(p.category)) list.push(p.category); return list }
     property string category: ""
-    // "*" is All; a search looks through every category.
     readonly property string shownCategory: category === "*" ? "*" : category !== "" && categories.includes(category) ? category : (categories[0] || "")
     property string query: ""
     readonly property string needle: query.trim().toLowerCase()
@@ -96,11 +78,9 @@ Popup {
                               || modulesText(p).toLowerCase().indexOf(needle) >= 0)
         : shownCategory === "*" ? presets : presets.filter(p => p.category === shownCategory)
     function countIn(c) { return c === "*" ? presets.length : presets.filter(p => p.category === c).length }
-    // Up and Down try the one before or after, as a click on it would.
     function step(by) {
         const list = shownPresets
-        if (list.length === 0)
-            return
+        if (list.length === 0) return
         const at = list.findIndex(p => p.name === previewName)
         const next = at < 0 ? (by > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, at + by))
         if (next !== at) {
@@ -112,7 +92,6 @@ Popup {
     readonly property var moduleNames: ({ cc: qsTr("Color & Contrast"), shift: qsTr("Color Shift"), kit: qsTr("Contrast Kit"), detail: qsTr("Detail"),
                                           film: qsTr("Film Color"), flare: qsTr("Flare"), mid: qsTr("Midtones"), vib: qsTr("Variable Vibrance"),
                                           vig: qsTr("Vignette"), look: qsTr("Look (LUT)") })
-
     function openFor(how, which) {
         mode = how
         level = which
@@ -126,12 +105,6 @@ Popup {
         open()
         Qt.callLater(() => searchField.forceActiveFocus())
     }
-    // The Style operation a preset goes into: the current one, or a new
-    // one made by the first preview.
-    // Where the undo stack stood after the browser's own last edit: Cancel
-    // takes previews back only while nothing else was done since (the
-    // popup isn't modal), and a new preview replaces the last one rather
-    // than stacking an undo step per preset tried.
     property int browserIndex: -1
     property bool accepted: false
     function target() {
@@ -144,10 +117,8 @@ Popup {
     }
     function preview(p) {
         const op = target()
-        if (!op)
-            return
-        if (previewName !== "" && timeline.historyIndex === browserIndex && timeline.undoText === qsTr("Preview Style"))
-            timeline.undo()
+        if (!op) return
+        if (previewName !== "" && timeline.historyIndex === browserIndex && timeline.undoText === qsTr("Preview Style")) timeline.undo()
         previewName = p.name
         previewed = true
         panel.styleView.apply(p, mode === "append", qsTr("Preview Style"))
@@ -155,8 +126,7 @@ Popup {
     }
     function addModules() {
         const op = target()
-        if (!op || pickedModules.length === 0)
-            return
+        if (!op || pickedModules.length === 0) return
         previewed = true
         if (mode === "swap")
             panel.styleView.setModules(pickedModules)
@@ -167,38 +137,22 @@ Popup {
     }
     function cancel() {
         takeBack()
-        accepted = true // nothing more to take back on close
+        accepted = true
         close()
     }
-    // Back to before the browser opened, if the browser's edits are still
-    // the newest; an edit made meanwhile elsewhere isn't undone.
     function takeBack() {
         if (previewed && timeline.historyIndex === browserIndex)
-            while (timeline.historyIndex > startHistory && timeline.canUndo)
-                timeline.undo()
+            while (timeline.historyIndex > startHistory && timeline.canUndo) timeline.undo()
         previewed = false
     }
-    // Escape or a click outside is a Cancel, as the header says.
     onClosed: if (!accepted) takeBack()
-
     Column {
-        anchors.fill: parent
-        spacing: 8
+        anchors.fill: parent; spacing: 8
         Item {
-            width: parent.width
-            height: 24
-            // Search every category by name, category or module; Up and
-            // Down try the presets one after another, Enter keeps the one
-            // on show, Escape cancels.
+            width: parent.width; height: 24
             PTextField {
-                id: searchField
-                objectName: "styleBrowserSearch"
-                visible: browser.tab === 0
-                anchors.right: parent.right
-                width: 220
-                height: 24
-                placeholderText: qsTr("Search presets")
-                text: browser.query
+                id: searchField; objectName: "styleBrowserSearch"; visible: browser.tab === 0; anchors.right: parent.right; width: 220; height: 24
+                placeholderText: qsTr("Search presets"); text: browser.query
                 onTextEdited: browser.query = text
                 Keys.onDownPressed: browser.step(1)
                 Keys.onUpPressed: browser.step(-1)
@@ -211,8 +165,7 @@ Popup {
                     Rectangle {
                         required property int index
                         required property string modelData
-                        objectName: "styleBrowserTab_" + index
-                        width: tabText.width + 20; height: 22; radius: 3
+                        objectName: "styleBrowserTab_" + index; width: tabText.width + 20; height: 22; radius: 3
                         color: browser.tab === index ? Style.gray(0.27) : tabMouse.containsMouse ? Style.hover : "transparent"
                         Text { id: tabText; anchors.centerIn: parent; text: parent.modelData; color: browser.tab === parent.index ? Style.strong : Style.textDim; font.pixelSize: Style.body }
                         MouseArea { id: tabMouse; anchors.fill: parent; hoverEnabled: true; onClicked: browser.tab = parent.index }
@@ -220,23 +173,15 @@ Popup {
                 }
             }
         }
-        // Presets: categories down the left, the category's presets on the right.
         Row {
-            visible: browser.tab === 0
-            width: parent.width
-            height: parent.height - 76
-            spacing: 8
+            visible: browser.tab === 0; width: parent.width; height: parent.height - 76; spacing: 8
             ListView {
-                id: categoryList
-                width: 160; height: parent.height
-                clip: true
-                model: ["*"].concat(browser.categories)
+                id: categoryList; width: 160; height: parent.height; clip: true; model: ["*"].concat(browser.categories)
                 delegate: Rectangle {
                     required property string modelData
                     objectName: "styleCategory_" + modelData
                     readonly property bool picked: browser.needle === "" && browser.shownCategory === modelData
-                    width: categoryList.width; height: 26; radius: 4
-                    color: picked ? Style.gray(0.27) : categoryMouse.containsMouse ? Style.hover : "transparent"
+                    width: categoryList.width; height: 26; radius: 4; color: picked ? Style.gray(0.27) : categoryMouse.containsMouse ? Style.hover : "transparent"
                     Text { x: 8; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData === "*" ? qsTr("All") : parent.modelData; color: parent.picked ? Style.strong : Style.text; font.pixelSize: Style.body }
                     Text { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: browser.countIn(parent.modelData); color: Style.textFaint; font.pixelSize: Style.small }
                     MouseArea { id: categoryMouse; anchors.fill: parent; hoverEnabled: true; onClicked: { browser.query = ""; browser.category = parent.modelData } }
@@ -244,73 +189,50 @@ Popup {
             }
             Rectangle { width: 1; height: parent.height; color: Style.menuSeparator }
             ListView {
-                id: presetList
-                width: parent.width - 160 - 1 - 16; height: parent.height
-                clip: true
-                spacing: 2
-                model: browser.shownPresets
+                id: presetList; width: parent.width - 160 - 1 - 16; height: parent.height; clip: true; spacing: 2; model: browser.shownPresets
                 ScrollBar.vertical: PScrollBar {}
                 Text {
-                    visible: presetList.count === 0
-                    anchors.centerIn: parent
-                    text: qsTr("No preset matches “%1”.").arg(browser.query.trim())
-                    color: Style.textFaint
-                    font.pixelSize: Style.body
+                    visible: presetList.count === 0; anchors.centerIn: parent; text: qsTr("No preset matches “%1”.").arg(browser.query.trim())
+                    color: Style.textFaint; font.pixelSize: Style.body
                 }
                 delegate: Rectangle {
                     required property var modelData
                     objectName: "stylePreset_" + modelData.name
                     readonly property bool shown: browser.previewName === modelData.name
-                    width: presetList.width - 10; height: 40; radius: 4
-                    color: shown ? Style.selection : presetMouse.containsMouse ? Style.hover : "transparent"
-                    // On show in the monitor.
+                    width: presetList.width - 10; height: 40; radius: 4; color: shown ? Style.selection : presetMouse.containsMouse ? Style.hover : "transparent"
                     Rectangle { visible: parent.shown; width: 3; height: parent.height - 10; y: 5; radius: 1.5; color: Style.accent }
                     Text { x: 12; y: 5; width: parent.width - 24; text: parent.modelData.name; color: Style.strong; font.pixelSize: Style.body + 1; elide: Text.ElideRight }
                     Text {
                         x: 12; y: 22; width: parent.width - 24
-                        // The category too while they are mixed (All, a search).
                         text: (browser.needle !== "" || browser.shownCategory === "*" ? parent.modelData.category + "  ·  " : "") + browser.modulesText(parent.modelData)
-                        color: Style.textFaint; font.pixelSize: Style.small
-                        elide: Text.ElideRight
+                        color: Style.textFaint; font.pixelSize: Style.small; elide: Text.ElideRight
                     }
                     MouseArea {
-                        id: presetMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        id: presetMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onClicked: (e) => {
                             if (e.button === Qt.RightButton && parent.modelData.path) {
                                 browser.menuPreset = parent.modelData
                                 presetMenu.popup()
-                            } else {
-                                browser.preview(parent.modelData)
-                            }
+                            } else { browser.preview(parent.modelData) }
                         }
                         onDoubleClicked: { browser.preview(parent.modelData); browser.accepted = true; browser.close() }
                     }
                 }
             }
         }
-        // Modules: Shift- or Ctrl-click to pick several.
         Flow {
-            visible: browser.tab === 1
-            width: parent.width
-            height: parent.height - 76
-            spacing: 6
+            visible: browser.tab === 1; width: parent.width; height: parent.height - 76; spacing: 6
             Repeater {
                 model: browser.moduleIds
                 Rectangle {
                     required property string modelData
                     objectName: "styleModuleChoice_" + modelData
                     readonly property bool on: browser.pickedModules.includes(modelData)
-                    width: 135; height: 40; radius: 4
-                    color: on ? Style.selection : moduleMouse.containsMouse ? Style.hover : Style.gray(0.19)
+                    width: 135; height: 40; radius: 4; color: on ? Style.selection : moduleMouse.containsMouse ? Style.hover : Style.gray(0.19)
                     border.color: on ? Style.accent : "transparent"
                     Text { anchors.centerIn: parent; text: browser.moduleNames[parent.modelData]; color: Style.text; font.pixelSize: Style.body }
                     MouseArea {
-                        id: moduleMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
+                        id: moduleMouse; anchors.fill: parent; hoverEnabled: true
                         onClicked: (e) => {
                             const m = parent.modelData
                             if (e.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
@@ -324,27 +246,19 @@ Popup {
             }
         }
         Item {
-            width: parent.width
-            height: 28
+            width: parent.width; height: 28
             Text {
-                visible: browser.tab === 0
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - buttons.width - 12
+                visible: browser.tab === 0; anchors.verticalCenter: parent.verticalCenter; width: parent.width - buttons.width - 12
                 text: browser.previewName !== "" ? qsTr("Showing “%1”. OK keeps it, Cancel takes it back.").arg(browser.previewName)
                                                  : qsTr("Click a preset to try it on the picture; double-click to keep it.")
-                color: Style.textDim
-                font.pixelSize: Style.small
-                elide: Text.ElideRight
+                color: Style.textDim; font.pixelSize: Style.small; elide: Text.ElideRight
             }
             Row {
-                id: buttons
-                anchors.right: parent.right
-                spacing: 6
+                id: buttons; anchors.right: parent.right; spacing: 6
                 PButton { text: qsTr("Manage Presets…"); visible: browser.tab === 0; onClicked: library.revealStylePresets() }
                 PButton { objectName: "styleBrowserCancel"; text: qsTr("Cancel"); onClicked: browser.cancel() }
                 PButton {
-                    objectName: "styleBrowserOk"
-                    text: browser.tab === 1 ? qsTr("Add") : qsTr("OK")
+                    objectName: "styleBrowserOk"; text: browser.tab === 1 ? qsTr("Add") : qsTr("OK")
                     onClicked: { if (browser.tab === 1) browser.addModules(); else { browser.accepted = true; browser.close() } }
                 }
             }

@@ -1,13 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
-
-// Modify Clip > Audio Channels (#105): built-in layouts plus Custom Channel Maps
-// (mixed stereo pairs + mono outputs with omitted unused channels, named presets,
-// and opt-in import defaults per source channel count).
 PDialog {
-    id: dialog
-    title: qsTr("Modify Clip")
-    width: 480
+    id: dialog; title: qsTr("Modify Clip"); width: 480
     property var paths: []
     property int channels: 2
     readonly property var formats: [
@@ -23,7 +17,6 @@ PDialog {
     property string presetNameInput: ""
     property bool mixed: false
     property bool touched: false
-
     function openFor(keys) {
         paths = keys.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")
                                  && (mediaPool.get(k).hasAudio === true))
@@ -75,38 +68,27 @@ PDialog {
         mediaPool.setAudioFormat(fit, format)
         close()
     }
-
     ColumnLayout {
-        width: parent.width
-        spacing: 8
+        width: parent.width; spacing: 8
         Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: dialog.paths.length > 1 ? qsTr("%n clips", "", dialog.paths.length)
+            Layout.fillWidth: true; wrapMode: Text.Wrap; text: dialog.paths.length > 1 ? qsTr("%n clips", "", dialog.paths.length)
                                           : qsTr("Source channels: %1").arg(dialog.channels)
             color: Style.textDim
         }
         RowLayout {
             Text { text: qsTr("Clip Channel Format:"); color: Style.textDim }
             PComboBox {
-                id: formatBox
-                objectName: "audioChannelsFormat"
-                Layout.fillWidth: true
-                boxed: true
+                id: formatBox; objectName: "audioChannelsFormat"; Layout.fillWidth: true; boxed: true
                 model: dialog.formats.map(f => f[1])
                 displayText: dialog.mixed && !dialog.touched ? qsTr("(Mixed)") : currentText
                 onActivated: dialog.touched = true
                 onCurrentIndexChanged: if (dialog.visible) dialog.touched = true
             }
         }
-        // Custom source-to-clip channel map editor (#105).
         ColumnLayout {
-            visible: dialog.formats[formatBox.currentIndex] && dialog.formats[formatBox.currentIndex][0] === 5
-            Layout.fillWidth: true
-            spacing: 6
+            visible: dialog.formats[formatBox.currentIndex] && dialog.formats[formatBox.currentIndex][0] === 5; Layout.fillWidth: true; spacing: 6
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 4
+                Layout.fillWidth: true; spacing: 4
                 PButton {
                     text: qsTr("+ Stereo Pair")
                     onClicked: {
@@ -128,9 +110,7 @@ PDialog {
                 }
                 Item { Layout.fillWidth: true }
                 PComboBox {
-                    visible: (prefs.audioChannelMapPresets || []).length > 0
-                    Layout.preferredWidth: 130
-                    displayText: qsTr("Load Preset…")
+                    visible: (prefs.audioChannelMapPresets || []).length > 0; Layout.preferredWidth: 130; displayText: qsTr("Load Preset…")
                     model: (prefs.audioChannelMapPresets || []).map(p => p.name)
                     onActivated: (i) => {
                         const p = (prefs.audioChannelMapPresets || [])[i]
@@ -143,15 +123,13 @@ PDialog {
                 RowLayout {
                     required property int index
                     required property var modelData
-                    Layout.fillWidth: true
-                    spacing: 6
+                    Layout.fillWidth: true; spacing: 6
                     Text {
                         text: qsTr("Clip %1 (%2):").arg(index + 1).arg(modelData.kind === "stereo" ? qsTr("Stereo") : qsTr("Mono"))
                         color: Style.text; font.pixelSize: Style.small; Layout.preferredWidth: 96
                     }
                     Text {
-                        Layout.fillWidth: true
-                        text: modelData.kind === "stereo"
+                        Layout.fillWidth: true; text: modelData.kind === "stereo"
                             ? qsTr("Source Ch %1 + Ch %2").arg(modelData.left + 1).arg(modelData.right + 1)
                             : qsTr("Source Ch %1").arg(modelData.left + 1)
                         color: Style.textDim; font.pixelSize: Style.small
@@ -186,13 +164,8 @@ PDialog {
                 }
             }
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 6
-                PTextField {
-                    id: presetNameField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Preset name (e.g. 8ch Field Mix + Lavs)")
-                }
+                Layout.fillWidth: true; spacing: 6
+                PTextField { id: presetNameField; Layout.fillWidth: true; placeholderText: qsTr("Preset name (e.g. 8ch Field Mix + Lavs)") }
                 PButton { text: qsTr("Save Preset"); onClicked: { dialog.savePreset(presetNameField.text); presetNameField.text = "" } }
             }
             PCheckBox {
@@ -202,10 +175,8 @@ PDialog {
             }
         }
         Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: qsTr("Applies the next time the media is edited into a sequence. Existing timeline edits keep their original mapping.")
-            color: Style.textFaint
+            Layout.fillWidth: true; wrapMode: Text.Wrap
+            text: qsTr("Applies the next time the media is edited into a sequence. Existing timeline edits keep their original mapping."); color: Style.textFaint
             font.pixelSize: Style.small
         }
     }

@@ -1,7 +1,4 @@
 import QtQuick
-
-// Local Templates Folders: folders whose templates show among the others,
-// read in place. Add one, or pick one to stop reading it.
 PMenu {
     id: menu
     PMenuItem {
@@ -13,7 +10,6 @@ PMenu {
         model: library.templateFolders
         PMenuItem {
             required property string modelData
-            // Parent and name, so two "Templates" folders tell apart.
             text: qsTr("Remove %1").arg(modelData.split("/").filter(x => x !== "").slice(-2).join("/"))
             onTriggered: library.removeTemplateFolder(modelData)
         }
