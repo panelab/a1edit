@@ -121,11 +121,16 @@ Item {
         onHoveredChanged: if (hovered && frame.currentId !== "") Ui.hoveredPanel = frame.currentId
     }
 
+    // #81: VS Code-style collapse to compact vertical rail when dock width is squeezed below 110 px
+    // (monitors keep their canvas; utility docks collapse cleanly instead of crushing columns).
+    readonly property bool collapsedRail: !floating && slot !== "max" && !frame.stacked
+                                          && frame.panels.length > 0 && own.width > 0 && own.width < 110
+                                          && frame.currentId !== "program" && frame.currentId !== "source"
     Rectangle {
         id: header
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 1 }
-        height: frame.stacked ? 0 : 28
-        visible: !frame.stacked
+        height: frame.stacked || frame.collapsedRail ? 0 : 28
+        visible: !frame.stacked && !frame.collapsedRail
         color: headerDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.header
 
         // The tabs scroll sideways when they don't fit: the wheel or a
@@ -391,6 +396,7 @@ Item {
 
     Item {
         id: holder
+        visible: !frame.collapsedRail
         readonly property int stackAt: Math.max(0, frame.panels.indexOf(frame.currentId))
         x: 1
         width: parent.width - 2
@@ -435,9 +441,42 @@ Item {
             border.width: 2
         }
     }
+    // #81: Compact vertical activity rail shown when dock is collapsed narrow (< 110 px).
+    Column {
+        objectName: "collapsedDockRail"
+        visible: frame.collapsedRail
+        anchors { fill: parent; margins: 2 }
+        spacing: 4
+        z: 15
+        Repeater {
+            model: frame.collapsedRail ? frame.panels : []
+            Rectangle {
+                required property string modelData
+                width: parent.width
+                height: 28
+                radius: 4
+                color: modelData === frame.currentId ? Style.accent : railMouse.containsMouse ? Style.hover : Style.header
+                Text {
+                    anchors.centerIn: parent
+                    text: Ui.panelTitle(modelData).slice(0, 2).toUpperCase()
+                    color: modelData === frame.currentId ? "white" : Style.text
+                    font.pixelSize: Style.small
+                    font.weight: Font.DemiBold
+                }
+                MouseArea {
+                    id: railMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { Ui.showPanel(modelData); Ui.activePanel = modelData; Ui.maximizedPanel = modelData }
+                }
+                PTip { visible: railMouse.containsMouse; text: qsTr("%1 (click to expand)").arg(Ui.panelTitle(modelData)) }
+            }
+        }
+    }
     Text {
         anchors.centerIn: holder
-        visible: frame.panels.length === 0
+        visible: frame.panels.length === 0 && !frame.collapsedRail
         text: qsTr("Drag a panel's tab here, or open one from the Window menu.")
         color: Style.textFaint
         font.pixelSize: Style.body

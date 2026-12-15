@@ -683,8 +683,21 @@ ApplicationWindow {
             return
         }
         const at = program.position
-        if (timeline.paste(at, false, prefs.timelinePasteToTargets !== false))
+        if (timeline.paste(at, false, prefs.timelinePasteToTargets !== false)) {
             ops.pasteMarkers(at)
+            return
+        }
+        // #82: Paste clipboard image or local file URLs into Project / Timeline / Program Monitor.
+        if (Ui.activePanel === "project" || Ui.activePanel === "timeline" || Ui.activePanel === "program") {
+            const pasted = project.pasteClipboard(Ui.projectBin)
+            if (pasted.kind === "image" && pasted.path) {
+                if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
+                    timeline.placeMedia(pasted.path, program.position, -1, false, -1, -1, 0, 1)
+                toast.show(qsTr("Pasted image from clipboard."))
+            } else if (pasted.kind === "files" && pasted.paths && pasted.paths.length > 0) {
+                toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(pasted.paths.length))
+            }
+        }
     }
     // Multi-camera cut: the multicam clip under the playhead switches to
     // `angle` from here on, while playing or stopped.
@@ -745,6 +758,12 @@ ApplicationWindow {
         if (Ui.selectedGap && Ui.activePanel === "timeline" && timeline.selection.length === 0) {
             timeline.rippleDeleteGap(Ui.selectedGap.track, Ui.selectedGap.start)
             Ui.selectedGap = null
+            return
+        }
+        if (Ui.selectedTransitions.length > 0 && Ui.activePanel === "timeline") {
+            timeline.clearTransitions(Ui.selectedTransitions)
+            Ui.selectedTransitions = []
+            Ui.selectedTransition = null
             return
         }
         if (Ui.selectedTransition && Ui.activePanel === "timeline") {
@@ -855,6 +874,8 @@ ApplicationWindow {
             { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked),
               run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
             { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked), run: () => win.copy() },
+            { id: "edit.copyFrame", label: qsTr("Copy Frame"), category: qsTr("Edit"), keys: [],
+              run: () => { if (program.copyFrameToClipboard()) toast.show(qsTr("Copied current frame to clipboard.")) } },
             { id: "edit.paste", label: qsTr("Paste"), category: qsTr("Edit"), keys: ["Ctrl+V"], run: () => win.paste() },
             { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
             { id: "edit.pasteMask", label: qsTr("Paste Mask"), category: qsTr("Edit"), keys: [], enabled: () => timeline.hasCopiedMask() && timeline.selection.some(id => timeline.clipIsVideo(id)),
@@ -874,7 +895,19 @@ ApplicationWindow {
               } },
             { id: "edit.selectAll", label: qsTr("Select All"), category: qsTr("Edit"), keys: ["Ctrl+A"], run: () => win.selectAllHere() },
             { id: "edit.selectMatching", label: qsTr("Select All Matching"), category: qsTr("Edit"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.selectAllMatching() },
-            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => timeline.clearSelection() },
+            { id: "select.track", label: qsTr("Select All on Targeted Track"), category: qsTr("Edit"), keys: [],
+              run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; if (t >= 0) timeline.selectTrack(t) } },
+            { id: "select.allVideo", label: qsTr("Select All Video Clips"), category: qsTr("Edit"), keys: [], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectAllVideo() } },
+            { id: "select.allAudio", label: qsTr("Select All Audio Clips"), category: qsTr("Edit"), keys: [], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectAllAudio() } },
+            { id: "select.allTransitions", label: qsTr("Select All Transitions"), category: qsTr("Edit"), keys: [],
+              run: () => { const list = timeline.transitionsOnTrack(-1); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s).").arg(list.length)) } },
+            { id: "select.transitionsOnTrack", label: qsTr("Select Transitions on Targeted Track"), category: qsTr("Edit"), keys: [],
+              run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; const list = t >= 0 ? timeline.transitionsOnTrack(t) : []; timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s) on track.").arg(list.length)) } },
+            { id: "select.nextGap", label: qsTr("Select Next Gap"), category: qsTr("Sequence"), keys: [],
+              run: () => { const g = timeline.stepGap(program.position, true); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
+            { id: "select.previousGap", label: qsTr("Select Previous Gap"), category: qsTr("Sequence"), keys: [],
+              run: () => { const g = timeline.stepGap(program.position, false); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
+            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
             // View: each acts on the active monitor, as Premiere's View menu does.
             { id: "view.resolutionEighth", label: qsTr("Playback Resolution: 1/8"), category: qsTr("View"), keys: [], run: () => Ui.player().resolution = 8 },
@@ -1224,8 +1257,12 @@ ApplicationWindow {
               enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "project" && ops.pickedMedia().length > 0),
               run: () => Ui.activePanel === "project" && ops.pickedMedia().length > 0 ? speedDialog.openForMedia(ops.pickedMedia())
                                                                                      : speedDialog.openFor(timeline.selection) },
-            { id: "clip.insert", label: qsTr("Insert"), category: qsTr("Clip"), keys: [","], run: () => ops.editSource(false) },
-            { id: "clip.overwrite", label: qsTr("Overwrite"), category: qsTr("Clip"), keys: ["."], run: () => ops.editSource(true) },
+            { id: "clip.insert", label: qsTr("Insert"), category: qsTr("Clip"), keys: [","], run: () => ops.editSource(false, Ui.sourceStreamMode) },
+            { id: "clip.overwrite", label: qsTr("Overwrite"), category: qsTr("Clip"), keys: ["."], run: () => ops.editSource(true, Ui.sourceStreamMode) },
+            { id: "clip.insertVideoOnly", label: qsTr("Insert Video Only"), category: qsTr("Clip"), keys: [], run: () => ops.editSource(false, 1) },
+            { id: "clip.overwriteVideoOnly", label: qsTr("Overwrite Video Only"), category: qsTr("Clip"), keys: [], run: () => ops.editSource(true, 1) },
+            { id: "clip.insertAudioOnly", label: qsTr("Insert Audio Only"), category: qsTr("Clip"), keys: [], run: () => ops.editSource(false, 2) },
+            { id: "clip.overwriteAudioOnly", label: qsTr("Overwrite Audio Only"), category: qsTr("Clip"), keys: [], run: () => ops.editSource(true, 2) },
             { id: "clip.enable", label: qsTr("Enable"), category: qsTr("Clip"), keys: ["Shift+E"], enabled: () => timeline.selection.length > 0,
               run: () => timeline.setClipValue(timeline.selection, "enabled", !timeline.clip(timeline.selection[0]).enabled) },
             { id: "clip.group", label: qsTr("Group"), category: qsTr("Clip"), keys: ["Ctrl+G"], enabled: () => timeline.selection.length > 1, run: () => timeline.groupSelection(true) },
@@ -1288,8 +1325,10 @@ ApplicationWindow {
             { id: "sequence.addSubmix", label: qsTr("Add Submix Track"), category: qsTr("Sequence"), keys: [], run: () => { timeline.addSubmix(); Ui.showPanel("mixer") } },
             { id: "sequence.trimMode", label: qsTr("Trim Mode"), category: qsTr("Sequence"), keys: ["Shift+T"],
               run: () => { Ui.trimMode = !Ui.trimMode; if (Ui.trimMode) { Ui.showPanel("program"); const p = timeline.editPointAt(program.position); if (p.frame !== undefined) program.seek(p.frame) } } },
-            { id: "trim.backward", label: qsTr("Trim Backward"), category: qsTr("Sequence"), keys: ["Ctrl+Left"], run: () => win.nudgeObject(-1, 0) || Ui.trimNudge(-1) },
-            { id: "trim.forward", label: qsTr("Trim Forward"), category: qsTr("Sequence"), keys: ["Ctrl+Right"], run: () => win.nudgeObject(1, 0) || Ui.trimNudge(1) },
+            { id: "trim.backward", label: qsTr("Trim Backward"), category: qsTr("Sequence"), keys: ["Ctrl+Left"],
+              run: () => { if (!win.nudgeObject(-1, 0) && !Ui.trimNudge(-1) && Qt.platform.os === "osx") Ui.player().seek(0) } },
+            { id: "trim.forward", label: qsTr("Trim Forward"), category: qsTr("Sequence"), keys: ["Ctrl+Right"],
+              run: () => { if (!win.nudgeObject(1, 0) && !Ui.trimNudge(1) && Qt.platform.os === "osx") Ui.player().seek(Ui.player().duration) } },
             { id: "trim.backwardMany", label: qsTr("Trim Backward Many"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+Left"], run: () => win.nudgeObject(-5, 0) || Ui.trimNudge(-Ui.largeTrimFrames()) },
             { id: "trim.forwardMany", label: qsTr("Trim Forward Many"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+Right"], run: () => win.nudgeObject(5, 0) || Ui.trimNudge(Ui.largeTrimFrames()) },
             // Premiere's Select Nearest Edit Point as ...: the edit nearest
@@ -1301,7 +1340,11 @@ ApplicationWindow {
             { id: "sequence.selectEditTrimOut", label: qsTr("Select Nearest Edit Point as Trim Out"), category: qsTr("Sequence"), keys: [], run: () => win.pickNearestEdit(false, "trim") },
             { id: "sequence.toggleTrimType", label: qsTr("Toggle Trim Type"), category: qsTr("Sequence"), keys: [], enabled: () => Ui.selectedEdits.length > 0,
               run: () => { const next = { trim: "ripple", ripple: "roll", roll: "trim" }; Ui.selectedEdits = Ui.selectedEdits.map(e => Object.assign({}, e, { mode: next[e.mode] || "trim" })) } },
-            { id: "sequence.closeGap", label: qsTr("Close Gap"), category: qsTr("Sequence"), keys: [], run: () => timeline.closeGaps() },
+            { id: "sequence.closeGap", label: qsTr("Close All Gaps"), category: qsTr("Sequence"), keys: ["Ctrl+Alt+G"], run: () => timeline.closeGaps() },
+            { id: "sequence.closeTrackGaps", label: qsTr("Close Gaps on Targeted Track"), category: qsTr("Sequence"), keys: [],
+              run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; if (t >= 0) timeline.closeGapsOnTrack(t) } },
+            { id: "timeline.revealPlayhead", label: qsTr("Reveal Playhead in Timeline"), category: qsTr("Timeline"), keys: ["Shift+\\"],
+              run: () => timelinePanel.revealPlayhead() },
             { id: "sequence.nextGap", label: qsTr("Go to Next Gap"), category: qsTr("Sequence"), keys: ["Shift+;"], run: () => program.seek(timeline.nextGap(program.position)) },
             { id: "sequence.previousGap", label: qsTr("Go to Previous Gap"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+;"], run: () => program.seek(timeline.previousGap(program.position)) },
             { id: "clip.link", label: qsTr("Link"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 1, run: () => timeline.setLinked(true) },
@@ -1522,6 +1565,8 @@ ApplicationWindow {
             // Graphics and Titles, Effect Controls and caption tracks.
             { id: "graphics.newVerticalText", label: qsTr("New Layer > Vertical Text"), category: qsTr("Graphics and Titles"), keys: [],
               run: () => graphicsPanel.newLayer("text", { orientation: "Vertical", text: qsTr("Text") }) },
+            { id: "graphics.insertEmoji", label: qsTr("Insert Emoji…"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Shift+E"],
+              run: () => { Ui.showPanel("program"); programPanel.openEmojiPicker() } },
             { id: "graphics.newRectangle", label: qsTr("New Layer > Rectangle"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Alt+R"],
               run: () => graphicsPanel.newLayer("shape", { shape: "Rectangle" }) },
             { id: "graphics.newEllipse", label: qsTr("New Layer > Ellipse"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Alt+E"],
@@ -1727,7 +1772,8 @@ ApplicationWindow {
             { id: "audio.mergeRecordings", label: qsTr("Merge Audio Clips"), category: qsTr("Clip"), keys: [],
               enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
               run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
-            { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"], run: () => Ui.activePanel = "timeline" },
+            { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"],
+              run: () => { if (Ui.activePanel === "timeline") timelinePanel.revealPlayhead(); else { Ui.activePanel = "timeline"; timelinePanel.forceActiveFocus() } } },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
@@ -2375,8 +2421,14 @@ ApplicationWindow {
         function onPositionChanged() {
             if (Ui.openMenus > 0 || timelinePanel.dragMode !== "")
                 return
-            if (!timeline.selectAtPlayhead(program.position))
+            if (!timeline.selectAtPlayhead(program.position)) {
                 timeline.clearSelection()
+                const gap = timeline.gapAtPlayhead(program.position)
+                if (gap.start !== undefined)
+                    Ui.selectedGap = { track: gap.track, row: timelinePanel.rowOfTrack[gap.track], start: gap.start, end: gap.end }
+                else
+                    Ui.selectedGap = null
+            }
         }
     }
     // Select All where the work is, as in Premiere: every keyframe of the
@@ -2738,6 +2790,9 @@ ApplicationWindow {
             Cmd { command: "edit.duplicate" }
             Cmd { command: "edit.selectAll" }
             Cmd { command: "edit.selectMatching" }
+            Cmd { command: "select.allVideo" }
+            Cmd { command: "select.allAudio" }
+            Cmd { command: "select.allTransitions" }
             Cmd { command: "edit.deselectAll" }
             PMenuSeparator {}
             Cmd { command: "edit.find" }
@@ -3166,6 +3221,7 @@ ApplicationWindow {
                 title: qsTr("New Layer")
                 Cmd { command: "graphics.newTitle" }
                 Cmd { command: "graphics.newVerticalText" }
+                Cmd { command: "graphics.insertEmoji" }
                 Cmd { command: "graphics.newRectangle" }
                 Cmd { command: "graphics.newEllipse" }
                 Cmd { command: "graphics.newPolygon" }

@@ -263,8 +263,11 @@ QtObject {
     // The timeline is drawing the dragged media as a ghost clip, so the
     // drag label hides, as Premiere's does.
     property bool dropPreview: false
-    // The transition picked on the timeline: { clipId, head }.
+    // The transition picked on the timeline: { clipId, head }, plus multi-selection (#64).
     property var selectedTransition: null
+    property var selectedTransitions: []
+    // Source Monitor stream patch for Insert/Overwrite: 0 both, 1 video only, 2 audio only (#79).
+    property int sourceStreamMode: 0
     // An empty span picked in a timeline lane ({track, row, start, end});
     // Delete ripple-deletes it, as in Premiere.
     property var selectedGap: null
@@ -311,7 +314,7 @@ QtObject {
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
-                    D: ["project", "effects", "graphics", "markers", "history", "text"] },
+                    D: ["project", "browser", "effects", "graphics", "markers", "history", "text"] },
           sizes: { a: 0.42, c: 0, d: 0.25, top: 0.5 } },
         { id: "assembly", name: qsTr("Assembly"),
           frames: { A: ["project", "markers"], B: ["source", "effectControls", "mixer"], C: ["program"],

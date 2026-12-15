@@ -32809,6 +32809,8 @@ private slots:
         QCOMPARE(hits.size(), 2);
         QCOMPARE(hits.at(0).toMap().value("path").toString(), p1);
         QCOMPARE(hits.at(1).toMap().value("path").toString(), p2);
+        tr.clearTranscript(p1);
+        tr.clearTranscript(p2);
     }
 
     // Wave 5: #88 Atomic setKeyHandles with interpolation break does a single undo step.
@@ -32833,6 +32835,81 @@ private slots:
         const QVariantList keys = g.value("keys").toList();
         QCOMPARE(keys.size(), 3);
         QCOMPARE(keys.at(1).toMap().value("interpolation").toInt(), 2);
+    }
+
+    // Wave 6: #64, #67, #68, #79, #83, #84, #86 timeline selection, past-end playhead, gaps, streams, timestamps & text bg.
+    void wave6_timelineAndProjectFeatures()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        Player program;
+        program.setAllowPastEnd(true);
+        Player source;
+        Session session(&pool, &tl, &program, &source);
+
+        MediaInfo m1 = fakeMedia("/tmp/w6_a.mp4", 4, true, true);
+        MediaInfo m2 = fakeMedia("/tmp/w6_b.mp4", 4, true, true);
+        pool.addProbed(m1, 0);
+        pool.addProbed(m2, 0);
+
+        // #84: Monotonic importedAt timestamps on MediaPool items.
+        const qint64 t1 = pool.get(m1.path).value("importedAt").toLongLong();
+        const qint64 t2 = pool.get(m2.path).value("importedAt").toLongLong();
+        QVERIFY(t1 > 0);
+        QVERIFY(t2 > t1);
+
+        // Place clips with a gap between frame 60 and 120.
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        const QList<int> c1 = st.place(m1, 0, 2'000'000, 0, 0, 2, false);
+        const QList<int> c2 = st.place(m2, 0, 2'000'000, 120, 0, 2, false);
+        QVERIFY(!c1.isEmpty() && !c2.isEmpty());
+        st.find(c1.first())->transOut = 15;
+        st.find(c1.first())->transOutType = "crossDissolve";
+        st.find(c2.first())->transIn = 15;
+        st.find(c2.first())->transInType = "crossDissolve";
+        tl.reset(st);
+        program.setScene(tl.scene());
+
+        // #67: Program Monitor seeks past sequence duration cleanly.
+        const qint64 dur = tl.duration();
+        program.seek(dur + 240);
+        QCOMPARE(program.position(), dur + 240);
+
+        // #64: Select All Video, Select All Audio, Select Track, and batch Transition selection/deletion.
+        QCOMPARE(tl.selectAllVideo(), 2);
+        QCOMPARE(tl.selectAllAudio(), 2);
+        QCOMPARE(tl.selectTrack(0), 2);
+        const QVariantList trs = tl.transitionsOnTrack(0);
+        QCOMPARE(trs.size(), 2);
+        QCOMPARE(tl.setTransitionsDuration(trs, 20), 2);
+        QCOMPARE(tl.clearTransitions(trs), 2);
+        QVERIFY(tl.transitionsOnTrack(0).isEmpty());
+
+        // #83: gapAtPlayhead and stepGap find the gap [60, 120).
+        const QVariantMap gp = tl.gapAtPlayhead(80);
+        QCOMPARE(gp.value("start").toLongLong(), 60);
+        QCOMPARE(gp.value("end").toLongLong(), 120);
+        const QVariantMap nextG = tl.stepGap(10, true, 0);
+        QCOMPARE(nextG.value("start").toLongLong(), 60);
+
+        // #68: closeGapsOnTrack closes the gap on V1 without leaving holes.
+        QVERIFY(tl.closeGapsOnTrack(0));
+        QVERIFY(tl.gapAt(0, 80).isEmpty());
+
+        // #79: Source Monitor Video-Only Insert (streams=1) places only video clip.
+        session.loadSource(m1.path);
+        const int beforeCount = tl.rowCount();
+        program.seek(0);
+        QVERIFY(session.editSource(false, 1));
+        QCOMPARE(tl.rowCount(), beforeCount + 1); // video only, no audio clip added!
+
+        // #86: Text layer exposes bgOpacity, bgPadding, bgRadius, bgPerLine, bgColor.
+        const Effect textFx = effects::make("text");
+        QVERIFY(textFx.params.contains("bgOpacity"));
+        QVERIFY(textFx.params.contains("bgPadding"));
+        QVERIFY(textFx.params.contains("bgRadius"));
+        QVERIFY(textFx.params.contains("bgPerLine"));
+        QVERIFY(textFx.strings.contains("bgColor"));
     }
 
 private:
