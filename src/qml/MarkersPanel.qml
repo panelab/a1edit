@@ -29,9 +29,17 @@ Item {
         list.positionViewAtIndex(next, ListView.Contain)
         program.seek(m.frame)
     }
-    readonly property var rows: timeline.markers.filter(m =>
-        !hiddenColors.includes(m.color)
-        && (query.length === 0 || (m.name + " " + m.comment).toLowerCase().includes(query.toLowerCase())))
+    // Skip filtering when the Markers panel is hidden (#120) and hoist lowercase query.
+    readonly property var rows: {
+        if (!visible)
+            return []
+        const q = query.toLowerCase()
+        const hasQ = q.length > 0
+        const hidden = hiddenColors
+        return timeline.markers.filter(m =>
+            !hidden.includes(m.color)
+            && (!hasQ || (m.name + " " + m.comment).toLowerCase().includes(q)))
+    }
     // Rows keyed on the marker's id: adding, moving or editing a marker
     // updates its own row and keeps every other row, with its menu and the
     // selection, instead of rebuilding the list.

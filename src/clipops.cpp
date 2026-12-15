@@ -1533,24 +1533,49 @@ int ClipOps::autoReframe(int width, int height, const QString &name, int motionP
 
 QVariantMap ClipOps::usageCounts() const
 {
-    QHash<QString, QPair<int, int>> counts;
-    // The sequences themselves (sequences() made a map with timecode text
-    // per sequence, after every edit, only for its ids).
+    // Incremental per-sequence cache (#102): untouched sequences reuse their
+    // cached counts keyed on their CoW QVector<Clip> buffer.
     const QVector<SequenceEntry> library = m_timeline->library();
+    bool unchanged = m_usageCacheValid && library.size() == m_usageBySeq.size();
+    QHash<int, SeqUsageCache> nextBySeq;
+    nextBySeq.reserve(library.size());
     for (const SequenceEntry &entry : library) {
-        const TimelineState *state = &entry.state;
-        for (const Clip &clip : state->clips) {
+        const auto it = m_usageBySeq.constFind(entry.id);
+        if (it != m_usageBySeq.constEnd()
+            && it->clips.constData() == entry.state.clips.constData()
+            && it->clips.size() == entry.state.clips.size()) {
+            nextBySeq.insert(entry.id, *it);
+            continue;
+        }
+        unchanged = false;
+        SeqUsageCache fresh;
+        fresh.clips = entry.state.clips;
+        for (const Clip &clip : fresh.clips) {
             const QString key = clip.kind == "sequence" ? QString("sequence://%1").arg(clip.sequenceId)
                               : clip.kind == "media" ? clip.path : QString();
             if (key.isEmpty())
                 continue;
-            auto &count = counts[key];
+            auto &count = fresh.counts[key];
             (clip.video ? count.first : count.second) += 1;
+        }
+        nextBySeq.insert(entry.id, std::move(fresh));
+    }
+    if (unchanged)
+        return m_usageCache;
+    m_usageBySeq = std::move(nextBySeq);
+    QHash<QString, QPair<int, int>> totals;
+    for (auto seqIt = m_usageBySeq.cbegin(); seqIt != m_usageBySeq.cend(); ++seqIt) {
+        for (auto it = seqIt->counts.cbegin(); it != seqIt->counts.cend(); ++it) {
+            auto &acc = totals[it.key()];
+            acc.first += it->first;
+            acc.second += it->second;
         }
     }
     QVariantMap out;
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+    for (auto it = totals.cbegin(); it != totals.cend(); ++it)
         out.insert(it.key(), QVariantMap{{"video", it->first}, {"audio", it->second}});
+    m_usageCache = out;
+    m_usageCacheValid = true;
     return out;
 }
 

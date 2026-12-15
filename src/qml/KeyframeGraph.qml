@@ -34,8 +34,11 @@ Item {
     property bool frozen: false // keep the scale still while dragging
     function refresh() {
         const next = {}
+        // Responsive sample density during active drags, full resolution at rest (#88).
+        const maxSamples = frozen ? 180 : 600
+        const samples = Math.max(2, Math.min(maxSamples, Math.round(laneWidth / (frozen ? 3 : 2))))
         for (const key of paramKeys)
-            next[key] = timeline.paramGraph(clipId, effectIndex, key, Math.max(2, Math.min(600, Math.round(laneWidth / 2))), clipStart, clipLength)
+            next[key] = timeline.paramGraph(clipId, effectIndex, key, samples, clipStart, clipLength)
         graphs = next
         if (!frozen)
             rescale()
@@ -358,6 +361,26 @@ Item {
             graph.frozen = false
             graph.refresh()
         }
+        // Coalesce high-rate mouse moves to one atomic timeline edit per frame (~60 fps, #88).
+        property var pendingEdit: null
+        Timer {
+            id: dragCommitTimer
+            interval: 16
+            onTriggered: mouse.flushPendingEdit()
+        }
+        function flushPendingEdit() {
+            dragCommitTimer.stop()
+            const p = pendingEdit
+            if (!p)
+                return
+            pendingEdit = null
+            if (p.kind === "key") {
+                if (timeline.moveKey(graph.clipId, graph.effectIndex, p.key, keyFrame, p.to, p.value))
+                    keyFrame = p.to
+            } else {
+                timeline.setKeyHandles(graph.clipId, graph.effectIndex, p.key, p.frame, p.inSpeed, p.inInf, p.outSpeed, p.outInf, p.interp)
+            }
+        }
         onPositionChanged: (event) => {
             if (!pressed) {
                 hover = hit(event.x, event.y)
@@ -401,8 +424,11 @@ Item {
                     to = Math.max(lo, Math.min(hi, to))
                 }
                 const value = constrain && alongTime ? startValue : graph.valueOf(event.y)
-                if (timeline.moveKey(graph.clipId, graph.effectIndex, grab.key, keyFrame, to, value))
-                    keyFrame = to
+                pendingEdit = { kind: "key", key: grab.key, to: to, value: value }
+                if (!dragCommitTimer.running) {
+                    flushPendingEdit()
+                    dragCommitTimer.start()
+                }
                 graph.valueReadout = graph.valueText(value)
                 graph.velocityReadout = ""
                 return
@@ -422,23 +448,29 @@ Item {
             let inSpeed = k.inSpeed, inInf = k.inInfluence, outSpeed = k.outSpeed, outInf = k.outInfluence
             if (grab.side < 0) { inSpeed = speed; inInf = influence } else { outSpeed = speed; outInf = influence }
             const broken = (event.modifiers & Qt.ControlModifier) !== 0
-            // Continuous and Auto Bezier keep one speed through the key.
+            let interp = -1
+            // Continuous and Auto Bezier keep one speed through the key; Ctrl breaks atomically in one edit (#88).
             if ((k.interpolation === 5 || k.interpolation === 6) && !broken) {
                 if (grab.side < 0) outSpeed = speed; else inSpeed = speed
             } else if (broken && k.interpolation !== 2) {
-                timeline.setKeyInterpolation(graph.clipId, graph.effectIndex, grab.key, k.frame, 2)
+                interp = 2
             }
-            timeline.setKeyHandles(graph.clipId, graph.effectIndex, grab.key, k.frame, inSpeed, inInf, outSpeed, outInf)
+            pendingEdit = { kind: "handle", key: grab.key, frame: k.frame, inSpeed: inSpeed, inInf: inInf, outSpeed: outSpeed, outInf: outInf, interp: interp }
+            if (!dragCommitTimer.running) {
+                flushPendingEdit()
+                dragCommitTimer.start()
+            }
             graph.valueReadout = graph.valueText(k.value)
             graph.velocityReadout = graph.velocityText(speed * timeline.fps) + "\n" + qsTr("Influence: %1%").arg((influence * 100).toFixed(1))
         }
         onReleased: (event) => {
+            flushPendingEdit()
             if (Ui.scrubbing === mouse) Ui.scrubbing = null
             if (grab) timeline.endGesture()
             grab = null; graph.frozen = false; graph.refresh()
             // The reading stays on what is under the pointer now.
             if (containsMouse) { hover = hit(event.x, event.y); graph.readAt(event.x, event.y, hover) } else { hover = null; graph.clearReadout() }
         }
-        onCanceled: { if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
+        onCanceled: { flushPendingEdit(); if (Ui.scrubbing === mouse) Ui.scrubbing = null; if (grab) timeline.endGesture(); grab = null; graph.frozen = false; graph.refresh() }
     }
 }

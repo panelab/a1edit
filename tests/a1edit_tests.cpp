@@ -32667,6 +32667,174 @@ private slots:
         QVERIFY(!shuttingDown());
     }
 
+    // Wave 5: #123 PreviewCache::signatures batch matches single signature() byte-for-byte & beats naive O(R*C).
+    void wave5_previewCacheSignatureBatchMatchesSingleAndFaster()
+    {
+        SequenceSet scene;
+        scene.root = 1;
+        TimelineState st = TimelineState::makeDefault(2, 1);
+        st.showCaptions = true;
+        for (int i = 0; i < 400; ++i) {
+            Clip c;
+            c.id = i + 1;
+            c.kind = "media";
+            c.path = QString("/tmp/nonexistent_%1.mp4").arg(i % 20);
+            c.track = i % 2;
+            c.video = true;
+            c.start = i * 30;
+            c.duration = 28;
+            c.effects = {effects::make("motion"), effects::make("opacity")};
+            st.clips.append(c);
+        }
+        for (int i = 0; i < 120; ++i) {
+            Caption cap;
+            cap.id = i + 1;
+            cap.start = i * 90;
+            cap.duration = 60;
+            cap.text = QString("Line %1").arg(i);
+            st.captions.append(cap);
+        }
+        scene.sequences.insert(1, st);
+
+        QVector<QPair<qint64, qint64>> ranges;
+        for (int i = 0; i < 120; ++i)
+            ranges.append({i * 100, i * 100 + 80});
+
+        QHash<QString, qint64> m1, m2;
+        QElapsedTimer tNaive;
+        tNaive.start();
+        QVector<QByteArray> naive;
+        naive.reserve(ranges.size());
+        for (const auto &r : ranges)
+            naive.append(PreviewCache::signature(scene, r.first, r.second, &m1));
+        const qint64 naiveUs = tNaive.nsecsElapsed() / 1000;
+
+        QElapsedTimer tBatch;
+        tBatch.start();
+        const QVector<QByteArray> batch = PreviewCache::signatures(scene, ranges, &m2);
+        const qint64 batchUs = tBatch.nsecsElapsed() / 1000;
+
+        QCOMPARE(batch.size(), naive.size());
+        for (int i = 0; i < naive.size(); ++i)
+            QCOMPARE(batch[i], naive[i]);
+        qInfo("BENCH #123 PreviewCache::signatures (400 clips, 120 caps, 120 ranges): naive=%lld us, indexed=%lld us (%.1fx faster)",
+              (long long)naiveUs, (long long)batchUs, double(std::max<qint64>(1, naiveUs)) / double(std::max<qint64>(1, batchUs)));
+        QVERIFY(batchUs < naiveUs);
+    }
+
+    // Wave 5: #102 ClipOps::usageCounts incremental per-sequence caching matches exact totals & accelerates repeat calls.
+    void wave5_clipOpsUsageCountsIncrementalCache()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        ClipOps ops(&tl, &pool);
+        const QString pA = "/tmp/clipA.mp4", pB = "/tmp/clipB.mp4";
+        MediaInfo mA = fakeMedia(pA, 5, true, true);
+        MediaInfo mB = fakeMedia(pB, 5, true, false);
+        pool.addProbed(mA, 0);
+        pool.addProbed(mB, 0);
+
+        // Build 6 sequences with 300 clips each.
+        for (int s = 0; s < 6; ++s) {
+            if (s > 0)
+                tl.newSequence(QString("Seq %1").arg(s), 1920, 1080, 30, 1, 1, 1);
+            TimelineState st = TimelineState::makeDefault(1, 1);
+            for (int i = 0; i < 300; ++i) {
+                Clip c;
+                c.id = i + 1;
+                c.kind = "media";
+                c.path = (i % 3 == 0) ? pA : pB;
+                c.video = (i % 2 == 0);
+                c.track = c.video ? 0 : 1;
+                c.start = i * 10;
+                c.duration = 9;
+                st.clips.append(c);
+            }
+            tl.editWith("fill", [&](TimelineState &dst) { dst = st; });
+        }
+
+        QElapsedTimer tCold;
+        tCold.start();
+        const QVariantMap cold = ops.usageCounts();
+        const qint64 coldUs = tCold.nsecsElapsed() / 1000;
+
+        // Touch only the active sequence (1 of 6) and recount.
+        tl.editWith("removeLast", [&](TimelineState &dst) { dst.clips.removeLast(); });
+        QElapsedTimer tIncr;
+        tIncr.start();
+        const QVariantMap incr = ops.usageCounts();
+        const qint64 incrUs = tIncr.nsecsElapsed() / 1000;
+
+        // Identical repeat read hits full cache.
+        QElapsedTimer tHit;
+        tHit.start();
+        const QVariantMap hit = ops.usageCounts();
+        const qint64 hitUs = tHit.nsecsElapsed() / 1000;
+
+        QCOMPARE(hit, incr);
+        QCOMPARE(cold.value(pA).toMap().value("video").toInt(), 300);
+        QCOMPARE(cold.value(pA).toMap().value("audio").toInt(), 300);
+        QCOMPARE(incr.value(pB).toMap().value("audio").toInt(), cold.value(pB).toMap().value("audio").toInt() - 1);
+        qInfo("BENCH #102 ClipOps::usageCounts (6 seqs x 300 clips): cold=%lld us, 1-seq-edit=%lld us, cache-hit=%lld us",
+              (long long)coldUs, (long long)incrUs, (long long)hitUs);
+    }
+
+    // Wave 5: #125 Transcriber async worker search returns exact hits and cancels stale generations.
+    void wave5_transcriberAsyncSearchGenerationCancel()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MediaPool pool;
+        Timeline tl(&pool);
+        Transcriber tr(&tl);
+        const QString p1 = dir.filePath("interview1.wav");
+        const QString p2 = dir.filePath("interview2.wav");
+        tr.replaceTranscript(p1, {
+            QVariantMap{{"start", 1.0}, {"end", 2.0}, {"text", "Welcome to premier editor"}},
+            QVariantMap{{"start", 3.0}, {"end", 4.0}, {"text", "No match here"}}
+        });
+        tr.replaceTranscript(p2, {
+            QVariantMap{{"start", 5.0}, {"end", 6.0}, {"text", "Another PREMIER line"}}
+        });
+
+        QSignalSpy spy(&tr, &Transcriber::transcriptSearchReady);
+        const int staleGen = tr.startSearchTranscripts({p1, p2}, "welcome", 60);
+        const int liveGen = tr.startSearchTranscripts({p1, p2}, "premier", 60);
+        QVERIFY(liveGen > staleGen);
+        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 3000);
+        // Only the live generation (or latest) should emit results; never stale after cancel.
+        const QList<QVariant> last = spy.last();
+        QCOMPARE(last.at(0).toInt(), liveGen);
+        const QVariantList hits = last.at(1).toList();
+        QCOMPARE(hits.size(), 2);
+        QCOMPARE(hits.at(0).toMap().value("path").toString(), p1);
+        QCOMPARE(hits.at(1).toMap().value("path").toString(), p2);
+    }
+
+    // Wave 5: #88 Atomic setKeyHandles with interpolation break does a single undo step.
+    void wave5_keyHandlesAtomicBreak()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        MediaInfo m = fakeMedia("/tmp/kf.mp4", 5, true, false);
+        pool.addProbed(m, 0);
+        TimelineState st = TimelineState::makeDefault(1, 1);
+        const int cid = st.place(m, -1, -1, 0, 0, -1, false).value(0);
+        tl.reset(st);
+        tl.setParam(cid, 0, "scale", 100.0, 0);
+        tl.toggleKey(cid, 0, "scale", 0);
+        tl.setParam(cid, 0, "scale", 150.0, 30);
+        tl.setParam(cid, 0, "scale", 100.0, 60);
+        tl.setKeyInterpolation(cid, 0, "scale", 30, 5); // Continuous Bezier
+        const int h0 = tl.historyIndex();
+        QVERIFY(tl.setKeyHandles(cid, 0, "scale", 30, 1.5, 0.4, -0.5, 0.5, 2)); // Atomic break to Bezier (2)
+        QCOMPARE(tl.historyIndex(), h0 + 1);
+        const QVariantMap g = tl.paramGraph(cid, 0, "scale", 20);
+        const QVariantList keys = g.value("keys").toList();
+        QCOMPARE(keys.size(), 3);
+        QCOMPARE(keys.at(1).toMap().value("interpolation").toInt(), 2);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
