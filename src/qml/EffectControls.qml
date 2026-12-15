@@ -8,8 +8,8 @@ import QtQuick.Layouts
 Item {
     id: controls
     readonly property var transitionPick: Ui.selectedTransition
-    readonly property int videoId: { const s = timeline.selection; for (const id of s) if (timeline.clipIsVideo(id)) return id; return 0 }
-    readonly property int audioId: { const s = timeline.selection; for (const id of s) if (!timeline.clipIsVideo(id)) return id; return 0 }
+    readonly property int videoId: timeline.firstSelectedVideo
+    readonly property int audioId: timeline.firstSelectedAudio
     property var videoClip: ({})
     // Channel Map: Re-map… on an audio effect.
     ChannelMapDialog { id: channelMapDialog; objectName: "channelMapDialog" }

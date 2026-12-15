@@ -80,6 +80,10 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(qint64 outPoint READ outPoint NOTIFY inOutChanged)
     Q_PROPERTY(double masterVolume READ masterVolume NOTIFY masterVolumeChanged)
     Q_PROPERTY(QVariantList selection READ selection NOTIFY selectionChanged)
+    Q_PROPERTY(int selectionCount READ selectionCount NOTIFY selectionChanged)
+    Q_PROPERTY(int firstSelectedVideo READ firstSelectedVideo NOTIFY selectionChanged)
+    Q_PROPERTY(int firstSelectedAudio READ firstSelectedAudio NOTIFY selectionChanged)
+    Q_PROPERTY(int singleSelectedTitle READ singleSelectedTitle NOTIFY selectionChanged)
     Q_PROPERTY(int videoTarget READ videoTarget NOTIFY targetsChanged)
     // Ctrl+0 / Ctrl+9 untarget (or retarget) every video / audio track.
     Q_PROPERTY(bool videoTargeted READ videoTargeted NOTIFY targetsChanged)
@@ -103,6 +107,7 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(QVariantList openSequences READ openSequences NOTIFY sequencesChanged)
     Q_PROPERTY(int activeSequence READ activeSequence NOTIFY sequencesChanged)
     Q_PROPERTY(QString activeName READ activeName NOTIFY sequencesChanged)
+    Q_PROPERTY(QAbstractItemModel *visibleClips READ visibleClips CONSTANT)
 
 public:
     bool duplicateMarkers() const { return m_duplicateMarkers; }
@@ -129,6 +134,12 @@ public:
     // announces only the clips that came in or went out, so off-screen
     // clips do no work. Until it is set every clip is in view.
     Q_INVOKABLE void setViewRange(double from, double to, double minFrames, double wideFrames = 0);
+    // Visible-row bitstring ("1"/"0" per display row) and pinned clip ids
+    // (currently dragged/trimmed/rippled) for the slot-recycled visibleClips model.
+    Q_INVOKABLE void setRowsShown(const QString &rowsShown);
+    Q_INVOKABLE void setPinnedClips(const QVariantList &ids, int trimLink = 0);
+    Q_INVOKABLE void trimVisiblePool();
+    QAbstractItemModel *visibleClips() const;
     struct ViewRange {
         double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
         bool contains(const Clip &clip) const
@@ -139,6 +150,7 @@ public:
     };
 
     const TimelineState &state() const { return m_state; }
+    quint64 revision() const { return m_revision; }
     bool hasSequence(int id) const { return entryIndex(id) >= 0; }
     void keepLockedClips(TimelineState &next) const;
     // Applies `fix` to every state the undo history holds.
@@ -301,6 +313,10 @@ public:
     Q_INVOKABLE double masterVolumeAt(qint64 frame) const { return m_state.masterAt(double(frame)); }
     Q_INVOKABLE QString masterAutomation() const { return m_state.masterAutomation; }
     Q_INVOKABLE QVariantList masterAutomationKeys() const;
+    int selectionCount() const { return int(m_selection.size()); }
+    int firstSelectedVideo() const;
+    int firstSelectedAudio() const;
+    int singleSelectedTitle() const;
     QVariantList selection() const;
     int videoTarget() const { return m_videoTarget; }
     bool videoTargeted() const { return m_videoTargeted; }
@@ -1724,6 +1740,12 @@ private:
     int m_nextSequence = 2;
     TimelineState m_state;
     ViewRange m_view;
+    class VisibleClipsModel;
+    VisibleClipsModel *m_visibleModel = nullptr;
+    QString m_rowsShown;
+    QSet<int> m_pinnedClipIds;
+    int m_pinnedTrimLink = 0;
+    bool m_hasAutoDuck = false;
     // Roles that depend on other clips (neighbours, through edits, sync,
     // duplicate frames): worked out for every clip at once after a change,
     // in one pass, instead of each row scanning the whole sequence; only rows
@@ -1816,6 +1838,11 @@ private:
     // Sequences whose ducking was measured while another was open.
     QSet<int> m_duckPending;
     mutable QVariantList m_selectionList; // selection(), in clip order
+    mutable bool m_selectionSummaryValid = false;
+    mutable int m_firstSelVideo = 0;
+    mutable int m_firstSelAudio = 0;
+    mutable int m_singleSelTitle = 0;
+    void ensureSelectionSummary() const;
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;
     // Answers QML bindings ask again on every graphic change (roll distance,

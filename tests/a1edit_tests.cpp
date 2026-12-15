@@ -33125,6 +33125,226 @@ private slots:
         }
     }
 
+    // Wave 8 performance verification & microbenchmarks across Keyframes/Auto-Bezier,
+    // Timeline VisibleClipsModel/zero-copy addTrack/O(1) selection summary, MediaPool,
+    // and fixed-point BT.709 rgbaToNv12.
+    void wave8_performanceBenchmarks()
+    {
+        // 1. Keyframes / Auto-Bezier / Bezier sampleSpan vs naive per-sample evaluation
+        {
+            Param p;
+            for (int i = 0; i < 500; ++i) {
+                Keyframe k;
+                k.time = i * 4.0;
+                k.value = 100.0 * std::sin(i * 0.25);
+                k.interpolation = (i % 3 == 0) ? 5 : (i % 3 == 1 ? 6 : 2);
+                if (i % 3 == 2) {
+                    k.inInfluence = 0.45;
+                    k.outInfluence = 0.55;
+                    k.inSpeed = 2.0;
+                    k.outSpeed = -1.5;
+                }
+                p.keys.append(k);
+            }
+            const int S = 1000;
+            QVector<double> times(S), vals(S), vels(S);
+            for (int i = 0; i < S; ++i)
+                times[i] = double(i) / (S - 1) * 1996.0;
+            QElapsedTimer tFast;
+            tFast.start();
+            for (int r = 0; r < 50; ++r)
+                p.sampleSpan(times.constData(), S, vals.data(), vels.data());
+            const qint64 fastNs = tFast.nsecsElapsed() / 50;
+            // Verify accuracy against single-point Param::at & finite-difference slope.
+            for (int i = 1; i < S - 1; i += 37) {
+                QVERIFY(std::abs(vals[i] - p.at(times[i])) < 1e-9);
+                const double fd = (p.at(times[i] + 1e-4) - p.at(times[i] - 1e-4)) / 2e-4;
+                QVERIFY2(std::abs(vels[i] - fd) < 1e-2,
+                         qPrintable(QString("i=%1 vel=%2 fd=%3").arg(i).arg(vels[i]).arg(fd)));
+            }
+            // Baseline reference: old O(K) scan + 2x finite-difference 40-iter bisection.
+            auto oldBezier = [](double t, double y0, double x1, double y1, double x2, double y2, double y3) {
+                auto curve = [](double u, double a, double b, double c, double d) {
+                    const double v = 1 - u;
+                    return v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d;
+                };
+                double u = t;
+                if (std::abs(x1 - 1.0 / 3.0) > 1e-9 || std::abs(x2 - 2.0 / 3.0) > 1e-9) {
+                    double lo = 0, hi = 1;
+                    for (int k = 0; k < 40; ++k) {
+                        u = (lo + hi) / 2;
+                        (curve(u, 0, x1, x2, 1) < t ? lo : hi) = u;
+                    }
+                    u = (lo + hi) / 2;
+                }
+                return curve(u, y0, y1, y2, y3);
+            };
+            auto oldAt = [&](double time) {
+                const int after = int(std::lower_bound(p.keys.cbegin(), p.keys.cend(), time,
+                                                       [](const Keyframe &k, double x) { return k.time < x; }) - p.keys.cbegin());
+                const int i = std::clamp(after - 1, 0, int(p.keys.size()) - 2);
+                const Keyframe &a = p.keys[i], &b = p.keys[i + 1];
+                const double dt = b.time - a.time;
+                const Param::Handle out = p.outHandle(i), in = p.inHandle(i + 1);
+                return oldBezier((time - a.time) / dt, a.value, out.influence, a.value + out.speed * out.influence * dt,
+                                 1 - in.influence, b.value - in.speed * in.influence * dt, b.value);
+            };
+            QElapsedTimer tOld;
+            tOld.start();
+            double sink = 0;
+            for (int i = 0; i < S; ++i) {
+                const double t = times[i];
+                for (int k = 0; k + 1 < p.keys.size(); ++k)
+                    if (t >= p.keys[k].time && t < p.keys[k + 1].time && p.keys[k].interpolation == 1)
+                        break;
+                sink += oldAt(t) + (oldAt(std::min(1996.0, t + 0.01)) - oldAt(std::max(0.0, t - 0.01))) / 0.02;
+            }
+            const qint64 oldNs = tOld.nsecsElapsed();
+            QVERIFY(std::isfinite(sink));
+            qInfo("BENCH Wave8::paramGraph (500 keys, 1000 samples): old=%.1f us, fast=%.1f us (%.1fx faster)",
+                  oldNs / 1e3, fastNs / 1e3, double(oldNs) / std::max<qint64>(1, fastNs));
+            QVERIFY(fastNs * 5 < oldNs);
+        }
+
+        // 2. Timeline: zero-copy addTrack + VisibleClipsModel + O(1) selection summary on 2,000 clips
+        {
+            Timeline tl;
+            TimelineState st = TimelineState::makeDefault(8, 8);
+            st.clips.reserve(2000);
+            int id = 1;
+            for (int tr = 0; tr < 8; ++tr) {
+                for (int k = 0; k < 125; ++k) {
+                    Clip v;
+                    v.id = id++;
+                    v.video = true;
+                    v.track = tr;
+                    v.start = k * 90;
+                    v.duration = 80;
+                    v.name = "V";
+                    v.path = "/tmp/a.mp4";
+                    v.effects = {effects::make("motion"), effects::make("opacity")};
+                    Clip a = v;
+                    a.id = id++;
+                    a.video = false;
+                    a.track = 8 + tr;
+                    a.name = "A";
+                    a.effects = {effects::make("volume")};
+                    st.clips.append(v);
+                    st.clips.append(a);
+                }
+            }
+            st.nextId = id;
+            tl.reset(st);
+            tl.setViewRange(0, 600, 1, 2);
+            tl.setRowsShown(QStringLiteral("1111111111111111"));
+            QAbstractItemModel *vis = tl.visibleClips();
+            QVERIFY(vis != nullptr);
+            QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                     qPrintable(QString("expected <= 256 visible slots, got %1").arg(vis->rowCount())));
+            tl.trimVisiblePool();
+            QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                     qPrintable(QString("expected <= 256 slots after trim, got %1").arg(vis->rowCount())));
+            // Zero-copy addTrack + undo benchmark
+            QElapsedTimer tAdd;
+            tAdd.start();
+            for (int i = 0; i < 10; ++i) {
+                QVERIFY(tl.addTrack(true));
+                tl.undo();
+            }
+            const double addMs = tAdd.nsecsElapsed() / 1e6 / 20.0;
+            // O(1) selection summary benchmark on 2,000 selected clips
+            tl.selectAll();
+            QCOMPARE(tl.selectionCount(), 2000);
+            QVERIFY(tl.firstSelectedVideo() > 0);
+            QVERIFY(tl.firstSelectedAudio() > 0);
+            QCOMPARE(tl.singleSelectedTitle(), 0);
+            QElapsedTimer tSel;
+            tSel.start();
+            int selSink = 0;
+            for (int i = 0; i < 1000; ++i)
+                selSink += tl.selectionCount() + tl.firstSelectedVideo() + tl.firstSelectedAudio() + tl.singleSelectedTitle();
+            const double selUs = tSel.nsecsElapsed() / 1e3 / 1000.0;
+            QVERIFY(selSink > 0);
+            qInfo("BENCH Wave8::timeline (2000 clips): visibleSlots=%d, addTrack/undo=%.3f ms/op, selectionSummary=%.3f us/call",
+                  vis->rowCount(), addMs, selUs);
+            QVERIFY(addMs < 10.0);
+        }
+
+        // 3. MediaPool::items() O(1) revision cache on 500 items
+        {
+            MediaPool pool;
+            QVector<MediaInfo> batch;
+            batch.reserve(500);
+            for (int i = 0; i < 500; ++i) {
+                MediaInfo info;
+                info.path = QString("/tmp/clip_%1.mp4").arg(i);
+                info.name = QString("clip_%1.mp4").arg(i);
+                info.valid = true;
+                info.hasVideo = true;
+                info.width = 1920;
+                info.height = 1080;
+                info.fpsNum = 30;
+                info.fpsDen = 1;
+                info.durationUs = 10'000'000;
+                batch.append(info);
+            }
+            QStringList paths;
+            paths.reserve(500);
+            for (const MediaInfo &mi : batch)
+                paths.append(mi.path);
+            pool.load(paths, {}, &batch);
+            QElapsedTimer tCold;
+            tCold.start();
+            const QVariantList first = pool.items();
+            const qint64 coldUs = tCold.nsecsElapsed() / 1000;
+            QCOMPARE(first.size(), 500);
+            QElapsedTimer tHit;
+            tHit.start();
+            int sz = 0;
+            for (int i = 0; i < 1000; ++i)
+                sz += pool.items().size();
+            const double hitUs = tHit.nsecsElapsed() / 1e3 / 1000.0;
+            QCOMPARE(sz, 500000);
+            qInfo("BENCH Wave8::mediaPoolItems (500 items): cold=%lld us, cache-hit=%.3f us (%.0fx faster)",
+                  static_cast<long long>(coldUs), hitUs, double(coldUs) / std::max(0.001, hitUs));
+            QVERIFY(hitUs < 5.0);
+        }
+
+        // 4. Exporter::rgbaToNv12 fixed-point BT.709 accuracy + 1080p speed
+        {
+            const QSize sz(1920, 1080);
+            QByteArray rgba(sz.width() * sz.height() * 4, Qt::Uninitialized);
+            uchar *p = reinterpret_cast<uchar *>(rgba.data());
+            for (int y = 0; y < sz.height(); ++y) {
+                for (int x = 0; x < sz.width(); ++x, p += 4) {
+                    p[0] = uchar((x * 255) / sz.width());
+                    p[1] = uchar((y * 255) / sz.height());
+                    p[2] = uchar(((x + y) * 127) / sz.width());
+                    p[3] = 255;
+                }
+            }
+            QByteArray nv12(sz.width() * sz.height() * 3 / 2, Qt::Uninitialized);
+            QElapsedTimer tNv12;
+            tNv12.start();
+            for (int i = 0; i < 10; ++i)
+                Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), sz, reinterpret_cast<uchar *>(nv12.data()));
+            const double nv12Ms = tNv12.nsecsElapsed() / 1e6 / 10.0;
+            // Verify black (0,0,0) -> Y=16, U=128, V=128 and white (255,255,255) -> Y=235, U=128, V=128.
+            QByteArray solid(16 * 16 * 4, 0), out(16 * 16 * 3 / 2, 0);
+            Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(solid.constData()), QSize(16, 16), reinterpret_cast<uchar *>(out.data()));
+            QCOMPARE(int(uchar(out[0])), 16);
+            QCOMPARE(int(uchar(out[256])), 128);
+            QCOMPARE(int(uchar(out[257])), 128);
+            solid.fill(char(255));
+            Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(solid.constData()), QSize(16, 16), reinterpret_cast<uchar *>(out.data()));
+            QCOMPARE(int(uchar(out[0])), 235);
+            QCOMPARE(int(uchar(out[256])), 128);
+            QCOMPARE(int(uchar(out[257])), 128);
+            qInfo("BENCH Wave8::rgbaToNv12 (1920x1080): %.2f ms/frame", nv12Ms);
+            QVERIFY(nv12Ms < 20.0);
+        }
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

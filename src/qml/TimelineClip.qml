@@ -147,9 +147,9 @@ Item {
     // or trimmed checks its shown place itself.
     // Keep dragged/trimmed clips parented even if playback scrolls or a drag
     // crosses the cull margin, so the mouse grab is never cancelled mid-edit.
-    readonly property bool near: inGroup || trimming
+    readonly property bool near: clipId > 0 && (inGroup || trimming
                                  ? true
-                                 : inView && panel.rowsShown.charAt(row) !== "0"
+                                 : inView && panel.rowsShown.charAt(row) !== "0")
     x: near ? shownStart * panel.ppf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
@@ -158,7 +158,7 @@ Item {
     // moves every row, and with it each clip that reads its row's place.
     y: !near ? 0 : toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
     width: near ? Math.max(2, shownLength * panel.ppf) : 2
-    height: toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
+    height: !near ? 2 : toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
     // A clip away from the view has no parent: its stacking and its body's
     // look wait until it comes back, so Select All on a long sequence
     // restyles only the clips in view.
@@ -196,6 +196,7 @@ Item {
     readonly property bool showsContent: visible && (inView || width >= 4)
     property bool holdContent: false
     onShowsContentChanged: if (showsContent) holdContent = true
+    onClipIdChanged: { hotEdges = 0; if (clipId <= 0) holdContent = false }
     readonly property bool contentActive: showsContent || holdContent
     // Set once the clip and what it shows at first are made (see bodyContent).
     property bool made: false

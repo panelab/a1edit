@@ -390,5 +390,6 @@ private:
     };
     mutable QHash<int, SeqUsageCache> m_usageBySeq;
     mutable QVariantMap m_usageCache;
+    mutable quint64 m_usageRevision = ~quint64(0);
     mutable bool m_usageCacheValid = false;
 };
