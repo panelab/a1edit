@@ -56,6 +56,7 @@
 #include "audiorack.h"
 #include "mediapool.h"
 #include "ladspahost.h"
+#include "vst3host.h"
 
 #include <QBuffer>
 #include <QJSValue>
@@ -3518,7 +3519,12 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         && (info.width != m_state.width || info.height != m_state.height
             || (info.fpsNum > 0 && qint64(info.fpsNum) * m_state.fpsDen != qint64(m_state.fpsNum) * info.fpsDen)))
         emit clipMismatch(info.name, info.width, info.height, info.fpsNum, info.fpsDen);
-    if (breakout)
+    const QVariantList customMap = m_pool && !path.startsWith("sequence://") && format == 5 ? m_pool->audioChannelMap(path) : QVariantList{};
+    if (!customMap.isEmpty()) {
+        for (const int id : std::as_const(ids))
+            if (!clipIsVideo(id))
+                breakoutToChannelMap(id, sourceChannels, customMap);
+    } else if (breakout)
         for (const int id : std::as_const(ids))
             if (!clipIsVideo(id)) {
                 if (pairs)
@@ -7223,6 +7229,67 @@ bool Timeline::breakoutToMono(int id, int channels)
     });
 }
 
+bool Timeline::breakoutToChannelMap(int id, int sourceChannels, const QVariantList &map)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->video || map.isEmpty() || sourceChannels < 1)
+        return false;
+    return edit(tr("Apply Audio Channel Map"), [&](TimelineState &state) {
+        if (!state.find(id) || !state.editable(state.find(id)->track))
+            return;
+        const Clip base = *state.find(id);
+        QSet<int> used;
+        auto trackFor = [&](int layout, int after) {
+            const QVector<int> order = state.displayOrder();
+            bool seen = after < 0;
+            for (const int track : order) {
+                if (track == after) { seen = true; continue; }
+                if (!seen || used.contains(track) || state.tracks[track].video || !state.editable(track)
+                    || !state.kindAccepts(state.tracks[track].kind, layout))
+                    continue;
+                bool free = true;
+                for (const Clip &other : state.clips)
+                    if (other.track == track && other.id != id && other.start < base.end() && other.end() > base.start)
+                        free = false;
+                if (free)
+                    return track;
+            }
+            const int added = state.addTracks(false, 1, 999, layout == 1 ? QStringLiteral("mono") : QStringLiteral("standard"));
+            return added >= 0 ? added : base.track;
+        };
+        int prevTrack = -1;
+        bool firstUsed = false;
+        const int linkGroup = base.link > 0 ? base.link : state.nextLink++;
+        for (const QVariant &v : map) {
+            const QVariantMap entry = v.toMap();
+            const bool isStereo = entry.value("kind").toString() == QLatin1String("stereo");
+            const int left = qBound(0, entry.value("left").toInt(), sourceChannels - 1);
+            const int layout = isStereo ? 2 : 1;
+            const int chMode = isStereo ? (Clip::PairChannel + left / 2) : (Clip::PickChannel + left);
+            const int targetTrack = !firstUsed && state.kindAccepts(state.tracks[base.track].kind, layout)
+                                        ? base.track : trackFor(layout, prevTrack);
+            used.insert(targetTrack);
+            prevTrack = targetTrack;
+            if (!firstUsed) {
+                firstUsed = true;
+                Clip *first = state.find(id);
+                first->track = targetTrack;
+                first->channels = chMode;
+                first->sourceChannels = sourceChannels;
+                first->link = linkGroup;
+            } else {
+                Clip extra = base;
+                extra.id = state.nextId++;
+                extra.track = targetTrack;
+                extra.channels = chMode;
+                extra.sourceChannels = sourceChannels;
+                extra.link = linkGroup;
+                state.clips.append(extra);
+            }
+        }
+    });
+}
+
 bool Timeline::breakoutToStereoPairs(int id, int channels)
 {
     const Clip *clip = m_state.find(id);
@@ -10065,6 +10132,91 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
         return false;
     if (method == masktrack::kShape)
         return trackShape(id, index, mask, frame, back, forward);
+    // #106: Perspective (4-corner planar homography) mask tracking.
+    if (method == masktrack::kPerspective) {
+        QVector<QPointF> startCorners;
+        QVector<QPointF> handles;
+        effects::maskShapeAt(op, mask, startTime, &startCorners, &handles);
+        if (startCorners.size() != 4) {
+            const double hw = start.width * 0.5, hh = start.height * 0.5;
+            startCorners = {{start.x - hw, start.y - hh}, {start.x + hw, start.y - hh},
+                            {start.x + hw, start.y + hh}, {start.x - hw, start.y + hh}};
+        }
+        QVector<double> backTimes, forwardTimes;
+        for (const qint64 f : back) backTimes.append(keyTime(*clip, f));
+        for (const qint64 f : forward) forwardTimes.append(keyTime(*clip, f));
+        const QString path = clip->path;
+        const double usPerFrame = 1e6 * m_state.fpsDen / m_state.fpsNum * MediaInfo::interpretation(path);
+        m_maskTracking = true;
+        m_maskProgress = 0;
+        m_maskFrame = frame;
+        m_maskCancel = std::make_shared<std::atomic<bool>>(false);
+        emit maskTrackingChanged();
+        QPointer<Timeline> self(this);
+        const auto cancel = m_maskCancel;
+        const int sequence = m_active;
+        const QString effectType = clip->effects[index].type;
+        backgroundPool()->start([self, cancel, id, index, mask, path, usPerFrame, startTime, startCorners, back, forward, backTimes, forwardTimes, sequence, effectType] {
+            VideoDecoder decoder(path, false);
+            const QSize size(480, 480);
+            const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(startTime * usPerFrame), size) : QImage();
+            QVector<QPair<double, masktrack::PlanarFrame>> found;
+            const double total = std::max<double>(1.0, back.size() + forward.size());
+            auto run = [&](const QVector<qint64> &frames, const QVector<double> &times, double done) {
+                const auto got = masktrack::trackPerspective(
+                    first, startCorners, [&](int i) { return decoder.frameAt(qint64(times[i] * usPerFrame), size); }, int(times.size()),
+                    [self, cancel, frames, done, total](double value) {
+                        const qint64 reached = frames[qBound(0, int(std::lround(value * frames.size())) - 1, int(frames.size()) - 1)];
+                        const double overall = (done + value * frames.size()) / total;
+                        QMetaObject::invokeMethod(qApp, [self, overall, reached] {
+                            if (self) {
+                                self->m_maskProgress = overall;
+                                self->m_maskFrame = reached;
+                                emit self->maskTrackingChanged();
+                            }
+                        }, Qt::QueuedConnection);
+                        return !cancel->load();
+                    });
+                for (int i = 0; i < got.size(); ++i)
+                    found.append({times[i], got[i]});
+            };
+            if (!first.isNull()) {
+                if (!back.isEmpty()) run(back, backTimes, 0);
+                if (!forward.isEmpty() && !cancel->load()) run(forward, forwardTimes, back.size());
+            }
+            QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, startCorners, found, sequence, effectType] {
+                if (!self) return;
+                self->m_maskTracking = false;
+                emit self->maskTrackingChanged();
+                const Clip *now = self->m_state.find(id);
+                if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size()
+                    || now->effects[index].type != effectType)
+                    return;
+                auto encodePts = [](const QVector<QPointF> &pts) {
+                    QStringList s;
+                    for (const QPointF &p : pts)
+                        s.append(QStringLiteral("%1,%2").arg(p.x(), 0, 'f', 5).arg(p.y(), 0, 'f', 5));
+                    return s.join(';');
+                };
+                int uncertainCount = 0;
+                self->edit(tr("Perspective Track Mask"), [&](TimelineState &state) {
+                    Clip *c = state.find(id);
+                    if (!c || index >= c->effects.size()) return;
+                    Effect &fx = c->effects[index];
+                    fx.params[effects::maskKey(mask, QLatin1StringView("Shape"))].value = 3; // vector polygon mask
+                    effects::setMaskShape(fx, mask, startTime, encodePts(startCorners));
+                    for (const auto &[time, pf] : found) {
+                        if (pf.uncertain) ++uncertainCount;
+                        effects::setMaskShape(fx, mask, time, encodePts(pf.corners));
+                    }
+                });
+                if (uncertainCount > 0)
+                    emit self->message(tr("Perspective track finished with %1 uncertain frame(s) — refine corners and resume.").arg(uncertainCount));
+                emit self->maskTracked(id, int(found.size()));
+            }, Qt::QueuedConnection);
+        });
+        return true;
+    }
     QVector<double> backTimes, forwardTimes;
     for (const qint64 f : back)
         backTimes.append(keyTime(*clip, f));
@@ -11473,7 +11625,8 @@ QVariantList Timeline::colorAwareEffects() const
 
 int Timeline::scanAudioPlugins(const QStringList &extra)
 {
-    const int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));
+    int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));
+    added += effects::addPlugins(vst3::scan(vst3::folders(extra)));
     ++m_pluginRevision;
     emit pluginsChanged();
     return added;
@@ -11508,7 +11661,8 @@ void Timeline::scanAudioPluginsLater(const QStringList &extra)
     if (m_pluginScans++ == 0)
         emit scanningPluginsChanged();
     processPool()->start([self, extra] {
-        const QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
+        QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
+        defs += vst3::scan(vst3::folders(extra));
         QMetaObject::invokeMethod(qApp, [self, defs] {
             if (!self)
                 return;
@@ -11526,9 +11680,27 @@ QVariantList Timeline::audioPlugins() const
 {
     QVariantList list;
     for (const ladspa::Plugin &p : ladspa::known())
-        list.append(QVariantMap{{"type", QStringLiteral("ladspa:%1").arg(p.id)}, {"name", p.name}, {"maker", p.maker},
-                                {"file", p.file}, {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono (run per channel)")}});
+        list.append(QVariantMap{{"type", QStringLiteral("ladspa:%1").arg(p.id)}, {"format", QStringLiteral("LADSPA")},
+                                {"name", p.name}, {"maker", p.maker}, {"file", p.file},
+                                {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono (run per channel)")}});
+    for (const vst3::Plugin &p : vst3::known())
+        list.append(QVariantMap{{"type", QStringLiteral("vst3:%1").arg(p.cid)}, {"format", QStringLiteral("VST3")},
+                                {"name", p.name}, {"maker", p.vendor}, {"file", p.bundle},
+                                {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono")}});
     return list;
+}
+
+QVariantList Timeline::audioPluginFailures() const
+{
+    QVariantList list;
+    for (const vst3::Failure &f : vst3::failures())
+        list.append(QVariantMap{{"bundle", f.bundle}, {"reason", f.reason}});
+    return list;
+}
+
+bool Timeline::isAudioPluginMissing(const QString &type) const
+{
+    return vst3::isMissing(type);
 }
 
 QVariantList Timeline::videoPlugins() const
@@ -11561,7 +11733,11 @@ QString Timeline::videoPluginCrash()
 
 QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 {
-    return ladspa::folders(extra);
+    QStringList all = ladspa::folders(extra);
+    for (const QString &d : vst3::folders(extra))
+        if (!all.contains(d))
+            all.append(d);
+    return all;
 }
 
 // ---- Selection --------------------------------------------------------------------

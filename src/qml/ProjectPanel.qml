@@ -1343,6 +1343,92 @@ Item {
         anchors.fill: parent
         spacing: 0
 
+        // #104: Multi-project tab bar (shown whenever 2+ projects are open in tabs).
+        Rectangle {
+            objectName: "projectTabBar"
+            visible: project.openProjects.length > 1
+            Layout.fillWidth: true
+            Layout.preferredHeight: 24
+            color: Style.header
+            Row {
+                anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
+                spacing: 2
+                Repeater {
+                    model: project.openProjects
+                    Rectangle {
+                        required property var modelData
+                        height: 22
+                        y: 2
+                        width: Math.min(180, tabLabel.implicitWidth + 30)
+                        radius: 3
+                        color: modelData.active ? Style.panel : tabMouse.containsMouse ? Style.hover : Style.panelAlt
+                        border.width: modelData.active ? 1 : 0
+                        border.color: Style.accent
+                        Text {
+                            id: tabLabel
+                            x: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 24
+                            text: (modelData.dirty ? "• " : "") + modelData.displayName
+                            color: modelData.active ? Style.strong : Style.textDim
+                            font.pixelSize: Style.small
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            id: tabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                if (!modelData.active) {
+                                    const ph = project.switchProjectTab(modelData.index, program.position)
+                                    program.seek(ph)
+                                }
+                            }
+                        }
+                        IconButton {
+                            anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
+                            icon: "close"; iconSize: 8; implicitWidth: 16; implicitHeight: 16
+                            tip: qsTr("Close Project Tab")
+                            onClicked: {
+                                if (!project.closeProjectTab(modelData.index, false))
+                                    closeTabDialog.ask(modelData.index, modelData.displayName)
+                            }
+                        }
+                        PTip { visible: tabMouse.containsMouse && modelData.path !== ""; text: modelData.path }
+                    }
+                }
+            }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
+        }
+        PDialog {
+            id: closeTabDialog
+            title: qsTr("Unsaved Project Tab")
+            width: 340
+            property int tabIndex: -1
+            property string tabName: ""
+            function ask(idx, name) { tabIndex = idx; tabName = name; open() }
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Save changes to '%1' before closing this project tab?").arg(closeTabDialog.tabName)
+                color: Style.text
+            }
+            buttons: [
+                PButton { text: qsTr("Cancel"); onClicked: closeTabDialog.close() },
+                PButton { text: qsTr("Discard"); onClicked: { project.closeProjectTab(closeTabDialog.tabIndex, true); closeTabDialog.close() } },
+                PButton {
+                    text: qsTr("Save"); primary: true
+                    onClicked: {
+                        if (closeTabDialog.tabIndex !== project.activeProjectTab)
+                            project.switchProjectTab(closeTabDialog.tabIndex, program.position)
+                        if (project.save())
+                            project.closeProjectTab(project.activeProjectTab, true)
+                        closeTabDialog.close()
+                    }
+                }
+            ]
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: 6

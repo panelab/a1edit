@@ -14,9 +14,10 @@ PDialog {
     bodyHeight: 460
     property var catalog: []
     property var disabled: []
+    property var scanFailures: []
     readonly property var folders: Array.from(prefs.audioPluginFolders || [])
     property string scanNote: ""
-    // dlopen of every library runs on a worker; pluginsScanned reports.
+    // dlopen / VST3 probe runs on a worker; pluginsScanned reports.
     function scan() {
         scanNote = qsTr("Scanning…")
         timeline.scanAudioPluginsLater(folders)
@@ -26,16 +27,18 @@ PDialog {
         function onPluginsScanned(added) {
             if (manager.scanNote === "")
                 return
-            manager.scanNote = qsTr("Scanned: %n new plug-in(s), %1 in all.", "", added).arg(timeline.audioPlugins().length)
+            manager.scanFailures = timeline.audioPluginFailures()
+            manager.scanNote = qsTr("Scanned: %n new plug-in(s), %1 total (%2 failed).", "", added).arg(timeline.audioPlugins().length).arg(manager.scanFailures.length)
             manager.reload()
         }
     }
     function reload() {
         catalog = timeline.audioEffectCatalog().slice().sort((a, b) => a.category === b.category ? a.name.localeCompare(b.name) : a.category.localeCompare(b.category))
+        scanFailures = timeline.audioPluginFailures()
     }
     function open() {
         scanNote = ""
-        catalog = timeline.audioEffectCatalog().slice().sort((a, b) => a.category === b.category ? a.name.localeCompare(b.name) : a.category.localeCompare(b.category))
+        reload()
         const saved = prefs.audioDisabledEffects
         disabled = saved ? Array.from(saved) : []
         visible = true
@@ -52,7 +55,7 @@ PDialog {
         anchors.fill: parent
         anchors.margins: 14
         spacing: 8
-        Text { text: qsTr("Plug-in folders (LADSPA)"); color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
+        Text { text: qsTr("Plug-in folders (VST3 & LADSPA)"); color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 84

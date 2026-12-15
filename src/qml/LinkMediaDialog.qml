@@ -122,7 +122,7 @@ PDialog {
             Text {
                 Layout.fillWidth: true
                 text: qsTr("Multiple matching files were found. Choose the right take or skip:")
-                color: Style.warn
+                color: Style.warning
                 font.pixelSize: Style.body
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap

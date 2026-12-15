@@ -1511,7 +1511,12 @@ public:
     Q_PROPERTY(bool scanningPlugins READ scanningPlugins NOTIFY scanningPluginsChanged)
     bool scanningPlugins() const { return m_pluginScans > 0; }
     Q_INVOKABLE QVariantList audioPlugins() const;
+    // #108: VST3 scan failures (path + reason) and missing-plugin detection.
+    Q_INVOKABLE QVariantList audioPluginFailures() const;
+    Q_INVOKABLE bool isAudioPluginMissing(const QString &type) const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
+    // #105: Custom source audio channel map breakout on placement.
+    bool breakoutToChannelMap(int id, int sourceChannels, const QVariantList &map);
     // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
     // name, effects, enabled, crashed, loaded}; switching one on loads it
     // now (true when it added effects), off takes effect at the next launch.
