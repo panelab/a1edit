@@ -2,23 +2,24 @@
 
 #include <QColor>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <QSet>
-#include "timelinestate.h"
 #include <QVariantList>
 #include <QVariantMap>
 
 #include "timeline.h"
+#include "timelinestate.h"
 
 // The timeline's clips too narrow to show anything but their colour (a
-// long sequence zoomed out): one painted bar per clip, all in one item,
-// instead of a clip item each. At full zoom-out a 2,000-clip sequence had
-// 2,000 items to move, resize and draw on every zoom step; the model leaves
-// those clips out of view (Timeline::setViewRange's `wideFrames`) and this
-// draws them. It sits over the visible part of the lanes (x = `viewLeft`
-// in the half's coordinates, `width` wide) and repaints only while it has
-// clips to show, or to clear.
-class ClipStrip : public QQuickPaintedItem
+// long sequence zoomed out): one batched scene-graph node for all bars,
+// instead of a clip item each or a full-width raster texture. At full
+// zoom-out a 2,000-clip sequence had 2,000 items to move, resize and draw on
+// every zoom step; the model leaves those clips out of view
+// (Timeline::setViewRange's `wideFrames`) and this draws them directly as
+// GPU triangles. When empty, updatePaintNode returns nullptr so no stale
+// texture or bars can ever remain on screen across project or sequence
+// switches.
+class ClipStrip : public QQuickItem
 {
     Q_OBJECT
     Q_PROPERTY(Timeline *timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
@@ -56,8 +57,6 @@ public:
     // The clip drawn under (x, y) in this item, 0 when none.
     Q_INVOKABLE int clipAt(double x, double y) const;
 
-    void paint(QPainter *painter) override;
-
 signals:
     void timelineChanged();
     void layoutChanged();
@@ -65,6 +64,8 @@ signals:
 
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void updatePolish() override;
+    QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
 
 private:
     struct Bar {
@@ -81,6 +82,8 @@ private:
     double m_shortPpf = -1, m_shortMin = -1;
     QSet<int> m_hiddenSet;
     QVariantList m_hiddenFor;
+    void invalidateShortCache();
+    void scheduleRefresh();
     void refresh();
     QColor colorOf(int label, const QString &kind, bool video, bool still, bool linked) const;
 
@@ -94,5 +97,5 @@ private:
     QVariantMap m_fallbackColors;
     QVariantList m_hidden;
     QVector<Bar> m_bars;
-    bool m_refreshQueued = false;
+    bool m_geometryDirty = true;
 };

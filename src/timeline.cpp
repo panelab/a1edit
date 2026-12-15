@@ -1375,6 +1375,8 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     TimelineState next = m_state;
     apply(next);
     keepLockedClips(next);
+    // Guarantee no edit can leave a zero-length clip behind (#71).
+    next.clips.removeIf([](const Clip &c) { return c.duration <= 0; });
     next.assignMarkerIds();
     next.applyRove(m_state);
     const bool same = next == m_state;
@@ -4354,8 +4356,14 @@ bool Timeline::deleteSelection(bool ripple)
 
 bool Timeline::rippleDeleteGap(int track, qint64 frame)
 {
-    if (!m_state.editable(track) || m_state.clipAt(track, frame))
+    if (!m_state.editable(track)) {
+        emit message(tr("Track is locked or frozen."));
         return false;
+    }
+    if (m_state.clipAt(track, frame)) {
+        emit message(tr("There is a clip at this position, not a gap."));
+        return false;
+    }
     qint64 from = 0, to = -1;
     for (const Clip &clip : m_state.clips) {
         if (clip.track != track)
@@ -4365,8 +4373,10 @@ bool Timeline::rippleDeleteGap(int track, qint64 frame)
         if (clip.start > frame)
             to = to < 0 ? clip.start : qMin(to, clip.start);
     }
-    if (to <= from)
+    if (to <= from) {
+        emit message(tr("There is no gap between clips here to close."));
         return false;
+    }
     // The gap's track and every sync-locked one close it together.
     auto follows = [&](const TimelineState &state, int t) {
         return state.editable(t) && (t == track || state.tracks[t].syncLock);
@@ -7705,6 +7715,8 @@ bool Timeline::exportLabels(const QString &path) const
 
 bool Timeline::addMarker(qint64 frame)
 {
+    if (frame < 0)
+        frame = 0;
     if (m_state.markerAt(frame) >= 0)
         return false;
     return edit(tr("Add Marker"), [&](TimelineState &state) { state.toggleMarker(frame); });

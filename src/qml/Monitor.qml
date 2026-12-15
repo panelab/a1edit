@@ -52,10 +52,25 @@ Item {
             }
         }
     }
+    // Map between monitor overlay coordinates and sequence frame pixels (#58).
+    function viewToFrame(x, y) {
+        const r = view.frameRect
+        const sx = r.width / Math.max(1, timeline.frameWidth)
+        const sy = r.height / Math.max(1, timeline.frameHeight)
+        return Qt.point((x - view.x - r.x) / Math.max(1e-6, sx), (y - view.y - r.y) / Math.max(1e-6, sy))
+    }
+    function frameToView(fx, fy) {
+        const r = view.frameRect
+        const sx = r.width / Math.max(1, timeline.frameWidth)
+        const sy = r.height / Math.max(1, timeline.frameHeight)
+        return Qt.point(view.x + r.x + fx * sx, view.y + r.y + fy * sy)
+    }
     // The Pen's outline as a shape layer of the graphic (Path): closed when
     // the first point was clicked again (`closed`), else an open path,
     // stroked and unfilled (Enter or a double-click end it; two points
     // make a straight line), as Premiere's Pen tool draws.
+    // penPoints are stored in sequence frame pixels so zooming mid-path keeps
+    // every point locked to the picture (#58).
     function finishPen(closed) {
         const pts = penPoints
         cancelPen()
@@ -67,8 +82,11 @@ Item {
         const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
         const n = (v) => Math.round(v * 10000) / 10000
         const path = pts.map(q => [n((q.x - cx) / w), n((q.y - cy) / h), n(q.hx / w), n(q.hy / h)].join(",")).join(";")
-        return placeLayer("shape", { shape: "Path", path: path }, cx - w / 2, cy - h / 2, w, h,
-                          closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
+        const extra = Object.assign({ width: Math.round(w), height: Math.round(h),
+                                      x: Math.round(cx - timeline.frameWidth / 2),
+                                      y: Math.round(cy - timeline.frameHeight / 2) },
+                                    closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
+        return graphicsPanel.newLayer("shape", { shape: "Path", path: path }, extra)
     }
     Connections { target: Ui; function onToolChanged() { if (Ui.tool !== "pen") monitor.cancelPen() } }
     // The transport's chooser. Crop puts a Crop effect on the picked video
@@ -677,37 +695,46 @@ Item {
                 visible: monitor.penPoints.length > 0
                 onVisibleChanged: if (visible) requestPaint()
                 Connections { target: monitor; function onPenPointsChanged() { penPreview.requestPaint() } }
+                Connections { target: view; function onFrameRectChanged() { if (penPreview.visible) penPreview.requestPaint() } }
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
                     const pts = monitor.penPoints
                     if (!pts.length)
                         return
+                    const vpt = (q) => monitor.frameToView(q.x, q.y)
+                    const vhp = (q, sign) => monitor.frameToView(q.x + sign * q.hx, q.y + sign * q.hy)
                     ctx.strokeStyle = Style.accent
                     ctx.lineWidth = 1.5
                     ctx.beginPath()
-                    ctx.moveTo(pts[0].x, pts[0].y)
+                    const p0 = vpt(pts[0])
+                    ctx.moveTo(p0.x, p0.y)
                     for (let i = 1; i < pts.length; ++i) {
                         const a = pts[i - 1], b = pts[i]
+                        const bp = vpt(b)
                         if (!a.hx && !a.hy && !b.hx && !b.hy)
-                            ctx.lineTo(b.x, b.y)
-                        else
-                            ctx.bezierCurveTo(a.x + a.hx, a.y + a.hy, b.x - b.hx, b.y - b.hy, b.x, b.y)
+                            ctx.lineTo(bp.x, bp.y)
+                        else {
+                            const c1 = vhp(a, 1), c2 = vhp(b, -1)
+                            ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, bp.x, bp.y)
+                        }
                     }
                     ctx.stroke()
                     for (let i = 0; i < pts.length; ++i) {
                         const q = pts[i]
+                        const qp = vpt(q)
                         if (q.hx || q.hy) {
+                            const h0 = vhp(q, -1), h1 = vhp(q, 1)
                             ctx.strokeStyle = Style.textDim
                             ctx.lineWidth = 1
-                            ctx.beginPath(); ctx.moveTo(q.x - q.hx, q.y - q.hy); ctx.lineTo(q.x + q.hx, q.y + q.hy); ctx.stroke()
+                            ctx.beginPath(); ctx.moveTo(h0.x, h0.y); ctx.lineTo(h1.x, h1.y); ctx.stroke()
                         }
                         // The first point is bigger: click it to close the shape.
                         const r = i === 0 && pts.length > 2 ? 5 : 3.5
                         ctx.fillStyle = i === 0 ? "#ffffff" : Style.accent
                         ctx.strokeStyle = Style.accent
-                        ctx.fillRect(q.x - r, q.y - r, r * 2, r * 2)
-                        ctx.strokeRect(q.x - r, q.y - r, r * 2, r * 2)
+                        ctx.fillRect(qp.x - r, qp.y - r, r * 2, r * 2)
+                        ctx.strokeRect(qp.x - r, qp.y - r, r * 2, r * 2)
                     }
                 }
             }
@@ -770,22 +797,27 @@ Item {
                         return
                     }
                     if (Ui.tool === "pen" && !monitor.isSource) {
-                        // Click the first point again to close the outline.
+                        // Click the first point again to close the outline (8 px in view space).
                         const pts = monitor.penPoints
-                        if (pts.length > 2 && Math.hypot(event.x - pts[0].x, event.y - pts[0].y) <= 8) {
-                            monitor.finishPen(true)
-                            return
+                        if (pts.length > 2) {
+                            const firstV = monitor.frameToView(pts[0].x, pts[0].y)
+                            if (Math.hypot(event.x - firstV.x, event.y - firstV.y) <= 8) {
+                                monitor.finishPen(true)
+                                return
+                            }
                         }
                         // Shift: a straight segment at 45 degree steps from the last point.
-                        let px = event.x, py = event.y
+                        let vx = event.x, vy = event.y
                         if ((event.modifiers & Qt.ShiftModifier) && pts.length > 0) {
-                            const last = pts[pts.length - 1], dx = px - last.x, dy = py - last.y
+                            const lastV = monitor.frameToView(pts[pts.length - 1].x, pts[pts.length - 1].y)
+                            const dx = vx - lastV.x, dy = vy - lastV.y
                             const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(dx, dy)
-                            px = last.x + Math.cos(ang) * len
-                            py = last.y + Math.sin(ang) * len
+                            vx = lastV.x + Math.cos(ang) * len
+                            vy = lastV.y + Math.sin(ang) * len
                         }
+                        const fp = monitor.viewToFrame(vx, vy)
                         monitor.penUndone = []
-                        monitor.penPoints = pts.concat([{ x: px, y: py, hx: 0, hy: 0 }])
+                        monitor.penPoints = pts.concat([{ x: fp.x, y: fp.y, hx: 0, hy: 0 }])
                         monitor.penDragging = true
                         return
                     }
@@ -858,12 +890,19 @@ Item {
                         return
                     }
                     if (monitor.penDragging && pressed) {
-                        // A drag pulls the point's handles: a smooth point.
+                        // A drag pulls the point's handles in frame coordinates (#58).
                         const pts = monitor.penPoints.slice()
                         const last = Object.assign({}, pts[pts.length - 1])
-                        const dx = event.x - last.x, dy = event.y - last.y
-                        last.hx = Math.hypot(dx, dy) > 3 ? dx : 0
-                        last.hy = Math.hypot(dx, dy) > 3 ? dy : 0
+                        const lastV = monitor.frameToView(last.x, last.y)
+                        const dragged = Math.hypot(event.x - lastV.x, event.y - lastV.y) > 3
+                        if (dragged) {
+                            const fp = monitor.viewToFrame(event.x, event.y)
+                            last.hx = fp.x - last.x
+                            last.hy = fp.y - last.y
+                        } else {
+                            last.hx = 0
+                            last.hy = 0
+                        }
                         pts[pts.length - 1] = last
                         monitor.penPoints = pts
                         return
@@ -2409,11 +2448,19 @@ Item {
                     maskRotation = got.values[keys[2]] || 0
                 }
                 // The outline in this item's pixels, its centre and its top.
-                readonly property var viewOutline: (info.outline || []).map(p => toView(p.x, p.y))
+                // Explicitly read view.frameRect/x/y so QML re-evaluates on
+                // every monitor zoom, pan, or panel resize (#57).
+                readonly property var viewOutline: {
+                    view.frameRect; view.x; view.y
+                    return (info.outline || []).map(p => toView(p.x, p.y))
+                }
                 // The vertices in this item's pixels, mapped once per change;
                 // each handle gets its place only when it moved (bound, all 64
                 // of a path's re-ran their mapping on every drag step).
-                readonly property var viewPoints: (info.points || []).map(p => toView(p.x, p.y))
+                readonly property var viewPoints: {
+                    view.frameRect; view.x; view.y
+                    return (info.points || []).map(p => toView(p.x, p.y))
+                }
                 onViewPointsChanged: syncHandles()
                 onDragAtChanged: syncHandles()
                 onDraggingChanged: syncHandles()
@@ -2430,7 +2477,10 @@ Item {
                             syncHandle(item, i)
                     }
                 }
-                readonly property point viewCenter: info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
+                readonly property point viewCenter: {
+                    view.frameRect; view.x; view.y
+                    return info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
+                }
                 readonly property point viewTop: {
                     let best = Qt.point(0, 0), y = 1e9
                     for (const q of viewOutline)
@@ -2521,11 +2571,11 @@ Item {
                     const dx = (u - 0.5) * g.w - g.ax, dy = (v - 0.5) * g.h - g.ay
                     const a = g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
                     const px = g.cx + g.ax + c * dx - sn * dy, py = g.cy + g.ay + sn * dx + c * dy
-                    return Qt.point(view.frameRect.x + px * sx, view.frameRect.y + py * s)
+                    return Qt.point(view.x + view.frameRect.x + px * sx, view.y + view.frameRect.y + py * s)
                 }
                 function toLayer(x, y) {
                     const g = geo
-                    const px = (x - view.frameRect.x) / sx - g.cx - g.ax, py = (y - view.frameRect.y) / s - g.cy - g.ay
+                    const px = (x - view.x - view.frameRect.x) / sx - g.cx - g.ax, py = (y - view.y - view.frameRect.y) / s - g.cy - g.ay
                     const a = -g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
                     const lx = c * px - sn * py + g.ax, ly = sn * px + c * py + g.ay
                     return Qt.point(lx / g.w + 0.5, ly / g.h + 0.5)
@@ -2570,7 +2620,11 @@ Item {
                     // where they were drawn while the frame shrank away.
                     Connections {
                         target: view
-                        function onFrameRectChanged() { if (canvas.visible && maskOverlay.geo.w) canvas.requestPaint() }
+                        function onFrameRectChanged() {
+                            maskOverlay.syncHandles()
+                            if (canvas.visible && (maskOverlay.geo.w || maskOverlay.drawing))
+                                canvas.requestPaint()
+                        }
                     }
                     property bool showing: true // drawn on (or not yet cleared)
                     onPaint: {
@@ -3322,21 +3376,22 @@ Item {
             Item {
                 id: anchorTarget
                 objectName: monitor.isSource ? "" : "anchorTarget"
-                visible: overlay.visible
+                visible: overlay.visible && !overlay.tinyBox
                 z: 21
-                readonly property point at: Qt.point(view.frameRect.x + (overlay.baseCx + overlay.anchorX) * overlay.sx,
-                                                     view.frameRect.y + (overlay.baseCy + overlay.anchorY) * overlay.s)
-                x: at.x - 10
-                y: at.y - 10
-                width: 20
-                height: 20
-                Rectangle { anchors.centerIn: parent; width: 12; height: 12; radius: 6; color: "transparent"; border.color: "white"; border.width: 1.5 }
-                Rectangle { anchors.centerIn: parent; width: 20; height: 1.5; color: "white" }
-                Rectangle { anchors.centerIn: parent; width: 1.5; height: 20; color: "white" }
-                Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: "transparent"; border.color: Qt.rgba(0, 0, 0, 0.5); border.width: 1 }
+                readonly property point at: Qt.point(view.x + view.frameRect.x + (overlay.baseCx + overlay.anchorX) * overlay.sx,
+                                                     view.y + view.frameRect.y + (overlay.baseCy + overlay.anchorY) * overlay.s)
+                readonly property int sz: overlay.compactBox ? 12 : 20
+                x: at.x - sz / 2
+                y: at.y - sz / 2
+                width: sz
+                height: sz
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz * 0.6; height: anchorTarget.sz * 0.6; radius: width / 2; color: "transparent"; border.color: "white"; border.width: 1.5 }
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz; height: 1.5; color: "white" }
+                Rectangle { anchors.centerIn: parent; width: 1.5; height: anchorTarget.sz; color: "white" }
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz * 0.7; height: anchorTarget.sz * 0.7; radius: width / 2; color: "transparent"; border.color: Qt.rgba(0, 0, 0, 0.5); border.width: 1 }
                 MouseArea {
                     anchors.fill: parent
-                    anchors.margins: -3
+                    anchors.margins: overlay.compactBox ? 0 : -3
                     hoverEnabled: true
                     preventStealing: true
                     cursorShape: Qt.CrossCursor
@@ -3453,10 +3508,14 @@ Item {
                 readonly property rect frameBox: Qt.rect(width / 2 - (boxOffsetX + (bounds.w || 0) * liveScaleW / 2) * sx,
                                                          height / 2 - (boxOffsetY + (bounds.h || 0) * liveScale / 2) * s,
                                                          (bounds.w || 0) * liveScaleW * sx, (bounds.h || 0) * liveScale * s)
-                x: view.frameRect.x + (shownCx - shownW / 2) * sx
-                y: view.frameRect.y + (shownCy - shownH / 2) * s
+                x: view.x + view.frameRect.x + (shownCx - shownW / 2) * sx
+                y: view.y + view.frameRect.y + (shownCy - shownH / 2) * s
                 width: shownW * sx
                 height: shownH * s
+                // Small layers on screen: hide edge-midpoint handles, push corner
+                // handles outward and keep the interior clear to drag (#76).
+                readonly property bool compactBox: width < 44 || height < 44
+                readonly property bool tinyBox: width < 22 && height < 22
                 rotation: (bounds.rotationBase || 0) + (live.rotation !== undefined ? live.rotation : bounds.rotation || 0)
 
                 function set(key, value) {
@@ -3494,7 +3553,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.SizeAllCursor
-                    MoveCursor {}
+                    MoveCursor { visible: !overlay.compactBox }
                     preventStealing: true
                     property point start
                     property real startX
@@ -3541,18 +3600,20 @@ Item {
                         required property var modelData
                         objectName: "scaleHandle"
                         // A side handle, not a corner: with Uniform Scale off it
-                        // stretches one way only, as in Premiere.
+                        // stretches one way only, as in Premiere. Hidden on small
+                        // layers so handles don't crowd or overlap (#76).
                         readonly property bool side: modelData[0] === 0.5 || modelData[1] === 0.5
                         readonly property bool across: modelData[1] === 0.5 // drives the width
-                        x: modelData[0] * overlay.width - 4
-                        y: modelData[1] * overlay.height - 4
+                        visible: !side || !overlay.compactBox
+                        x: modelData[0] * overlay.width + (overlay.compactBox && !side ? (modelData[0] ? 0 : -8) : -4)
+                        y: modelData[1] * overlay.height + (overlay.compactBox && !side ? (modelData[1] ? 0 : -8) : -4)
                         width: 8; height: 8
                         color: handleMouse.containsMouse || handleMouse.pressed ? Style.accent : "white"
                         border.color: Style.accent
                         MouseArea {
                             id: handleMouse
                             anchors.fill: parent
-                            anchors.margins: -4
+                            anchors.margins: overlay.compactBox ? -2 : -4
                             hoverEnabled: true
                             // Each handle's own resize cursor.
                             cursorShape: scaleHandle.side ? (scaleHandle.across ? Qt.SizeHorCursor : Qt.SizeVerCursor)
@@ -3561,6 +3622,10 @@ Item {
                             property real startScale
                             property real startWidth
                             property real startAlong
+                            property bool moveDrag: false
+                            property point moveStart
+                            property real moveStartX
+                            property real moveStartY
                             // From the box's center, and along the box's own
                             // axis (it may be turned).
                             function center() { return overlay.mapToItem(monitor, overlay.width / 2, overlay.height / 2) }
@@ -3574,6 +3639,14 @@ Item {
                             onPressed: (event) => {
                                 overlay.beginDrag() // one drag, one undo step, however long it pauses
                                 const p = mapToItem(monitor, event.x, event.y)
+                                // Holding Cmd/Ctrl lets you move the layer even over a handle (#76).
+                                moveDrag = (event.modifiers & Qt.ControlModifier) !== 0
+                                if (moveDrag) {
+                                    moveStart = p
+                                    moveStartX = overlay.bounds.x
+                                    moveStartY = overlay.bounds.y
+                                    return
+                                }
                                 startDistance = Math.max(1, distance(p))
                                 startAlong = Math.max(1, along(p))
                                 startScale = overlay.bounds.scale
@@ -3583,6 +3656,11 @@ Item {
                                 if (!pressed)
                                     return
                                 const p = mapToItem(monitor, event.x, event.y)
+                                if (moveDrag) {
+                                    overlay.set("x", moveStartX + (p.x - moveStart.x) / overlay.sx)
+                                    overlay.set("y", moveStartY + (p.y - moveStart.y) / overlay.s)
+                                    return
+                                }
                                 if (overlay.bounds.uniform === false && scaleHandle.side) {
                                     const k = along(p) / startAlong
                                     if (scaleHandle.across)
@@ -3837,15 +3915,17 @@ Item {
         }
 
         RowLayout {
+            id: monitorFooter
+            readonly property bool compactBar: monitor.width < 310
             Layout.fillWidth: true
-            spacing: 8
+            spacing: compactBar ? 4 : 8
             // Drag on the timecode to scrub, click to type one.
             TimecodeField {
                 objectName: monitor.isSource ? "sourceTimecode" : "programTimecode"
                 player: monitor.player
                 shown: monitor.timeText(monitor.player.position)
                 font.family: Style.font
-                font.pixelSize: Style.body + 4
+                font.pixelSize: monitorFooter.compactBar ? Style.body : Style.body + 4
                 renderType: Text.NativeRendering
                 // The source counts from its own start timecode at its own rate.
                 parse: (input) => {
@@ -3874,7 +3954,7 @@ Item {
                 id: zoomBox
                 objectName: monitor.isSource ? "sourceZoom" : "programZoom"
                 tip: qsTr("Select Zoom Level")
-                Layout.preferredWidth: 84
+                Layout.preferredWidth: monitorFooter.compactBar ? 62 : 84
                 editable: true
                 model: [qsTr("Fit"), "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"]
                 currentIndex: monitor.zoomLevels.indexOf(view.zoom)
@@ -3933,6 +4013,8 @@ Item {
                 onActivated: (index) => monitor.player.resolution = monitor.playbackResolutions[index]
             }
             Text {
+                id: durationLabel
+                objectName: monitor.isSource ? "sourceDuration" : "programDuration"
                 text: {
                     const from = monitor.markIn >= 0 ? monitor.markIn : 0
                     const to = monitor.markOut >= 0 ? monitor.markOut : monitor.player.duration
@@ -3940,9 +4022,11 @@ Item {
                 }
                 color: Style.text
                 font.family: Style.font
-                font.pixelSize: Style.body + 4
+                font.pixelSize: monitorFooter.compactBar ? Style.body : Style.body + 4
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
+                MouseArea { id: durHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                PTip { visible: durHover.containsMouse; text: qsTr("Duration: %1").arg(durationLabel.text) }
             }
         }
 

@@ -55,6 +55,7 @@
 #include "previewcache.h"
 #include "iconprovider.h"
 #include "clipops.h"
+#include "clipstrip.h"
 #include "sampleview.h"
 #include "programview.h"
 #include "proxymanager.h"
@@ -32368,6 +32369,167 @@ private slots:
         QCOMPARE(sink, 20 * 1000);
     }
     // ---- end Audit A block ----
+
+    // Wave 1: #59 rippleDeleteGap on audio track with an effect on clip 1 + refusal toasts.
+    void wave1_rippleDeleteAudioGapWithEffect()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        const int aTrack = 1; // V1=0, A1=1
+        const MediaInfo wav = fakeMedia(QStringLiteral("/media/vo.wav"), 2, false, true);
+        const int c1 = state.place(wav, -1, -1, 0, -1, aTrack, false).value(0);
+        const int c2 = state.place(wav, -1, -1, 120, -1, aTrack, false).value(0);
+        QVERIFY(c1 > 0 && c2 > 0);
+        // Add an audio effect to the first clip (as reported in #59).
+        Effect eq;
+        eq.type = QStringLiteral("parametricEq");
+        state.find(c1)->effects.append(eq);
+        timeline.reset(state);
+
+        // Gap at frame 60..120 (including boundary frame 60).
+        const QVariantMap gap = timeline.gapAt(aTrack, 60);
+        QCOMPARE(gap.value("start").toLongLong(), 60);
+        QCOMPARE(gap.value("end").toLongLong(), 120);
+
+        QVERIFY(timeline.rippleDeleteGap(aTrack, 60));
+        QCOMPARE(timeline.state().find(c2)->start, 60);
+        QCOMPARE(timeline.canUndo(), true);
+        timeline.undo();
+        QCOMPARE(timeline.state().find(c2)->start, 120);
+
+        // Refusals emit user-visible messages instead of failing silently.
+        QSignalSpy msgSpy(&timeline, &Timeline::message);
+        QVERIFY(!timeline.rippleDeleteGap(aTrack, 10)); // clip at frame
+        QVERIFY(msgSpy.count() >= 1);
+        msgSpy.clear();
+        timeline.setTrackFlag(aTrack, QStringLiteral("locked"), true);
+        QVERIFY(!timeline.rippleDeleteGap(aTrack, 80)); // locked track
+        QVERIFY(msgSpy.count() >= 1);
+    }
+
+    // Wave 1: #60/#71 ClipStrip clears immediately on project/sequence switch and track removal,
+    // and edits never leave zero-length clips behind.
+    void wave1_clipStripClearsAndNoZeroLengthClips()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState big = TimelineState::makeDefault(6, 3);
+        const MediaInfo vid = fakeMedia(QStringLiteral("/media/a.mp4"), 1, true, true);
+        for (int t = 0; t < 6; ++t)
+            for (int k = 0; k < 5; ++k)
+                big.place(vid, 0, 200000, k * 40 + t * 2, t, -1, false); // 6 frames each
+        timeline.reset(big);
+
+        ClipStrip strip;
+        strip.setWidth(1200);
+        strip.setHeight(400);
+        strip.setVisible(true);
+        strip.setVideo(true);
+        strip.setPpf(0.2); // 6 frames * 0.2 ppf = 1.2 px < 4 px -> all drawn by ClipStrip
+        strip.setMinWidth(4.0);
+        QVariantList rows;
+        for (int i = 0; i < 9; ++i)
+            rows.append(QVariant::fromValue(QVariantList{i * 30.0, 28.0}));
+        strip.setRows(rows);
+        strip.setTimeline(&timeline);
+        QVERIFY(strip.count() > 0);
+
+        // Switch to an empty 3-track project (like #60): strip must clear immediately.
+        timeline.reset(TimelineState::makeDefault(3, 3));
+        QCOMPARE(strip.count(), 0);
+        QCOMPARE(strip.clipAt(10, 10), 0);
+
+        // Zero-length clips must never survive an edit (#71).
+        TimelineState s = TimelineState::makeDefault(1, 1);
+        const int id = s.place(vid, 0, 350000, 0, 0, -1, false).value(0);
+        timeline.reset(s);
+        timeline.trimClip(id, false, -100, false, false);
+        for (const Clip &c : timeline.state().clips)
+            QVERIFY(c.duration > 0);
+    }
+
+    // Wave 1: #63/#72 Edits (ripple delete gap, delete, trim, add marker) apply during playback.
+    void wave1_editsAndMarkersDuringPlayback()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        const int vTrack = 0;
+        const int aTrack = 1;
+        const MediaInfo vid = fakeMedia(QStringLiteral("/media/v.mp4"), 2, true, false);
+        const MediaInfo aud = fakeMedia(QStringLiteral("/media/a.wav"), 2, false, true);
+        const int v1 = state.place(vid, -1, -1, 0, vTrack, -1, false).value(0);
+        const int v2 = state.place(vid, -1, -1, 90, vTrack, -1, false).value(0);
+        const int a1 = state.place(aud, -1, -1, 0, -1, aTrack, false).value(0);
+        const int a2 = state.place(aud, -1, -1, 90, -1, aTrack, false).value(0);
+        timeline.reset(state);
+
+        Player player;
+        QObject::connect(&timeline, &Timeline::changed, &player, [&] { player.setScene(timeline.scene()); });
+        player.setScene(timeline.scene());
+        player.seek(10);
+        player.play();
+        QVERIFY(player.playing());
+
+        // Add sequence marker while playing (#72).
+        QVERIFY(timeline.addMarker(player.position()));
+        QCOMPARE(timeline.markerIndexAt(player.position()), 0);
+
+        // Ripple delete gap while playing (#63).
+        QVERIFY(timeline.rippleDeleteGap(aTrack, 70));
+        QCOMPARE(timeline.state().find(a2)->start, 60);
+        QCOMPARE(timeline.state().find(v2)->start, 60);
+
+        // Trim clip while playing (#63).
+        QVERIFY(timeline.trimClip(v1, false, -10, false, false));
+        QCOMPARE(timeline.state().find(v1)->duration, 50);
+
+        // Delete selected clip while playing (#63).
+        timeline.select(a1, false);
+        QVERIFY(timeline.deleteSelection(false));
+        QVERIFY(!timeline.state().find(a1));
+
+        player.pause();
+        QVERIFY(!player.playing());
+    }
+
+    // Wave 2: #87 ProgramView Fit mode clears stale pan and always fits on resize.
+    void wave2_programViewFitClearsPanAndFollowsResize()
+    {
+        Player player;
+        TimelineState s = TimelineState::makeDefault(1, 1);
+        s.width = 1920;
+        s.height = 1080;
+        SequenceSet scene;
+        scene.root = 1;
+        scene.sequences.insert(1, s);
+        player.setScene(scene);
+
+        ProgramView view;
+        view.setPlayer(&player);
+        view.setSize(QSizeF(800, 600));
+        view.setZoom(2.0);
+        view.setPan(QPointF(150, -90));
+        QCOMPARE(view.pan(), QPointF(150, -90));
+
+        // Return to Fit: pan clears and frameRect fits inside 800x600.
+        view.setZoom(0.0);
+        QCOMPARE(view.pan(), QPointF(0, 0));
+        QRectF r1 = view.frameRect();
+        QVERIFY(r1.width() <= 800.1 && r1.height() <= 600.1);
+        QVERIFY(std::abs(r1.center().x() - 400.0) < 0.5);
+        QVERIFY(std::abs(r1.center().y() - 300.0) < 0.5);
+
+        // Resize sharply (e.g. maximize/unmaximize): Fit still fits and emits frameRectChanged.
+        QSignalSpy spy(&view, &ProgramView::frameRectChanged);
+        view.setSize(QSizeF(400, 300));
+        QVERIFY(spy.count() >= 1);
+        QRectF r2 = view.frameRect();
+        QVERIFY(r2.width() <= 400.1 && r2.height() <= 300.1);
+        QVERIFY(std::abs(r2.center().x() - 200.0) < 0.5);
+        QVERIFY(std::abs(r2.center().y() - 150.0) < 0.5);
+    }
 
 private:
     static void write(const QString &path, const QByteArray &contents)
