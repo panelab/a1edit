@@ -93,6 +93,10 @@ public:
     // `needle` (any case), at most `limit`: [{path, start, end (seconds),
     // text}], files in the order given.
     Q_INVOKABLE QVariantList searchTranscripts(const QStringList &paths, const QString &needle, int limit) const;
+    // Non-blocking worker search (#125): returns a monotonic generation id,
+    // cancelling any older search in flight; emits transcriptSearchReady().
+    Q_INVOKABLE int startSearchTranscripts(const QStringList &paths, const QString &needle, int limit = 60);
+    Q_INVOKABLE void cancelSearchTranscripts();
     Q_INVOKABLE bool clearTranscript(const QString &path);
     // A corrected transcript for a file (a word fixed, say), kept as the
     // engine's own would be.
@@ -140,6 +144,7 @@ signals:
     void changed();
     void message(const QString &text);
     void transcribed(const QString &path);
+    void transcriptSearchReady(int generation, const QVariantList &results);
 
 private:
     void next();
@@ -152,6 +157,7 @@ private:
     static void writeStoreFile(const QString &store, const QString &path, const QString &engineName, const QVariantList &segments);
     bool m_cancelling = false; // cancelAll() is killing the process
     quint64 m_jobSerial = 0; // bumps per job and on cancel; late worker results check it
+    std::shared_ptr<std::atomic<int>> m_searchGen = std::make_shared<std::atomic<int>>(0);
     bool loadStore(const QString &path) const;
     QString storePath(const QString &path) const;
     bool isCpp() const;

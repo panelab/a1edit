@@ -214,6 +214,233 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
     return QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex();
 }
 
+QVector<QByteArray> PreviewCache::signatures(const SequenceSet &scene, const QVector<QPair<qint64, qint64>> &ranges, QHash<QString, qint64> *mtimes)
+{
+    QVector<QByteArray> out(ranges.size());
+    if (ranges.isEmpty())
+        return out;
+    const TimelineState *state = scene.find(scene.root);
+    if (!state)
+        return out;
+
+    auto modified = [mtimes](const QString &path) -> qint64 {
+        if (!mtimes)
+            return QFileInfo(path).lastModified().toMSecsSinceEpoch();
+        auto it = mtimes->constFind(path);
+        if (it == mtimes->constEnd())
+            it = mtimes->insert(path, QFileInfo(path).lastModified().toMSecsSinceEpoch());
+        return *it;
+    };
+
+    auto jsonBytes = [](const QJsonValue &v) -> QByteArray {
+        if (v.isArray())
+            return QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact);
+        if (v.isObject())
+            return QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact);
+        return {};
+    };
+
+    // Sequence-wide static header JSON bytes computed ONCE per batch (#123).
+    const SequenceSettings &look = state->settings;
+    const bool hasPreviewOpts = look.previewFormat != "auto" || look.previewWidth > 0 || look.maxBitDepth || look.maxRenderQuality;
+    QByteArray midBeforeCaptions;
+    {
+        QJsonArray mid;
+        if (hasPreviewOpts)
+            mid.append(QJsonArray{look.previewFormat, look.previewWidth, look.previewHeight, look.maxBitDepth, look.maxRenderQuality});
+        QJsonArray tracks;
+        for (const Track &track : state->tracks)
+            tracks.append(track.video && !track.hidden);
+        mid.append(tracks);
+        QJsonArray style;
+        for (const Effect &effect : state->style.effects)
+            style.append(effectToJson(effect));
+        mid.append(QJsonObject{{"style", style}, {"styleEnabled", state->style.enabled}});
+        QJsonArray groups;
+        for (const TimelineState::ColorGroup &group : state->colorGroups) {
+            QJsonArray ops, members;
+            for (const Effect &effect : group.op.effects)
+                ops.append(effectToJson(effect));
+            for (const int member : group.members)
+                members.append(member);
+            groups.append(QJsonObject{{"ops", ops}, {"members", members}, {"enabled", group.op.enabled}});
+        }
+        mid.append(groups);
+        if (state->showCaptions) {
+            mid.append(captionStylesToJson(*state));
+            mid.append(captionTracksToJson(*state));
+        }
+        midBeforeCaptions = QJsonDocument(mid).toJson(QJsonDocument::Compact);
+        // Strip outer '[' and ']' so it splices directly into the outer array.
+        if (midBeforeCaptions.size() >= 2)
+            midBeforeCaptions = midBeforeCaptions.mid(1, midBeforeCaptions.size() - 2);
+    }
+    QByteArray midAfterCaptions;
+    {
+        QJsonArray tail;
+        tail.append(look.toJson());
+        const colorpipe::Options &color = colorpipe::options();
+        tail.append(QJsonArray{color.tetrahedral.load(), double(color.hdrWhite.load()), color.manageLog.load(), color.linearEffects.load(),
+                               color.passthrough.load()});
+        midAfterCaptions = QJsonDocument(tail).toJson(QJsonDocument::Compact);
+        if (midAfterCaptions.size() >= 2)
+            midAfterCaptions = midAfterCaptions.mid(1, midAfterCaptions.size() - 2);
+    }
+    const QByteArray emptyCapsObj = QJsonDocument(QJsonObject{{"showCaptions", state->showCaptions}, {"captions", QJsonArray{}}}).toJson(QJsonDocument::Compact);
+
+    // Index captions by start with prefix maxEnd (lazily serialized to JSON bytes once).
+    struct CapEntry {
+        const Caption *cap = nullptr;
+        qint64 start = 0;
+        qint64 end = 0;
+        qint64 maxEnd = 0;
+        int order = 0;
+        bool hasJson = false;
+        QByteArray json;
+    };
+    QVector<CapEntry> capIdx;
+    if (state->showCaptions && !state->captions.isEmpty()) {
+        capIdx.reserve(state->captions.size());
+        for (int i = 0; i < state->captions.size(); ++i) {
+            const Caption &c = state->captions[i];
+            capIdx.append({&c, c.start, c.end(), c.end(), i, false, {}});
+        }
+        std::sort(capIdx.begin(), capIdx.end(), [](const CapEntry &a, const CapEntry &b) {
+            return a.start != b.start ? a.start < b.start : a.order < b.order;
+        });
+        qint64 hi = std::numeric_limits<qint64>::min();
+        for (CapEntry &e : capIdx) {
+            hi = std::max(hi, e.end);
+            e.maxEnd = hi;
+        }
+    }
+
+    // Index visible video clips by span.from with prefix maxTo (lazily serialized to JSON bytes once).
+    struct ClipEntry {
+        const Clip *clip = nullptr;
+        double from = 0;
+        double to = 0;
+        double maxTo = 0;
+        int order = 0;
+        bool hasJson = false;
+        QByteArray json;
+    };
+    QVector<ClipEntry> clipIdx;
+    clipIdx.reserve(state->clips.size());
+    for (int i = 0; i < state->clips.size(); ++i) {
+        const Clip &c = state->clips[i];
+        if (!visibleVideo(*state, c))
+            continue;
+        const ClipSpan sp = clipSpan(*state, c);
+        if (sp.to <= sp.from)
+            continue;
+        clipIdx.append({&c, double(sp.from), double(sp.to), double(sp.to), i, false, {}});
+    }
+    std::sort(clipIdx.begin(), clipIdx.end(), [](const ClipEntry &a, const ClipEntry &b) {
+        return a.from != b.from ? a.from < b.from : a.order < b.order;
+    });
+    double clipHi = -std::numeric_limits<double>::infinity();
+    for (ClipEntry &e : clipIdx) {
+        clipHi = std::max(clipHi, e.to);
+        e.maxTo = clipHi;
+    }
+
+    QHash<int, QByteArray> nestedJsonCache;
+    QVector<int> capHits;
+    QVector<int> clipHits;
+    const QByteArray showCapSuffix = state->showCaptions ? QByteArrayLiteral("],\"showCaptions\":true}")
+                                                         : QByteArrayLiteral("],\"showCaptions\":false}");
+    for (int r = 0; r < ranges.size(); ++r) {
+        const qint64 from = ranges[r].first;
+        const qint64 to = ranges[r].second;
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        hash.addData("[");
+        hash.addData(jsonBytes(QJsonArray{state->width, state->height, state->fpsNum, state->fpsDen, double(from), double(to)}));
+        hash.addData(",");
+        hash.addData(midBeforeCaptions);
+        hash.addData(",");
+        if (state->showCaptions) {
+            capHits.clear();
+            auto up = std::lower_bound(capIdx.begin(), capIdx.end(), to, [](const CapEntry &e, qint64 v) { return e.start < v; });
+            for (int i = int(up - capIdx.begin()) - 1; i >= 0 && capIdx[i].maxEnd > from; --i)
+                if (capIdx[i].end > from)
+                    capHits.append(i);
+            if (capHits.isEmpty()) {
+                hash.addData(emptyCapsObj);
+            } else {
+                std::sort(capHits.begin(), capHits.end(), [&](int a, int b) { return capIdx[a].order < capIdx[b].order; });
+                // Qt QJsonObject sorts keys alphabetically: "captions" before "showCaptions".
+                hash.addData("{\"captions\":[");
+                for (int k = 0; k < capHits.size(); ++k) {
+                    if (k > 0)
+                        hash.addData(",");
+                    CapEntry &ce = capIdx[capHits[k]];
+                    if (!ce.hasJson) {
+                        ce.json = QJsonDocument(captionToJson(*ce.cap)).toJson(QJsonDocument::Compact);
+                        ce.hasJson = true;
+                    }
+                    hash.addData(ce.json);
+                }
+                hash.addData(showCapSuffix);
+            }
+        } else {
+            hash.addData(emptyCapsObj);
+        }
+        hash.addData(",");
+        hash.addData(midAfterCaptions);
+
+        clipHits.clear();
+        auto cup = std::lower_bound(clipIdx.begin(), clipIdx.end(), double(to), [](const ClipEntry &e, double v) { return e.from < v; });
+        for (int i = int(cup - clipIdx.begin()) - 1; i >= 0 && clipIdx[i].maxTo > double(from); --i)
+            if (clipIdx[i].to > double(from))
+                clipHits.append(i);
+        std::sort(clipHits.begin(), clipHits.end(), [&](int a, int b) { return clipIdx[a].order < clipIdx[b].order; });
+
+        QSet<int> nested;
+        for (int idx : clipHits) {
+            ClipEntry &ce = clipIdx[idx];
+            const Clip &clip = *ce.clip;
+            if (!ce.hasJson) {
+                QJsonArray effects;
+                for (const Effect &effect : clip.effects)
+                    effects.append(effectToJson(effect));
+                const QJsonObject obj{{"kind", clip.kind}, {"path", clip.path}, {"sequence", clip.sequenceId},
+                                      {"track", clip.track}, {"start", double(clip.start)}, {"duration", double(clip.duration)},
+                                      {"in", double(clip.in)}, {"speed", clip.speed}, {"reverse", clip.reverse},
+                                      {"interpolation", clip.interpolation}, {"holdAt", clip.holdAt}, {"holdFilters", clip.holdFilters},
+                                      {"fit", clip.fit}, {"colorClip", QJsonObject::fromVariantMap(clip.colorClip)},
+                                      {"effects", effects}, {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
+                                      {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
+                                      {"transInSettings", QJsonObject::fromVariantMap(clip.transInSettings)},
+                                      {"transOutSettings", QJsonObject::fromVariantMap(clip.transOutSettings)},
+                                      {"modified", modified(clip.path)}};
+                ce.json = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+                ce.hasJson = true;
+            }
+            hash.addData(",");
+            hash.addData(ce.json);
+            if (clip.kind == "sequence")
+                collectNested(scene, clip.sequenceId, &nested);
+        }
+        QList<int> ids(nested.begin(), nested.end());
+        std::sort(ids.begin(), ids.end());
+        for (const int id : ids) {
+            auto it = nestedJsonCache.constFind(id);
+            if (it == nestedJsonCache.constEnd()) {
+                if (const TimelineState *inner = scene.find(id))
+                    it = nestedJsonCache.insert(id, QJsonDocument(inner->toJson()).toJson(QJsonDocument::Compact));
+                else
+                    continue;
+            }
+            hash.addData(",");
+            hash.addData(*it);
+        }
+        hash.addData("]");
+        out[r] = hash.result().toHex();
+    }
+    return out;
+}
+
 int PreviewCache::cost(const SequenceSet &scene, qint64 frame)
 {
     const TimelineState *state = scene.find(scene.root);
@@ -398,6 +625,26 @@ void PreviewCache::saveIndex() const
         file.write(QJsonDocument(list).toJson(QJsonDocument::Compact));
 }
 
+void PreviewCache::rebuildValidIndexLocked()
+{
+    m_validIndex.clear();
+    m_validIndex.reserve(m_valid.size());
+    for (int i = 0; i < m_valid.size(); ++i)
+        m_validIndex.append({m_valid[i], i, m_valid[i].to});
+    std::sort(m_validIndex.begin(), m_validIndex.end(), [](const IndexedSegment &a, const IndexedSegment &b) {
+        return a.segment.from != b.segment.from ? a.segment.from < b.segment.from : a.order < b.order;
+    });
+    qint64 maxTo = std::numeric_limits<qint64>::min();
+    for (IndexedSegment &e : m_validIndex) {
+        maxTo = std::max(maxTo, e.segment.to);
+        e.maxTo = maxTo;
+    }
+    if (const TimelineState *state = m_scene.find(m_scene.root)) {
+        m_validFpsNum = std::max(1, state->fpsNum);
+        m_validFpsDen = std::max(1, state->fpsDen);
+    }
+}
+
 void PreviewCache::revalidate()
 {
     m_revalidateTimer->stop();
@@ -413,14 +660,23 @@ void PreviewCache::revalidate()
         m_mtimesClock.restart();
     }
     sweepMissing();
-    for (const Segment &segment : std::as_const(m_all))
-        if (signature(m_scene, segment.from, segment.to, &m_mtimes) == segment.signature)
-            valid.append(segment);
+    if (!m_all.isEmpty()) {
+        QVector<QPair<qint64, qint64>> ranges;
+        ranges.reserve(m_all.size());
+        for (const Segment &segment : std::as_const(m_all))
+            ranges.append({segment.from, segment.to});
+        const QVector<QByteArray> sigs = signatures(m_scene, ranges, &m_mtimes);
+        valid.reserve(m_all.size());
+        for (int i = 0; i < m_all.size(); ++i)
+            if (sigs[i] == m_all[i].signature)
+                valid.append(m_all[i]);
+    }
     {
         QMutexLocker lock(&m_mutex);
         m_valid = valid;
         m_validRoot = m_scene.root;
         m_validFresh = true;
+        rebuildValidIndexLocked();
     }
     m_barDirty = true;
     // Started by the first edit of a burst and not restarted by the rest:
@@ -462,6 +718,7 @@ void PreviewCache::sweepMissing()
             {
                 QMutexLocker lock(&self->m_mutex);
                 self->m_valid.removeIf([&](const Segment &segment) { return gone.contains(segment.path); });
+                self->rebuildValidIndexLocked();
             }
             self->m_barDirty = true;
             if (!self->m_barTimer->isActive())
@@ -563,18 +820,23 @@ QVariantList PreviewCache::renderBar() const
 bool PreviewCache::lookup(int root, qint64 frame, QString *path, qint64 *us) const
 {
     QMutexLocker lock(&m_mutex);
-    if (root != m_validRoot || !m_validFresh)
+    if (root != m_validRoot || !m_validFresh || m_validIndex.isEmpty())
         return false;
-    for (const Segment &segment : m_valid)
-        if (frame >= segment.from && frame < segment.to) {
-            const TimelineState *state = m_scene.find(m_scene.root);
-            if (!state)
-                return false;
-            *path = segment.path;
-            *us = state->framesToUs(frame - segment.from);
-            return true;
-        }
-    return false;
+    // O(log N) binary search + prefix maxTo walk preserving original m_valid order (#122).
+    const auto up = std::upper_bound(m_validIndex.cbegin(), m_validIndex.cend(), frame,
+                                     [](qint64 f, const IndexedSegment &e) { return f < e.segment.from; });
+    const IndexedSegment *best = nullptr;
+    for (int i = int(up - m_validIndex.cbegin()) - 1; i >= 0 && m_validIndex[i].maxTo > frame; --i) {
+        const IndexedSegment &cand = m_validIndex[i];
+        if (frame >= cand.segment.from && frame < cand.segment.to)
+            if (!best || cand.order < best->order)
+                best = &cand;
+    }
+    if (!best)
+        return false;
+    *path = best->segment.path;
+    *us = (frame - best->segment.from) * 1'000'000 * m_validFpsDen / m_validFpsNum;
+    return true;
 }
 
 bool PreviewCache::previewFor(const SequenceSet &scene, qint64 from, qint64 to, QString *path, double *startSeconds) const
@@ -765,6 +1027,7 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                     {
                         QMutexLocker lock(&self->m_mutex);
                         self->m_valid.append({run.from, run.to, key, path});
+                        self->rebuildValidIndexLocked();
                     }
                     self->m_barDirty = true;
                     if (!self->m_barTimer->isActive())
