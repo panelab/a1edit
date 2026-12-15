@@ -1,0 +1,18 @@
+[
+ { "wait": 500 },
+ { "eval": "timeline.clearSelection(); Ui.showPanel('properties'); const id = timeline.addTitle(30, 'Hello', 60); timeline.selectIds([id]); program.seek(45); true" },
+ { "wait": 200 },
+ { "eval": "Ui.transitionClipboard = { find: (name) => (function f(o) { if (!o) return null; if (o.objectName === name) return o; for (const c of Array.from(o.children || [])) { const r = f(c); if (r) return r } return null })(win.contentItem) }; timeline.clearSelection(); const f = Ui.transitionClipboard.find('propertiesLayerName'); const id = timeline.topVideoClipAt(45); timeline.selectIds([id]); true" },
+ { "wait": 200 },
+ { "eval": "const f = Ui.transitionClipboard.find('propertiesLayerName'); f.text = 'a key'; f.forceActiveFocus(); timeline.clearSelection(); true" },
+ { "wait": 100 },
+ { "check": "win.textInputFocused === true && timeline.selection.length === 0", "note": "text field has focus and timeline has no selection" },
+ { "key": "Ctrl+A" },
+ { "wait": 100 },
+ { "check": "timeline.selection.length === 0", "note": "#78: Ctrl+A in a text field does not select timeline clips" },
+ { "eval": "const f = Ui.transitionClipboard.find('propertiesLayerName'); f.focus = false; Ui.activePanel = 'timeline'; program.seek(15); program.play(); true" },
+ { "wait": 150 },
+ { "eval": "const before = timeline.markers.length; Ui.run('markers.add'); Ui.transitionClipboard.markerAdded = timeline.markers.length > before; program.pause(); true" },
+ { "check": "Ui.transitionClipboard.markerAdded === true", "note": "#72: Add Marker works during playback" },
+ { "quit": 0 }
+]

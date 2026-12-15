@@ -3567,6 +3567,8 @@ Item {
             readonly property real lineHeight: area.font.pixelSize * 1.35
             implicitHeight: Math.min(area.contentHeight + area.topPadding + area.bottomPadding, lineHeight * 8 + 12)
             clip: true
+            // Prevent ScrollView's internal Flickable from stealing mouse drags when selecting text (#77).
+            Component.onCompleted: if (contentItem && contentItem.interactive !== undefined) contentItem.interactive = false
             TextArea {
                 id: area
                 // The app's own context menu, not Qt's default (Ui.openTextMenu).
@@ -3579,6 +3581,7 @@ Item {
                 font.pixelSize: Style.body
                 wrapMode: TextArea.Wrap
                 selectByMouse: true
+                persistentSelection: true
                 placeholderText: qsTr("Type the text here")
                 placeholderTextColor: Style.textFaint
                 background: Rectangle { color: Style.field; border.color: area.activeFocus ? Style.focus : Style.fieldBorder; radius: Style.radius }

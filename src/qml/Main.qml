@@ -1464,8 +1464,8 @@ ApplicationWindow {
               enabled: () => Ui.activePanel === "timeline" && (timeline.selection.length > 0 || Ui.selectedEdits.length > 0),
               run: () => timelinePanel.startOffset("-") },
             { id: "markers.add", label: qsTr("Add Marker"), category: qsTr("Markers"), keys: ["M"], run: () => {
-                // In the Source Monitor, a marker on the clip's media.
-                if (Ui.activePanel === "source") {
+                // In the Source Monitor with loaded media, add a source marker.
+                if (Ui.activePanel === "source" && session.sourcePath !== "") {
                     session.addSourceMarker()
                     return
                 }
@@ -1475,16 +1475,28 @@ ApplicationWindow {
                 if (Ui.activePanel === "timeline" && timeline.selection.length > 0) {
                     const under = timeline.selection.filter(id => { const c = timeline.clip(id); return c && program.position >= c.start && program.position < c.start + c.length })
                     if (under.length > 0) {
+                        let added = 0
                         timeline.beginGesture()
                         for (const id of under)
-                            timeline.addClipMarker(id, program.position)
+                            if (timeline.addClipMarker(id, program.position))
+                                added++
                         timeline.endGesture()
+                        if (added === 0)
+                            toast.show(qsTr("Clip marker already at %1").arg(timeline.timecode(program.position)))
                         return
                     }
                 }
-                // M on an existing marker opens it, as pressing M twice does in Premiere.
-                if (timeline.markerIndexAt(program.position) >= 0) Ui.editMarker(program.position)
-                else timeline.addMarker(program.position)
+                // M on an existing marker opens it when paused, as pressing M
+                // twice does in Premiere; while playing, toast instead of
+                // popping a modal dialog mid-playback.
+                if (timeline.markerIndexAt(program.position) >= 0) {
+                    if (program.playing)
+                        toast.show(qsTr("Marker already at %1").arg(timeline.timecode(program.position)))
+                    else
+                        Ui.editMarker(program.position)
+                } else {
+                    timeline.addMarker(program.position)
+                }
             } },
             { id: "markers.edit", label: qsTr("Edit Marker…"), category: qsTr("Markers"), keys: [], enabled: () => timeline.markerIndexAt(program.position) >= 0, run: () => Ui.editMarker(program.position) },
             // The markers picked on the ruler (one undo step), else the one at the playhead.
@@ -2086,6 +2098,11 @@ ApplicationWindow {
     // its arrows, Enter and Escape, as a native one does: one shared gate,
     // so each Shortcut depends on a single property rather than four.
     readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    // While a text input has keyboard focus, editing/timeline shortcuts
+    // (Ctrl+A, Ctrl+C/X/V/Z, Delete, Backspace, Space, J/K/L/M/I/O, etc.)
+    // belong exclusively to the text field (#78).
+    readonly property bool textInputFocused: win.activeFocusItem !== null
+                                             && (win.activeFocusItem instanceof TextInput || win.activeFocusItem instanceof TextEdit)
     KeyedListModel {
         id: shortcutModel
         keyProperty: "key"
@@ -2102,9 +2119,10 @@ ApplicationWindow {
             // path) and Escape (drop it): two live shortcuts on one key fire
             // neither. Only those three keys read penDrawing.
             readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
+            readonly property bool keepInText: modelData.id === "file.save" || modelData.id === "file.saveAs" || modelData.id === "file.quit"
             sequence: modelData.sequence
             context: Qt.ApplicationShortcut
-            enabled: win.shortcutsLive && (!penKey || !Ui.penDrawing)
+            enabled: win.shortcutsLive && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2145,6 +2163,8 @@ ApplicationWindow {
             voiceOver.armedTrack = first.index
     }
     function runShortcut(id, sequence) {
+        if (win.textInputFocused && id !== "file.save" && id !== "file.saveAs" && id !== "file.quit")
+            return
         lastShortcut = id
         // Recording line by line: Return keeps the line and stops, Escape
         // throws it away and stops, Backspace records it again.
@@ -2339,8 +2359,14 @@ ApplicationWindow {
     Connections {
         target: program
         enabled: Ui.selectionFollowsPlayhead
-        // In a gap nothing is under the playhead, so nothing stays picked.
-        function onPositionChanged() { if (!timeline.selectAtPlayhead(program.position)) timeline.clearSelection() }
+        // Don't wipe the user's pick or gap menu while a menu is open or a
+        // drag/trim is in progress (#59, #63).
+        function onPositionChanged() {
+            if (Ui.openMenus > 0 || timelinePanel.dragMode !== "")
+                return
+            if (!timeline.selectAtPlayhead(program.position))
+                timeline.clearSelection()
+        }
     }
     // Select All where the work is, as in Premiere: every keyframe of the
     // clip Effect Controls shows; on the timeline, with keyframes of a
@@ -2379,8 +2405,8 @@ ApplicationWindow {
     }
     Connections {
         target: timeline
-        function onSelectionChanged() { if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []; if (timeline.selection.length > 0) Ui.selectedGap = null }
-        function onStateChanged() { Ui.selectedGap = null }
+        function onSelectionChanged() { if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []; if (timeline.selection.length > 0 && Ui.openMenus === 0) Ui.selectedGap = null }
+        function onStateChanged() { if (Ui.openMenus === 0) Ui.selectedGap = null }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
     Connections {

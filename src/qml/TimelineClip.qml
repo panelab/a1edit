@@ -145,8 +145,10 @@ Item {
     // in view (each resize ran through every child of all 2,000 clips of a
     // long sequence, and each re-checked its bounds). A clip being dragged
     // or trimmed checks its shown place itself.
+    // Keep dragged/trimmed clips parented even if playback scrolls or a drag
+    // crosses the cull margin, so the mouse grab is never cancelled mid-edit.
     readonly property bool near: inGroup || trimming
-                                 ? shownStart * panel.ppf + Math.max(2, shownLength * panel.ppf) >= panel.cullLeft && shownStart * panel.ppf <= panel.cullRight
+                                 ? true
                                  : inView && panel.rowsShown.charAt(row) !== "0"
     x: near ? shownStart * panel.ppf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
@@ -852,10 +854,6 @@ Item {
             move({ x: q.x, y: q.y, modifiers: lastModifiers })
         }
         onPositionChanged: (event) => {
-            // The edit point lies `overhang` in from the head edge's left,
-            // `inner` in from the tail edge's.
-            if (!pressed)
-                outside = head ? event.x < overhang : event.x > inner
             move(event)
         }
         function move(event) {
@@ -1886,10 +1884,6 @@ Item {
             move({ x: q.x, y: q.y, modifiers: 0 })
         }
         onPositionChanged: (event) => {
-            // The edit point lies `overhang` in from the head edge's left,
-            // `inner` in from the tail edge's.
-            if (!pressed)
-                outside = head ? event.x < overhang : event.x > inner
             move(event)
         }
         function move(event) {

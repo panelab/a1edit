@@ -42,6 +42,14 @@ public:
             view->m_scopeStamp = view->m_frameStamp;
         const qreal dpr = view->window() ? view->window()->effectiveDevicePixelRatio() : 1.0;
         const QRectF rect = view->frameRect();
+        m_dpr = dpr;
+        m_zoom = view->zoom();
+        const double fw = (view->player() ? view->player()->frameWidth() : 16) * view->pixelAspect();
+        const double fh = view->player() ? view->player()->frameHeight() : 9;
+        m_frameAspect = fw / std::max(1.0, fh);
+        m_showSafeMargins = view->showSafeMargins();
+        m_actionSafe = view->m_actionSafe;
+        m_titleSafe = view->m_titleSafe;
         m_viewport = QRectF(rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr);
         m_frame = ProgramView::forDisplay(view->m_frame, view->m_displayMode, view->m_transparencyGrid,
                                           m_viewport.size().toSize().boundedTo(QSize(2048, 2048)), float(view->m_displayGamma), view->m_displayField);
@@ -50,20 +58,22 @@ public:
                                             0, // the frame's own shape: the view fills the frame
                                             view->m_vrLayout == "overUnder" ? 1 : view->m_vrLayout == "sideBySide" ? 2 : 0);
         m_displayGamma = view->m_displayMode == "alpha" ? 1.0f : float(view->m_displayGamma);
+        rebuildOverlays(m_viewport);
+    }
+
+    void rebuildOverlays(const QRectF &vp)
+    {
         m_overlays.clear();
-        if (view->showSafeMargins()) {
-            // Project Settings > Action and Title Safe Areas: the percent of
-            // the frame each margin takes, split between the two sides.
-            for (const QSizeF percent : {view->m_actionSafe, view->m_titleSafe}) {
-                const double ix = qBound(0.0, percent.width(), 90.0) / 200.0, iy = qBound(0.0, percent.height(), 90.0) / 200.0;
-                const QRectF r = m_viewport.adjusted(m_viewport.width() * ix, m_viewport.height() * iy,
-                                                     -m_viewport.width() * ix, -m_viewport.height() * iy);
-                const QColor color(255, 255, 255, 120);
-                m_overlays.append({QRectF(r.left(), r.top(), r.width(), dpr), color});
-                m_overlays.append({QRectF(r.left(), r.bottom(), r.width(), dpr), color});
-                m_overlays.append({QRectF(r.left(), r.top(), dpr, r.height()), color});
-                m_overlays.append({QRectF(r.right(), r.top(), dpr, r.height()), color});
-            }
+        if (!m_showSafeMargins || vp.isEmpty())
+            return;
+        for (const QSizeF percent : {m_actionSafe, m_titleSafe}) {
+            const double ix = qBound(0.0, percent.width(), 90.0) / 200.0, iy = qBound(0.0, percent.height(), 90.0) / 200.0;
+            const QRectF r = vp.adjusted(vp.width() * ix, vp.height() * iy, -vp.width() * ix, -vp.height() * iy);
+            const QColor color(255, 255, 255, 120);
+            m_overlays.append({QRectF(r.left(), r.top(), r.width(), m_dpr), color});
+            m_overlays.append({QRectF(r.left(), r.bottom(), r.width(), m_dpr), color});
+            m_overlays.append({QRectF(r.left(), r.top(), m_dpr, r.height()), color});
+            m_overlays.append({QRectF(r.right(), r.top(), m_dpr, r.height()), color});
         }
     }
 
@@ -102,6 +112,25 @@ public:
             // An HDR sequence's scopes read its signal, not the SDR the
             // monitor shows (A1 144).
             m_renderer->setKeepWorking(scopesDue && m_frame.working > 0);
+            // In Fit mode (zoom <= 0), always fit the picture inside the actual
+            // render target pixel dimensions so a fast window/panel resize or
+            // HiDPI transition can never leave the frame overflowing (#87).
+            if (m_zoom <= 0.0 && renderTarget()) {
+                const QSize rt = renderTarget()->pixelSize();
+                if (rt.width() > 0 && rt.height() > 0 && m_frameAspect > 0.0) {
+                    const double rw = rt.width(), rh = rt.height();
+                    double vw = rw, vh = rw / m_frameAspect;
+                    if (vh > rh) {
+                        vh = rh;
+                        vw = rh * m_frameAspect;
+                    }
+                    const QRectF fitted((rw - vw) * 0.5, (rh - vh) * 0.5, vw, vh);
+                    if (fitted != m_viewport) {
+                        m_viewport = fitted;
+                        rebuildOverlays(m_viewport);
+                    }
+                }
+            }
             m_renderer->render(cb, renderTarget(), m_frame, m_viewport, QColor("#0b0b0b"), m_overlays);
             // A first start is over after the second frame: the renderer
             // makes a transition's pipelines there, the longest compile.
@@ -214,6 +243,12 @@ private:
     FrameLayers m_frame;
     QRectF m_viewport;
     QVector<GpuRenderer::Overlay> m_overlays;
+    qreal m_dpr = 1.0;
+    double m_zoom = 0.0;
+    double m_frameAspect = 16.0 / 9.0;
+    bool m_showSafeMargins = false;
+    QSizeF m_actionSafe{10, 10};
+    QSizeF m_titleSafe{20, 20};
     bool m_feedScopes = false;
     float m_displayGamma = 1.0f;
     QElapsedTimer m_scopeClock;
@@ -696,6 +731,8 @@ void ProgramView::setZoom(double zoom)
     if (qFuzzyCompare(zoom, m_zoom))
         return;
     m_zoom = zoom;
+    if (m_zoom <= 0.0)
+        m_pan = {};
     // As a panel resize: the GPU scales the frame it has while the wheel or
     // pinch keeps going, and the player decodes at the new size once it
     // settles (each step re-rendered and dropped the prefetched frames).
@@ -739,6 +776,8 @@ void ProgramView::pushViewSize()
 void ProgramView::geometryChange(const QRectF &next, const QRectF &old)
 {
     QQuickRhiItem::geometryChange(next, old);
+    if (m_zoom <= 0.0)
+        m_pan = {};
     if (m_picture)
         m_picture->setSize(next.size());
     m_resize.start();
@@ -749,8 +788,11 @@ void ProgramView::geometryChange(const QRectF &next, const QRectF &old)
 void ProgramView::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickRhiItem::itemChange(change, value);
-    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange)
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) {
         pushViewSize();
+        emit frameRectChanged();
+        refresh();
+    }
     if (change == ItemVisibleHasChanged || change == ItemSceneChange)
         flattenLater();
 }
