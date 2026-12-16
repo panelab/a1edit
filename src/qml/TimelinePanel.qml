@@ -65,6 +65,8 @@ Item {
         zooming = true
         zoomRest.restart()
     }
+    property real dragExtraWidth: 0
+    onDragModeChanged: if (dragMode === "") dragExtraWidth = 0
     // A zoom is running (the scale changed in the last 150 ms): clips keep
     // drawings that only stretch (keyframe lines) until it rests.
     property bool zooming: false
@@ -308,15 +310,18 @@ Item {
         running: tl.dragMode !== "" && tl.dragRefresh !== null
         onTriggered: {
             const p = lanes.mapFromItem(null, tl.dragScenePoint.x, tl.dragScenePoint.y)
-            const edge = 30
+            const edge = 44
             let step = 0
             if (p.x < edge && lanes.contentX > 0)
-                step = -Math.max(2, (edge - p.x) / 2)
-            else if (p.x > lanes.width - edge && p.x <= lanes.width + 200)
-                step = Math.max(2, (p.x - lanes.width + edge) / 2)
+                step = -Math.max(2, (edge - p.x) * 0.6)
+            else if (p.x > lanes.width - edge && p.x <= lanes.width + 240)
+                step = Math.max(2, (p.x - lanes.width + edge) * 0.6)
             if (step === 0)
                 return
             const before = lanes.contentX
+            // Extend scrollable tail dynamically while dragging past the sequence end (#66).
+            if (step > 0 && lanes.contentX + step > tl.maxContentX())
+                tl.dragExtraWidth += step * 2
             lanes.contentX = Math.max(0, Math.min(tl.maxContentX(), lanes.contentX + step))
             if (lanes.contentX !== before && tl.dragRefresh)
                 tl.dragRefresh()
@@ -1462,7 +1467,8 @@ Item {
                     clip: true
                     interactive: false
                     boundsBehavior: Flickable.StopAtBounds
-                    contentWidth: Math.max(width, (timeline.duration + Math.max(300, timeline.fps * 60)) * tl.ppf)
+                    // Always keep a full screen + 60 s of editable tail past the last clip or playhead (#66, #67).
+                    contentWidth: Math.max(width, (Math.max(timeline.duration, program.position) + Math.max(300, timeline.fps * 60)) * tl.ppf + width + tl.dragExtraWidth)
                     // The halves scroll the rows; the view itself only goes across.
                     contentHeight: height
 

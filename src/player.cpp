@@ -341,10 +341,9 @@ void Player::setScene(const SequenceSet &scene)
         m_trackLevelsStale = true;
         emit levelsChanged(); // the Audio Meters show six bars or two
     }
-    // Running on (a take recording past the end), the playhead stays where
-    // it is when a line lands: pulled back to the end, the next line began
-    // there and the clock stalled.
-    if (!m_runOn && m_position > m_state.duration())
+    // Running on (or Program Monitor allowPastEnd, #67), the playhead stays where
+    // it is instead of being pulled back to the end of the last clip.
+    if (!m_runOn && !m_allowPastEnd && m_position > m_state.duration())
         seek(m_state.duration());
     if (m_playing && m_feed && m_audioLive) {
         armLoop();
@@ -976,9 +975,11 @@ void Player::renderLoop()
 void Player::seek(qint64 frame)
 {
     m_previewFrame = -1;
-    // Running on, the playhead can be past the end (Redo Line goes back to
-    // where a line began, beyond what has landed so far).
-    frame = m_runOn ? qMax<qint64>(0, frame) : qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
+    // Running on or Program Monitor (#67), the playhead can go past the sequence end
+    // (capped safely at +1 hour past duration so empty timeline tail stays editable).
+    const qint64 pastLimit = m_state.duration() + qMax<qint64>(300, qRound64(m_state.fps() * 3600.0));
+    frame = (m_runOn || m_allowPastEnd) ? qBound<qint64>(0, frame, pastLimit)
+                                        : qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
     if (m_playing) {
         m_position = frame;
         startPlayback();
