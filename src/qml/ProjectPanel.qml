@@ -1595,82 +1595,107 @@ Item {
         }
 
         Rectangle {
+            id: projectBottomBar
+            readonly property bool twoRow: width < (bin.listMode ? 245 : 330)
             Layout.fillWidth: true
-            Layout.preferredHeight: 30
+            Layout.preferredHeight: twoRow ? 58 : 30
             color: Style.header
-            // Premiere's bin bar: the write lock (a green pencil while the
-            // project can be edited), the three views as a set, the size
-            // slider, then sort, automate, new bin, new item and clear.
-            RowLayout {
+            // Premiere's bin bar: on narrow docks (#110), keep the view
+            // selector & size slider on row 1 and wrap actions cleanly onto
+            // row 2 so Import, New Bin, New Item and Clear stay reachable.
+            ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 6
                 anchors.rightMargin: 6
-                spacing: 1
-                IconButton {
-                    objectName: "projectLock"
-                    // Green pen: writable. Lock: read-only (red when another
-                    // editor holds the project, with their name).
-                    readonly property bool lockedByOther: projectLock.lockedBy !== ""
-                    icon: bin.readOnly ? "lock" : "pencil"
-                    iconSize: 15
-                    tint: !bin.readOnly ? Style.ok : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
-                    tip: lockedByOther ? qsTr("Locked by %1: read-only until they close it").arg(projectLock.lockedBy)
-                         : bin.readOnly ? qsTr("The project is read-only; click to make it writable")
-                         : projectLock.enabled ? qsTr("Open Read/Write as %1; click to make it read-only and let others edit it").arg(projectLock.userName)
-                         : qsTr("The project is writable; click to make it read-only")
-                    onClicked: bin.command("readOnly")
-                }
-                Item { width: 4; height: 1 }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); shortcut: Ui.keyText("project.listView"); checked: bin.listMode; onClicked: bin.viewMode = "list" }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); shortcut: Ui.keyText("project.iconView"); checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
-                IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; objectName: "freeformButton"; icon: "freeform"; iconSize: 15; tip: qsTr("Freeform View"); checked: bin.freeformMode; onClicked: bin.viewMode = "freeform" }
-                Item { width: 4; height: 1 }
-                PSlider {
-                    filled: false
-                    handleSize: 11
-                    Layout.preferredWidth: 84
-                    Accessible.name: qsTr("Thumbnail size")
-                    PTip { visible: parent.hovered; text: qsTr("Thumbnail size") }
-                    visible: !bin.listMode
-                    from: bin.freeformMode ? 60 : 100
-                    to: bin.freeformMode ? 400 : 280
-                    // Freeform's clip size belongs to the project, as its layout does.
-                    value: bin.freeformMode ? mediaPool.freeformTileSize : bin.tileWidth
-                    onMoved: bin.freeformMode ? mediaPool.freeformTileSize = value : bin.tileWidth = value
-                }
-                IconButton {
-                    visible: bin.freeformMode
-                    icon: "settings"
-                    tip: qsTr("Freeform View Options")
-                    onClicked: freeformMenu.popup(this, 0, -freeformMenu.implicitHeight)
-                }
-                IconButton {
-                    visible: bin.viewMode === "icon"
-                    icon: "sortIcon"
-                    iconSize: 15
-                    tip: qsTr("Sort Icons")
-                    onClicked: sortIconsMenu.popup(this, 0, -sortIconsMenu.implicitHeight)
-                }
-                Item { Layout.fillWidth: true }
-                IconButton { icon: "automate"; iconSize: 15; tip: qsTr("Automate to Sequence"); enabled: Ui.commandEnabled("project.automate"); onClicked: Ui.run("project.automate") }
-                IconButton { icon: "newBin"; iconSize: 15; tip: qsTr("New Bin"); shortcut: Ui.keyText("project.newBin"); onClicked: bin.newBin() }
-                IconButton { icon: "import"; iconSize: 15; tip: qsTr("Import"); shortcut: Ui.keyText("file.import"); onClicked: Ui.run("file.import") }
-                IconButton { icon: "newItem"; iconSize: 15; tip: qsTr("New Item"); onClicked: newItemMenu.popup(this, 0, -newItemMenu.implicitHeight) }
-                // Clear; items and bins dragged onto it are cleared too, as
-                // on Premiere's trash can (it lights while one is over it).
-                IconButton {
-                    objectName: "projectTrash"
-                    icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: Ui.keyText("edit.clear")
-                    enabled: bin.selected.length > 0 || Ui.dragMedia !== null
-                    checked: trashDrop.containsDrag
-                    onClicked: Ui.run("project.removeItem")
-                    DropArea {
-                        id: trashDrop
-                        objectName: "projectTrashDrop"
-                        anchors { fill: parent; margins: -4 }
-                        keys: ["a1edit/media", "a1edit/bin"]
-                        onDropped: bin.dropOnTrash()
+                spacing: 0
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 30
+                    spacing: 1
+                    IconButton {
+                        objectName: "projectLock"
+                        readonly property bool lockedByOther: projectLock.lockedBy !== ""
+                        icon: bin.readOnly ? "lock" : "pencil"
+                        iconSize: 15
+                        tint: !bin.readOnly ? Style.ok : lockedByOther || view.readOnly === true ? Style.danger : Style.textDim
+                        tip: lockedByOther ? qsTr("Locked by %1: read-only until they close it").arg(projectLock.lockedBy)
+                             : bin.readOnly ? qsTr("The project is read-only; click to make it writable")
+                             : projectLock.enabled ? qsTr("Open Read/Write as %1; click to make it read-only and let others edit it").arg(projectLock.userName)
+                             : qsTr("The project is writable; click to make it read-only")
+                        onClicked: bin.command("readOnly")
                     }
+                    Item { width: 4; height: 1 }
+                    IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "listView"; iconSize: 15; tip: qsTr("List View"); shortcut: Ui.keyText("project.listView"); checked: bin.listMode; onClicked: bin.viewMode = "list" }
+                    IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; icon: "iconView"; iconSize: 15; tip: qsTr("Icon View"); shortcut: Ui.keyText("project.iconView"); checked: bin.viewMode === "icon"; onClicked: bin.viewMode = "icon" }
+                    IconButton { segment: true; implicitWidth: 24; implicitHeight: 22; objectName: "freeformButton"; icon: "freeform"; iconSize: 15; tip: qsTr("Freeform View"); checked: bin.freeformMode; onClicked: bin.viewMode = "freeform" }
+                    Item { width: 4; height: 1 }
+                    PSlider {
+                        filled: false
+                        handleSize: 11
+                        Layout.preferredWidth: projectBottomBar.twoRow ? Math.max(48, Math.min(84, projectBottomBar.width - 150)) : 84
+                        Accessible.name: qsTr("Thumbnail size")
+                        PTip { visible: parent.hovered; text: qsTr("Thumbnail size") }
+                        visible: !bin.listMode
+                        from: bin.freeformMode ? 60 : 100
+                        to: bin.freeformMode ? 400 : 280
+                        // Freeform's clip size belongs to the project, as its layout does.
+                        value: bin.freeformMode ? mediaPool.freeformTileSize : bin.tileWidth
+                        onMoved: bin.freeformMode ? mediaPool.freeformTileSize = value : bin.tileWidth = value
+                    }
+                    IconButton {
+                        visible: bin.freeformMode
+                        icon: "settings"
+                        tip: qsTr("Freeform View Options")
+                        onClicked: freeformMenu.popup(this, 0, -freeformMenu.implicitHeight)
+                    }
+                    IconButton {
+                        visible: bin.viewMode === "icon"
+                        icon: "sortIcon"
+                        iconSize: 15
+                        tip: qsTr("Sort Icons")
+                        onClicked: sortIconsMenu.popup(this, 0, -sortIconsMenu.implicitHeight)
+                    }
+                    Item { Layout.fillWidth: true }
+                    RowLayout {
+                        id: actionButtons
+                        spacing: 1
+                        parent: projectBottomBar.twoRow ? secondRowSlot : firstRowSlot
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        IconButton { icon: "automate"; iconSize: 15; tip: qsTr("Automate to Sequence"); enabled: Ui.commandEnabled("project.automate"); onClicked: Ui.run("project.automate") }
+                        IconButton { icon: "newBin"; iconSize: 15; tip: qsTr("New Bin"); shortcut: Ui.keyText("project.newBin"); onClicked: bin.newBin() }
+                        IconButton { icon: "import"; iconSize: 15; tip: qsTr("Import"); shortcut: Ui.keyText("file.import"); onClicked: Ui.run("file.import") }
+                        IconButton { icon: "newItem"; iconSize: 15; tip: qsTr("New Item"); onClicked: newItemMenu.popup(this, 0, -newItemMenu.implicitHeight) }
+                        // Clear; items and bins dragged onto it are cleared too, as
+                        // on Premiere's trash can (it lights while one is over it).
+                        IconButton {
+                            objectName: "projectTrash"
+                            icon: "trashOutline"; iconSize: 15; tip: qsTr("Clear"); shortcut: Ui.keyText("edit.clear")
+                            enabled: bin.selected.length > 0 || Ui.dragMedia !== null
+                            checked: trashDrop.containsDrag
+                            onClicked: Ui.run("project.removeItem")
+                            DropArea {
+                                id: trashDrop
+                                objectName: "projectTrashDrop"
+                                enabled: true
+                                anchors { fill: parent; margins: -6 }
+                                keys: ["a1edit/media", "a1edit/bin"]
+                                onDropped: (drop) => { drop.accept(); bin.dropOnTrash() }
+                            }
+                        }
+                    }
+                    Item {
+                        id: firstRowSlot
+                        visible: !projectBottomBar.twoRow
+                        Layout.preferredWidth: visible ? actionButtons.implicitWidth : 0
+                        Layout.preferredHeight: 28
+                    }
+                }
+                Item {
+                    id: secondRowSlot
+                    visible: projectBottomBar.twoRow
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? 28 : 0
                 }
             }
         }
@@ -1782,7 +1807,7 @@ Item {
         }
         onCanceled: {
             if (outside)
-                Ui.endMediaDrag()
+                Ui.cancelMediaDrag()
             canvas.cancelMove()
             moved = outside = false
         }

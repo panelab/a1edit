@@ -1359,4 +1359,10 @@ QtObject {
         dragMedia = null
         dropPreview = false
     }
+    function cancelMediaDrag() {
+        if (dragProxy)
+            dragProxy.Drag.active = false
+        dragMedia = null
+        dropPreview = false
+    }
 }
