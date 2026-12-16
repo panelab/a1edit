@@ -22,10 +22,7 @@ Item {
             return lastTarget
         timeline.historyIndex
         program.position
-        for (const id of timeline.selection)
-            if (timeline.clipIsVideo(id))
-                return id
-        return timeline.topVideoClipAt(program.position)
+        return timeline.firstSelectedVideo || timeline.topVideoClipAt(program.position)
     }
     property int lastTarget: 0
     property var target: ({})
