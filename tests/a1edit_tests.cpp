@@ -32658,6 +32658,17 @@ private slots:
         QVERIFY(Player::shouldRebuildOutput({}, bt, spk, {spk}));
     }
 
+    // The quit flag background workers check (#62, #89).
+    void shutdownFlagStopsBackgroundWork()
+    {
+        resetShutdown();
+        QVERIFY(!shuttingDown());
+        requestShutdown();
+        QVERIFY(shuttingDown());
+        resetShutdown();
+        QVERIFY(!shuttingDown());
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
