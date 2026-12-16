@@ -1378,6 +1378,8 @@ public:
     Q_INVOKABLE bool groupSelection(bool grouped);
     Q_INVOKABLE bool selectionGrouped() const;
     Q_INVOKABLE bool closeGaps();
+    // #68: close every empty gap on one track in one undo step.
+    Q_INVOKABLE bool closeGapsOnTrack(int track);
     Q_INVOKABLE qint64 nextGap(qint64 frame) const;
     Q_INVOKABLE qint64 previousGap(qint64 frame) const;
     // Go to Gap > Next/Previous in Track: the next start of an empty span on

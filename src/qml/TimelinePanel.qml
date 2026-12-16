@@ -2889,6 +2889,7 @@ Item {
                     timeline.rippleDeleteGap(gap.track, gap.start)
             }
         }
+        PMenuItem { command: "sequence.closeGap" }
     }
     PMenu {
         id: laneMenu
@@ -2897,6 +2898,11 @@ Item {
         PMenuItem {
             text: qsTr("Ripple Delete")
             onTriggered: timeline.rippleDeleteGap(laneMenu.targetTrack >= 0 ? laneMenu.targetTrack : tl.menuTrack, laneMenu.targetTrack >= 0 ? laneMenu.targetFrame : tl.menuFrame)
+        }
+        PMenuItem { command: "sequence.closeGap" }
+        PMenuItem {
+            text: qsTr("Close Gaps on This Track")
+            onTriggered: timeline.closeGapsOnTrack(laneMenu.targetTrack >= 0 ? laneMenu.targetTrack : tl.menuTrack)
         }
         PMenuItem {
             text: qsTr("Paste")
