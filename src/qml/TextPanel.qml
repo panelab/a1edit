@@ -207,11 +207,33 @@ Item {
         // Speaker filter: "" every speaker, else one speaker's key.
         property string speakerFilter: ""
         readonly property var speakerList: { transcriptView.stamp; transcriber.revision; return transcriptView.live ? transcriptTools.speakers() : [] }
-        readonly property var shown: lines.filter(l => (search.text === "" || l.text.toLowerCase().includes(search.text.toLowerCase()))
-                                                        && (speakerFilter === "" || String(l.speaker || 1) === speakerFilter)
-                                                        && (filter === "" || (filter === "fillers" ? (l.words || []).some(w => w.filler)
-                                                                             : filter === "censored" ? (l.words || []).some(w => censorStarts[w.start] === true)
-                                                                             : filter === "takes" ? (l.words || []).some(w => inTake(w.start)) : hasPause(l))))
+        // Pre-normalize lowercase line text once per line load and hoist query (#103).
+        readonly property var lowerLines: lines.map(l => String(l.text || "").toLowerCase())
+        readonly property var shown: {
+            const needle = search.text.toLowerCase()
+            const hasNeedle = needle !== ""
+            const spk = speakerFilter
+            const flt = filter
+            const lc = lowerLines
+            const out = []
+            for (let i = 0; i < lines.length; ++i) {
+                const l = lines[i]
+                if (hasNeedle && !lc[i].includes(needle))
+                    continue
+                if (spk !== "" && String(l.speaker || 1) !== spk)
+                    continue
+                if (flt !== "") {
+                    const words = l.words || []
+                    const ok = flt === "fillers" ? words.some(w => w.filler)
+                             : flt === "censored" ? words.some(w => censorStarts[w.start] === true)
+                             : flt === "takes" ? words.some(w => inTake(w.start)) : hasPause(l)
+                    if (!ok)
+                        continue
+                }
+                out.push(l)
+            }
+            return out
+        }
         function fixWord(link) {
             const parts = link.split(":")
             const line = lines[parseInt(parts[1])]
