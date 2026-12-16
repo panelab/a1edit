@@ -32815,6 +32815,30 @@ private slots:
         tr.clearTranscript(p2);
     }
 
+    // Breaking handles while dragging them is one undo step (#88).
+    void keyHandlesBreakInOneUndoStep()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        MediaInfo m = fakeMedia("/tmp/kf.mp4", 5, true, false);
+        pool.addProbed(m, 0);
+        TimelineState st = TimelineState::makeDefault(1, 1);
+        const int cid = st.place(m, -1, -1, 0, 0, -1, false).value(0);
+        tl.reset(st);
+        tl.setParam(cid, 0, "scale", 100.0, 0);
+        tl.toggleKey(cid, 0, "scale", 0);
+        tl.setParam(cid, 0, "scale", 150.0, 30);
+        tl.setParam(cid, 0, "scale", 100.0, 60);
+        tl.setKeyInterpolation(cid, 0, "scale", 30, 5); // Continuous Bezier
+        const int h0 = tl.historyIndex();
+        QVERIFY(tl.setKeyHandles(cid, 0, "scale", 30, 1.5, 0.4, -0.5, 0.5, 2)); // Atomic break to Bezier (2)
+        QCOMPARE(tl.historyIndex(), h0 + 1);
+        const QVariantMap g = tl.paramGraph(cid, 0, "scale", 20);
+        const QVariantList keys = g.value("keys").toList();
+        QCOMPARE(keys.size(), 3);
+        QCOMPARE(keys.at(1).toMap().value("interpolation").toInt(), 2);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
