@@ -22,6 +22,7 @@ Item {
     readonly property real shownOut: dragOut >= 0 ? dragOut : outPoint
     signal scrub(real frame)
     signal rangeMoved(real inFrame, real outFrame)
+    signal revealPlayheadRequested()
 
     clip: true
 
@@ -533,5 +534,37 @@ Item {
         anchors.fill: parent
         notes: ruler.notes
         xOf: (frame) => frame * ruler.ppf - ruler.offset
+    }
+    // #80: clickable off-screen playhead pill at left/right ruler edge.
+    readonly property real playheadViewX: ruler.position * ruler.ppf - ruler.offset
+    readonly property bool playheadOffLeft: playheadViewX < -2
+    readonly property bool playheadOffRight: playheadViewX > ruler.width + 2
+    Rectangle {
+        objectName: "offscreenPlayheadPill"
+        visible: ruler.playheadOffLeft || ruler.playheadOffRight
+        anchors.verticalCenter: parent.verticalCenter
+        x: ruler.playheadOffLeft ? 4 : ruler.width - width - 4
+        width: 24
+        height: 16
+        radius: 8
+        z: 30
+        color: offPillMouse.containsMouse ? Style.accent : Qt.alpha(Style.accent, 0.82)
+        Text {
+            anchors.centerIn: parent
+            text: ruler.playheadOffLeft ? "◀" : "▶"
+            color: "white"
+            font.pixelSize: 9
+        }
+        MouseArea {
+            id: offPillMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: ruler.revealPlayheadRequested()
+        }
+        PTip {
+            visible: offPillMouse.containsMouse
+            text: qsTr("Jump to Playhead (%1)").arg(timeline.timecode(ruler.position))
+        }
     }
 }
