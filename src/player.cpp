@@ -9,6 +9,7 @@
 #include "audiofeed.h"
 #include "effects.h"
 
+#include <QClipboard>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QDir>
@@ -426,6 +427,20 @@ bool Player::saveFrame(const QString &path)
     Compositor compositor(m_options);
     const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)), 1.0);
     return Compositor::flatten(layers, QSize(m_state.width, m_state.height)).save(path);
+}
+
+bool Player::copyFrameToClipboard()
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    if (!clip)
+        return false;
+    Compositor compositor(m_options);
+    const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)), 1.0);
+    const QImage img = Compositor::flatten(layers, QSize(m_state.width, m_state.height));
+    if (img.isNull())
+        return false;
+    clip->setImage(img);
+    return true;
 }
 
 void Player::setPrefetch(int frames, double budgetGb)
