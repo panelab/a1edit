@@ -430,7 +430,27 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
     }
     size.setHeight(std::max(1, size.width() * state->height / std::max(1, state->width)));
     scene.root = sequenceId;
-    const qint64 frame = std::clamp<qint64>(state->usToFrames(us), 0, std::max<qint64>(0, state->duration() - 1));
+    if (state->clips.isEmpty()) {
+        QImage blank(size, QImage::Format_ARGB32_Premultiplied);
+        blank.fill(QColor("#2a2a2a"));
+        return blank;
+    }
+    qint64 frame = std::clamp<qint64>(state->usToFrames(us), 0, std::max<qint64>(0, state->duration() - 1));
+    // If the default poster timestamp lands on an empty gap (no video clip at `frame`),
+    // render the first visible video clip's start frame instead of solid black (#117).
+    // Genuine black frames inside a clip are preserved untouched.
+    const bool hasVideoAtFrame = std::any_of(state->clips.cbegin(), state->clips.cend(), [&](const Clip &c) {
+        return c.video && c.enabled && c.start <= frame && frame < c.end()
+               && state->validTrack(c.track) && !state->tracks[c.track].hidden;
+    });
+    if (!hasVideoAtFrame && us == 0) {
+        qint64 firstStart = std::numeric_limits<qint64>::max();
+        for (const Clip &c : state->clips)
+            if (c.video && c.enabled && state->validTrack(c.track) && !state->tracks[c.track].hidden)
+                firstStart = std::min(firstStart, c.start);
+        if (firstStart != std::numeric_limits<qint64>::max())
+            frame = firstStart;
+    }
     const double scale = double(size.width()) / std::max(1, state->width);
     Compositor compositor(RenderOptions{false});
     QImage image(size, QImage::Format_ARGB32_Premultiplied);
