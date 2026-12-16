@@ -5,7 +5,7 @@
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/Grunge & Distort').map(e => e.name).join(',') === 'Chaos,Earthquake,Flicker,Glass,Glitch,Grunge,Kaleidoscope,Liquid Distortion,TV Power,VHS Damage'", "note": "Grunge & Distort holds its ten transitions" },
  { "check": "timeline.effectCatalog().find(e => e.type === 'push').category === 'Video Transitions/Legacy' && timeline.effectCatalog().find(e => e.type === 'push').name === 'Push (Legacy)'", "note": "the replaced Push sits under Legacy" },
  { "check": "Ui.transitionName('neonWipe') === 'Neon Wipe' && Ui.videoTransitions.indexOf('shapeDissolve') >= 0", "note": "names and the Replace With list come from the app's list" },
- { "click": [  125,  546 ] },
+ { "eval": "Ui.showPanel('effects')" },
  { "wait": 300 },
  { "click": [  100,  580 ] },
  { "key": "n" },

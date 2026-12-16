@@ -299,6 +299,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineProxyBadges", false},
         {"timelineSequenceLabel", false},
         {"timelineRectified", true},
+        {"browserFavorites", QVariantList{}},
         {"timelineShowClipping", true},
         {"timelineAudioView", "waveform"}, // waveform, spectrogram, multi
         {"spectrogramScale", "log"},
