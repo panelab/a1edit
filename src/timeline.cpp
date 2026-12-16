@@ -7715,6 +7715,8 @@ bool Timeline::exportLabels(const QString &path) const
 
 bool Timeline::addMarker(qint64 frame)
 {
+    if (frame < 0)
+        frame = 0;
     if (m_state.markerAt(frame) >= 0)
         return false;
     return edit(tr("Add Marker"), [&](TimelineState &state) { state.toggleMarker(frame); });
