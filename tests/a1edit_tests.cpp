@@ -32669,6 +32669,61 @@ private slots:
         QVERIFY(!shuttingDown());
     }
 
+    // Batch signatures match one-at-a-time ones byte for byte, and are faster (#123).
+    void previewCacheBatchSignaturesMatchSingle()
+    {
+        SequenceSet scene;
+        scene.root = 1;
+        TimelineState st = TimelineState::makeDefault(2, 1);
+        st.showCaptions = true;
+        for (int i = 0; i < 400; ++i) {
+            Clip c;
+            c.id = i + 1;
+            c.kind = "media";
+            c.path = QString("/tmp/nonexistent_%1.mp4").arg(i % 20);
+            c.track = i % 2;
+            c.video = true;
+            c.start = i * 30;
+            c.duration = 28;
+            c.effects = {effects::make("motion"), effects::make("opacity")};
+            st.clips.append(c);
+        }
+        for (int i = 0; i < 120; ++i) {
+            Caption cap;
+            cap.id = i + 1;
+            cap.start = i * 90;
+            cap.duration = 60;
+            cap.text = QString("Line %1").arg(i);
+            st.captions.append(cap);
+        }
+        scene.sequences.insert(1, st);
+
+        QVector<QPair<qint64, qint64>> ranges;
+        for (int i = 0; i < 120; ++i)
+            ranges.append({i * 100, i * 100 + 80});
+
+        QHash<QString, qint64> m1, m2;
+        QElapsedTimer tNaive;
+        tNaive.start();
+        QVector<QByteArray> naive;
+        naive.reserve(ranges.size());
+        for (const auto &r : ranges)
+            naive.append(PreviewCache::signature(scene, r.first, r.second, &m1));
+        const qint64 naiveUs = tNaive.nsecsElapsed() / 1000;
+
+        QElapsedTimer tBatch;
+        tBatch.start();
+        const QVector<QByteArray> batch = PreviewCache::signatures(scene, ranges, &m2);
+        const qint64 batchUs = tBatch.nsecsElapsed() / 1000;
+
+        QCOMPARE(batch.size(), naive.size());
+        for (int i = 0; i < naive.size(); ++i)
+            QCOMPARE(batch[i], naive[i]);
+        qInfo("BENCH #123 PreviewCache::signatures (400 clips, 120 caps, 120 ranges): naive=%lld us, indexed=%lld us (%.1fx faster)",
+              (long long)naiveUs, (long long)batchUs, double(std::max<qint64>(1, naiveUs)) / double(std::max<qint64>(1, batchUs)));
+        QVERIFY(batchUs < naiveUs);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
