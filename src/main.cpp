@@ -1342,7 +1342,10 @@ int main(int argc, char *argv[])
     // A first start: the window comes up with a note while the driver
     // compiles the monitors' pipelines; off when one has drawn, and after
     // 30 s whatever happened (no monitor in the workspace).
-    if (coldGpuStart && !interfacebackend::software()) {
+    // On Linux Wayland, defer the monitor's first shader pipeline compile past
+    // the first two frames so the window paints and answers compositor pings
+    // immediately instead of triggering an "unresponsive" dialog (#109).
+    if ((coldGpuStart || QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) && !interfacebackend::software()) {
         prefs.setGpuPreparing(true);
         ProgramView::setColdStart(true, [&prefs] { prefs.setGpuPreparing(false); });
         auto *giveUp = new QTimer(&prefs);
