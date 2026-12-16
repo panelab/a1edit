@@ -691,6 +691,155 @@ bool Project::saveCopy(const QString &path)
     return true;
 }
 
+void Project::ensureTabSlot()
+{
+    if (m_tabs.isEmpty()) {
+        m_tabs.append(ProjectTab{m_path, dirty(), {}, 0, {}});
+        m_activeTab = 0;
+    }
+    m_activeTab = qBound(0, m_activeTab, int(m_tabs.size()) - 1);
+}
+
+void Project::snapshotActiveTab(qint64 currentPlayhead)
+{
+    ensureTabSlot();
+    ProjectTab &cur = m_tabs[m_activeTab];
+    cur.path = m_path;
+    cur.dirty = dirty();
+    cur.doc = document();
+    cur.playhead = qMax<qint64>(0, currentPlayhead);
+    cur.selection = m_timeline->selection();
+}
+
+QVariantList Project::openProjects() const
+{
+    QVector<ProjectTab> list = m_tabs;
+    if (list.isEmpty())
+        list.append(ProjectTab{m_path, dirty(), {}, 0, {}});
+    const int active = qBound(0, m_activeTab, int(list.size()) - 1);
+    list[active].path = m_path;
+    list[active].dirty = dirty();
+
+    // Count duplicate base names so same-named projects are disambiguated by parent folder (#104).
+    QHash<QString, int> nameCounts;
+    for (const ProjectTab &t : list) {
+        const QString base = t.path.isEmpty() ? tr("Untitled") : QFileInfo(t.path).completeBaseName();
+        nameCounts[base] += 1;
+    }
+
+    QVariantList out;
+    out.reserve(list.size());
+    for (int i = 0; i < list.size(); ++i) {
+        const ProjectTab &t = list[i];
+        const QString base = t.path.isEmpty() ? tr("Untitled") : QFileInfo(t.path).completeBaseName();
+        QString label = base;
+        if (nameCounts.value(base) > 1 && !t.path.isEmpty()) {
+            const QString parentDir = QFileInfo(QFileInfo(t.path).absolutePath()).fileName();
+            if (!parentDir.isEmpty())
+                label = QStringLiteral("%1 (%2)").arg(base, parentDir);
+        }
+        out.append(QVariantMap{
+            {"index", i}, {"name", base}, {"displayName", label},
+            {"path", t.path}, {"dirty", t.dirty}, {"active", i == active},
+            {"playhead", t.playhead}
+        });
+    }
+    return out;
+}
+
+bool Project::openInNewTab(const QString &path, qint64 currentPlayhead)
+{
+    if (path.isEmpty())
+        return false;
+    // If already open in an existing tab, switch directly to it.
+    ensureTabSlot();
+    const QString clean = QFileInfo(path).absoluteFilePath();
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        const QString tp = (i == m_activeTab ? m_path : m_tabs[i].path);
+        if (!tp.isEmpty() && QFileInfo(tp).absoluteFilePath() == clean) {
+            switchProjectTab(i, currentPlayhead);
+            return true;
+        }
+    }
+    Document doc;
+    QString error;
+    if (!readFile(path, &doc, &error)) {
+        emit message(tr("Couldn't open %1: %2").arg(QFileInfo(path).fileName(), error));
+        return false;
+    }
+    snapshotActiveTab(currentPlayhead);
+    m_tabs.append(ProjectTab{path, false, doc, 0, {}});
+    m_activeTab = int(m_tabs.size()) - 1;
+    const bool ok = applyOpened(path, doc, nullptr);
+    emit tabsChanged();
+    return ok;
+}
+
+bool Project::newProjectTab(qint64 currentPlayhead)
+{
+    snapshotActiveTab(currentPlayhead);
+    m_tabs.append(ProjectTab{{}, false, {}, 0, {}});
+    m_activeTab = int(m_tabs.size()) - 1;
+    newProject();
+    emit tabsChanged();
+    return true;
+}
+
+qint64 Project::switchProjectTab(int index, qint64 currentPlayhead)
+{
+    ensureTabSlot();
+    if (index < 0 || index >= m_tabs.size() || index == m_activeTab)
+        return currentPlayhead;
+    snapshotActiveTab(currentPlayhead);
+    m_activeTab = index;
+    const ProjectTab target = m_tabs[m_activeTab];
+    if (target.doc.sequences.isEmpty() && target.path.isEmpty()) {
+        newProject();
+    } else {
+        applyOpened(target.path, target.doc, nullptr);
+    }
+    if (!target.selection.isEmpty())
+        m_timeline->selectIds(target.selection);
+    m_mediaDirty = target.dirty;
+    emit dirtyChanged();
+    emit tabsChanged();
+    return target.playhead;
+}
+
+bool Project::closeProjectTab(int index, bool force)
+{
+    ensureTabSlot();
+    if (index < 0 || index >= m_tabs.size())
+        return false;
+    const bool isDirty = (index == m_activeTab) ? dirty() : m_tabs[index].dirty;
+    if (isDirty && !force)
+        return false;
+    if (m_tabs.size() == 1) {
+        m_tabs[0] = ProjectTab{};
+        newProject();
+        emit tabsChanged();
+        return true;
+    }
+    const bool closingActive = (index == m_activeTab);
+    m_tabs.removeAt(index);
+    if (closingActive) {
+        m_activeTab = qBound(0, index - 1, int(m_tabs.size()) - 1);
+        const ProjectTab target = m_tabs[m_activeTab];
+        if (target.doc.sequences.isEmpty() && target.path.isEmpty())
+            newProject();
+        else
+            applyOpened(target.path, target.doc, nullptr);
+        if (!target.selection.isEmpty())
+            m_timeline->selectIds(target.selection);
+        m_mediaDirty = target.dirty;
+        emit dirtyChanged();
+    } else if (index < m_activeTab) {
+        --m_activeTab;
+    }
+    emit tabsChanged();
+    return true;
+}
+
 bool Project::open(const QString &path)
 {
     Document doc;
