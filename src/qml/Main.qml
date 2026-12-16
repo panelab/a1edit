@@ -747,6 +747,12 @@ ApplicationWindow {
             Ui.selectedGap = null
             return
         }
+        if (Ui.selectedTransitions.length > 0 && Ui.activePanel === "timeline") {
+            timeline.clearTransitions(Ui.selectedTransitions)
+            Ui.selectedTransitions = []
+            Ui.selectedTransition = null
+            return
+        }
         if (Ui.selectedTransition && Ui.activePanel === "timeline") {
             timeline.setClipTransition(Ui.selectedTransition.clipId, Ui.selectedTransition.head, 0, "")
             Ui.selectedTransition = null
@@ -874,7 +880,15 @@ ApplicationWindow {
               } },
             { id: "edit.selectAll", label: qsTr("Select All"), category: qsTr("Edit"), keys: ["Ctrl+A"], run: () => win.selectAllHere() },
             { id: "edit.selectMatching", label: qsTr("Select All Matching"), category: qsTr("Edit"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.selectAllMatching() },
-            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => timeline.clearSelection() },
+            { id: "select.track", label: qsTr("Select All on Targeted Track"), category: qsTr("Edit"), keys: [],
+              run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; if (t >= 0) timeline.selectTrack(t) } },
+            { id: "select.allVideo", label: qsTr("Select All Video Clips"), category: qsTr("Edit"), keys: [], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectAllVideo() } },
+            { id: "select.allAudio", label: qsTr("Select All Audio Clips"), category: qsTr("Edit"), keys: [], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectAllAudio() } },
+            { id: "select.allTransitions", label: qsTr("Select All Transitions"), category: qsTr("Edit"), keys: [],
+              run: () => { const list = timeline.transitionsOnTrack(-1); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s).").arg(list.length)) } },
+            { id: "select.transitionsOnTrack", label: qsTr("Select Transitions on Targeted Track"), category: qsTr("Edit"), keys: [],
+              run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; const list = t >= 0 ? timeline.transitionsOnTrack(t) : []; timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s) on track.").arg(list.length)) } },
+            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
             // View: each acts on the active monitor, as Premiere's View menu does.
             { id: "view.resolutionEighth", label: qsTr("Playback Resolution: 1/8"), category: qsTr("View"), keys: [], run: () => Ui.player().resolution = 8 },
@@ -2752,6 +2766,9 @@ ApplicationWindow {
             Cmd { command: "edit.duplicate" }
             Cmd { command: "edit.selectAll" }
             Cmd { command: "edit.selectMatching" }
+            Cmd { command: "select.allVideo" }
+            Cmd { command: "select.allAudio" }
+            Cmd { command: "select.allTransitions" }
             Cmd { command: "edit.deselectAll" }
             PMenuSeparator {}
             Cmd { command: "edit.find" }

@@ -263,8 +263,9 @@ QtObject {
     // The timeline is drawing the dragged media as a ghost clip, so the
     // drag label hides, as Premiere's does.
     property bool dropPreview: false
-    // The transition picked on the timeline: { clipId, head }.
+    // The transition picked on the timeline: { clipId, head }, plus multi-selection (#64).
     property var selectedTransition: null
+    property var selectedTransitions: []
     // An empty span picked in a timeline lane ({track, row, start, end});
     // Delete ripple-deletes it, as in Premiere.
     property var selectedGap: null

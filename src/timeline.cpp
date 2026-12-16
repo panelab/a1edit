@@ -11737,6 +11737,102 @@ bool Timeline::closeGaps()
     return edit(tr("Close Gap"), [&](TimelineState &state) { state.closeGaps(from, to); });
 }
 
+int Timeline::selectTrack(int track)
+{
+    if (!m_state.validTrack(track))
+        return 0;
+    QSet<int> ids;
+    for (const Clip &c : m_state.clips)
+        if (c.track == track)
+            ids.insert(c.id);
+    setSelection(ids);
+    return int(ids.size());
+}
+
+int Timeline::selectAllVideo()
+{
+    QSet<int> ids;
+    for (const Clip &c : m_state.clips)
+        if (c.video)
+            ids.insert(c.id);
+    setSelection(ids);
+    return int(ids.size());
+}
+
+int Timeline::selectAllAudio()
+{
+    QSet<int> ids;
+    for (const Clip &c : m_state.clips)
+        if (!c.video)
+            ids.insert(c.id);
+    setSelection(ids);
+    return int(ids.size());
+}
+
+QVariantList Timeline::transitionsOnTrack(int track) const
+{
+    QVariantList out;
+    for (const Clip &c : m_state.clips) {
+        if (track >= 0 && c.track != track)
+            continue;
+        if (c.transIn > 0)
+            out.append(QVariantMap{{"clipId", c.id}, {"head", true}, {"track", c.track}, {"length", c.transIn}, {"type", c.transInType}});
+        if (c.transOut > 0)
+            out.append(QVariantMap{{"clipId", c.id}, {"head", false}, {"track", c.track}, {"length", c.transOut}, {"type", c.transOutType}});
+    }
+    return out;
+}
+
+int Timeline::clearTransitions(const QVariantList &transitions)
+{
+    if (transitions.isEmpty())
+        return 0;
+    int cleared = 0;
+    edit(tr("Delete Transitions"), [&](TimelineState &state) {
+        for (const QVariant &v : transitions) {
+            const QVariantMap m = v.toMap();
+            Clip *c = state.find(m.value("clipId").toInt());
+            if (!c || !state.editable(c->track))
+                continue;
+            const bool head = m.value("head").toBool();
+            if (head && c->transIn > 0) {
+                c->transIn = 0;
+                c->transInType.clear();
+                ++cleared;
+            } else if (!head && c->transOut > 0) {
+                c->transOut = 0;
+                c->transOutType.clear();
+                ++cleared;
+            }
+        }
+    });
+    return cleared;
+}
+
+int Timeline::setTransitionsDuration(const QVariantList &transitions, qint64 frames)
+{
+    if (transitions.isEmpty() || frames < 0)
+        return 0;
+    int changed = 0;
+    edit(tr("Set Transitions Duration"), [&](TimelineState &state) {
+        for (const QVariant &v : transitions) {
+            const QVariantMap m = v.toMap();
+            Clip *c = state.find(m.value("clipId").toInt());
+            if (!c || !state.editable(c->track))
+                continue;
+            const qint64 clamped = qBound<qint64>(1, frames, qMax<qint64>(1, c->duration));
+            if (m.value("head").toBool() && c->transIn > 0) {
+                c->transIn = clamped;
+                ++changed;
+            } else if (!m.value("head").toBool() && c->transOut > 0) {
+                c->transOut = clamped;
+                ++changed;
+            }
+        }
+    });
+    return changed;
+}
+
 const Timeline::GapCache &Timeline::gapCache() const
 {
     // Worked out once per state of the clips (each Up/Down key repeat built
