@@ -2332,15 +2332,26 @@ ApplicationWindow {
     }
     Connections { target: project; function onMessage(text) { toast.show(text) } }
     // Premiere's Fewer Audio Channels dialog: the new file lacks channels
-    // that clips use; remove those clips, keep them disabled, or cancel.
+    // that clips use; remove those clips, keep them disabled, or skip.
+    // Queued so batch folder relinks (#99) never drop a second warning.
+    property var channelWarningQueue: []
+    function showNextChannelWarning() {
+        if (confirm.visible || channelWarningQueue.length === 0)
+            return
+        const w = channelWarningQueue[0]
+        channelWarningQueue = channelWarningQueue.slice(1)
+        const next = () => Qt.callLater(win.showNextChannelWarning)
+        confirm.ask(qsTr("Fewer Audio Channels"),
+                    qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", w.orphaned)
+                        .arg(w.to.split("/").pop()).arg(w.has).arg(w.from.split("/").pop()).arg(w.had),
+                    qsTr("Remove Those Clips"), () => { project.relinkFileLater(w.from, w.to, "remove"); next() },
+                    qsTr("Disable Them"), () => { project.relinkFileLater(w.from, w.to, "disable"); next() })
+    }
     Connections {
         target: project
         function onFewerAudioChannels(from, to, had, has, orphaned) {
-            confirm.ask(qsTr("Fewer Audio Channels"),
-                        qsTr("%1 has %2 audio channels; %3 had %4. %n audio clip(s) use channels the new file doesn't have.", "", orphaned)
-                            .arg(to.split("/").pop()).arg(has).arg(from.split("/").pop()).arg(had),
-                        qsTr("Remove Those Clips"), () => project.relinkFileLater(from, to, "remove"),
-                        qsTr("Disable Them"), () => project.relinkFileLater(from, to, "disable"))
+            win.channelWarningQueue = win.channelWarningQueue.concat([{ from: from, to: to, had: had, has: has, orphaned: orphaned }])
+            win.showNextChannelWarning()
         }
     }
     // General > Show Project Load Error dialog.
