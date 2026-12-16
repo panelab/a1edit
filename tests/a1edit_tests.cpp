@@ -32724,6 +32724,63 @@ private slots:
         QVERIFY(batchUs < naiveUs);
     }
 
+    // Usage counts reuse unchanged sequences and still add up exactly (#102).
+    void usageCountsReuseUnchangedSequences()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        ClipOps ops(&tl, &pool);
+        const QString pA = "/tmp/clipA.mp4", pB = "/tmp/clipB.mp4";
+        MediaInfo mA = fakeMedia(pA, 5, true, true);
+        MediaInfo mB = fakeMedia(pB, 5, true, false);
+        pool.addProbed(mA, 0);
+        pool.addProbed(mB, 0);
+
+        // Build 6 sequences with 300 clips each.
+        for (int s = 0; s < 6; ++s) {
+            if (s > 0)
+                tl.newSequence(QString("Seq %1").arg(s), 1920, 1080, 30, 1, 1, 1);
+            TimelineState st = TimelineState::makeDefault(1, 1);
+            for (int i = 0; i < 300; ++i) {
+                Clip c;
+                c.id = i + 1;
+                c.kind = "media";
+                c.path = (i % 3 == 0) ? pA : pB;
+                c.video = (i % 2 == 0);
+                c.track = c.video ? 0 : 1;
+                c.start = i * 10;
+                c.duration = 9;
+                st.clips.append(c);
+            }
+            tl.editWith("fill", [&](TimelineState &dst) { dst = st; });
+        }
+
+        QElapsedTimer tCold;
+        tCold.start();
+        const QVariantMap cold = ops.usageCounts();
+        const qint64 coldUs = tCold.nsecsElapsed() / 1000;
+
+        // Touch only the active sequence (1 of 6) and recount.
+        tl.editWith("removeLast", [&](TimelineState &dst) { dst.clips.removeLast(); });
+        QElapsedTimer tIncr;
+        tIncr.start();
+        const QVariantMap incr = ops.usageCounts();
+        const qint64 incrUs = tIncr.nsecsElapsed() / 1000;
+
+        // Identical repeat read hits full cache.
+        QElapsedTimer tHit;
+        tHit.start();
+        const QVariantMap hit = ops.usageCounts();
+        const qint64 hitUs = tHit.nsecsElapsed() / 1000;
+
+        QCOMPARE(hit, incr);
+        QCOMPARE(cold.value(pA).toMap().value("video").toInt(), 300);
+        QCOMPARE(cold.value(pA).toMap().value("audio").toInt(), 300);
+        QCOMPARE(incr.value(pB).toMap().value("audio").toInt(), cold.value(pB).toMap().value("audio").toInt() - 1);
+        qInfo("BENCH #102 ClipOps::usageCounts (6 seqs x 300 clips): cold=%lld us, 1-seq-edit=%lld us, cache-hit=%lld us",
+              (long long)coldUs, (long long)incrUs, (long long)hitUs);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
