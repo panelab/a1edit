@@ -462,11 +462,13 @@ QtObject {
     // The installed font families, read once (Qt.fontFamilies() builds a
     // list of hundreds each call), without the system's hidden ones
     // (".Apple Color Emoji UI", ".SF NS"...) that can't be picked by name.
-    property var cachedFontFamilies: null
+    // Stored in a plain JS holder so filling it on first access never writes
+    // a notifying QML property inside a dependent binding (#118).
+    readonly property var _fontCache: ({ list: null })
     function fontFamilies() {
-        if (!cachedFontFamilies)
-            cachedFontFamilies = Qt.fontFamilies().filter(f => !f.startsWith("."))
-        return cachedFontFamilies
+        if (!_fontCache.list)
+            _fontCache.list = Qt.fontFamilies().filter(f => !f.startsWith("."))
+        return _fontCache.list
     }
     // The Source monitor's recent clips, newest first (its menu lists them).
     property var recentSources: []
