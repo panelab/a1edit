@@ -1550,6 +1550,8 @@ ApplicationWindow {
             // Graphics and Titles, Effect Controls and caption tracks.
             { id: "graphics.newVerticalText", label: qsTr("New Layer > Vertical Text"), category: qsTr("Graphics and Titles"), keys: [],
               run: () => graphicsPanel.newLayer("text", { orientation: "Vertical", text: qsTr("Text") }) },
+            { id: "graphics.insertEmoji", label: qsTr("Insert Emoji…"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Shift+E"],
+              run: () => { Ui.showPanel("program"); programPanel.openEmojiPicker() } },
             { id: "graphics.newRectangle", label: qsTr("New Layer > Rectangle"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Alt+R"],
               run: () => graphicsPanel.newLayer("shape", { shape: "Rectangle" }) },
             { id: "graphics.newEllipse", label: qsTr("New Layer > Ellipse"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Alt+E"],
@@ -3218,6 +3220,7 @@ ApplicationWindow {
                 title: qsTr("New Layer")
                 Cmd { command: "graphics.newTitle" }
                 Cmd { command: "graphics.newVerticalText" }
+                Cmd { command: "graphics.insertEmoji" }
                 Cmd { command: "graphics.newRectangle" }
                 Cmd { command: "graphics.newEllipse" }
                 Cmd { command: "graphics.newPolygon" }
