@@ -2098,6 +2098,11 @@ ApplicationWindow {
     // its arrows, Enter and Escape, as a native one does: one shared gate,
     // so each Shortcut depends on a single property rather than four.
     readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    // While a text input has keyboard focus, editing/timeline shortcuts
+    // (Ctrl+A, Ctrl+C/X/V/Z, Delete, Backspace, Space, J/K/L/M/I/O, etc.)
+    // belong exclusively to the text field (#78).
+    readonly property bool textInputFocused: win.activeFocusItem !== null
+                                             && (win.activeFocusItem instanceof TextInput || win.activeFocusItem instanceof TextEdit)
     KeyedListModel {
         id: shortcutModel
         keyProperty: "key"
@@ -2114,9 +2119,10 @@ ApplicationWindow {
             // path) and Escape (drop it): two live shortcuts on one key fire
             // neither. Only those three keys read penDrawing.
             readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
+            readonly property bool keepInText: win.worksInText(modelData.id, modelData.sequence)
             sequence: modelData.sequence
             context: Qt.ApplicationShortcut
-            enabled: win.shortcutsLive && (!penKey || !Ui.penDrawing)
+            enabled: win.shortcutsLive && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2156,7 +2162,23 @@ ApplicationWindow {
         if (first && voiceOver.armedTrack < 0)
             voiceOver.armedTrack = first.index
     }
+    // With the caret in a text field, keys that type or edit text belong to
+    // the field: anything without Ctrl/Alt/Meta, plus the standard editing
+    // chords (select all, clipboard, undo, word moves and deletes). Other
+    // chords (New Bin, Import, Save...) still reach the app.
+    function worksInText(id, sequence) {
+        if (id === "file.save" || id === "file.saveAs" || id === "file.quit")
+            return true
+        const s = String(sequence)
+        if (!/(^|\+)(Ctrl|Alt|Meta)\+/.test(s))
+            return false
+        if (/^Ctrl\+(Shift\+)?(A|C|X|V|Z|Y|Ins|Insert)$/i.test(s))
+            return false
+        return !/^(Ctrl|Alt|Meta)\+(Shift\+)?(Left|Right|Up|Down|Home|End|Backspace|Del|Delete)$/i.test(s)
+    }
     function runShortcut(id, sequence) {
+        if (win.textInputFocused && !win.worksInText(id, sequence))
+            return
         lastShortcut = id
         // Recording line by line: Return keeps the line and stops, Escape
         // throws it away and stops, Backspace records it again.
