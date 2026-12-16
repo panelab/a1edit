@@ -32965,6 +32965,18 @@ private slots:
         QCOMPARE(tl.rowCount(), before + 1);
     }
 
+    // Text layers have a background box: color, opacity, padding, radius
+    // and per-line highlight (#86).
+    void textLayerHasBackgroundParams()
+    {
+        const Effect textFx = effects::make("text");
+        QVERIFY(textFx.params.contains("bgOpacity"));
+        QVERIFY(textFx.params.contains("bgPadding"));
+        QVERIFY(textFx.params.contains("bgRadius"));
+        QVERIFY(textFx.params.contains("bgPerLine"));
+        QVERIFY(textFx.strings.contains("bgColor"));
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
