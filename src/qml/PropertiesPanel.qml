@@ -485,17 +485,21 @@ Item {
                             required property var modelData
                             width: graphicProps.width
                             spacing: 6
+                            readonly property bool active: graphicProps.num(modelData.on, modelData.on === "fillOn" ? 1 : 0) >= 0.5
                             PCheckBox {
                                 objectName: "propertiesAppearance_" + modelData.on
                                 text: modelData.label
-                                checked: graphicProps.num(modelData.on, modelData.on === "fillOn" ? 1 : 0) >= 0.5
+                                checked: parent.active
                                 onToggled: graphicProps.setNum(modelData.on, checked ? 1 : 0)
                             }
                             Item { Layout.fillWidth: true }
                             ColorSwatch {
+                                allowNone: true
+                                isNone: !parent.active
                                 value: graphicProps.str(modelData.color, "#ffffff")
                                 dropperPurpose: "swatch:properties:" + modelData.color
-                                onEdited: (v) => graphicProps.setStr(modelData.color, v)
+                                onEdited: (v) => { graphicProps.setStr(modelData.color, v); if (!parent.active) graphicProps.setNum(modelData.on, 1) }
+                                onCleared: graphicProps.setNum(modelData.on, 0)
                             }
                         }
                     }
