@@ -503,6 +503,75 @@ Item {
                             }
                         }
                     }
+                    // #86: Text Background (solid box or per-line highlight with color, opacity, padding, corner radius).
+                    Column {
+                        visible: graphicProps.isText
+                        width: graphicProps.width
+                        spacing: 4
+                        readonly property bool bgActive: graphicProps.num("bgOpacity", 0) > 0
+                        RowLayout {
+                            width: parent.width
+                            spacing: 6
+                            PCheckBox {
+                                objectName: "propertiesAppearance_bgOn"
+                                text: qsTr("Background")
+                                checked: parent.parent.bgActive
+                                onToggled: graphicProps.setNum("bgOpacity", checked ? 75 : 0)
+                            }
+                            Item { Layout.fillWidth: true }
+                            ColorSwatch {
+                                allowNone: true
+                                isNone: !parent.parent.bgActive
+                                value: graphicProps.str("bgColor", "#000000")
+                                dropperPurpose: "swatch:properties:bgColor"
+                                onEdited: (v) => { graphicProps.setStr("bgColor", v); if (!parent.parent.bgActive) graphicProps.setNum("bgOpacity", 75) }
+                                onCleared: graphicProps.setNum("bgOpacity", 0)
+                            }
+                        }
+                        RowLayout {
+                            visible: parent.bgActive
+                            width: parent.width
+                            spacing: 6
+                            Text { text: qsTr("Opacity"); color: Style.textDim; font.pixelSize: Style.small; Layout.preferredWidth: 56 }
+                            PSlider {
+                                Layout.fillWidth: true; from: 0; to: 100
+                                value: graphicProps.num("bgOpacity", 75)
+                                onMoved: graphicProps.setNum("bgOpacity", Math.round(value))
+                            }
+                            Text { text: Math.round(graphicProps.num("bgOpacity", 75)) + "%"; color: Style.text; font.pixelSize: Style.small; Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight }
+                        }
+                        RowLayout {
+                            visible: parent.bgActive
+                            width: parent.width
+                            spacing: 6
+                            Text { text: qsTr("Padding"); color: Style.textDim; font.pixelSize: Style.small; Layout.preferredWidth: 56 }
+                            PSlider {
+                                Layout.fillWidth: true; from: 0; to: 200
+                                value: graphicProps.num("bgPadding", 30)
+                                onMoved: graphicProps.setNum("bgPadding", Math.round(value))
+                            }
+                            Text { text: Math.round(graphicProps.num("bgPadding", 30)) + "%"; color: Style.text; font.pixelSize: Style.small; Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight }
+                        }
+                        RowLayout {
+                            visible: parent.bgActive
+                            width: parent.width
+                            spacing: 6
+                            Text { text: qsTr("Radius"); color: Style.textDim; font.pixelSize: Style.small; Layout.preferredWidth: 56 }
+                            PSlider {
+                                Layout.fillWidth: true; from: 0; to: 120
+                                value: graphicProps.num("bgRadius", 0)
+                                onMoved: graphicProps.setNum("bgRadius", Math.round(value))
+                            }
+                            Text { text: Math.round(graphicProps.num("bgRadius", 0)); color: Style.text; font.pixelSize: Style.small; Layout.preferredWidth: 32; horizontalAlignment: Text.AlignRight }
+                        }
+                        PCheckBox {
+                            objectName: "propertiesAppearance_bgPerLine"
+                            visible: parent.bgActive
+                            text: qsTr("Per-Line Highlight")
+                            checked: graphicProps.num("bgPerLine", 0) >= 0.5
+                            onToggled: graphicProps.setNum("bgPerLine", checked ? 1 : 0)
+                        }
+                    }
                 }
 
                 // ---- Video and Audio: the shared properties ----
