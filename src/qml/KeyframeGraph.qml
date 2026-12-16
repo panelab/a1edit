@@ -216,17 +216,21 @@ Item {
                 if (!g || !g.frames)
                     continue
                 const frames = g.frames, values = g.values, velocities = g.velocities
+                const n = frames.length
+                const xScale = graph.laneWidth / Math.max(1e-9, graph.clipLength), xBase = graph.laneLeft - graph.clipStart * xScale
+                const yScale = (graph.valueHeight - 8) / Math.max(1e-9, graph.hi - graph.lo), yTop = 4 + graph.hi * yScale
+                const vyScale = (graph.velocityHeight - 6) / Math.max(1e-9, graph.vhi - graph.vlo), vyTop = graph.velocityTop + 3 + graph.vhi * vyScale
                 ctx.strokeStyle = color
                 ctx.lineWidth = 1.5
                 ctx.beginPath()
-                for (let i = 0; i < frames.length; ++i) {
-                    const x = graph.xOf(frames[i]), y = graph.yOf(values[i])
+                for (let i = 0; i < n; ++i) {
+                    const x = xBase + frames[i] * xScale, y = yTop - values[i] * yScale
                     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
                 }
                 ctx.stroke()
                 ctx.beginPath()
-                for (let i = 0; i < frames.length; ++i) {
-                    const x = graph.xOf(frames[i]), y = graph.vyOf(velocities[i])
+                for (let i = 0; i < n; ++i) {
+                    const x = xBase + frames[i] * xScale, y = vyTop - velocities[i] * vyScale
                     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
                 }
                 ctx.stroke()
