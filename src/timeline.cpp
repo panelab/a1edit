@@ -11737,6 +11737,41 @@ bool Timeline::closeGaps()
     return edit(tr("Close Gap"), [&](TimelineState &state) { state.closeGaps(from, to); });
 }
 
+bool Timeline::closeGapsOnTrack(int track)
+{
+    if (!m_state.validTrack(track))
+        return false;
+    if (!m_state.editable(track)) {
+        emit message(tr("Track is locked — unlock it to close gaps."));
+        return false;
+    }
+    auto apply = [track](TimelineState &state) -> bool {
+        QVector<Clip *> onTrack;
+        for (Clip &c : state.clips)
+            if (c.track == track)
+                onTrack.append(&c);
+        if (onTrack.isEmpty())
+            return false;
+        std::sort(onTrack.begin(), onTrack.end(), [](const Clip *a, const Clip *b) { return a->start < b->start; });
+        qint64 cursor = 0;
+        bool moved = false;
+        for (Clip *c : onTrack) {
+            if (c->start > cursor) {
+                c->start = cursor;
+                moved = true;
+            }
+            cursor = qMax(cursor, c->end());
+        }
+        return moved;
+    };
+    TimelineState probe = m_state;
+    if (!apply(probe)) {
+        emit message(tr("There are no gaps on this track."));
+        return false;
+    }
+    return edit(tr("Close Gaps on Track"), [&](TimelineState &state) { apply(state); });
+}
+
 QVariantMap Timeline::gapAtPlayhead(qint64 frame) const
 {
     // #83: check targeted tracks first, then fallback to first editable track with a gap at frame.
