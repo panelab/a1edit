@@ -7,7 +7,7 @@
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/Wipe').length === 13", "note": "thirteen wipes: five classic, eight modern" },
  { "check": "timeline.effectCatalog().filter(e => e.category === 'Video Transitions/Obsolete').length === 13", "note": "the transitions Premiere 26 made obsolete sit in Obsolete" },
  { "check": "timeline.effectCatalog().find(e => e.type === 'nonAdditive').category === 'Video Transitions/Dissolve'", "note": "Non-Additive Dissolve is with the dissolves" },
- { "click": [  125,  546 ] },
+ { "eval": "Ui.showPanel('effects')" },
  { "wait": 300 },
  { "click": [  100,  580 ] },
  { "key": "c" },
