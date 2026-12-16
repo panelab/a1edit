@@ -99,8 +99,18 @@ private:
     void saveLedger(const QString &folder) const;
     void saveDirtyLedgers();
     void rescanChanged();
+    void startAsyncScan(const QString &folder);
+    struct ScannedFile {
+        QString path;
+        QString fileName;
+        qint64 size = -1;
+        QDateTime modified;
+    };
+    void applyScanResults(const QString &folder, const QVector<ScannedFile> &files);
     QTimer m_rescanTimer;
     QSet<QString> m_changedFolders;
+    QSet<QString> m_scanningFolders;
+    QSet<QString> m_rescanAgain;
     QTimer m_ledgerTimer;
     QSet<QString> m_dirtyLedgers;
     bool queue(const Folder &folder, const QString &file);
