@@ -52,10 +52,25 @@ Item {
             }
         }
     }
+    // Map between monitor overlay coordinates and sequence frame pixels (#58).
+    function viewToFrame(x, y) {
+        const r = view.frameRect
+        const sx = r.width / Math.max(1, timeline.frameWidth)
+        const sy = r.height / Math.max(1, timeline.frameHeight)
+        return Qt.point((x - view.x - r.x) / Math.max(1e-6, sx), (y - view.y - r.y) / Math.max(1e-6, sy))
+    }
+    function frameToView(fx, fy) {
+        const r = view.frameRect
+        const sx = r.width / Math.max(1, timeline.frameWidth)
+        const sy = r.height / Math.max(1, timeline.frameHeight)
+        return Qt.point(view.x + r.x + fx * sx, view.y + r.y + fy * sy)
+    }
     // The Pen's outline as a shape layer of the graphic (Path): closed when
     // the first point was clicked again (`closed`), else an open path,
     // stroked and unfilled (Enter or a double-click end it; two points
     // make a straight line), as Premiere's Pen tool draws.
+    // penPoints are stored in sequence frame pixels so zooming mid-path keeps
+    // every point locked to the picture (#58).
     function finishPen(closed) {
         const pts = penPoints
         cancelPen()
@@ -67,8 +82,11 @@ Item {
         const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
         const n = (v) => Math.round(v * 10000) / 10000
         const path = pts.map(q => [n((q.x - cx) / w), n((q.y - cy) / h), n(q.hx / w), n(q.hy / h)].join(",")).join(";")
-        return placeLayer("shape", { shape: "Path", path: path }, cx - w / 2, cy - h / 2, w, h,
-                          closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
+        const extra = Object.assign({ width: Math.round(w), height: Math.round(h),
+                                      x: Math.round(cx - timeline.frameWidth / 2),
+                                      y: Math.round(cy - timeline.frameHeight / 2) },
+                                    closed ? {} : { pathOpen: 1, fillOn: 0, strokeOn: 1 })
+        return graphicsPanel.newLayer("shape", { shape: "Path", path: path }, extra)
     }
     Connections { target: Ui; function onToolChanged() { if (Ui.tool !== "pen") monitor.cancelPen() } }
     // The transport's chooser. Crop puts a Crop effect on the picked video
@@ -677,37 +695,46 @@ Item {
                 visible: monitor.penPoints.length > 0
                 onVisibleChanged: if (visible) requestPaint()
                 Connections { target: monitor; function onPenPointsChanged() { penPreview.requestPaint() } }
+                Connections { target: view; function onFrameRectChanged() { if (penPreview.visible) penPreview.requestPaint() } }
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
                     const pts = monitor.penPoints
                     if (!pts.length)
                         return
+                    const vpt = (q) => monitor.frameToView(q.x, q.y)
+                    const vhp = (q, sign) => monitor.frameToView(q.x + sign * q.hx, q.y + sign * q.hy)
                     ctx.strokeStyle = Style.accent
                     ctx.lineWidth = 1.5
                     ctx.beginPath()
-                    ctx.moveTo(pts[0].x, pts[0].y)
+                    const p0 = vpt(pts[0])
+                    ctx.moveTo(p0.x, p0.y)
                     for (let i = 1; i < pts.length; ++i) {
                         const a = pts[i - 1], b = pts[i]
+                        const bp = vpt(b)
                         if (!a.hx && !a.hy && !b.hx && !b.hy)
-                            ctx.lineTo(b.x, b.y)
-                        else
-                            ctx.bezierCurveTo(a.x + a.hx, a.y + a.hy, b.x - b.hx, b.y - b.hy, b.x, b.y)
+                            ctx.lineTo(bp.x, bp.y)
+                        else {
+                            const c1 = vhp(a, 1), c2 = vhp(b, -1)
+                            ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, bp.x, bp.y)
+                        }
                     }
                     ctx.stroke()
                     for (let i = 0; i < pts.length; ++i) {
                         const q = pts[i]
+                        const qp = vpt(q)
                         if (q.hx || q.hy) {
+                            const h0 = vhp(q, -1), h1 = vhp(q, 1)
                             ctx.strokeStyle = Style.textDim
                             ctx.lineWidth = 1
-                            ctx.beginPath(); ctx.moveTo(q.x - q.hx, q.y - q.hy); ctx.lineTo(q.x + q.hx, q.y + q.hy); ctx.stroke()
+                            ctx.beginPath(); ctx.moveTo(h0.x, h0.y); ctx.lineTo(h1.x, h1.y); ctx.stroke()
                         }
                         // The first point is bigger: click it to close the shape.
                         const r = i === 0 && pts.length > 2 ? 5 : 3.5
                         ctx.fillStyle = i === 0 ? "#ffffff" : Style.accent
                         ctx.strokeStyle = Style.accent
-                        ctx.fillRect(q.x - r, q.y - r, r * 2, r * 2)
-                        ctx.strokeRect(q.x - r, q.y - r, r * 2, r * 2)
+                        ctx.fillRect(qp.x - r, qp.y - r, r * 2, r * 2)
+                        ctx.strokeRect(qp.x - r, qp.y - r, r * 2, r * 2)
                     }
                 }
             }
@@ -770,22 +797,27 @@ Item {
                         return
                     }
                     if (Ui.tool === "pen" && !monitor.isSource) {
-                        // Click the first point again to close the outline.
+                        // Click the first point again to close the outline (8 px in view space).
                         const pts = monitor.penPoints
-                        if (pts.length > 2 && Math.hypot(event.x - pts[0].x, event.y - pts[0].y) <= 8) {
-                            monitor.finishPen(true)
-                            return
+                        if (pts.length > 2) {
+                            const firstV = monitor.frameToView(pts[0].x, pts[0].y)
+                            if (Math.hypot(event.x - firstV.x, event.y - firstV.y) <= 8) {
+                                monitor.finishPen(true)
+                                return
+                            }
                         }
                         // Shift: a straight segment at 45 degree steps from the last point.
-                        let px = event.x, py = event.y
+                        let vx = event.x, vy = event.y
                         if ((event.modifiers & Qt.ShiftModifier) && pts.length > 0) {
-                            const last = pts[pts.length - 1], dx = px - last.x, dy = py - last.y
+                            const lastV = monitor.frameToView(pts[pts.length - 1].x, pts[pts.length - 1].y)
+                            const dx = vx - lastV.x, dy = vy - lastV.y
                             const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(dx, dy)
-                            px = last.x + Math.cos(ang) * len
-                            py = last.y + Math.sin(ang) * len
+                            vx = lastV.x + Math.cos(ang) * len
+                            vy = lastV.y + Math.sin(ang) * len
                         }
+                        const fp = monitor.viewToFrame(vx, vy)
                         monitor.penUndone = []
-                        monitor.penPoints = pts.concat([{ x: px, y: py, hx: 0, hy: 0 }])
+                        monitor.penPoints = pts.concat([{ x: fp.x, y: fp.y, hx: 0, hy: 0 }])
                         monitor.penDragging = true
                         return
                     }
@@ -858,12 +890,19 @@ Item {
                         return
                     }
                     if (monitor.penDragging && pressed) {
-                        // A drag pulls the point's handles: a smooth point.
+                        // A drag pulls the point's handles in frame coordinates (#58).
                         const pts = monitor.penPoints.slice()
                         const last = Object.assign({}, pts[pts.length - 1])
-                        const dx = event.x - last.x, dy = event.y - last.y
-                        last.hx = Math.hypot(dx, dy) > 3 ? dx : 0
-                        last.hy = Math.hypot(dx, dy) > 3 ? dy : 0
+                        const lastV = monitor.frameToView(last.x, last.y)
+                        const dragged = Math.hypot(event.x - lastV.x, event.y - lastV.y) > 3
+                        if (dragged) {
+                            const fp = monitor.viewToFrame(event.x, event.y)
+                            last.hx = fp.x - last.x
+                            last.hy = fp.y - last.y
+                        } else {
+                            last.hx = 0
+                            last.hy = 0
+                        }
                         pts[pts.length - 1] = last
                         monitor.penPoints = pts
                         return
@@ -2409,11 +2448,19 @@ Item {
                     maskRotation = got.values[keys[2]] || 0
                 }
                 // The outline in this item's pixels, its centre and its top.
-                readonly property var viewOutline: (info.outline || []).map(p => toView(p.x, p.y))
+                // Explicitly read view.frameRect/x/y so QML re-evaluates on
+                // every monitor zoom, pan, or panel resize (#57).
+                readonly property var viewOutline: {
+                    view.frameRect; view.x; view.y
+                    return (info.outline || []).map(p => toView(p.x, p.y))
+                }
                 // The vertices in this item's pixels, mapped once per change;
                 // each handle gets its place only when it moved (bound, all 64
                 // of a path's re-ran their mapping on every drag step).
-                readonly property var viewPoints: (info.points || []).map(p => toView(p.x, p.y))
+                readonly property var viewPoints: {
+                    view.frameRect; view.x; view.y
+                    return (info.points || []).map(p => toView(p.x, p.y))
+                }
                 onViewPointsChanged: syncHandles()
                 onDragAtChanged: syncHandles()
                 onDraggingChanged: syncHandles()
@@ -2430,7 +2477,10 @@ Item {
                             syncHandle(item, i)
                     }
                 }
-                readonly property point viewCenter: info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
+                readonly property point viewCenter: {
+                    view.frameRect; view.x; view.y
+                    return info.center ? toView(info.center.x, info.center.y) : Qt.point(0, 0)
+                }
                 readonly property point viewTop: {
                     let best = Qt.point(0, 0), y = 1e9
                     for (const q of viewOutline)
@@ -2521,11 +2571,11 @@ Item {
                     const dx = (u - 0.5) * g.w - g.ax, dy = (v - 0.5) * g.h - g.ay
                     const a = g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
                     const px = g.cx + g.ax + c * dx - sn * dy, py = g.cy + g.ay + sn * dx + c * dy
-                    return Qt.point(view.frameRect.x + px * sx, view.frameRect.y + py * s)
+                    return Qt.point(view.x + view.frameRect.x + px * sx, view.y + view.frameRect.y + py * s)
                 }
                 function toLayer(x, y) {
                     const g = geo
-                    const px = (x - view.frameRect.x) / sx - g.cx - g.ax, py = (y - view.frameRect.y) / s - g.cy - g.ay
+                    const px = (x - view.x - view.frameRect.x) / sx - g.cx - g.ax, py = (y - view.y - view.frameRect.y) / s - g.cy - g.ay
                     const a = -g.rotation * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a)
                     const lx = c * px - sn * py + g.ax, ly = sn * px + c * py + g.ay
                     return Qt.point(lx / g.w + 0.5, ly / g.h + 0.5)
@@ -2570,7 +2620,11 @@ Item {
                     // where they were drawn while the frame shrank away.
                     Connections {
                         target: view
-                        function onFrameRectChanged() { if (canvas.visible && maskOverlay.geo.w) canvas.requestPaint() }
+                        function onFrameRectChanged() {
+                            maskOverlay.syncHandles()
+                            if (canvas.visible && (maskOverlay.geo.w || maskOverlay.drawing))
+                                canvas.requestPaint()
+                        }
                     }
                     property bool showing: true // drawn on (or not yet cleared)
                     onPaint: {
