@@ -32854,6 +32854,24 @@ private slots:
         QVERIFY(t2 > t1);
     }
 
+    // The Program Monitor's playhead can go past the last clip (#67).
+    void programSeeksPastSequenceEnd()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        Player program;
+        program.setAllowPastEnd(true);
+        const MediaInfo m = fakeMedia("/tmp/past_end.mp4", 4, true, true);
+        pool.addProbed(m, 0);
+        TimelineState st = TimelineState::makeDefault(1, 1);
+        QVERIFY(!st.place(m, 0, 2'000'000, 0, 0, 2, false).isEmpty());
+        tl.reset(st);
+        program.setScene(tl.scene());
+        const qint64 dur = tl.duration();
+        program.seek(dur + 240);
+        QCOMPARE(program.position(), dur + 240);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
