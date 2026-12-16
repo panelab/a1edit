@@ -174,7 +174,8 @@ Player::~Player()
     m_thread.join();
     m_prerollPool.clear();
     m_preroll->setGeneration(0); // jobs still running drop what they make
-    m_prerollPool.waitForDone();
+    m_prerollPool.clear();
+    m_prerollPool.waitForDone(300);
     delete m_sink;
     delete m_feed;
 }

@@ -1764,6 +1764,15 @@ int main(int argc, char *argv[])
     memoryWatch.start();
 
     const int code = app.exec();
+    // Bounded, cooperative shutdown (#89, #62): flush settings, cancel every
+    // background job and wait at most 800 ms total before exiting cleanly.
+    QElapsedTimer quitClock;
+    quitClock.start();
+    requestShutdown();
+    program.shutdownAudio();
+    source.shutdownAudio();
+    exporter.cancel();
+    clipOps.cancel();
     // The window and its bindings go first: the objects they read (watch
     // folders, format templates, ...) are declared after the engine, so they
     // die before it, and every binding on them re-ran against null on the way
@@ -1773,6 +1782,9 @@ int main(int argc, char *argv[])
     // Thumbnails still waiting are nobody's now; don't make the way out
     // wait for them (only for the ones being drawn).
     backgroundPool()->clear();
+    ioPool()->clear();
+    processPool()->clear();
+    QThreadPool::globalInstance()->clear();
     // A preview render still going stops before the application it renders
     // with is torn down (it crashed on the way out).
     PreviewCache::instance()->shutdown();
@@ -1780,14 +1792,16 @@ int main(int argc, char *argv[])
     reframe::onAnalyzed({});
     // A session that never decoded a hardware frame didn't crash in one.
     ff::endHardwareGuard();
-    // A quit in the first second finds Qt Multimedia still loading. It gets
-    // a few seconds: a backend stuck in a driver would keep A1Edit in the
-    // task list forever, and Qt can't be torn down under it.
     Exporter::removePreviewFolder();
-    for (QDeadlineTimer deadline(5000); !mediaWarmup.isFinished() && !deadline.hasExpired();)
-        QThread::msleep(20);
-    if (!mediaWarmup.isFinished()) {
-        qWarning("Qt Multimedia was still loading at quit; leaving without waiting for it");
+    // Wait up to 800 ms total across background pools and Qt Multimedia warmup.
+    auto remainingMs = [&] { return std::max(0, 800 - int(quitClock.elapsed())); };
+    const bool poolsDone = backgroundPool()->waitForDone(remainingMs())
+                           && ioPool()->waitForDone(remainingMs())
+                           && processPool()->waitForDone(remainingMs());
+    while (!mediaWarmup.isFinished() && remainingMs() > 0)
+        QThread::msleep(15);
+    if (!poolsDone || !mediaWarmup.isFinished()) {
+        qWarning("Background workers or audio backend still busy after %lld ms at quit; exiting cleanly", quitClock.elapsed());
         std::fflush(nullptr);
         std::_Exit(code);
     }

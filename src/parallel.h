@@ -88,6 +88,17 @@ void parallelFor(int count, qint64 work, F &&f)
     shared->idle.wait(lock, [&] { return shared->active == 0; });
 }
 
+// Set once the app starts quitting, so long-running background workers
+// return early and quitting stays under a second (#62, #89).
+inline std::atomic<bool> &shutdownFlag()
+{
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+inline void requestShutdown() { shutdownFlag().store(true, std::memory_order_release); }
+inline void resetShutdown() { shutdownFlag().store(false, std::memory_order_release); }
+inline bool shuttingDown() { return shutdownFlag().load(std::memory_order_acquire); }
+
 // Background work (thumbnails, waveforms, conforming audio): it runs at a
 // lower priority so that on a two-core machine playback and the interface
 // come first. Not idle priority, which a busy machine never gets around
