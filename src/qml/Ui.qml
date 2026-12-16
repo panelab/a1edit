@@ -266,6 +266,8 @@ QtObject {
     // The transition picked on the timeline: { clipId, head }, plus multi-selection (#64).
     property var selectedTransition: null
     property var selectedTransitions: []
+    // Source Monitor stream patch for Insert/Overwrite: 0 both, 1 video only, 2 audio only (#79).
+    property int sourceStreamMode: 0
     // An empty span picked in a timeline lane ({track, row, start, end});
     // Delete ripple-deletes it, as in Premiere.
     property var selectedGap: null
