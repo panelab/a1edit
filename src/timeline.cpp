@@ -663,7 +663,7 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
     m_open = {1};
     // selection() is read by hundreds of bindings: built once per change.
     // Connected first, so it's cleared before any of them reads it.
-    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; });
+    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; m_selectionSummaryValid = false; });
     // What the panels' per-frame reads (propertiesKey, clipParts) can reuse
     // until something they show may have changed.
     const auto bump = [this] { ++m_revision; };
@@ -1339,6 +1339,7 @@ void Timeline::loadActive(const TimelineState &state)
     m_state.assignTrackIds();
     m_derivedValid = false;
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     m_selection.clear();
     m_selectionUndo.clear();
     m_selectionRedo.clear();
@@ -1373,6 +1374,7 @@ void Timeline::switchTo(int id)
     next.assignMarkerIds();
     m_selection = m_selections.take(id);
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     m_selectionUndo.clear();
     m_selectionRedo.clear();
     applyState(id, next, false);
@@ -1544,8 +1546,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         for (int i = 0; i < next.clips.size(); ++i)
             nextRows.insert(next.clips[i].id, i);
     const auto inNext = [&](int id) { return sameRows ? true : nextRows.contains(id); };
-    if (!sameRows)
+    if (!sameRows) {
         m_selectionListValid = false; // in clip order, which moved
+        m_selectionSummaryValid = false;
+    }
     if (!m_derivedValid) {
         m_derived = computeDerived();
         m_derivedValid = true;
@@ -1793,6 +1797,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     if (selection != m_selection) {
         m_selection = selection;
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     fixTargets();
@@ -4396,6 +4401,7 @@ bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
     if (ok) {
         m_selection = QSet<int>(copies.begin(), copies.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -4474,6 +4480,7 @@ bool Timeline::rearrangeClips(const QVariantList &ids, qint64 frames, int rows)
     if (ok && !placed.isEmpty()) {
         m_selection = QSet<int>(placed.begin(), placed.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -4535,6 +4542,7 @@ bool Timeline::insertMoveClips(const QVariantList &ids, qint64 frames, int rows,
     if (ok && !placed.isEmpty()) {
         m_selection = QSet<int>(placed.begin(), placed.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -12214,6 +12222,37 @@ QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 
 // ---- Selection --------------------------------------------------------------------
 
+void Timeline::ensureSelectionSummary() const
+{
+    if (m_selectionSummaryValid)
+        return;
+    m_selectionSummaryValid = true;
+    m_firstSelVideo = 0;
+    m_firstSelAudio = 0;
+    m_singleSelTitle = 0;
+    if (m_selection.isEmpty())
+        return;
+    int titleCount = 0;
+    for (const Clip &clip : m_state.clips) {
+        if (!m_selection.contains(clip.id))
+            continue;
+        if (clip.video && m_firstSelVideo == 0)
+            m_firstSelVideo = clip.id;
+        else if (!clip.video && m_firstSelAudio == 0)
+            m_firstSelAudio = clip.id;
+        if (clip.kind == QLatin1String("title")) {
+            ++titleCount;
+            m_singleSelTitle = titleCount == 1 ? clip.id : 0;
+        }
+        if (m_firstSelVideo && m_firstSelAudio && titleCount >= 2)
+            break;
+    }
+}
+
+int Timeline::firstSelectedVideo() const { ensureSelectionSummary(); return m_firstSelVideo; }
+int Timeline::firstSelectedAudio() const { ensureSelectionSummary(); return m_firstSelAudio; }
+int Timeline::singleSelectedTitle() const { ensureSelectionSummary(); return m_singleSelTitle; }
+
 void Timeline::setSelection(QSet<int> ids)
 {
     if (ids == m_selection)
@@ -12230,6 +12269,7 @@ void Timeline::setSelection(QSet<int> ids)
     }
     m_selection = ids;
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     // Runs of rows that flipped go out as one change each.
     int runStart = -1;
     for (int row = 0; row <= m_state.clips.size(); ++row) {

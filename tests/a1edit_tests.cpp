@@ -33273,6 +33273,72 @@ private slots:
         QVERIFY(fastNs * 5 < oldNs);
     }
 
+    // A 2,000-clip sequence keeps only the clips in view as items, adds and
+    // undoes a track quickly, and answers selection questions without copying it.
+    void timelineVisibleSlotsAndSelectionSummary()
+    {
+        Timeline tl;
+        TimelineState st = TimelineState::makeDefault(8, 8);
+        st.clips.reserve(2000);
+        int id = 1;
+        for (int tr = 0; tr < 8; ++tr) {
+            for (int k = 0; k < 125; ++k) {
+                Clip v;
+                v.id = id++;
+                v.video = true;
+                v.track = tr;
+                v.start = k * 90;
+                v.duration = 80;
+                v.name = "V";
+                v.path = "/tmp/a.mp4";
+                v.effects = {effects::make("motion"), effects::make("opacity")};
+                Clip a = v;
+                a.id = id++;
+                a.video = false;
+                a.track = 8 + tr;
+                a.name = "A";
+                a.effects = {effects::make("volume")};
+                st.clips.append(v);
+                st.clips.append(a);
+            }
+        }
+        st.nextId = id;
+        tl.reset(st);
+        tl.setViewRange(0, 600, 1, 2);
+        tl.setRowsShown(QStringLiteral("1111111111111111"));
+        QAbstractItemModel *vis = tl.visibleClips();
+        QVERIFY(vis != nullptr);
+        QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                 qPrintable(QString("expected <= 256 visible slots, got %1").arg(vis->rowCount())));
+        tl.trimVisiblePool();
+        QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                 qPrintable(QString("expected <= 256 slots after trim, got %1").arg(vis->rowCount())));
+        // Zero-copy addTrack + undo benchmark
+        QElapsedTimer tAdd;
+        tAdd.start();
+        for (int i = 0; i < 10; ++i) {
+            QVERIFY(tl.addTrack(true));
+            tl.undo();
+        }
+        const double addMs = tAdd.nsecsElapsed() / 1e6 / 20.0;
+        // O(1) selection summary benchmark on 2,000 selected clips
+        tl.selectAll();
+        QCOMPARE(tl.selectionCount(), 2000);
+        QVERIFY(tl.firstSelectedVideo() > 0);
+        QVERIFY(tl.firstSelectedAudio() > 0);
+        QCOMPARE(tl.singleSelectedTitle(), 0);
+        QElapsedTimer tSel;
+        tSel.start();
+        int selSink = 0;
+        for (int i = 0; i < 1000; ++i)
+            selSink += tl.selectionCount() + tl.firstSelectedVideo() + tl.firstSelectedAudio() + tl.singleSelectedTitle();
+        const double selUs = tSel.nsecsElapsed() / 1e3 / 1000.0;
+        QVERIFY(selSink > 0);
+        qInfo("BENCH timeline (2000 clips): visibleSlots=%d, addTrack/undo=%.3f ms/op, selectionSummary=%.3f us/call",
+              vis->rowCount(), addMs, selUs);
+        QVERIFY(addMs < 10.0);
+    }
+
     // The Project panel's item list is built once per change, not per read.
     void mediaPoolItemsCachedUntilChanged()
     {

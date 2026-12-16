@@ -693,7 +693,7 @@ Item {
         }
         PMenuItem {
             text: qsTr("Paste Effect Chain to Selected Clips")
-            enabled: !!Ui.effectChainClipboard && timeline.selection.length > 0
+            enabled: !!Ui.effectChainClipboard && timeline.selectionCount > 0
             onTriggered: timeline.applyEffects(timeline.selection, Ui.effectChainClipboard, qsTr("Paste Effect Chain"))
         }
         PMenuSeparator {}
