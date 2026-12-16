@@ -50,6 +50,11 @@ struct Param {
     double at(double time) const;
     // Rate of change at `time`, in value per unit of key time.
     double velocityAt(double time) const;
+    // Evaluates value and (optionally) analytic velocity in one pass.
+    double atWithVelocity(double time, double *velocity) const;
+    // Samples values and velocities at `count` times in one O(count + keys) sweep,
+    // caching per-segment handles and Bezier coefficients once per segment.
+    void sampleSpan(const double *times, int count, double *outValues, double *outVelocities) const;
     bool animated() const { return !keys.isEmpty(); }
     void setKey(double time, double value, int interpolation = -1);
     // Moves the key nearest `from` to `to` with `value`; false if none.
