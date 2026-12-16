@@ -33,6 +33,9 @@ class Project : public QObject {
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     // Ambiguous matches from Search Folder (#98): offline items with >1 readable candidate.
     Q_PROPERTY(QVariantList ambiguousRelinks READ ambiguousRelinks NOTIFY ambiguousRelinksChanged)
+    // #104: Independent open projects in tabs within one workspace.
+    Q_PROPERTY(QVariantList openProjects READ openProjects NOTIFY tabsChanged)
+    Q_PROPERTY(int activeProjectTab READ activeProjectTab NOTIFY tabsChanged)
 
 public:
     Project(MediaPool *pool, Timeline *timeline, const QString &stateDirectory = {}, QObject *parent = nullptr);
@@ -53,6 +56,13 @@ public:
     Q_INVOKABLE void saveInBackground(const QString &path = {});
     Q_INVOKABLE bool saveCopy(const QString &path);
     Q_INVOKABLE bool open(const QString &path);
+    // #104: Multi-project tabs with isolated state, dirty tracking, playhead & selection.
+    QVariantList openProjects() const;
+    int activeProjectTab() const { return m_activeTab; }
+    Q_INVOKABLE bool openInNewTab(const QString &path, qint64 currentPlayhead = 0);
+    Q_INVOKABLE bool newProjectTab(qint64 currentPlayhead = 0);
+    Q_INVOKABLE qint64 switchProjectTab(int index, qint64 currentPlayhead = 0);
+    Q_INVOKABLE bool closeProjectTab(int index, bool force = false);
     // Open with the parse and the media probes on a worker: opening is true
     // meanwhile, then openFinished(ok, path). False while one is opening.
     Q_INVOKABLE bool openLater(const QString &path);
@@ -232,6 +242,7 @@ signals:
     void projectImported(int count, const QString &path);
     void openFinished(bool ok, const QString &path);
     void fileRelinked(const QString &from, const QString &to, bool ok);
+    void tabsChanged();
 
 private:
     bool applyOpened(const QString &path, const Document &doc, const QList<MediaInfo> *probed);
@@ -293,5 +304,17 @@ private:
         std::function<void(const QJsonValue &)> load;
     };
     QVector<Section> m_sections;
+    // #104: Multi-project tab storage.
+    struct ProjectTab {
+        QString path;
+        bool dirty = false;
+        Document doc;
+        qint64 playhead = 0;
+        QVariantList selection;
+    };
+    void ensureTabSlot();
+    void snapshotActiveTab(qint64 currentPlayhead);
+    QVector<ProjectTab> m_tabs;
+    int m_activeTab = 0;
     QVariantMap m_settings = defaultSettings();
 };
