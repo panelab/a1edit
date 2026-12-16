@@ -120,6 +120,13 @@ Menu {
     // shoved into the window's top-left corner with its last rows cut
     // off. Now it opens at the pointer, as tall as there's room for, and
     // scrolls, with macOS's arrows at the cut edges.
+    // Keep popups inside the QQuickWindow scene graph with PressOutside close
+    // policy so X11/Wayland keep exact styling/placement and releasing the
+    // opening right-click never dismisses the menu (#92).
+    popupType: Popup.Item
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    leftMargin: 6
+    rightMargin: 6
     topMargin: 6
     bottomMargin: 6
     readonly property real room: Overlay.overlay ? Overlay.overlay.height - topMargin - bottomMargin : 100000
@@ -328,15 +335,21 @@ Menu {
     // While it is open the menu has the keyboard: Escape closes it rather
     // than reaching the app's Escape (deselect), arrows move in it.
     property bool counted: false
+    property double openedAt: 0
+    property int _countOnShow: 0
     onAboutToShow: {
+        openedAt = Date.now()
         measured = true
         query = ""
+        _countOnShow = count
         // Submenus have no search of their own: the top menu's covers them.
         leaves = isSubmenu ? [] : collectLeaves(menu, [], [])
-        // Again once the show's other handlers have run: menus that add
-        // their submenus as they open (the mixer's effect slots) have them then.
+        // Only re-walk if other onAboutToShow handlers add rows/submenus dynamically.
         if (!isSubmenu)
-            Qt.callLater(() => { if (menu.visible) menu.leaves = menu.collectLeaves(menu, [], []) })
+            Qt.callLater(() => {
+                if (menu.visible && (menu.count !== menu._countOnShow || menu.hasSubmenus))
+                    menu.leaves = menu.collectLeaves(menu, [], [])
+            })
         if (!counted) { counted = true; Ui.openMenus += 1 }
     }
     onAboutToHide: if (counted) { counted = false; Ui.openMenus = Math.max(0, Ui.openMenus - 1) }

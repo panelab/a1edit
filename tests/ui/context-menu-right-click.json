@@ -1,0 +1,12 @@
+[
+ {"wait": 1000},
+ {"eval": "const find = function f(o, p) { if (!o) return null; if (p(o)) return o; for (const c of Array.from(o.children || [])) { const r = f(c, p); if (r) return r } return null }; const g = timelinePanel.mapToItem(null, timelinePanel.width * 0.55, timelinePanel.height * 0.55); Ui.transitionClipboard = { find: find, at: [g.x, g.y, 'right'], clipsBefore: timeline.rowCount() }; true"},
+ {"click": "Ui.transitionClipboard.at"},
+ {"wait": 250},
+ {"check": "Ui.openMenus > 0", "note": "#92: right-click press then release at same spot leaves context menu open"},
+ {"check": "timeline.rowCount() === Ui.transitionClipboard.clipsBefore", "note": "#92: right-click release did not accidentally trigger a menu item"},
+ {"key": "Escape"},
+ {"wait": 200},
+ {"check": "Ui.openMenus === 0", "note": "#92: Escape closes the context menu cleanly"},
+ {"quit": 0}
+]
