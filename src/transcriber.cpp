@@ -6,6 +6,7 @@
 #include <QPointer>
 
 #include "mediainfo.h"
+#include "parallel.h"
 #include "timeline.h"
 #include "transcriptedit.h"
 
@@ -289,6 +290,101 @@ QVariantList Transcriber::searchTranscripts(const QStringList &paths, const QStr
         }
     }
     return out;
+}
+
+void Transcriber::cancelSearchTranscripts()
+{
+    m_searchGen->fetch_add(1, std::memory_order_acq_rel);
+}
+
+int Transcriber::startSearchTranscripts(const QStringList &paths, const QString &needle, int limit)
+{
+    const int gen = m_searchGen->fetch_add(1, std::memory_order_acq_rel) + 1;
+    const QString q = needle.trimmed();
+    if (q.isEmpty() || limit <= 0 || paths.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, gen] {
+            if (m_searchGen->load(std::memory_order_acquire) == gen)
+                emit transcriptSearchReady(gen, {});
+        }, Qt::QueuedConnection);
+        return gen;
+    }
+
+    // Snapshot cached transcripts + disk store paths on GUI thread (no disk I/O).
+    struct Entry {
+        QString path;
+        QString store;
+        bool hasMemory = false;
+        QVariantList segments;
+    };
+    QVector<Entry> work;
+    work.reserve(paths.size());
+    for (const QString &path : paths) {
+        if (path.isEmpty() || m_absent.contains(path))
+            continue;
+        if (m_memory.contains(path)) {
+            work.append({path, {}, true, m_memory.value(path)});
+        } else {
+            const QString sp = storePath(path);
+            if (!sp.isEmpty())
+                work.append({path, sp, false, {}});
+        }
+    }
+
+    QPointer<Transcriber> self(this);
+    auto genRef = m_searchGen;
+    ioPool()->start([self, genRef, gen, work = std::move(work), q, limit] {
+        lowerThisThreadPriority();
+        QVariantList out;
+        QHash<QString, QVariantList> loaded;
+        QSet<QString> absent;
+        for (const Entry &entry : work) {
+            if (genRef->load(std::memory_order_acquire) != gen || shuttingDown())
+                return;
+            QVariantList segs;
+            if (entry.hasMemory) {
+                segs = entry.segments;
+            } else {
+                QFile file(entry.store);
+                if (!file.open(QIODevice::ReadOnly)) {
+                    absent.insert(entry.path);
+                    continue;
+                }
+                const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+                if (!root.contains("segments")) {
+                    absent.insert(entry.path);
+                    continue;
+                }
+                segs = root.value("segments").toArray().toVariantList();
+                loaded.insert(entry.path, segs);
+            }
+            for (const QVariant &v : segs) {
+                if (genRef->load(std::memory_order_acquire) != gen || shuttingDown())
+                    return;
+                const QVariantMap seg = v.toMap();
+                const QString text = seg.value("text").toString().trimmed();
+                if (!text.contains(q, Qt::CaseInsensitive))
+                    continue;
+                out.append(QVariantMap{{"path", entry.path}, {"start", seg.value("start")}, {"end", seg.value("end")}, {"text", text}});
+                if (out.size() >= limit)
+                    break;
+            }
+            if (out.size() >= limit)
+                break;
+        }
+        QMetaObject::invokeMethod(qApp, [self, genRef, gen, out = std::move(out), loaded = std::move(loaded), absent = std::move(absent)] {
+            if (!self)
+                return;
+            for (const QString &p : absent)
+                self->m_absent.insert(p);
+            for (auto it = loaded.cbegin(); it != loaded.cend(); ++it) {
+                self->m_absent.remove(it.key());
+                self->m_memory.insert(it.key(), it.value());
+            }
+            if (genRef->load(std::memory_order_acquire) == gen)
+                emit self->transcriptSearchReady(gen, out);
+        }, Qt::QueuedConnection);
+    });
+    return gen;
 }
 
 bool Transcriber::replaceTranscript(const QString &path, const QVariantList &segments)

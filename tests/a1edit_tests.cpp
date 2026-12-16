@@ -32781,6 +32781,40 @@ private slots:
               (long long)coldUs, (long long)incrUs, (long long)hitUs);
     }
 
+    // Transcript search runs on a worker, and a newer search cancels an older one (#125).
+    void transcriptSearchRunsOffThreadAndCancels()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MediaPool pool;
+        Timeline tl(&pool);
+        Transcriber tr(&tl);
+        const QString p1 = dir.filePath("interview1.wav");
+        const QString p2 = dir.filePath("interview2.wav");
+        tr.replaceTranscript(p1, {
+            QVariantMap{{"start", 1.0}, {"end", 2.0}, {"text", "Welcome to premier editor"}},
+            QVariantMap{{"start", 3.0}, {"end", 4.0}, {"text", "No match here"}}
+        });
+        tr.replaceTranscript(p2, {
+            QVariantMap{{"start", 5.0}, {"end", 6.0}, {"text", "Another PREMIER line"}}
+        });
+
+        QSignalSpy spy(&tr, &Transcriber::transcriptSearchReady);
+        const int staleGen = tr.startSearchTranscripts({p1, p2}, "welcome", 60);
+        const int liveGen = tr.startSearchTranscripts({p1, p2}, "premier", 60);
+        QVERIFY(liveGen > staleGen);
+        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1, 3000);
+        // Only the live generation (or latest) should emit results; never stale after cancel.
+        const QList<QVariant> last = spy.last();
+        QCOMPARE(last.at(0).toInt(), liveGen);
+        const QVariantList hits = last.at(1).toList();
+        QCOMPARE(hits.size(), 2);
+        QCOMPARE(hits.at(0).toMap().value("path").toString(), p1);
+        QCOMPARE(hits.at(1).toMap().value("path").toString(), p2);
+        tr.clearTranscript(p1);
+        tr.clearTranscript(p2);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
