@@ -281,6 +281,7 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
     connect(this, &Timeline::selectionChanged, this, bump);
     connect(this, &Timeline::formatChanged, this, bump);
     connect(this, &Timeline::tracksChanged, this, bump);
+    connect(this, &Timeline::sequencesChanged, this, bump);
     connect(this, &QAbstractItemModel::dataChanged, this, bump);
     connect(this, &QAbstractItemModel::modelReset, this, bump);
     connect(this, &QAbstractItemModel::rowsInserted, this, bump);

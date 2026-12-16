@@ -1181,10 +1181,15 @@ Item {
     readonly property var allSearchBins: searchBins.map(describeSearch)
 
     readonly property var collation: ({ numeric: true, sensitivity: "base" })
+    readonly property var collator: (typeof Intl !== "undefined" && Intl.Collator) ? new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }) : null
+    function cmpStr(a, b) {
+        if (a === b) return 0
+        return collator ? collator.compare(a, b) : a.localeCompare(b, undefined, collation)
+    }
     function compareKeys(x, y, a, b) {
         let d = typeof x === "number" && typeof y === "number" ? x - y
-              : String(x).localeCompare(String(y), undefined, collation)
-        if (d === 0) d = a.name.localeCompare(b.name, undefined, collation)
+              : cmpStr(String(x), String(y))
+        if (d === 0) d = cmpStr(a.name, b.name)
         return sortAscending ? d : -d
     }
     function compare(a, b) { return compareKeys(sortValue(a, sortKey), sortValue(b, sortKey), a, b) }
