@@ -233,7 +233,14 @@ void MediaPool::add(const MediaInfo &info)
         return;
     }
     beginInsertRows({}, m_items.size(), m_items.size());
-    m_items.append(Item{info});
+    Item entry{info};
+    entry.importedAt = QDateTime::currentMSecsSinceEpoch();
+    // Guarantee strictly monotonic import timestamps even for rapid batch imports (#84).
+    if (!m_items.isEmpty() && entry.importedAt <= m_items.last().importedAt)
+        entry.importedAt = m_items.last().importedAt + 1;
+    const QFileInfo fi(info.path);
+    entry.modifiedAt = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : entry.importedAt;
+    m_items.append(std::move(entry));
     m_rowCache.insert(info.path, int(m_items.size()) - 1);
     endInsertRows();
     emit countChanged();
@@ -790,6 +797,8 @@ QVariantMap MediaPool::get(const QString &path) const
     // The stream's HDR transfer ("PQ", "HLG", "" for SDR), from the import
     // probe: Color Management needn't probe the file again.
     map.insert("hdr", m_items[row].info.hdr);
+    map.insert("importedAt", m_items[row].importedAt);
+    map.insert("modifiedAt", m_items[row].modifiedAt);
     return map;
 }
 

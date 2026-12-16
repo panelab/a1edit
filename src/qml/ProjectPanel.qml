@@ -638,6 +638,9 @@ Item {
     function sortValue(item, key) {
         switch (key) {
         case "name": return item.name
+        case "dateImported": return item.importedAt || 0
+        case "dateModified": return item.modifiedAt || 0
+        case "type": return item.isSequence ? "Sequence" : item.isStill ? "Still" : item.hasVideo ? (item.hasAudio ? "Video+Audio" : "Video") : item.hasAudio ? "Audio" : "Other"
         case "fps": return item.fps
         case "duration": return item.durationUs
         case "mediaStart": return timecodeStart(item)
@@ -1056,6 +1059,7 @@ Item {
                  summary: data.summary, hasVideo: data.hasVideo, hasAudio: data.hasAudio, isStill: data.isStill,
                  offline: data.offline, durationUs: data.durationUs, inUs: data.inUs, outUs: data.outUs,
                  fps: data.isStill || !data.hasVideo ? 0 : data.fps, videoInfo: data.videoInfo, audioInfo: data.audioInfo,
+                 importedAt: data.importedAt || 0, modifiedAt: data.modifiedAt || 0,
                  bin: data.bin, label: data.label }
     }
     function describeBin(b) {
@@ -1666,10 +1670,11 @@ Item {
                         onClicked: freeformMenu.popup(this, 0, -freeformMenu.implicitHeight)
                     }
                     IconButton {
-                        visible: bin.viewMode === "icon"
+                        objectName: "projectSortButton"
+                        visible: !bin.freeformMode
                         icon: "sortIcon"
                         iconSize: 15
-                        tip: qsTr("Sort Icons")
+                        tip: qsTr("Sort Project Items")
                         onClicked: sortIconsMenu.popup(this, 0, -sortIconsMenu.implicitHeight)
                     }
                     Item { Layout.fillWidth: true }
@@ -2851,6 +2856,11 @@ Item {
         PMenuSeparator {}
         PMenuItem { text: qsTr("Ascending"); checkable: true; checked: bin.sortAscending; onTriggered: { bin.sortAscending = true; bin.setView("iconSort", "list") } }
         PMenuItem { text: qsTr("Descending"); checkable: true; checked: !bin.sortAscending; onTriggered: { bin.sortAscending = false; bin.setView("iconSort", "list") } }
+        PMenuSeparator {}
+        // Quick sort fields including Date Imported / Date Modified / Type (#84).
+        PMenuItem { objectName: "sortDateImported"; text: qsTr("Date Imported"); checkable: true; checked: bin.sortKey === "dateImported"; onTriggered: { bin.sortKey = "dateImported"; bin.sortAscending = false; bin.setView("iconSort", "list") } }
+        PMenuItem { objectName: "sortDateModified"; text: qsTr("Date Modified"); checkable: true; checked: bin.sortKey === "dateModified"; onTriggered: { bin.sortKey = "dateModified"; bin.sortAscending = false; bin.setView("iconSort", "list") } }
+        PMenuItem { objectName: "sortType"; text: qsTr("Type"); checkable: true; checked: bin.sortKey === "type"; onTriggered: { bin.sortKey = "type"; bin.setView("iconSort", "list") } }
         PMenuSeparator {}
         // Metadata Sort: any column, the same the List view sorts by.
         Repeater {
