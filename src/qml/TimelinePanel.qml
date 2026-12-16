@@ -65,6 +65,15 @@ Item {
         zooming = true
         zoomRest.restart()
     }
+    // #80: scroll timeline so playhead is centered and focus the Timeline panel.
+    function revealPlayhead() {
+        Ui.activePanel = "timeline"
+        tl.forceActiveFocus()
+        const targetX = program.position * tl.ppf - lanes.width * 0.5
+        const maxX = Math.max(0, lanes.contentWidth - lanes.width)
+        lanes.contentX = Math.round(Math.max(0, Math.min(maxX, targetX)))
+        pushViewRange()
+    }
     property real dragExtraWidth: 0
     onDragModeChanged: if (dragMode === "") dragExtraWidth = 0
     // A zoom is running (the scale changed in the last 150 ms): clips keep
@@ -1259,6 +1268,7 @@ Item {
                 position: program.position
                 duration: timeline.duration
                 onRangeMoved: (inFrame, outFrame) => timeline.setInOutRange(Math.round(inFrame), Math.round(outFrame))
+                onRevealPlayheadRequested: tl.revealPlayhead()
                 onScrub: (frame) => {
                     program.pause()
                     // Preferences > Timeline > Snap playhead in Timeline when Snap
