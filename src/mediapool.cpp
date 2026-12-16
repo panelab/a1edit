@@ -44,6 +44,14 @@ MediaPool::MediaPool(QObject *parent)
     connect(this, &QAbstractItemModel::modelReset, this, &MediaPool::updateOffline);
     connect(this, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex &from, const QModelIndex &to) { updateOfflineRows(from.row(), to.row()); });
+    // items() is cached by revision; any row change also drops it, so an
+    // edit path that forgets to bump() can't leave the list stale.
+    const auto dropItems = [this] { m_itemsCacheRev = -1; };
+    connect(this, &QAbstractItemModel::dataChanged, this, dropItems);
+    connect(this, &QAbstractItemModel::rowsInserted, this, dropItems);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, dropItems);
+    connect(this, &QAbstractItemModel::rowsMoved, this, dropItems);
+    connect(this, &QAbstractItemModel::modelReset, this, dropItems);
 }
 
 void MediaPool::updateOfflineRows(int first, int last)
@@ -776,32 +784,74 @@ void MediaPool::remove(const QString &path)
     bump();
 }
 
+QVariantMap MediaPool::itemMap(int row) const
+{
+    const Item &item = m_items[row];
+    const MediaInfo &info = item.info;
+    const size_t tag = qHashMulti(1, info.durationUs, info.fpsNum, info.fpsDen, info.width, info.height, info.codedWidth, info.pixelAspect,
+                                  info.videoCodec, info.audioCodec, info.isStill, info.sampleRate, info.channels, info.hasVideo, info.hasAudio);
+    if (item.textsFor != tag) {
+        item.textsFor = tag;
+        item.durationText = info.isStill ? QString() : formatDuration(info.durationUs, info.fps());
+        QStringList parts;
+        if (!info.videoCodec.isEmpty())
+            parts << info.videoCodec;
+        if (!info.audioCodec.isEmpty())
+            parts << info.audioCodec;
+        item.codecText = parts.join(QStringLiteral(" / "));
+        item.videoText = info.hasVideo ? (std::abs(info.pixelAspect - 1.0) > 0.001 && info.codedWidth > 0
+                                              ? QString("%1 x %2 (%3)").arg(info.codedWidth).arg(info.height).arg(info.pixelAspect, 0, 'f', 4)
+                                              : QString("%1 x %2").arg(info.width).arg(info.height))
+                                             + (info.isStill ? QString() : QString(" (%1)").arg(info.videoCodec))
+                                       : QString();
+        item.audioText = info.hasAudio ? tr("%1 Hz - %2").arg(info.sampleRate)
+                                             .arg(info.channels == 1 ? tr("Mono") : info.channels == 2 ? tr("Stereo") : tr("%1 channels").arg(info.channels))
+                                       : QString();
+    }
+    static const QString kPath = QStringLiteral("path"), kName = QStringLiteral("name"),
+                         kDurationUs = QStringLiteral("durationUs"), kDurationText = QStringLiteral("durationText"),
+                         kHasVideo = QStringLiteral("hasVideo"), kHasAudio = QStringLiteral("hasAudio"),
+                         kIsStill = QStringLiteral("isStill"), kWidth = QStringLiteral("mediaWidth"),
+                         kHeight = QStringLiteral("mediaHeight"), kFps = QStringLiteral("fps"),
+                         kSummary = QStringLiteral("summary"), kOffline = QStringLiteral("offline"),
+                         kInUs = QStringLiteral("inUs"), kOutUs = QStringLiteral("outUs"),
+                         kCodec = QStringLiteral("codec"), kVideoInfo = QStringLiteral("videoInfo"),
+                         kAudioInfo = QStringLiteral("audioInfo"), kBin = QStringLiteral("bin"),
+                         kLabel = QStringLiteral("label"), kPixelAspect = QStringLiteral("pixelAspect"),
+                         kChannels = QStringLiteral("channels"), kHdr = QStringLiteral("hdr"),
+                         kImportedAt = QStringLiteral("importedAt"), kModifiedAt = QStringLiteral("modifiedAt");
+    QVariantMap map;
+    map.insert(kPath, info.path);
+    map.insert(kName, info.name);
+    map.insert(kDurationUs, info.durationUs);
+    map.insert(kDurationText, item.durationText);
+    map.insert(kHasVideo, info.hasVideo);
+    map.insert(kHasAudio, info.hasAudio);
+    map.insert(kIsStill, info.isStill);
+    map.insert(kWidth, info.width);
+    map.insert(kHeight, info.height);
+    map.insert(kFps, info.fps());
+    map.insert(kSummary, info.valid ? info.summary() : info.error);
+    map.insert(kOffline, !info.valid || m_forcedOffline.contains(info.path));
+    map.insert(kInUs, item.inUs);
+    map.insert(kOutUs, item.outUs);
+    map.insert(kCodec, item.codecText);
+    map.insert(kVideoInfo, item.videoText);
+    map.insert(kAudioInfo, item.audioText);
+    map.insert(kBin, m_binOf.value(info.path, 0));
+    map.insert(kLabel, m_labelOf.value(info.path, -1));
+    map.insert(kPixelAspect, info.pixelAspect);
+    map.insert(kChannels, info.channels);
+    map.insert(kHdr, info.hdr);
+    map.insert(kImportedAt, item.importedAt);
+    map.insert(kModifiedAt, item.modifiedAt);
+    return map;
+}
+
 QVariantMap MediaPool::get(const QString &path) const
 {
     const int row = rowOf(path);
-    if (row < 0)
-        return {};
-    QVariantMap map;
-    // The role names as QStrings, made once (roleNames() built a hash of
-    // byte arrays per call, and items() calls this per item).
-    static const QList<QPair<int, QString>> roles = [this] {
-        QList<QPair<int, QString>> list;
-        const auto names = roleNames();
-        for (auto it = names.begin(); it != names.end(); ++it)
-            list.append({it.key(), QString::fromUtf8(it.value())});
-        return list;
-    }();
-    const QModelIndex at = index(row);
-    for (const auto &role : roles)
-        map.insert(role.second, data(at, role.first));
-    map.insert("pixelAspect", m_items[row].info.pixelAspect);
-    map.insert("channels", m_items[row].info.channels); // Modify > Audio Channels reads it
-    // The stream's HDR transfer ("PQ", "HLG", "" for SDR), from the import
-    // probe: Color Management needn't probe the file again.
-    map.insert("hdr", m_items[row].info.hdr);
-    map.insert("importedAt", m_items[row].importedAt);
-    map.insert("modifiedAt", m_items[row].modifiedAt);
-    return map;
+    return row < 0 ? QVariantMap{} : itemMap(row);
 }
 
 double MediaPool::keyframeGap(const QString &path) const
@@ -1176,9 +1226,17 @@ void MediaPool::endBatch()
 
 QVariantList MediaPool::items() const
 {
+    if (m_itemsCacheRev == m_revision && m_itemsCacheOfflineRev == m_offlineRevision
+        && m_itemsCacheCount == m_items.size())
+        return m_itemsCache;
     QVariantList list;
-    for (const Item &item : m_items)
-        list.append(get(item.info.path));
+    list.reserve(m_items.size());
+    for (int i = 0; i < m_items.size(); ++i)
+        list.append(itemMap(i));
+    m_itemsCache = list;
+    m_itemsCacheRev = m_revision;
+    m_itemsCacheOfflineRev = m_offlineRevision;
+    m_itemsCacheCount = m_items.size();
     return list;
 }
 

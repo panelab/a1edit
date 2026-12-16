@@ -1533,6 +1533,10 @@ int ClipOps::autoReframe(int width, int height, const QString &name, int motionP
 
 QVariantMap ClipOps::usageCounts() const
 {
+    // O(1) fast path when timeline revision hasn't changed.
+    const quint64 rev = m_timeline->revision();
+    if (m_usageCacheValid && m_usageRevision == rev)
+        return m_usageCache;
     // Incremental per-sequence cache (#102): untouched sequences reuse their
     // cached counts keyed on their CoW QVector<Clip> buffer.
     const QVector<SequenceEntry> library = m_timeline->library();
@@ -1560,8 +1564,10 @@ QVariantMap ClipOps::usageCounts() const
         }
         nextBySeq.insert(entry.id, std::move(fresh));
     }
-    if (unchanged)
+    if (unchanged) {
+        m_usageRevision = rev;
         return m_usageCache;
+    }
     m_usageBySeq = std::move(nextBySeq);
     QHash<QString, QPair<int, int>> totals;
     for (auto seqIt = m_usageBySeq.cbegin(); seqIt != m_usageBySeq.cend(); ++seqIt) {
@@ -1575,6 +1581,7 @@ QVariantMap ClipOps::usageCounts() const
     for (auto it = totals.cbegin(); it != totals.cend(); ++it)
         out.insert(it.key(), QVariantMap{{"video", it->first}, {"audio", it->second}});
     m_usageCache = out;
+    m_usageRevision = rev;
     m_usageCacheValid = true;
     return out;
 }

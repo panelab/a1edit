@@ -139,6 +139,7 @@ public:
     };
 
     const TimelineState &state() const { return m_state; }
+    quint64 revision() const { return m_revision; }
     bool hasSequence(int id) const { return entryIndex(id) >= 0; }
     void keepLockedClips(TimelineState &next) const;
     // Applies `fix` to every state the undo history holds.
