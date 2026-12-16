@@ -32618,6 +32618,25 @@ private slots:
         QVERIFY(pool2.offlinePaths().contains(orig4ch)); // untouched until confirmed
     }
 
+    // The low-space warning checks the drive the Media Cache is on, and says
+    // so when that drive is gone (#100).
+    void cacheDiskWarningChecksConfiguredDrive()
+    {
+        // Simulated external SSD with 2 GiB free -> warns naming the SSD volume.
+        const QVariantMap low = Settings::cacheDiskIssue(QStringLiteral("/Volumes/EditSSD/Cache"), true, true, qint64(2) * 1024 * 1024 * 1024, QStringLiteral("/Volumes/EditSSD"));
+        QCOMPARE(low.value("id").toString(), QStringLiteral("cache-disk"));
+        QVERIFY(low.value("detail").toString().contains(QStringLiteral("/Volumes/EditSSD")));
+
+        // Reversed: ample space on configured SSD -> no warning.
+        const QVariantMap ok = Settings::cacheDiskIssue(QStringLiteral("/Volumes/EditSSD/Cache"), true, true, qint64(100) * 1024 * 1024 * 1024, QStringLiteral("/Volumes/EditSSD"));
+        QVERIFY(ok.isEmpty());
+
+        // Missing / unmounted configured location -> actionable warning, never silently reports system disk.
+        const QVariantMap missing = Settings::checkCacheDiskAt(QStringLiteral("/Volumes/UnmountedDrive_XYZ_999/Cache"), true);
+        QCOMPARE(missing.value("id").toString(), QStringLiteral("cache-disk"));
+        QVERIFY(missing.value("detail").toString().contains(QStringLiteral("/Volumes/UnmountedDrive_XYZ_999/Cache")));
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
