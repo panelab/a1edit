@@ -33314,6 +33314,42 @@ private slots:
         QVERIFY(hitUs < 5.0);
     }
 
+    // The fixed-point RGBA to NV12 conversion keeps BT.709 black and white
+    // levels exact, at 1080p speed.
+    void rgbaToNv12FixedPointMatchesBt709()
+    {
+        const QSize sz(1920, 1080);
+        QByteArray rgba(sz.width() * sz.height() * 4, Qt::Uninitialized);
+        uchar *p = reinterpret_cast<uchar *>(rgba.data());
+        for (int y = 0; y < sz.height(); ++y) {
+            for (int x = 0; x < sz.width(); ++x, p += 4) {
+                p[0] = uchar((x * 255) / sz.width());
+                p[1] = uchar((y * 255) / sz.height());
+                p[2] = uchar(((x + y) * 127) / sz.width());
+                p[3] = 255;
+            }
+        }
+        QByteArray nv12(sz.width() * sz.height() * 3 / 2, Qt::Uninitialized);
+        QElapsedTimer tNv12;
+        tNv12.start();
+        for (int i = 0; i < 10; ++i)
+            Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), sz, reinterpret_cast<uchar *>(nv12.data()));
+        const double nv12Ms = tNv12.nsecsElapsed() / 1e6 / 10.0;
+        // Verify black (0,0,0) -> Y=16, U=128, V=128 and white (255,255,255) -> Y=235, U=128, V=128.
+        QByteArray solid(16 * 16 * 4, 0), out(16 * 16 * 3 / 2, 0);
+        Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(solid.constData()), QSize(16, 16), reinterpret_cast<uchar *>(out.data()));
+        QCOMPARE(int(uchar(out[0])), 16);
+        QCOMPARE(int(uchar(out[256])), 128);
+        QCOMPARE(int(uchar(out[257])), 128);
+        solid.fill(char(255));
+        Exporter::rgbaToNv12(reinterpret_cast<const uchar *>(solid.constData()), QSize(16, 16), reinterpret_cast<uchar *>(out.data()));
+        QCOMPARE(int(uchar(out[0])), 235);
+        QCOMPARE(int(uchar(out[256])), 128);
+        QCOMPARE(int(uchar(out[257])), 128);
+        qInfo("BENCH rgbaToNv12 (1920x1080): %.2f ms/frame", nv12Ms);
+        QVERIFY(nv12Ms < 20.0);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
