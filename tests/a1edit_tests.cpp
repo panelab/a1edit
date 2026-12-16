@@ -32370,6 +32370,45 @@ private slots:
     }
     // ---- end Audit A block ----
 
+    // Ripple Delete closes a gap on an audio track whose clip has an effect,
+    // and says why when it can't (#59).
+    void rippleDeleteGapOnAudioTrack()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        const int aTrack = 1; // V1=0, A1=1
+        const MediaInfo wav = fakeMedia(QStringLiteral("/media/vo.wav"), 2, false, true);
+        const int c1 = state.place(wav, -1, -1, 0, -1, aTrack, false).value(0);
+        const int c2 = state.place(wav, -1, -1, 120, -1, aTrack, false).value(0);
+        QVERIFY(c1 > 0 && c2 > 0);
+        // Add an audio effect to the first clip (as reported in #59).
+        Effect eq;
+        eq.type = QStringLiteral("parametricEq");
+        state.find(c1)->effects.append(eq);
+        timeline.reset(state);
+
+        // Gap at frame 60..120 (including boundary frame 60).
+        const QVariantMap gap = timeline.gapAt(aTrack, 60);
+        QCOMPARE(gap.value("start").toLongLong(), 60);
+        QCOMPARE(gap.value("end").toLongLong(), 120);
+
+        QVERIFY(timeline.rippleDeleteGap(aTrack, 60));
+        QCOMPARE(timeline.state().find(c2)->start, 60);
+        QCOMPARE(timeline.canUndo(), true);
+        timeline.undo();
+        QCOMPARE(timeline.state().find(c2)->start, 120);
+
+        // Refusals emit user-visible messages instead of failing silently.
+        QSignalSpy msgSpy(&timeline, &Timeline::message);
+        QVERIFY(!timeline.rippleDeleteGap(aTrack, 10)); // clip at frame
+        QVERIFY(msgSpy.count() >= 1);
+        msgSpy.clear();
+        timeline.setTrackFlag(aTrack, QStringLiteral("locked"), true);
+        QVERIFY(!timeline.rippleDeleteGap(aTrack, 80)); // locked track
+        QVERIFY(msgSpy.count() >= 1);
+    }
+
     // The narrow-clip strip empties as soon as the sequence changes (#60), and
     // no edit leaves a zero-length clip behind to draw as a stray mark (#71).
     void clipStripClearsOnSwitchAndNoZeroLengthClips()
