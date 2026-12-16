@@ -1284,15 +1284,32 @@ Item {
             out.sort((x, y) => (folder(x.item) === folder(y.item)) ? compare(x.item, y.item) : (folder(x.item) ? -1 : 1))
             return out
         }
+        // Pre-index bins and items by parent once per build (O(B + N) instead of O(B * (B + N)), #101).
+        const binsByParent = new Map()
+        const pushBin = (b) => {
+            let list = binsByParent.get(b.bin)
+            if (!list) { list = []; binsByParent.set(b.bin, list) }
+            list.push(b)
+        }
+        for (const b of allBins) pushBin(b)
+        for (const b of allSearchBins) pushBin(b)
+        const itemsByParent = new Map()
+        for (const i of allItems) {
+            let list = itemsByParent.get(i.bin)
+            if (!list) { list = []; itemsByParent.set(i.bin, list) }
+            list.push(i)
+        }
         const walk = (id, depth) => {
-            const bins = allBins.concat(allSearchBins).filter(b => b.bin === id).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))
+            const bins = (binsByParent.get(id) || []).slice().sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))
             for (const b of bins) {
                 out.push(row(b, depth))
                 if (listMode && b.isBin && expanded[b.binId])
                     walk(b.binId, depth + 1)
             }
-            for (const i of arrange(allItems.filter(i => i.bin === id), id))
-                out.push(row(i, depth))
+            const items = itemsByParent.get(id)
+            if (items)
+                for (const i of arrange(items, id))
+                    out.push(row(i, depth))
         }
         walk(currentBin, 0)
         return out
