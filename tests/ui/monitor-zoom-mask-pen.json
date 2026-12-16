@@ -1,0 +1,20 @@
+[
+ { "wait": 600 },
+ { "eval": "Ui.transitionClipboard = { find: (root, n) => (function f(o) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c); if (r) return r } return null })(root) }; true" },
+ { "eval": "const id = timeline.topVideoClipAt(30); program.seek(30); timeline.selectIds([id]); timeline.setMaskPoints(id, 30, [{x:0.3,y:0.3},{x:0.7,y:0.3},{x:0.7,y:0.7},{x:0.3,y:0.7}], 4); true" },
+ { "wait": 300 },
+ { "eval": "const C = Ui.transitionClipboard; C.mask = C.find(programPanel, 'maskOverlay'); programPanel.setZoom(0.2); true" },
+ { "wait": 150 },
+ { "eval": "const C = Ui.transitionClipboard; C.p20 = C.mask.viewPoints.map(p => [p.x, p.y]); programPanel.setZoom(0.5); true" },
+ { "wait": 150 },
+ { "check": "(() => { const C = Ui.transitionClipboard; const p50 = C.mask.viewPoints; const expected = C.mask.toView(0.3, 0.3); return p50.length === 4 && Math.abs(p50[0].x - expected.x) < 0.5 && Math.abs(p50[0].y - expected.y) < 0.5 && Math.abs(p50[0].x - C.p20[0][0]) > 5 })()", "note": "#57: mask handles follow monitor zoom" },
+ { "eval": "programPanel.setZoom(0); timeline.selectIds([]); Ui.showPanel('program'); Ui.tool = 'pen'; const r = programPanel.frameRectForTest(); const p = programPanel.mapToItem(null, r.x + r.width * 0.4, r.y + r.height * 0.4); Ui.transitionClipboard.clickPt = [p.x, p.y]; true" },
+ { "wait": 150 },
+ { "click": "Ui.transitionClipboard.clickPt" },
+ { "wait": 100 },
+ { "eval": "const C = Ui.transitionClipboard; C.penBefore = { x: programPanel.penPoints[0].x, y: programPanel.penPoints[0].y }; C.viewBefore = programPanel.frameToView(C.penBefore.x, C.penBefore.y); programPanel.setZoom(0.25); true" },
+ { "wait": 150 },
+ { "check": "(() => { const C = Ui.transitionClipboard; const q = programPanel.penPoints[0]; const v2 = programPanel.frameToView(q.x, q.y); return Math.abs(q.x - C.penBefore.x) < 0.01 && Math.abs(q.y - C.penBefore.y) < 0.01 && Math.hypot(v2.x - C.viewBefore.x, v2.y - C.viewBefore.y) > 5 })()", "note": "#58: pen points stay locked to frame coordinates across zoom changes" },
+ { "eval": "programPanel.cancelPen(); programPanel.setZoom(0); Ui.tool = 'select'; true" },
+ { "quit": 0 }
+]
