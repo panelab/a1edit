@@ -1180,7 +1180,7 @@ public:
     // the clip), the zoomed view a graph draws; length <= 0: the whole clip.
     Q_INVOKABLE QVariantMap paramGraph(int id, int index, const QString &key, int samples, double from = 0, double length = 0) const;
     Q_INVOKABLE bool setKeyHandles(int id, int index, const QString &key, double frame, double inSpeed,
-                                   double inInfluence, double outSpeed, double outInfluence);
+                                   double inInfluence, double outSpeed, double outInfluence, int interpolation = -1);
     Q_INVOKABLE bool setKeySpatial(int id, int index, const QString &key, double frame, int spatial);
     // The motion path's handle at the key at `frame` (the one leaving it when
     // `outHandle`) to (x, y) in sequence pixels: the key turns Bezier, its
