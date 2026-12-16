@@ -1375,6 +1375,8 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     TimelineState next = m_state;
     apply(next);
     keepLockedClips(next);
+    // Guarantee no edit can leave a zero-length clip behind (#71).
+    next.clips.removeIf([](const Clip &c) { return c.duration <= 0; });
     next.assignMarkerIds();
     next.applyRove(m_state);
     const bool same = next == m_state;

@@ -55,6 +55,7 @@
 #include "previewcache.h"
 #include "iconprovider.h"
 #include "clipops.h"
+#include "clipstrip.h"
 #include "sampleview.h"
 #include "programview.h"
 #include "proxymanager.h"
@@ -32368,6 +32369,47 @@ private slots:
         QCOMPARE(sink, 20 * 1000);
     }
     // ---- end Audit A block ----
+
+    // The narrow-clip strip empties as soon as the sequence changes (#60), and
+    // no edit leaves a zero-length clip behind to draw as a stray mark (#71).
+    void clipStripClearsOnSwitchAndNoZeroLengthClips()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState big = TimelineState::makeDefault(6, 3);
+        const MediaInfo vid = fakeMedia(QStringLiteral("/media/a.mp4"), 1, true, true);
+        for (int t = 0; t < 6; ++t)
+            for (int k = 0; k < 5; ++k)
+                big.place(vid, 0, 200000, k * 40 + t * 2, t, -1, false); // 6 frames each
+        timeline.reset(big);
+
+        ClipStrip strip;
+        strip.setWidth(1200);
+        strip.setHeight(400);
+        strip.setVisible(true);
+        strip.setVideo(true);
+        strip.setPpf(0.2); // 6 frames * 0.2 ppf = 1.2 px < 4 px -> all drawn by ClipStrip
+        strip.setMinWidth(4.0);
+        QVariantList rows;
+        for (int i = 0; i < 9; ++i)
+            rows.append(QVariant::fromValue(QVariantList{i * 30.0, 28.0}));
+        strip.setRows(rows);
+        strip.setTimeline(&timeline);
+        QVERIFY(strip.count() > 0);
+
+        // Switch to an empty 3-track project (like #60): strip must clear immediately.
+        timeline.reset(TimelineState::makeDefault(3, 3));
+        QCOMPARE(strip.count(), 0);
+        QCOMPARE(strip.clipAt(10, 10), 0);
+
+        // Zero-length clips must never survive an edit (#71).
+        TimelineState s = TimelineState::makeDefault(1, 1);
+        const int id = s.place(vid, 0, 350000, 0, 0, -1, false).value(0);
+        timeline.reset(s);
+        timeline.trimClip(id, false, -100, false, false);
+        for (const Clip &c : timeline.state().clips)
+            QVERIFY(c.duration > 0);
+    }
 
 private:
     static void write(const QString &path, const QByteArray &contents)
