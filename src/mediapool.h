@@ -313,6 +313,9 @@ private:
         MediaInfo info;
         qint64 inUs = -1;
         qint64 outUs = -1;
+        // #84: timestamps for Date Imported / Date Modified sorting.
+        qint64 importedAt = 0;
+        qint64 modifiedAt = 0;
         // The display strings, made once per change of what they show
         // (they were rebuilt with arg() chains on every data() read).
         mutable size_t textsFor = 0;

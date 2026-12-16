@@ -32839,6 +32839,21 @@ private slots:
         QCOMPARE(keys.at(1).toMap().value("interpolation").toInt(), 2);
     }
 
+    // Imported items carry strictly increasing import times, which the
+    // Date Imported sort reads (#84).
+    void mediaPoolStampsImportTimes()
+    {
+        MediaPool pool;
+        const MediaInfo m1 = fakeMedia("/tmp/import_a.mp4", 4, true, true);
+        const MediaInfo m2 = fakeMedia("/tmp/import_b.mp4", 4, true, true);
+        pool.addProbed(m1, 0);
+        pool.addProbed(m2, 0);
+        const qint64 t1 = pool.get(m1.path).value("importedAt").toLongLong();
+        const qint64 t2 = pool.get(m2.path).value("importedAt").toLongLong();
+        QVERIFY(t1 > 0);
+        QVERIFY(t2 > t1);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
