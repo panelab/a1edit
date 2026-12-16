@@ -233,12 +233,12 @@ void Session::clearSourceMarks()
         setSourceMarks(-1, -1);
 }
 
-bool Session::editSource(bool overwrite)
+bool Session::editSource(bool overwrite, int streams)
 {
-    return editSourceFit(overwrite, {});
+    return editSourceFit(overwrite, {}, streams);
 }
 
-bool Session::editSourceFit(bool overwrite, const QString &fit)
+bool Session::editSourceFit(bool overwrite, const QString &fit, int streams)
 {
     if (m_sourcePath.isEmpty()) {
         emit message(tr("Open a clip in the Source monitor first: double-click it in the Project panel."));
@@ -291,7 +291,7 @@ bool Session::editSourceFit(bool overwrite, const QString &fit)
             at = qMax<qint64>(0, seqOut - (still ? 0 : length));
         }
     }
-    const QVariantList ids = m_timeline->placeMedia(m_sourcePath, at, -1, !overwrite, inUs, outUs, fitLength);
+    const QVariantList ids = m_timeline->placeMedia(m_sourcePath, at, -1, !overwrite, inUs, outUs, fitLength, streams);
     if (ids.isEmpty())
         return false;
     const QVariantMap placed = m_timeline->clip(ids.first().toInt());

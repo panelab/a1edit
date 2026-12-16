@@ -32942,6 +32942,29 @@ private slots:
         QVERIFY(tl.gapAt(0, 80).isEmpty());
         QVERIFY(!tl.closeGapsOnTrack(0)); // nothing left to close
     }
+
+    // Insert Video Only from the Source Monitor places no audio (#79).
+    void sourceInsertVideoOnly()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        Player program;
+        Player source;
+        Session session(&pool, &tl, &program, &source);
+        const MediaInfo m = fakeMedia("/tmp/insert_video_only.mp4", 4, true, true);
+        pool.addProbed(m, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        QVERIFY(!st.place(m, 0, 2'000'000, 0, 0, 2, false).isEmpty());
+        tl.reset(st);
+        program.setScene(tl.scene());
+
+        session.loadSource(m.path);
+        const int before = tl.rowCount();
+        program.seek(0);
+        QVERIFY(session.editSource(false, 1));
+        QCOMPARE(tl.rowCount(), before + 1);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
