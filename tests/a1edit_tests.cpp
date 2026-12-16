@@ -33056,6 +33056,39 @@ private slots:
         QVERIFY(res[1].uncertain);
     }
 
+    // A saved channel map (stereo 1-2, mono 3 and 4, 5-8 left out) is kept with
+    // the project and decides the clips a placement makes (#105).
+    void audioChannelMapSplitsSourceChannels()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        MediaInfo m8 = fakeMedia("/tmp/field8.wav", 4, false, true);
+        m8.channels = 8;
+        MediaInfo m2 = fakeMedia("/tmp/stereo2.wav", 4, false, true);
+        m2.channels = 2;
+        pool.addProbed(m8, 0);
+        pool.addProbed(m2, 0);
+        const QVariantList map = {
+            QVariantMap{{"kind", "stereo"}, {"left", 0}, {"right", 1}},
+            QVariantMap{{"kind", "mono"}, {"left", 2}, {"right", 2}},
+            QVariantMap{{"kind", "mono"}, {"left", 3}, {"right", 3}}
+        };
+        const QVariantMap res = pool.setAudioChannelMap({m8.path, m2.path}, map);
+        QCOMPARE(res.value("applied").toInt(), 1);
+        QCOMPARE(res.value("skipped").toInt(), 1); // 2ch file skipped cleanly!
+        // Verify persistence across organization save/load.
+        const QJsonObject org = pool.organization();
+        MediaPool pool2;
+        pool2.addProbed(m8, 0);
+        pool2.setOrganization(org);
+        QCOMPARE(pool2.audioFormat(m8.path), 5);
+        QCOMPARE(pool2.audioChannelMap(m8.path).size(), 3);
+        // Verify placement breaks out into exactly 3 clips (1 stereo + 2 mono), omitting ch 5-8.
+        const QVariantList placed = tl.placeMedia(m8.path, 0, -1, false, -1, -1, 0, 2);
+        QVERIFY(!placed.isEmpty());
+        QCOMPARE(tl.state().clips.size(), 3);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
