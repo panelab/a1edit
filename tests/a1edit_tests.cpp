@@ -46,6 +46,7 @@
 #include "audiotap.h"
 #include "audiofx.h"
 #include "audiorack.h"
+#include "vst3host.h"
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -33087,6 +33088,60 @@ private slots:
         const QVariantList placed = tl.placeMedia(m8.path, 0, -1, false, -1, -1, 0, 2);
         QVERIFY(!placed.isEmpty());
         QCOMPARE(tl.state().clips.size(), 3);
+    }
+
+    // The VST3 scan lists effects, leaves out instruments, records a broken
+    // bundle without stopping, and spots a plug-in missing here (#108).
+    void vst3ScanFindsEffectsAndSkipsBroken()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // Valid test FX VST3 bundle via moduleinfo.json.
+        const QString fxRes = dir.filePath("TestGain.vst3/Contents/Resources");
+        QDir().mkpath(fxRes);
+        write(fxRes + "/moduleinfo.json", R"({
+          "Factory Info": { "Vendor": "A1Test" },
+          "Classes": [
+            { "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class",
+              "Name": "A1 Test Gain", "Vendor": "A1Test", "Sub Categories": ["Fx", "Dynamics"], "Latency": 64 },
+            { "CID": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "Category": "Audio Module Class",
+              "Name": "Ignored Synth", "Sub Categories": ["Instrument", "Synth"] }
+          ]
+        })");
+        // Broken bundle (invalid JSON) must not crash or block valid bundles.
+        const QString badRes = dir.filePath("Broken.vst3/Contents/Resources");
+        QDir().mkpath(badRes);
+        write(badRes + "/moduleinfo.json", "{ broken json");
+
+        QVector<vst3::Plugin> found;
+        const QVector<EffectDef> defs = vst3::scan({dir.path()}, &found);
+        QCOMPARE(defs.size(), 1); // FX discovered, Instrument excluded!
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().name, QStringLiteral("A1 Test Gain"));
+        QVERIFY(!vst3::failures().isEmpty()); // Broken bundle recorded cleanly!
+
+        const QString type = defs.first().type;
+        QVERIFY(vst3::isPlugin(type));
+        QVERIFY(!vst3::isMissing(type));
+        QVERIFY(vst3::isMissing(QStringLiteral("vst3:DEADBEEFDEADBEEFDEADBEEFDEADBEEF")));
+
+        auto node = vst3::makeNode(type);
+        QVERIFY(node != nullptr);
+        Effect fx;
+        fx.type = type;
+        fx.params["gain"].value = 6.0206; // ~2x amplitude
+        fx.params["mix"].value = 100.0;
+        fx.params["delay"].value = 0.0;
+        fx.params["bypass"].value = 0.0;
+        float buf[4] = {0.25f, -0.25f, 0.5f, -0.5f};
+        node->process(fx, 0.0, buf, 2, 48000);
+        QVERIFY(std::abs(buf[0] - 0.5f) < 0.01f);
+        QCOMPARE(node->latency(), 64);
+        // Bypass leaves samples untouched.
+        fx.params["bypass"].value = 1.0;
+        float buf2[4] = {0.25f, -0.25f, 0.5f, -0.5f};
+        node->process(fx, 0.0, buf2, 2, 48000);
+        QCOMPARE(buf2[0], 0.25f);
     }
 
 private:
