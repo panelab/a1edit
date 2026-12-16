@@ -3915,15 +3915,17 @@ Item {
         }
 
         RowLayout {
+            id: monitorFooter
+            readonly property bool compactBar: monitor.width < 310
             Layout.fillWidth: true
-            spacing: 8
+            spacing: compactBar ? 4 : 8
             // Drag on the timecode to scrub, click to type one.
             TimecodeField {
                 objectName: monitor.isSource ? "sourceTimecode" : "programTimecode"
                 player: monitor.player
                 shown: monitor.timeText(monitor.player.position)
                 font.family: Style.font
-                font.pixelSize: Style.body + 4
+                font.pixelSize: monitorFooter.compactBar ? Style.body : Style.body + 4
                 renderType: Text.NativeRendering
                 // The source counts from its own start timecode at its own rate.
                 parse: (input) => {
@@ -3952,7 +3954,7 @@ Item {
                 id: zoomBox
                 objectName: monitor.isSource ? "sourceZoom" : "programZoom"
                 tip: qsTr("Select Zoom Level")
-                Layout.preferredWidth: 84
+                Layout.preferredWidth: monitorFooter.compactBar ? 62 : 84
                 editable: true
                 model: [qsTr("Fit"), "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"]
                 currentIndex: monitor.zoomLevels.indexOf(view.zoom)
@@ -4011,6 +4013,8 @@ Item {
                 onActivated: (index) => monitor.player.resolution = monitor.playbackResolutions[index]
             }
             Text {
+                id: durationLabel
+                objectName: monitor.isSource ? "sourceDuration" : "programDuration"
                 text: {
                     const from = monitor.markIn >= 0 ? monitor.markIn : 0
                     const to = monitor.markOut >= 0 ? monitor.markOut : monitor.player.duration
@@ -4018,9 +4022,11 @@ Item {
                 }
                 color: Style.text
                 font.family: Style.font
-                font.pixelSize: Style.body + 4
+                font.pixelSize: monitorFooter.compactBar ? Style.body : Style.body + 4
                 font.features: { "tnum": 1 }
                 renderType: Text.NativeRendering
+                MouseArea { id: durHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                PTip { visible: durHover.containsMouse; text: qsTr("Duration: %1").arg(durationLabel.text) }
             }
         }
 

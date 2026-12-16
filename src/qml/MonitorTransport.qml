@@ -110,12 +110,17 @@ RowLayout {
     readonly property int spacerWidth: 12
     readonly property var shownIds: layout.filter(id => id === "spacer" || allowed(find(id)))
     readonly property int fitCount: {
-        const room = width - 30 - 30 - 8
+        // Reserve space for the direct-manipulation button (Program),
+        // the overflow chevron, the Button Editor "+" and inter-item spacing (#115).
+        const reserved = (manipulation.visible ? 26 + spacing : 0) + 26 + spacing + 26 + spacing + 8
+        const room = Math.max(0, width - reserved)
         let used = 0
         for (let i = 0; i < shownIds.length; ++i) {
-            used += shownIds[i] === "spacer" ? spacerWidth : slotWidth + spacing
-            if (used > room)
+            const w = shownIds[i] === "spacer" ? spacerWidth : slotWidth
+            const next = used + (i > 0 ? spacing : 0) + w
+            if (next > room)
                 return i
+            used = next
         }
         return shownIds.length
     }
@@ -165,7 +170,9 @@ RowLayout {
             readonly property var button: transport.find(modelData)
             readonly property bool spacer: modelData === "spacer"
             visible: index < transport.fitCount
-            implicitWidth: spacer ? transport.spacerWidth : transport.slotWidth
+            implicitWidth: visible ? (spacer ? transport.spacerWidth : transport.slotWidth) : 0
+            Layout.preferredWidth: implicitWidth
+            Layout.maximumWidth: implicitWidth
             implicitHeight: 28
             IconButton {
                 anchors.fill: parent
