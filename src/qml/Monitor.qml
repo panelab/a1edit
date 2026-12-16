@@ -3376,21 +3376,22 @@ Item {
             Item {
                 id: anchorTarget
                 objectName: monitor.isSource ? "" : "anchorTarget"
-                visible: overlay.visible
+                visible: overlay.visible && !overlay.tinyBox
                 z: 21
-                readonly property point at: Qt.point(view.frameRect.x + (overlay.baseCx + overlay.anchorX) * overlay.sx,
-                                                     view.frameRect.y + (overlay.baseCy + overlay.anchorY) * overlay.s)
-                x: at.x - 10
-                y: at.y - 10
-                width: 20
-                height: 20
-                Rectangle { anchors.centerIn: parent; width: 12; height: 12; radius: 6; color: "transparent"; border.color: "white"; border.width: 1.5 }
-                Rectangle { anchors.centerIn: parent; width: 20; height: 1.5; color: "white" }
-                Rectangle { anchors.centerIn: parent; width: 1.5; height: 20; color: "white" }
-                Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: "transparent"; border.color: Qt.rgba(0, 0, 0, 0.5); border.width: 1 }
+                readonly property point at: Qt.point(view.x + view.frameRect.x + (overlay.baseCx + overlay.anchorX) * overlay.sx,
+                                                     view.y + view.frameRect.y + (overlay.baseCy + overlay.anchorY) * overlay.s)
+                readonly property int sz: overlay.compactBox ? 12 : 20
+                x: at.x - sz / 2
+                y: at.y - sz / 2
+                width: sz
+                height: sz
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz * 0.6; height: anchorTarget.sz * 0.6; radius: width / 2; color: "transparent"; border.color: "white"; border.width: 1.5 }
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz; height: 1.5; color: "white" }
+                Rectangle { anchors.centerIn: parent; width: 1.5; height: anchorTarget.sz; color: "white" }
+                Rectangle { anchors.centerIn: parent; width: anchorTarget.sz * 0.7; height: anchorTarget.sz * 0.7; radius: width / 2; color: "transparent"; border.color: Qt.rgba(0, 0, 0, 0.5); border.width: 1 }
                 MouseArea {
                     anchors.fill: parent
-                    anchors.margins: -3
+                    anchors.margins: overlay.compactBox ? 0 : -3
                     hoverEnabled: true
                     preventStealing: true
                     cursorShape: Qt.CrossCursor
@@ -3507,10 +3508,14 @@ Item {
                 readonly property rect frameBox: Qt.rect(width / 2 - (boxOffsetX + (bounds.w || 0) * liveScaleW / 2) * sx,
                                                          height / 2 - (boxOffsetY + (bounds.h || 0) * liveScale / 2) * s,
                                                          (bounds.w || 0) * liveScaleW * sx, (bounds.h || 0) * liveScale * s)
-                x: view.frameRect.x + (shownCx - shownW / 2) * sx
-                y: view.frameRect.y + (shownCy - shownH / 2) * s
+                x: view.x + view.frameRect.x + (shownCx - shownW / 2) * sx
+                y: view.y + view.frameRect.y + (shownCy - shownH / 2) * s
                 width: shownW * sx
                 height: shownH * s
+                // Small layers on screen: hide edge-midpoint handles, push corner
+                // handles outward and keep the interior clear to drag (#76).
+                readonly property bool compactBox: width < 44 || height < 44
+                readonly property bool tinyBox: width < 22 && height < 22
                 rotation: (bounds.rotationBase || 0) + (live.rotation !== undefined ? live.rotation : bounds.rotation || 0)
 
                 function set(key, value) {
@@ -3548,7 +3553,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.SizeAllCursor
-                    MoveCursor {}
+                    MoveCursor { visible: !overlay.compactBox }
                     preventStealing: true
                     property point start
                     property real startX
@@ -3595,18 +3600,20 @@ Item {
                         required property var modelData
                         objectName: "scaleHandle"
                         // A side handle, not a corner: with Uniform Scale off it
-                        // stretches one way only, as in Premiere.
+                        // stretches one way only, as in Premiere. Hidden on small
+                        // layers so handles don't crowd or overlap (#76).
                         readonly property bool side: modelData[0] === 0.5 || modelData[1] === 0.5
                         readonly property bool across: modelData[1] === 0.5 // drives the width
-                        x: modelData[0] * overlay.width - 4
-                        y: modelData[1] * overlay.height - 4
+                        visible: !side || !overlay.compactBox
+                        x: modelData[0] * overlay.width + (overlay.compactBox && !side ? (modelData[0] ? 0 : -8) : -4)
+                        y: modelData[1] * overlay.height + (overlay.compactBox && !side ? (modelData[1] ? 0 : -8) : -4)
                         width: 8; height: 8
                         color: handleMouse.containsMouse || handleMouse.pressed ? Style.accent : "white"
                         border.color: Style.accent
                         MouseArea {
                             id: handleMouse
                             anchors.fill: parent
-                            anchors.margins: -4
+                            anchors.margins: overlay.compactBox ? -2 : -4
                             hoverEnabled: true
                             // Each handle's own resize cursor.
                             cursorShape: scaleHandle.side ? (scaleHandle.across ? Qt.SizeHorCursor : Qt.SizeVerCursor)
@@ -3615,6 +3622,10 @@ Item {
                             property real startScale
                             property real startWidth
                             property real startAlong
+                            property bool moveDrag: false
+                            property point moveStart
+                            property real moveStartX
+                            property real moveStartY
                             // From the box's center, and along the box's own
                             // axis (it may be turned).
                             function center() { return overlay.mapToItem(monitor, overlay.width / 2, overlay.height / 2) }
@@ -3628,6 +3639,14 @@ Item {
                             onPressed: (event) => {
                                 overlay.beginDrag() // one drag, one undo step, however long it pauses
                                 const p = mapToItem(monitor, event.x, event.y)
+                                // Holding Cmd/Ctrl lets you move the layer even over a handle (#76).
+                                moveDrag = (event.modifiers & Qt.ControlModifier) !== 0
+                                if (moveDrag) {
+                                    moveStart = p
+                                    moveStartX = overlay.bounds.x
+                                    moveStartY = overlay.bounds.y
+                                    return
+                                }
                                 startDistance = Math.max(1, distance(p))
                                 startAlong = Math.max(1, along(p))
                                 startScale = overlay.bounds.scale
@@ -3637,6 +3656,11 @@ Item {
                                 if (!pressed)
                                     return
                                 const p = mapToItem(monitor, event.x, event.y)
+                                if (moveDrag) {
+                                    overlay.set("x", moveStartX + (p.x - moveStart.x) / overlay.sx)
+                                    overlay.set("y", moveStartY + (p.y - moveStart.y) / overlay.s)
+                                    return
+                                }
                                 if (overlay.bounds.uniform === false && scaleHandle.side) {
                                     const k = along(p) / startAlong
                                     if (scaleHandle.across)
