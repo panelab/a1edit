@@ -103,6 +103,7 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(QVariantList openSequences READ openSequences NOTIFY sequencesChanged)
     Q_PROPERTY(int activeSequence READ activeSequence NOTIFY sequencesChanged)
     Q_PROPERTY(QString activeName READ activeName NOTIFY sequencesChanged)
+    Q_PROPERTY(QAbstractItemModel *visibleClips READ visibleClips CONSTANT)
 
 public:
     bool duplicateMarkers() const { return m_duplicateMarkers; }
@@ -129,6 +130,12 @@ public:
     // announces only the clips that came in or went out, so off-screen
     // clips do no work. Until it is set every clip is in view.
     Q_INVOKABLE void setViewRange(double from, double to, double minFrames, double wideFrames = 0);
+    // Visible-row bitstring ("1"/"0" per display row) and pinned clip ids
+    // (currently dragged/trimmed/rippled) for the slot-recycled visibleClips model.
+    Q_INVOKABLE void setRowsShown(const QString &rowsShown);
+    Q_INVOKABLE void setPinnedClips(const QVariantList &ids, int trimLink = 0);
+    Q_INVOKABLE void trimVisiblePool();
+    QAbstractItemModel *visibleClips() const;
     struct ViewRange {
         double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
         bool contains(const Clip &clip) const
@@ -1725,6 +1732,12 @@ private:
     int m_nextSequence = 2;
     TimelineState m_state;
     ViewRange m_view;
+    class VisibleClipsModel;
+    VisibleClipsModel *m_visibleModel = nullptr;
+    QString m_rowsShown;
+    QSet<int> m_pinnedClipIds;
+    int m_pinnedTrimLink = 0;
+    bool m_hasAutoDuck = false;
     // Roles that depend on other clips (neighbours, through edits, sync,
     // duplicate frames): worked out for every clip at once after a change,
     // in one pass, instead of each row scanning the whole sequence; only rows

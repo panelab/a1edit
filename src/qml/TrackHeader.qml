@@ -132,11 +132,12 @@ Rectangle {
         timeline.toggleKey(id, index, timeline.bandOf(id).key, program.position)
     }
 
+    function editName() { nameField.edit() }
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         // The menu opens on press, as native context menus do.
-        onPressed: (event) => { if (event.button === Qt.RightButton) trackMenu.popup() }
+        onPressed: (event) => { if (event.button === Qt.RightButton && header.panel) header.panel.openTrackMenu(header) }
         // Double-click the header's empty space to expand or collapse it.
         onDoubleClicked: (event) => {
             if (event.button === Qt.LeftButton)
@@ -207,131 +208,6 @@ Rectangle {
         radius: 3
         color: Qt.alpha(Style.accent, 0.85)
         Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: "white"; font.pixelSize: Style.small - 2 }
-    }
-    PMenu {
-        id: trackMenu
-        PMenuItem { text: qsTr("Rename"); onTriggered: nameField.edit() }
-        PMenuSeparator {}
-        PMenuItem { text: qsTr("Select All on Track"); onTriggered: { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectTrack(header.track.index) } }
-        PMenuItem { text: qsTr("Select Transitions on Track"); onTriggered: { const list = timeline.transitionsOnTrack(header.track.index); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null } }
-        PMenuItem { text: qsTr("Close Gaps on This Track"); onTriggered: timeline.closeGapsOnTrack(header.track.index) }
-        PMenuSeparator {}
-        PMenuItem { text: qsTr("Add Track"); onTriggered: timeline.addTrack(header.track.video) }
-        PMenuItem { command: "sequence.addTracks" }
-        PMenuItem { text: qsTr("Delete Track"); onTriggered: timeline.deleteTracks([header.track.index]) }
-        PMenuItem { command: "sequence.deleteTracks" }
-        PMenuItem { command: "sequence.deleteEmptyTracks" }
-        PMenuItem { command: "sequence.addSubmix"; visible: header.track.video === false; height: visible ? implicitHeight : 0 }
-        PMenuSeparator {}
-        // As Premiere's track menu: on every targeted track of this kind,
-        // in one undo step.
-        PMenuItem { objectName: "toggleTargetedOutput"; visible: header.track.video === true; height: visible ? implicitHeight : 0; text: qsTr("Toggle Track Output for All Targeted Video Tracks"); onTriggered: timeline.toggleTargetedFlag(true, "hidden") }
-        PMenuItem { objectName: "toggleTargetedMute"; visible: header.track.video === false; height: visible ? implicitHeight : 0; text: qsTr("Toggle Mute for All Targeted Audio Tracks"); onTriggered: timeline.toggleTargetedFlag(false, "muted") }
-        PMenuItem { objectName: "toggleTargetedSolo"; visible: header.track.video === false; height: visible ? implicitHeight : 0; text: qsTr("Toggle Solo for All Targeted Audio Tracks"); onTriggered: timeline.toggleTargetedFlag(false, "solo") }
-        PMenuSeparator {}
-        PMenuItem { text: header.track.locked ? qsTr("Unlock Track") : qsTr("Lock Track"); onTriggered: timeline.setTrackFlag(header.track.index, "locked", !header.track.locked) }
-        PMenuItem {
-            objectName: "styleOmitItem"
-            visible: header.track.video === true; height: visible ? implicitHeight : 0
-            text: qsTr("Omit from Sequence Style")
-            checkable: true
-            checked: header.track.styleOmit === true
-            onTriggered: timeline.setTrackFlag(header.track.index, "styleOmit", checked)
-        }
-        PMenuItem {
-            objectName: "freezeTrackItem"
-            visible: header.track.video === false
-            height: visible ? implicitHeight : 0
-            enabled: header.track.frozen === true || (!clipOps.busy && header.track.kind !== "5.1" && header.track.kind !== "adaptive" && header.track.empty === false)
-            text: header.track.frozen === true ? qsTr("Unfreeze Track") : qsTr("Freeze Track")
-            onTriggered: {
-                if (header.track.frozen === true) {
-                    clipOps.unfreezeTrack(header.track.index)
-                    return
-                }
-                const base = typeof project !== "undefined" && project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/"))
-                           : typeof prefs !== "undefined" ? prefs.cacheDirectory : ""
-                clipOps.freezeTrackLater(header.track.index, base + "/Frozen Tracks")
-            }
-        }
-        PMenuItem {
-            objectName: "audioDescriptionTrack"
-            visible: header.track.video === false
-            height: visible ? implicitHeight : 0
-            text: qsTr("Audio Description Track")
-            checkable: true
-            checked: header.track.description === true
-            onTriggered: timeline.setTrackFlag(header.track.index, "description", checked)
-        }
-        PMenuItem { text: qsTr("Sync Lock"); checkable: true; checked: header.track.syncLock !== false; onTriggered: timeline.setTrackFlag(header.track.index, "syncLock", checked) }
-        PMenuItem { text: qsTr("Target for Edits"); onTriggered: timeline.setTarget(header.track.index) }
-        PMenuSeparator {}
-        PMenuItem { text: header.track.height > 0 ? qsTr("Collapse Track") : qsTr("Expand Track"); onTriggered: timeline.setTrackHeight(header.track.index, header.track.height > 0 ? 0 : Math.round(header.baseHeight * 2.4)) }
-        PMenuItem { command: "sequence.expandTracks" }
-        PMenuItem { command: "sequence.minimizeTracks" }
-        PMenuSeparator {}
-        PMenuItem { text: header.track.video ? qsTr("Customize Video Header…") : qsTr("Customize Audio Header…"); onTriggered: Ui.run(header.track.video ? "timeline.customizeVideoHeader" : "timeline.customizeAudioHeader") }
-    }
-    PMenu {
-        id: keyframeMenu
-        objectName: "trackKeyframeMenu"
-        // Every effect parameter on the track's clips, read as the menu
-        // opens (not kept up to date for a closed menu).
-        property var choices: []
-        onAboutToShow: choices = timeline.trackBandChoices(header.track.index)
-        onClosed: choices = []
-        PMenuItem {
-            text: header.track.video ? qsTr("Clip Keyframes (Opacity)") : qsTr("Clip Keyframes (Volume)")
-            checkable: true
-            checked: header.keyframeMode === ""
-            onTriggered: timeline.setTrackKeyframes(header.track.index, "")
-        }
-        // One parameter on every clip of the track that has it (Motion's
-        // Scale, an effect's amount), as Premiere's video track keyframes.
-        // A clip's own pick (its fx badge) still wins on that clip.
-        Instantiator {
-            model: keyframeMenu.choices
-            delegate: PMenu {
-                id: trackEffectMenu
-                required property var modelData
-                title: modelData.name
-                Repeater {
-                    model: trackEffectMenu.modelData.params
-                    PMenuItem {
-                        required property var modelData
-                        objectName: "trackBand:" + modelData.spec
-                        text: modelData.label
-                        checkable: true
-                        checked: modelData.shown
-                        onTriggered: timeline.setTrackKeyframes(header.track.index, modelData.spec)
-                    }
-                }
-            }
-            onObjectAdded: (index, object) => keyframeMenu.insertMenu(1 + index, object)
-            onObjectRemoved: (index, object) => keyframeMenu.removeMenu(object)
-        }
-        PMenuItem {
-            visible: header.track.video === false
-            height: visible ? implicitHeight : 0
-            text: qsTr("Track Keyframes (Volume)")
-            checkable: true
-            checked: header.keyframeMode === "track"
-            onTriggered: timeline.setTrackKeyframes(header.track.index, "track")
-        }
-        PMenuItem {
-            visible: header.track.video === false
-            height: visible ? implicitHeight : 0
-            text: qsTr("Track Keyframes (Panner: Balance)")
-            checkable: true
-            checked: header.keyframeMode === "trackPan"
-            onTriggered: timeline.setTrackKeyframes(header.track.index, "trackPan")
-        }
-        PMenuItem {
-            text: qsTr("Hide Keyframes")
-            checkable: true
-            checked: header.keyframeMode === "none"
-            onTriggered: timeline.setTrackKeyframes(header.track.index, "none")
-        }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
 
@@ -838,7 +714,7 @@ Rectangle {
             implicitWidth: 22
             checked: header.keyframeMode !== "none"
             tip: qsTr("Show Keyframes: clip, track or none")
-            onClicked: keyframeMenu.popup()
+            onClicked: if (header.panel) header.panel.openTrackKeyframeMenu(header)
         }
     }
     Component {
