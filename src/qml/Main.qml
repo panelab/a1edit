@@ -1464,8 +1464,8 @@ ApplicationWindow {
               enabled: () => Ui.activePanel === "timeline" && (timeline.selection.length > 0 || Ui.selectedEdits.length > 0),
               run: () => timelinePanel.startOffset("-") },
             { id: "markers.add", label: qsTr("Add Marker"), category: qsTr("Markers"), keys: ["M"], run: () => {
-                // In the Source Monitor, a marker on the clip's media.
-                if (Ui.activePanel === "source") {
+                // In the Source Monitor with loaded media, add a source marker.
+                if (Ui.activePanel === "source" && session.sourcePath !== "") {
                     session.addSourceMarker()
                     return
                 }
@@ -1475,16 +1475,28 @@ ApplicationWindow {
                 if (Ui.activePanel === "timeline" && timeline.selection.length > 0) {
                     const under = timeline.selection.filter(id => { const c = timeline.clip(id); return c && program.position >= c.start && program.position < c.start + c.length })
                     if (under.length > 0) {
+                        let added = 0
                         timeline.beginGesture()
                         for (const id of under)
-                            timeline.addClipMarker(id, program.position)
+                            if (timeline.addClipMarker(id, program.position))
+                                added++
                         timeline.endGesture()
+                        if (added === 0)
+                            toast.show(qsTr("Clip marker already at %1").arg(timeline.timecode(program.position)))
                         return
                     }
                 }
-                // M on an existing marker opens it, as pressing M twice does in Premiere.
-                if (timeline.markerIndexAt(program.position) >= 0) Ui.editMarker(program.position)
-                else timeline.addMarker(program.position)
+                // M on an existing marker opens it when paused, as pressing M
+                // twice does in Premiere; while playing, toast instead of
+                // popping a modal dialog mid-playback.
+                if (timeline.markerIndexAt(program.position) >= 0) {
+                    if (program.playing)
+                        toast.show(qsTr("Marker already at %1").arg(timeline.timecode(program.position)))
+                    else
+                        Ui.editMarker(program.position)
+                } else {
+                    timeline.addMarker(program.position)
+                }
             } },
             { id: "markers.edit", label: qsTr("Edit Marker…"), category: qsTr("Markers"), keys: [], enabled: () => timeline.markerIndexAt(program.position) >= 0, run: () => Ui.editMarker(program.position) },
             // The markers picked on the ruler (one undo step), else the one at the playhead.
