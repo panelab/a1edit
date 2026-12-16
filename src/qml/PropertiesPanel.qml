@@ -345,6 +345,8 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            // WheelScroller + PScrollBar handle scrolling so drags select text in fields (#77).
+            interactive: false
             contentHeight: column.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}

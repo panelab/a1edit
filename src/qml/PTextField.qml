@@ -18,6 +18,7 @@ TextField {
     selectionColor: Style.accent
     selectedTextColor: Style.accentText
     selectByMouse: true
+    persistentSelection: true
     renderType: Text.NativeRendering
     background: Rectangle {
         radius: Style.radius
