@@ -2339,8 +2339,14 @@ ApplicationWindow {
     Connections {
         target: program
         enabled: Ui.selectionFollowsPlayhead
-        // In a gap nothing is under the playhead, so nothing stays picked.
-        function onPositionChanged() { if (!timeline.selectAtPlayhead(program.position)) timeline.clearSelection() }
+        // Don't wipe the user's pick or gap menu while a menu is open or a
+        // drag/trim is in progress (#59, #63).
+        function onPositionChanged() {
+            if (Ui.openMenus > 0 || timelinePanel.dragMode !== "")
+                return
+            if (!timeline.selectAtPlayhead(program.position))
+                timeline.clearSelection()
+        }
     }
     // Select All where the work is, as in Premiere: every keyframe of the
     // clip Effect Controls shows; on the timeline, with keyframes of a
