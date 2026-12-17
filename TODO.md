@@ -565,7 +565,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Masks
 
-- [ ] 442. Graphics Pen tool can edit mask points too (gaps 438)
+- [x] 442. Graphics Pen tool can edit mask points too (gaps 438)
 - [~] 443. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)* (gaps 456)
 - [~] 444. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted) — *(A1Edit: Properties' Video tab: a card per mask (on any effect or unassigned) with Tracker (back, both ways, forward), Feather, Opacity, Expansion, Blend Mode and Inverted, foldable, delete; no Sharpness control (A1Edit masks have no separate sharpness))* (gaps 469)
 - [x] 445. Path keyframes on vector masks shown and edited (gaps 472)
@@ -574,7 +574,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Audio channels and merged clips
 
-- [~] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release (gaps 629)
+- [x] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live (gaps 629)
 - [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
 - [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
 - [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog

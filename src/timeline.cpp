@@ -4260,21 +4260,44 @@ QVariantList Timeline::addSynthetic(const QString &kind, qint64 frame, qint64 fr
     return list;
 }
 
-bool Timeline::slideClip(int id, qint64 delta)
+// Picture and sound must slide the same distance, including in the preview.
+static bool linkedSlideLimits(const TimelineState &state, const QList<int> &group, qint64 &low, qint64 &high)
 {
-    // One distance for the whole linked group, within every member's room
-    // (each was clamped to its own neighbours: picture and sound slid by
-    // different amounts), or none of them moves.
-    const QList<int> group = m_state.withLinked({id});
-    qint64 low = std::numeric_limits<qint64>::min(), high = std::numeric_limits<qint64>::max();
+    low = std::numeric_limits<qint64>::min();
+    high = std::numeric_limits<qint64>::max();
     for (const int member : group) {
         qint64 l = 0, h = 0;
-        if (!m_state.slideLimits(member, &l, &h))
+        if (!state.slideLimits(member, &l, &h))
             return false;
         low = std::max(low, l);
         high = std::min(high, h);
     }
-    const qint64 d = low <= high ? std::clamp(delta, low, high) : 0;
+    return !group.isEmpty() && low <= high;
+}
+
+QVariantMap Timeline::slidePreview(int id) const
+{
+    const auto group = m_state.withLinked({id});
+    qint64 low, high;
+    if (!linkedSlideLimits(m_state, group, low, high))
+        return {};
+    QVariantMap edges;
+    for (const int member : group) {
+        const Clip &clip = *m_state.find(member);
+        edges.insert(QString::number(m_state.adjacentBefore(clip)->id), "tail");
+        edges.insert(QString::number(member), "move");
+        edges.insert(QString::number(m_state.adjacentAfter(clip)->id), "head");
+    }
+    return {{"min", double(low)}, {"max", double(high)}, {"edges", edges}};
+}
+
+bool Timeline::slideClip(int id, qint64 delta)
+{
+    const auto group = m_state.withLinked({id});
+    qint64 low, high;
+    if (!linkedSlideLimits(m_state, group, low, high))
+        return false;
+    const qint64 d = std::clamp(delta, low, high);
     if (d == 0)
         return false;
     return edit(tr("Slide"), [&](TimelineState &state) {
@@ -4709,7 +4732,16 @@ QVariantMap Timeline::rollLimits(int id, bool head) const
     qint64 low = 0, high = 0;
     if (!m_state.rollLimits(id, head, &low, &high))
         return {};
-    return {{"min", double(low)}, {"max", double(high)}};
+    QVariantMap edges;
+    for (const int member : m_state.withLinked({id})) {
+        const Clip &clip = *m_state.find(member);
+        const Clip *other = head ? m_state.adjacentBefore(clip) : m_state.adjacentAfter(clip);
+        if (other && m_state.editable(clip.track)) {
+            edges.insert(QString::number(member), head ? "head" : "tail");
+            edges.insert(QString::number(other->id), head ? "tail" : "head");
+        }
+    }
+    return {{"min", double(low)}, {"max", double(high)}, {"edges", edges}};
 }
 
 bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple, bool alone)
