@@ -32,7 +32,7 @@ PDialog {
     property var originalSize: [0, 0]
     function blank() {
         return { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1, dropFrame: true, videoTracks: 3,
-                 settings: { editingMode: "Custom", pixelAspect: 1, fieldOrder: "progressive", workingColorSpace: "rec709", autoToneMap: true, toneMapMethod: "neutral", audioRate: 48000,
+                 settings: { editingMode: "Custom", pixelAspect: 1, fieldOrder: "progressive", workingColorSpace: "rec709", autoToneMap: true, outputGamutCompression: false, toneMapMethod: "neutral", audioRate: 48000,
                              previewFormat: "auto", previewWidth: 0, previewHeight: 0, maxBitDepth: false, maxRenderQuality: false, compositeLinear: false,
                              audioMix: "stereo", audioChannels: 2, vrProjection: "none", vrLayout: "mono", vrHorizontal: 360, vrVertical: 180, graphicsWhite: 0, awareEffects: "project" },
                  audioTracks: [{ name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }],
@@ -96,7 +96,7 @@ PDialog {
         f.fpsNum = p.fpsNum
         f.fpsDen = p.fpsDen
         const s = Object.assign({}, f.settings)
-        for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "audioRate", "previewFormat", "previewWidth",
+        for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "outputGamutCompression", "audioRate", "previewFormat", "previewWidth",
                            "previewHeight", "maxBitDepth", "maxRenderQuality", "compositeLinear", "audioMix", "audioChannels", "panLaw", "vrProjection", "vrLayout", "graphicsWhite", "awareEffects",
                            "vrHorizontal", "vrVertical", "channelLayout", "channelLabels"])
             if (p[key] !== undefined)
@@ -391,6 +391,14 @@ PDialog {
                             currentIndex: Math.max(0, values.indexOf(dialog.form.settings.toneMapMethod || "neutral"))
                             onActivated: (index) => dialog.setS("toneMapMethod", values[index])
                         }
+                    }
+                    Label { text: "" }
+                    PCheckBox {
+                        objectName: "outputGamutCompression"
+                        text: qsTr("Output Gamut Compression")
+                        enabled: String(dialog.form.settings.workingColorSpace).startsWith("rec2100")
+                        checked: dialog.form.settings.outputGamutCompression === true
+                        onToggled: dialog.setS("outputGamutCompression", checked)
                     }
                     Label { text: ""; visible: dialog.settingsMode }
                     PCheckBox {

@@ -557,7 +557,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [ ] 434. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct (gaps 412)
 - [~] 435. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)* (gaps 413)
 - [ ] 436. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences (gaps 417)
-- [ ] 437. **Output Gamut Compression** (gaps 418)
+- [x] 437. **Output Gamut Compression** for HDR sequences on SDR monitors and exports (gaps 418)
 - [ ] 438. Look LUTs applied in a color-space-aware way (gaps 425)
 - [ ] 439. Lumetri working in the sequence working space (Lumetri color space note) (gaps 426)
 - [~] 440. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first (gaps 961)

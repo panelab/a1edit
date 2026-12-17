@@ -19,7 +19,8 @@ QJsonObject SequenceSettings::toJson() const
     // Written directly (through a QVariantMap it was two whole conversions
     // per sequence on every save, autosave and snapshot compare).
     return QJsonObject{{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
-            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
             {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
@@ -46,7 +47,8 @@ SequenceSettings SequenceSettings::fromJson(const QJsonObject &json)
 QVariantMap SequenceSettings::toMap() const
 {
     return {{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
-            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
             {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
@@ -96,6 +98,8 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
         s.pixelAspect = std::clamp(map.value("pixelAspect").toDouble(), 0.25, 4.0);
     text("fieldOrder", s.fieldOrder, {"progressive", "upper", "lower"});
     text("workingColorSpace", s.workingColorSpace, {"rec709", "rec2100pq", "rec2100hlg"});
+    if (map.contains("outputGamutCompression"))
+        s.outputGamutCompression = map.value("outputGamutCompression").toBool();
     if (map.contains("autoToneMap"))
         s.autoToneMap = map.value("autoToneMap").toBool();
     text("toneMapMethod", s.toneMapMethod, {"clip", "neutral", "filmic"});
