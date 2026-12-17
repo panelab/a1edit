@@ -180,147 +180,189 @@ Rectangle {
     // The strip's width for a given width: just wide enough for its columns.
     function fitWidth(w) { const n = Math.max(1, Math.round((w - 10) / (cell + 4))); return n * (cell + 4) + 10 }
 
-    Flow {
-        anchors { top: parent.top; topMargin: 8; horizontalCenter: parent.horizontalCenter }
-        width: panel.columns * (panel.cell + 4) - 4
-        spacing: 4
-        Repeater {
-            id: slots
-            model: panel.groups
-            IconButton {
-                id: slot
-                required property var modelData
-                readonly property string toolId: panel.front(modelData)
-                readonly property var tool: panel.tools[toolId]
-                readonly property bool active: Ui.tool === toolId
-                objectName: "tool-" + modelData[0]
-                width: panel.cell
-                height: panel.cell
-                icon: tool.icon
-                iconSize: 15
-                tip: tool.tip
-                shortcut: tool.key
-                selected: active
-                onClicked: Ui.tool = toolId
-                onPressAndHold: if (modelData.length > 1) slot.openGroup()
-                onRightClicked: if (modelData.length > 1) slot.openGroup()
-                                else if (panel.isPinned(toolId)) slot.openPin()
-                // A tool with a slot of its own: drag it to move it, off the
-                // panel to put it back in its group.
-                DragHandler {
-                    enabled: slot.modelData.length === 1 && panel.isPinned(slot.toolId)
-                    target: null
-                    dragThreshold: 6
-                    onActiveChanged: if (active) { panel.dragAt = centroid.scenePosition; panel.dragTool = slot.toolId } else panel.finishDrag(slot.toolId, panel.dragAt, true)
-                    onCentroidChanged: if (active) panel.dragAt = centroid.scenePosition
-                    onTranslationChanged: if (active) panel.dragAt = centroid.scenePosition
-                }
-                // The slot's menus are made when first opened (two per slot,
-                // with their items, were built at startup and on every change).
-                function openGroup() {
-                    groupLoader.active = true
-                    groupLoader.item.menu.popup(slot, slot.width, 0)
-                }
-                function openPin() {
-                    pinLoader.active = true
-                    pinLoader.item.menu.popup(slot, slot.width, 0)
-                }
-                Keys.onPressed: (event) => {
-                    // The Menu key (or Alt+Down) opens a group's menu from the keyboard.
-                    if (slot.modelData.length > 1 && (event.key === Qt.Key_Menu || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier)))) {
-                        slot.openGroup()
-                        event.accepted = true
+    // A window too short for every slot scrolls them (the wheel; the
+    // active tool is brought into view when it changes), with fades at
+    // the cut edges.
+    Flickable {
+        id: toolScroll
+        anchors { fill: parent; topMargin: 8; bottomMargin: 4 }
+        contentWidth: width
+        contentHeight: toolFlow.height
+        flickableDirection: Flickable.VerticalFlick
+        // Slots drag out; only the wheel scrolls.
+        interactive: false
+        clip: true
+        WheelScroller {}
+        readonly property bool overflows: contentHeight > height + 0.5
+        function revealActive() {
+            for (let i = 0; i < slots.count; ++i) {
+                const s = slots.itemAt(i)
+                if (!s || !s.active)
+                    continue
+                if (s.y < contentY)
+                    contentY = s.y
+                else if (s.y + s.height > contentY + height)
+                    contentY = s.y + s.height - height
+                break
+            }
+            contentY = Math.max(0, Math.min(contentY, Math.max(0, contentHeight - height)))
+        }
+        onHeightChanged: Qt.callLater(revealActive)
+        onContentHeightChanged: Qt.callLater(revealActive)
+        Connections { target: Ui; function onToolChanged() { Qt.callLater(toolScroll.revealActive) } }
+        Flow {
+            id: toolFlow
+            x: (toolScroll.width - width) / 2
+            width: panel.columns * (panel.cell + 4) - 4
+            spacing: 4
+            Repeater {
+                id: slots
+                model: panel.groups
+                IconButton {
+                    id: slot
+                    required property var modelData
+                    readonly property string toolId: panel.front(modelData)
+                    readonly property var tool: panel.tools[toolId]
+                    readonly property bool active: Ui.tool === toolId
+                    objectName: "tool-" + modelData[0]
+                    width: panel.cell
+                    height: panel.cell
+                    icon: tool.icon
+                    iconSize: 15
+                    tip: tool.tip
+                    shortcut: tool.key
+                    selected: active
+                    onClicked: Ui.tool = toolId
+                    onPressAndHold: if (modelData.length > 1) slot.openGroup()
+                    onRightClicked: if (modelData.length > 1) slot.openGroup()
+                                    else if (panel.isPinned(toolId)) slot.openPin()
+                    // A tool with a slot of its own: drag it to move it, off the
+                    // panel to put it back in its group.
+                    DragHandler {
+                        enabled: slot.modelData.length === 1 && panel.isPinned(slot.toolId)
+                        target: null
+                        dragThreshold: 6
+                        onActiveChanged: if (active) { panel.dragAt = centroid.scenePosition; panel.dragTool = slot.toolId } else panel.finishDrag(slot.toolId, panel.dragAt, true)
+                        onCentroidChanged: if (active) panel.dragAt = centroid.scenePosition
+                        onTranslationChanged: if (active) panel.dragAt = centroid.scenePosition
                     }
-                }
-                Loader {
-                    id: pinLoader
-                    active: false
-                    sourceComponent: Component {
-                        Item {
-                            readonly property alias menu: pinMenu
-                            PMenu {
-                                id: pinMenu
-                                PMenuItem {
-                                    objectName: "toolReturn"
-                                    text: qsTr("Return to %1 Group").arg(panel.groupName(slot.toolId))
-                                    onTriggered: panel.unpinTool(slot.toolId)
-                                }
-                            }
+                    // The slot's menus are made when first opened (two per slot,
+                    // with their items, were built at startup and on every change).
+                    function openGroup() {
+                        groupLoader.active = true
+                        groupLoader.item.menu.popup(slot, slot.width, 0)
+                    }
+                    function openPin() {
+                        pinLoader.active = true
+                        pinLoader.item.menu.popup(slot, slot.width, 0)
+                    }
+                    Keys.onPressed: (event) => {
+                        // The Menu key (or Alt+Down) opens a group's menu from the keyboard.
+                        if (slot.modelData.length > 1 && (event.key === Qt.Key_Menu || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier)))) {
+                            slot.openGroup()
+                            event.accepted = true
                         }
                     }
-                }
-                // The corner triangle of a slot holding several tools; a click
-                // on it opens the slot's menu straight away.
-                Icon {
-                    visible: slot.modelData.length > 1
-                    anchors { right: parent.right; bottom: parent.bottom; margins: 1 }
-                    name: "cornerTriangle"
-                    size: 6
-                    color: slot.active ? Style.accentText : Style.textDim
-                }
-                MouseArea {
-                    visible: slot.modelData.length > 1
-                    anchors { right: parent.right; bottom: parent.bottom }
-                    // 14 px round the 6 px triangle.
-                    width: 14
-                    height: 14
-                    onClicked: slot.openGroup()
-                }
-                Loader {
-                    id: groupLoader
-                    active: false
-                    sourceComponent: Component {
-                        Item {
-                            readonly property alias menu: groupMenu
-                PMenu {
-                    id: groupMenu
-                    implicitWidth: 260
-                    Instantiator {
-                        model: slot.modelData.length > 1 ? slot.modelData : []
-                        onObjectAdded: (index, object) => groupMenu.insertItem(index, object)
-                        onObjectRemoved: (index, object) => groupMenu.removeItem(object)
-                        delegate: PMenuItem {
-                            readonly property string toolId: modelData
-                            text: panel.tools[toolId].tip.split(":")[0]
-                            iconName: panel.tools[toolId].icon
-                            shortcut: panel.tools[toolId].key
-                            checkable: true
-                            bullet: true
-                            checked: Ui.tool === toolId
-                            onTriggered: panel.pick(slot.modelData, toolId)
-                            // Dragged out onto the panel: a slot of its own. A
-                            // plain click still picks the tool.
-                            MouseArea {
-                                anchors.fill: parent
-                                preventStealing: true
-                                property point start
-                                property bool dragging: false
-                                onPressed: (mouse) => { start = Qt.point(mouse.x, mouse.y); dragging = false }
-                                onPositionChanged: (mouse) => {
-                                    if (!dragging && Math.hypot(mouse.x - start.x, mouse.y - start.y) > 6) {
-                                        dragging = true
-                                        panel.dragTool = toolId
+                    Loader {
+                        id: pinLoader
+                        active: false
+                        sourceComponent: Component {
+                            Item {
+                                readonly property alias menu: pinMenu
+                                PMenu {
+                                    id: pinMenu
+                                    PMenuItem {
+                                        objectName: "toolReturn"
+                                        text: qsTr("Return to %1 Group").arg(panel.groupName(slot.toolId))
+                                        onTriggered: panel.unpinTool(slot.toolId)
                                     }
-                                    if (dragging)
-                                        panel.dragAt = mapToItem(null, mouse.x, mouse.y)
                                 }
-                                onReleased: (mouse) => {
-                                    if (!dragging)
-                                        return
-                                    const scene = mapToItem(null, mouse.x, mouse.y)
-                                    dragging = false
-                                    groupMenu.dismiss()
-                                    panel.finishDrag(toolId, scene, false)
-                                }
-                                onClicked: if (!dragging) { panel.pick(slot.modelData, toolId); groupMenu.dismiss() }
                             }
                         }
                     }
-                }
+                    // The corner triangle of a slot holding several tools; a click
+                    // on it opens the slot's menu straight away.
+                    Icon {
+                        visible: slot.modelData.length > 1
+                        anchors { right: parent.right; bottom: parent.bottom; margins: 1 }
+                        name: "cornerTriangle"
+                        size: 6
+                        color: slot.active ? Style.accentText : Style.textDim
+                    }
+                    MouseArea {
+                        visible: slot.modelData.length > 1
+                        anchors { right: parent.right; bottom: parent.bottom }
+                        // 14 px round the 6 px triangle.
+                        width: 14
+                        height: 14
+                        onClicked: slot.openGroup()
+                    }
+                    Loader {
+                        id: groupLoader
+                        active: false
+                        sourceComponent: Component {
+                            Item {
+                                readonly property alias menu: groupMenu
+                    PMenu {
+                        id: groupMenu
+                        implicitWidth: 260
+                        Instantiator {
+                            model: slot.modelData.length > 1 ? slot.modelData : []
+                            onObjectAdded: (index, object) => groupMenu.insertItem(index, object)
+                            onObjectRemoved: (index, object) => groupMenu.removeItem(object)
+                            delegate: PMenuItem {
+                                readonly property string toolId: modelData
+                                text: panel.tools[toolId].tip.split(":")[0]
+                                iconName: panel.tools[toolId].icon
+                                shortcut: panel.tools[toolId].key
+                                checkable: true
+                                bullet: true
+                                checked: Ui.tool === toolId
+                                onTriggered: panel.pick(slot.modelData, toolId)
+                                // Dragged out onto the panel: a slot of its own. A
+                                // plain click still picks the tool.
+                                MouseArea {
+                                    anchors.fill: parent
+                                    preventStealing: true
+                                    property point start
+                                    property bool dragging: false
+                                    onPressed: (mouse) => { start = Qt.point(mouse.x, mouse.y); dragging = false }
+                                    onPositionChanged: (mouse) => {
+                                        if (!dragging && Math.hypot(mouse.x - start.x, mouse.y - start.y) > 6) {
+                                            dragging = true
+                                            panel.dragTool = toolId
+                                        }
+                                        if (dragging)
+                                            panel.dragAt = mapToItem(null, mouse.x, mouse.y)
+                                    }
+                                    onReleased: (mouse) => {
+                                        if (!dragging)
+                                            return
+                                        const scene = mapToItem(null, mouse.x, mouse.y)
+                                        dragging = false
+                                        groupMenu.dismiss()
+                                        panel.finishDrag(toolId, scene, false)
+                                    }
+                                    onClicked: if (!dragging) { panel.pick(slot.modelData, toolId); groupMenu.dismiss() }
+                                }
+                            }
+                        }
+                    }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    Rectangle {
+        visible: toolScroll.overflows && toolScroll.contentY > 0.5
+        x: 1; width: parent.width - 2; y: toolScroll.y; height: 12
+        gradient: Gradient { GradientStop { position: 0; color: Style.panel } GradientStop { position: 1; color: "transparent" } }
+    }
+    Rectangle {
+        visible: toolScroll.overflows && toolScroll.contentY + toolScroll.height < toolScroll.contentHeight - 0.5
+        x: 1; width: parent.width - 2; y: toolScroll.y + toolScroll.height - height; height: 12
+        gradient: Gradient { GradientStop { position: 0; color: "transparent" } GradientStop { position: 1; color: Style.panel } }
     }
 }

@@ -105,6 +105,7 @@
 #include "curves.h"
 #include "motiontools.h"
 #include "motiontrack.h"
+#include "parenting.h"
 #include "mediapool.h"
 #include "imageseq.h"
 #include "psd.h"
@@ -268,6 +269,18 @@ bool ffmpeg(const QStringList &arguments)
     process.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-y"} + arguments);
     return process.waitForFinished(60'000) && process.exitCode() == 0;
 }
+
+// The parent rig the motion tools' parenting tests share (makeParentRig).
+struct ParentRig {
+    Timeline timeline;
+    std::unique_ptr<MotionTools> tools;
+    int parent = 0, child = 0, pm = -1;
+    QPointF pivot(double frame) const
+    {
+        const QVariantMap p = tools->pivot(child, frame);
+        return QPointF(p.value("x").toDouble(), p.value("y").toDouble());
+    }
+};
 
 }
 
@@ -1337,6 +1350,47 @@ private slots:
             QCOMPARE(actual, visible);
             previous = view;
         }
+    }
+
+    void visibleSlotsFollowEditsOnScatteredRows()
+    {
+        // Edits touching every other row announce many runs; the slot model
+        // syncs once after them and must match a full scan.
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 400; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.start = i * 100;
+            clip.duration = 10;
+            state.clips.append(clip);
+        }
+        Timeline tl;
+        tl.reset(state);
+        const Timeline::ViewRange view{15000, 25000, 1.0, 0};
+        tl.setViewRange(view.from, view.to, view.minFrames, view.wideFrames);
+        const auto check = [&] {
+            QSet<int> visible, actual;
+            for (const auto &clip : tl.state().clips)
+                if (view.contains(clip))
+                    visible.insert(clip.id);
+            auto *model = tl.visibleClips();
+            for (int slot = 0; slot < model->rowCount(); ++slot) {
+                const auto index = model->index(slot, 0);
+                if (model->data(index, Timeline::InViewRole).toBool())
+                    actual.insert(model->data(index, Timeline::IdRole).toInt());
+            }
+            QCOMPARE(actual, visible);
+        };
+        check();
+        QVariantList odd;
+        for (int i = 1; i < 400; i += 2)
+            odd << i + 1;
+        QVERIFY(tl.moveClips(odd, 20000, 0));
+        check();
+        tl.undo();
+        check();
+        tl.redo();
+        check();
     }
 
     void sparseSelectionFollowsGroupsLinksAndReset()
@@ -17759,6 +17813,370 @@ private slots:
                  Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
     }
 
+    // ---- Compositing and motion graphics (audit: features 7, 8, 19-23) ----
+
+    // A 320 x 180, 30 fps sequence with a synthetic clip of `kind` on video
+    // track `track` (another under it when `under` is given).
+    static TimelineState syntheticScene(const QString &kind, int track = 1, const QString &under = "matte")
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 180, 30, 1);
+        if (!under.isEmpty())
+            state.placeSynthetic(under, 0, 0, -1, 60);
+        state.placeSynthetic(kind, 0, track, -1, 60);
+        return state;
+    }
+
+    static int lastClipOn(const TimelineState &state, int track)
+    {
+        for (const Clip &clip : state.clips)
+            if (clip.track == track && clip.video)
+                return clip.id;
+        return -1;
+    }
+
+    // Transparent Video (a null) carrying Snow shows the snow, on the CPU
+    // and the GPU alike; a bare one (or one whose effects make nothing)
+    // still adds no layer. Black Video's Particles show too.
+    void transparentVideoKeepsGenerators()
+    {
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        TimelineState state = syntheticScene("transparent");
+        const int null = lastClipOn(state, 1);
+        QVERIFY(null > 0);
+        const FrameLayers bare = compositor.layers(state, 10, 1.0);
+        const QImage plain = Compositor::flatten(bare, size);
+        // A blur alone makes nothing: still no layer.
+        QVERIFY(state.addEffect(null, "blur"));
+        state.find(null)->effects.last().params["blurriness"] = Param{20, {}};
+        QCOMPARE(compositor.layers(state, 10, 1.0).layers.size(), bare.layers.size());
+        QVERIFY(state.addEffect(null, "particles"));
+        Effect &snow = state.find(null)->effects.last();
+        snow.params["size"] = Param{300, {}};
+        snow.params["birthRate"] = Param{300, {}};
+        const FrameLayers frame = compositor.layers(state, 10, 1.0);
+        QCOMPARE(frame.layers.size(), bare.layers.size() + 1);
+        const QImage cpu = Compositor::flatten(frame, size);
+        auto brighter = [&](const QImage &image) {
+            int n = 0;
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x)
+                    n += QColor(image.pixel(x, y)).value() > QColor(plain.pixel(x, y)).value() + 40;
+            return n;
+        };
+        QVERIFY2(brighter(cpu) > 200, qPrintable(QString::number(brighter(cpu))));
+        if (const QImage gpu = gpuPicture(frame, size); !gpu.isNull()) {
+            QVERIFY2(brighter(gpu) > 200, qPrintable(QString::number(brighter(gpu))));
+            QVERIFY2(meanDifference(cpu, gpu) < 2, qPrintable(QString::number(meanDifference(cpu, gpu))));
+            qInfo("GPU against CPU: %.2f, %d pixels lit on the GPU", meanDifference(cpu, gpu), brighter(gpu));
+        }
+        // Black Video with Particles: the flakes over the black.
+        TimelineState black = syntheticScene("black", 0, {});
+        const int id = lastClipOn(black, 0);
+        QVERIFY(black.addEffect(id, "particles"));
+        black.find(id)->effects.last().params["size"] = Param{300, {}};
+        const QImage over = Compositor::flatten(compositor.layers(black, 10, 1.0), size);
+        int lit = 0;
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x)
+                lit += QColor(over.pixel(x, y)).value() > 60;
+        QVERIFY2(lit > 200, qPrintable(QString::number(lit)));
+
+        // Empty nulls stay cheap: 200 of them stacked cost what none do.
+        TimelineState many = TimelineState::makeDefault(3);
+        many.setFormat(1920, 1080, 30, 1);
+        many.placeSynthetic("matte", 0, 0, -1, 60);
+        for (int i = 0; i < 200; ++i)
+            many.placeSynthetic("transparent", i % 10, 1 + i % 2, -1, 1);
+        QElapsedTimer timer;
+        timer.start();
+        for (int f = 0; f < 10; ++f)
+            compositor.layers(many, f, 1.0);
+        qInfo("200 nulls: %.3f ms a frame's layers", timer.nsecsElapsed() / 1e7);
+    }
+
+    // Vertical titles follow their text animator: a Typewriter shows the
+    // characters it has reached, top first, and none before it starts.
+    void verticalTitlesTakeAnimators()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "AGENT";
+        text.strings["orientation"] = "Vertical";
+        text.params["size"] = Param{60, {}};
+        auto ink = [&](const Effect &e, int *top, int *bottom) {
+            const QImage image = Compositor::renderGraphic({e}, 0, 0.5, QSize(1920, 1080));
+            int n = 0;
+            *top = image.height();
+            *bottom = -1;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 64) {
+                        ++n;
+                        *top = std::min(*top, y);
+                        *bottom = std::max(*bottom, y);
+                    }
+            return n;
+        };
+        int top = 0, bottom = 0;
+        const int all = ink(text, &top, &bottom);
+        const int allTop = top, allBottom = bottom;
+        QVERIFY(all > 100);
+        text.params["animOn"] = Param{1, {}};
+        text.params["animOpacity"] = Param{0, {}};
+        // Nothing selected: the column as it was.
+        text.params["animStart"] = Param{100, {}};
+        QVERIFY2(std::abs(ink(text, &top, &bottom) - all) < all / 50, qPrintable(QString::number(ink(text, &top, &bottom))));
+        // Every character selected (hidden): nothing shows.
+        text.params["animStart"] = Param{0, {}};
+        QCOMPARE(ink(text, &top, &bottom), 0);
+        // The last two hidden: the top three show, the bottom stays clear.
+        text.params["animStart"] = Param{60, {}};
+        const int some = ink(text, &top, &bottom);
+        QVERIFY2(some > all / 3 && some < all * 9 / 10, qPrintable(QString("%1 of %2").arg(some).arg(all)));
+        QVERIFY(std::abs(top - allTop) <= 1);
+        QVERIFY2(bottom < allBottom - (allBottom - allTop) / 4, qPrintable(QString("%1 against %2").arg(bottom).arg(allBottom)));
+    }
+
+    // Gaussian Blur keeps its place among the layer passes: before
+    // Particles the flakes stay sharp, after them they blur. Both renderers.
+    void blurKeepsItsPlaceAmongPasses()
+    {
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        auto scene = [&](bool blurFirst) {
+            // A graphic's picture under them (Particles Only shows just the flakes).
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(320, 180, 30, 1);
+            const int id = state.placeTitle(0, 0, 60, "Title");
+            state.addEffect(id, "blur");
+            state.find(id)->effects.last().params["blurriness"] = Param{12, {}};
+            state.addEffect(id, "particles");
+            Effect &snow = state.find(id)->effects.last();
+            snow.params["size"] = Param{250, {}};
+            snow.params["composite"] = Param{2, {}};
+            QVector<Effect> &list = state.find(id)->effects;
+            if (!blurFirst)
+                std::swap(list[list.size() - 1], list[list.size() - 2]);
+            return compositor.layers(state, 10, 1.0);
+        };
+        // How sharp a picture is: the summed brightness steps between neighbors.
+        auto edges = [](const QImage &image) {
+            double sum = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 1; x < image.width(); ++x)
+                    sum += std::abs(QColor(image.pixel(x, y)).value() - QColor(image.pixel(x - 1, y)).value());
+            return sum;
+        };
+        const FrameLayers first = scene(true), last = scene(false);
+        const QImage sharp = Compositor::flatten(first, size), soft = Compositor::flatten(last, size);
+        QVERIFY2(edges(soft) < edges(sharp) / 3, qPrintable(QString("%1 against %2").arg(edges(soft)).arg(edges(sharp))));
+        QCOMPARE(first.layers.last().blurAfter, 0);
+        QCOMPARE(last.layers.last().blurAfter, 1);
+        const QImage gpuSharp = gpuPicture(first, size), gpuSoft = gpuPicture(last, size);
+        if (!gpuSharp.isNull()) {
+            QVERIFY2(meanDifference(sharp, gpuSharp) < 2, qPrintable(QString::number(meanDifference(sharp, gpuSharp))));
+            QVERIFY2(meanDifference(soft, gpuSoft) < 2, qPrintable(QString::number(meanDifference(soft, gpuSoft))));
+            qInfo("GPU against CPU: %.2f blur first, %.2f blur last", meanDifference(sharp, gpuSharp), meanDifference(soft, gpuSoft));
+        }
+    }
+
+    static Effect penShape(const QString &points, bool open)
+    {
+        Effect e = effects::make("shape");
+        e.strings["shape"] = "Path";
+        e.strings["path"] = points;
+        e.params["pathOpen"] = Param{open ? 1.0 : 0.0, {}};
+        e.params["width"] = Param{400, {}};
+        e.params["height"] = Param{300, {}};
+        e.params["fillOn"] = Param{0, {}};
+        e.params["strokeOn"] = Param{1, {}};
+        e.params["outline"] = Param{6, {}};
+        return e;
+    }
+
+    // Wiggle Paths keeps an open pen path open: no line joins its ends.
+    void wigglePathsKeepsOpenPathsOpen()
+    {
+        Effect v = penShape("-0.5,-0.5;0,0.5;0.5,-0.5", true);
+        v.params["wiggleSize"] = Param{10, {}};
+        // Ink where the V's ends would be joined (across its open top,
+        // 150 px above the middle), away from both arms.
+        auto acrossTop = [](const Effect &e) {
+            const QImage image = Compositor::renderGraphic({e}, 0, 1, QSize(1920, 1080));
+            int n = 0;
+            for (int y = 540 - 170; y < 540 - 130; ++y)
+                for (int x = 960 - 60; x < 960 + 60; ++x)
+                    n += qAlpha(image.pixel(x, y)) > 0;
+            return n;
+        };
+        QCOMPARE(acrossTop(v), 0);
+        // Closed, the same points do join there.
+        Effect closed = v;
+        closed.params["pathOpen"] = Param{0, {}};
+        QVERIFY(acrossTop(closed) > 100);
+        // The outline itself: one open piece ending near the V's last point.
+        const QPainterPath wiggled = shapelayer::operators(QPainterPath(), v, 0, 30);
+        QVERIFY(wiggled.isEmpty());
+        QPainterPath open;
+        open.moveTo(-200, -150);
+        open.lineTo(0, 150);
+        open.lineTo(200, -150);
+        const QPainterPath out = shapelayer::operators(open, v, 0, 30);
+        QCOMPARE(shapelayer::pieces(out).size(), 1);
+        QVERIFY(QLineF(out.elementAt(out.elementCount() - 1), QPointF(200, -150)).length() < 15);
+        QVERIFY(QLineF(out.elementAt(out.elementCount() - 1), out.elementAt(0)).length() > 300);
+        // A closed outline closes still.
+        QPainterPath square;
+        square.addRect(-100, -100, 200, 200);
+        const QPainterPath round = shapelayer::operators(square, v, 0, 30);
+        QVERIFY(QLineF(round.elementAt(round.elementCount() - 1), round.elementAt(0)).length() < 1e-6);
+    }
+
+    // Wiggles/Second is per second: the same moment at 24, 30 or 60 fps
+    // draws the same wiggle.
+    void wiggleSpeedIsInSeconds()
+    {
+        Effect box = effects::make("shape");
+        box.params["width"] = Param{400, {}};
+        box.params["height"] = Param{300, {}};
+        box.params["wiggleSize"] = Param{20, {}};
+        box.params["wiggleSpeed"] = Param{1, {}};
+        const QImage at30 = Compositor::renderGraphic({box}, 15, 0.5, QSize(1920, 1080), 30);
+        QCOMPARE(Compositor::renderGraphic({box}, 30, 0.5, QSize(1920, 1080), 60), at30);
+        QCOMPARE(Compositor::renderGraphic({box}, 12, 0.5, QSize(1920, 1080), 24), at30);
+        QVERIFY(Compositor::renderGraphic({box}, 15, 0.5, QSize(1920, 1080), 60) != at30);
+        QPainterPath square;
+        square.addRect(-100, -100, 200, 200);
+        QCOMPARE(shapelayer::operators(square, box, 48, 48), shapelayer::operators(square, box, 24, 24));
+    }
+
+    // A text animator keeps the underline: each letter carries its piece,
+    // so a Typewriter underlines what it has typed and the finished title
+    // matches the plain one.
+    void typewriterKeepsUnderline()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "UNDER LINE";
+        text.params["size"] = Param{80, {}};
+        auto draw = [](const Effect &e) { return Compositor::renderGraphic({e}, 0, 0.5, QSize(1920, 1080)); };
+        const QImage none = draw(text);
+        text.params["underline"] = Param{1, {}};
+        const QImage plain = draw(text);
+        // The underline's rows: where it differs from the text without one.
+        int lineTop = -1, lineBottom = -1, left = plain.width(), right = -1;
+        for (int y = 0; y < plain.height(); ++y)
+            for (int x = 0; x < plain.width(); ++x)
+                if (qAlpha(plain.pixel(x, y)) > 64 && qAlpha(none.pixel(x, y)) < 64) {
+                    lineTop = lineTop < 0 ? y : lineTop;
+                    lineBottom = y;
+                    left = std::min(left, x);
+                    right = std::max(right, x);
+                }
+        QVERIFY(lineTop >= 0 && right - left > 100);
+        auto underlined = [&](const QImage &image, int from, int to) {
+            int n = 0;
+            for (int y = lineTop; y <= lineBottom; ++y)
+                for (int x = from; x < to; ++x)
+                    n += qAlpha(image.pixel(x, y)) > 64;
+            return n;
+        };
+        const int whole = underlined(plain, left, right + 1);
+        // Finished (nothing left selected): as the plain title.
+        text.params["animOn"] = Param{1, {}};
+        text.params["animOpacity"] = Param{0, {}};
+        text.params["animStart"] = Param{100, {}};
+        const QImage done = draw(text);
+        QVERIFY2(std::abs(underlined(done, left, right + 1) - whole) < whole / 20,
+                 qPrintable(QString("%1 against %2").arg(underlined(done, left, right + 1)).arg(whole)));
+        int differ = 0;
+        for (int y = 0; y < plain.height(); ++y)
+            for (int x = 0; x < plain.width(); ++x)
+                differ += std::abs(qAlpha(plain.pixel(x, y)) - qAlpha(done.pixel(x, y))) > 64;
+        QVERIFY2(differ < 60, qPrintable(QString::number(differ)));
+        // Half typed: the first word underlined, the second not.
+        text.params["animStart"] = Param{50, {}};
+        const QImage half = draw(text);
+        const int third = (right - left) / 3;
+        QVERIFY(underlined(half, left, left + third) > third * (lineBottom - lineTop + 1) / 2);
+        QCOMPARE(underlined(half, right - third, right + 1), 0);
+        // Undone: none at all.
+        text.params["animStart"] = Param{0, {}};
+        QCOMPARE(underlined(draw(text), left, right + 1), 0);
+    }
+
+    // A moving point emitter leaves what it emitted where it was born: a
+    // burst stays put, a continuous stream draws the emitter's trail.
+    void emitterLeavesParticlesWhereBorn()
+    {
+        Effect burst = effects::make("particles");
+        burst.params["type"] = Param{5, {}};
+        burst.params["emitter"] = Param{1, {}};
+        burst.params["birthMode"] = Param{1, {}};
+        burst.params["speed"] = Param{0, {}};
+        burst.params["fadeIn"] = Param{0, {}};
+        burst.params["fadeOut"] = Param{0, {}};
+        burst.params["lifetime"] = Param{1000, {}};
+        burst.params["emitterX"].keys = {Keyframe{0, 400}, Keyframe{60, 1400}};
+        const QSize pixels(1920, 1080);
+        auto centroid = [&](const Effect &e, double frame, int *count, int *spanX) {
+            layerfx::Context context;
+            context.frame = QSizeF(1920, 1080);
+            context.time = frame;
+            context.seconds = frame / 30;
+            context.fps = 30;
+            const QImage image = layerfx::drawParticles(e, context, pixels);
+            double sum = 0;
+            int n = 0, lo = pixels.width(), hi = -1;
+            for (int y = 0; y < pixels.height(); ++y)
+                for (int x = 0; x < pixels.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 128) {
+                        sum += x;
+                        ++n;
+                        lo = std::min(lo, x);
+                        hi = std::max(hi, x);
+                    }
+            *count = n;
+            *spanX = hi - lo;
+            return n ? sum / n : -1.0;
+        };
+        int n0 = 0, n30 = 0, n60 = 0, span = 0;
+        const double at0 = centroid(burst, 0, &n0, &span);
+        const double at30 = centroid(burst, 30, &n30, &span);
+        const double at60 = centroid(burst, 60, &n60, &span);
+        QVERIFY2(n0 > 100, qPrintable(QString::number(n0)));
+        QVERIFY2(std::abs(at0 - 400) < 20, qPrintable(QString::number(at0)));
+        QVERIFY2(std::abs(at30 - at0) < 4 && std::abs(at60 - at0) < 4, qPrintable(QString("%1 %2 %3").arg(at0).arg(at30).arg(at60)));
+        QCOMPARE(n30, n0);
+        // Born all along, they mark the way the emitter went.
+        Effect stream = burst;
+        stream.params["birthMode"] = Param{0, {}};
+        int count = 0;
+        centroid(stream, 60, &count, &span);
+        QVERIFY2(count > 100 && span > 600, qPrintable(QString("%1 pixels over %2").arg(count).arg(span)));
+        // A still emitter draws as it did, and a moving one stays quick.
+        Effect still = stream;
+        still.params["emitterX"].keys.clear();
+        // Keyed but standing: the cost of reading the emitter at each birth.
+        Effect keyed = stream;
+        keyed.params["emitterX"].keys = {Keyframe{0, 400}, Keyframe{60, 400}};
+        layerfx::Context context;
+        context.frame = QSizeF(1920, 1080);
+        context.fps = 30;
+        QElapsedTimer timer;
+        for (Effect *e : {&still, &keyed, &stream}) {
+            e->params["birthRate"] = Param{1000, {}};
+            timer.start();
+            for (int f = 0; f < 20; ++f) {
+                context.time = 30 + f;
+                context.seconds = context.time / 30;
+                layerfx::drawParticles(*e, context, QSize(1920, 1080));
+            }
+            qInfo("particles, %s emitter: %.2f ms a frame", e == &still ? "still" : e == &keyed ? "keyed still" : "moving",
+                  timer.nsecsElapsed() / 2e7);
+        }
+    }
+
     // Projects saved before the emitter and particle shapes existed (A1 82)
     // draw exactly what they drew then: each type, at several moments and
     // settings, against the drawer as it was (tests/particles_reference.cpp).
@@ -28075,7 +28493,7 @@ private slots:
         QPainterPath square;
         square.addRect(-50, -50, 100, 100);
         // At the defaults nothing changes.
-        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0, 30), square);
         // Trim Paths: half the outline, and wrapping round with an offset.
         const QPainterPath half = shapelayer::trim(square, 0, 0.5, 0);
         QVERIFY2(std::abs(half.length() - 200) < 4, qPrintable(QString::number(half.length())));
@@ -28084,24 +28502,24 @@ private slots:
         QVERIFY(shapelayer::trim(square, 0.3, 0.3, 0).isEmpty());
         Effect e = effects::make("shape");
         e.params["trimEnd"].value = 25;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).length() - 100) < 4);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).length() - 100) < 4);
         // Offset Paths grows and shrinks the outline.
         e = effects::make("shape");
         e.params["offsetPath"].value = 10;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).boundingRect().width() - 120) < 1.5);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).boundingRect().width() - 120) < 1.5);
         e.params["offsetPath"].value = -10;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).boundingRect().width() - 80) < 1.5);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).boundingRect().width() - 80) < 1.5);
         // Wiggle Paths moves the outline, differently over time, the same each time asked.
         e = effects::make("shape");
         e.params["wiggleSize"].value = 8;
-        const QPainterPath w0 = shapelayer::operators(square, e, 0);
-        QVERIFY(w0 != square && w0 == shapelayer::operators(square, e, 0));
-        QVERIFY(shapelayer::operators(square, e, 10) != w0);
+        const QPainterPath w0 = shapelayer::operators(square, e, 0, 30);
+        QVERIFY(w0 != square && w0 == shapelayer::operators(square, e, 0, 30));
+        QVERIFY(shapelayer::operators(square, e, 10, 30) != w0);
         // Repeater: three copies 150 apart, centered on the layer.
         e = effects::make("shape");
         e.params["repeatCopies"].value = 3;
         e.params["repeatX"].value = 150;
-        const QRectF copies = shapelayer::operators(square, e, 0).boundingRect();
+        const QRectF copies = shapelayer::operators(square, e, 0, 30).boundingRect();
         QVERIFY(std::abs(copies.width() - 400) < 1 && std::abs(copies.center().x()) < 1);
         // Merge Paths. Area of a path, sampled on a 1-unit grid.
         auto area = [](const QPainterPath &p) {
@@ -28117,16 +28535,16 @@ private slots:
         e = effects::make("shape");
         e.params["repeatCopies"].value = 2;
         e.params["repeatX"].value = 50;
-        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 2);
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0, 30)).size(), 2);
         const int expected[] = {0, 15000, 5000, 5000, 10000};
         for (int mode = 1; mode <= 4; ++mode) {
             e.params["mergeMode"].value = mode;
-            const int got = area(shapelayer::operators(square, e, 0));
+            const int got = area(shapelayer::operators(square, e, 0, 30));
             QVERIFY2(std::abs(got - expected[mode]) < 150, qPrintable(QStringLiteral("mode %1: %2").arg(mode).arg(got)));
         }
         // Merged, the copies are one outline.
         e.params["mergeMode"].value = 1;
-        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 1);
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0, 30)).size(), 1);
         // With a second shape: a 40 x 40 rectangle punched out of the middle,
         // an ellipse intersected, and curves surviving the split into pieces.
         e = effects::make("shape");
@@ -28134,24 +28552,24 @@ private slots:
         e.params["mergeShape"].value = 1;
         e.params["mergeWidth"].value = 40;
         e.params["mergeHeight"].value = 40;
-        QPainterPath punched = shapelayer::operators(square, e, 0);
+        QPainterPath punched = shapelayer::operators(square, e, 0, 30);
         QVERIFY(!punched.contains(QPointF(0, 0)) && punched.contains(QPointF(-40, -40)));
         QVERIFY(std::abs(area(punched) - 8400) < 150);
         e.params["mergeX"].value = 50; // the rectangle moved onto the right edge
-        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - 9200) < 150);
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0, 30)) - 9200) < 150);
         e.params["mergeX"].value = 0;
         e.params["mergeMode"].value = 3;
         e.params["mergeShape"].value = 2;
         e.params["mergeWidth"].value = 100;
         e.params["mergeHeight"].value = 100;
-        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - int(M_PI * 2500)) < 150);
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0, 30)) - int(M_PI * 2500)) < 150);
         QPainterPath ring;
         ring.addEllipse(QPointF(), 30, 30);
         ring.addEllipse(QPointF(100, 0), 30, 30);
         QCOMPARE(shapelayer::pieces(ring).size(), 2);
         QVERIFY(std::abs(area(shapelayer::pieces(ring)[1]) - int(M_PI * 900)) < 60);
         // Off at the default.
-        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0, 30), square);
         if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
             // The worst case: 100 overlapping rounded-star copies, each mode.
             Effect b = effects::make("shape");
@@ -28171,13 +28589,13 @@ private slots:
                     QElapsedTimer timer;
                     timer.start();
                     for (int i = 0; i < 5; ++i)
-                        shapelayer::operators(starPath, b, 100 + i + copies);
+                        shapelayer::operators(starPath, b, 100 + i + copies, 30);
                     const double fresh = timer.nsecsElapsed() / 5e6;
                     b.params["wiggleSize"].value = 0;
-                    shapelayer::operators(starPath, b, 0);
+                    shapelayer::operators(starPath, b, 0, 30);
                     timer.start();
                     for (int i = 0; i < 5; ++i)
-                        shapelayer::operators(starPath, b, 0);
+                        shapelayer::operators(starPath, b, 0, 30);
                     qInfo("merge paths, %d star copies, mode %d: %.2f ms, again %.2f ms", copies, mode, fresh,
                           timer.nsecsElapsed() / 5e6);
                 }
@@ -28196,9 +28614,9 @@ private slots:
             many.params["repeatRotation"].value = 7;
             many.params["wiggleSize"].value = 4;
             const QPainterPath star = shapelayer::regular(many, 0, 300, 300, true);
-            const QPainterPath copies = shapelayer::operators(star, many, 3);
+            const QPainterPath copies = shapelayer::operators(star, many, 3, 30);
             many.params["mergeMode"].value = 1;
-            const QPainterPath merged = shapelayer::operators(star, many, 3);
+            const QPainterPath merged = shapelayer::operators(star, many, 3, 30);
             QCOMPARE(shapelayer::pieces(merged).size() < shapelayer::pieces(copies).size(), true);
             const QRectF box = copies.boundingRect().adjusted(-4, -4, 4, 4);
             const auto raster = [&](QPainterPath p) {
@@ -29491,6 +29909,388 @@ private slots:
             }
         }
     }
+
+    // The audit's target, at the 480 pixel width trackers decode at: an
+    // orange disk with a dark plate, a white spot and thin lines, on blue.
+    static QImage trackTarget(double x, double y, bool shown = true)
+    {
+        QImage image(480, 270, QImage::Format_RGB32);
+        image.fill(QColor(0x14, 0x64, 0x93));
+        if (!shown)
+            return image;
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0xfc, 0x97, 0x37));
+        p.drawEllipse(QPointF(x, y), 37.5, 37.5);
+        p.setBrush(QColor(0x59, 0x18, 0x22));
+        p.drawRect(QRectF(x - 8.75, y - 8.25, 18, 17.5));
+        p.setBrush(Qt::white);
+        p.drawEllipse(QRectF(x - 5.75, y - 7, 9.5, 9.5));
+        p.setPen(QPen(QColor(0xfc, 0x97, 0x37), 0.75));
+        for (int k = 0; k < 10; ++k)
+            p.drawLine(QPointF(x + 27.5, y - 13.75 + 3 * k), QPointF(x + 56.25, y - 13.75 + 3 * k));
+        return image;
+    }
+
+    // Audit finding 17: the point tracker lands on the target to a fraction
+    // of a pixel, however far the clip runs.
+    void pointTrackerDoesNotDrift()
+    {
+        const QPointF start(100.0 / 480, 135.0 / 270);
+        // A steady 2.8 pixels a frame (off the search's grid): the old
+        // tracker's rounding added up to 2.6 pixels short by frame 59.
+        auto steady = [](int f) { return QPointF(100 + 2.8 * f, 135); };
+        QElapsedTimer clock;
+        clock.start();
+        const QVector<QPointF> track = motiontrack::trackPoint(trackTarget(100, 135), start,
+                                                               [&](int i) { return trackTarget(steady(i + 1).x(), 135); }, 59);
+        const double msPerFrame = clock.nsecsElapsed() / 1e6 / 59;
+        QCOMPARE(track.size(), 59);
+        double worst = 0;
+        for (int i = 0; i < track.size(); ++i)
+            worst = std::max(worst, std::hypot(track[i].x() * 480 - steady(i + 1).x(), track[i].y() * 270 - 135));
+        const double last = track.last().x() * 480 - steady(59).x();
+        qInfo("point tracker: frame 59 off by %.3f px (480 wide), worst %.3f, %.2f ms a frame", last, worst, msPerFrame);
+        QVERIFY2(worst < 0.3, qPrintable(QString::number(worst)));
+    }
+
+    // Audit finding 18: the point tracker keeps up with fast motion, stops
+    // where the target is lost instead of keying a guess, and says when
+    // there's nothing to follow.
+    void pointTrackerKnowsWhenItIsLost()
+    {
+        const QPointF start(100.0 / 480, 135.0 / 270);
+        auto steady = [](int f) { return QPointF(100 + 2.8 * f, 135); };
+        double worst = 0;
+        // Fast, smooth sideways motion (up to 23 pixels a frame): no
+        // sideways jump onto the lines, no vertical wander.
+        auto fast = [](int f) { return QPointF(100 + 137.5 * (1 - std::cos(f / 6.0)), 135); };
+        const QVector<QPointF> quick = motiontrack::trackPoint(trackTarget(100, 135), start,
+                                                               [&](int i) { return trackTarget(fast(i + 1).x(), 135); }, 59);
+        QCOMPARE(quick.size(), 59);
+        worst = 0;
+        for (int i = 0; i < quick.size(); ++i)
+            worst = std::max(worst, std::hypot(quick[i].x() * 480 - fast(i + 1).x(), quick[i].y() * 270 - 135));
+        QVERIFY2(worst < 0.5, qPrintable(QString::number(worst)));
+
+        // Hidden from frame 14 to 22: the track stops at frame 13, on target.
+        const QVector<QPointF> lost = motiontrack::trackPoint(trackTarget(100, 135), start, [&](int i) {
+            const int f = i + 1;
+            return trackTarget(steady(f).x() + (f >= 23 ? 85 : 0), 135, f < 14 || f >= 23);
+        }, 59);
+        QCOMPARE(lost.size(), 13);
+        QVERIFY(std::abs(lost.last().x() * 480 - steady(13).x()) < 0.3);
+
+        // Nothing to follow: a blank picture is turned down, no keys.
+        QImage blank(480, 270, QImage::Format_RGB32);
+        blank.fill(QColor(0x14, 0x64, 0x93));
+        QVERIFY(motiontrack::trackPoint(blank, start, [&](int) { return blank; }, 59).isEmpty());
+    }
+
+    // Audit finding 1: a Track Point or Face Blur still running when I switch
+    // sequences writes into neither: the result is dropped, and says so.
+    void trackingJobsStayOnTheirSequence()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("slide-seq.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=0x5a5a5a:s=160x120:r=10:d=2[bg];color=c=white:s=20x20:r=10:d=2,"
+                        "drawbox=x=6:y=6:w=8:h=8:color=black:t=fill[b];[bg][b]overlay=x=20+30*t:y=50:shortest=1",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path}));
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 120, 10, 1);
+        const int footage = state.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        const int title = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int first = timeline.activeSequence();
+        const int second = timeline.duplicateSequence(first);
+        timeline.openSequence(first);
+        QCOMPARE(timeline.activeSequence(), first);
+        auto keys = [&] {
+            const Clip *clip = timeline.state().find(title);
+            const Effect *motion = clip ? clip->effect("motion") : nullptr;
+            return motion ? motion->params.value("x").keys.size() : 0;
+        };
+        QSignalSpy done(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        timeline.openSequence(second);
+        QVERIFY(done.wait(20000));
+        QVERIFY2(done.first().first().toString().contains("dropped"), qPrintable(done.first().first().toString()));
+        QCOMPARE(keys(), 0);
+        timeline.openSequence(first);
+        QCOMPARE(keys(), 0);
+        // Face Blur shares the job: switched away, nothing lands anywhere.
+        QSignalSpy faces(&tools, &MotionTools::tracked);
+        QVERIFY(tools.faceBlur(footage));
+        timeline.openSequence(second);
+        QVERIFY(faces.wait(20000));
+        QVERIFY2(faces.first().first().toString().contains("dropped"), qPrintable(faces.first().first().toString()));
+        // Staying on the sequence still tracks.
+        timeline.openSequence(first);
+        QSignalSpy again(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        QVERIFY(again.wait(20000));
+        QVERIFY2(keys() >= 15, qPrintable(again.first().first().toString()));
+    }
+
+    // Audit finding 2: Time-Reverse moves the picked keys only.
+    void timeReverseMovesOnlyThePickedKeys()
+    {
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 30, 1);
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        Param &x = state.find(id)->effect("motion")->params["x"];
+        x.setKey(0, 0, 0);
+        x.setKey(9, 90, 0);
+        x.setKey(30, 500, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int motion = motionIndex(timeline.state().find(id));
+        auto pick = [&](int clipId, QList<int> frames) {
+            QVariantList keys;
+            for (const int f : frames)
+                keys.append(QVariantMap{{"clipId", clipId}, {"index", motion}, {"key", "x"}, {"frame", f}});
+            return keys;
+        };
+        auto at = [&](int clipId, double frame) {
+            const Clip *clip = timeline.state().find(clipId);
+            return clip->effect("motion")->param("x", clip->sourceAt(frame));
+        };
+        // 0 and 30 swap; 90 stays on frame 9.
+        QVERIFY(tools.reverseKeys(pick(id, {0, 30})));
+        QCOMPARE(at(id, 0), 500.0);
+        QCOMPARE(at(id, 30), 0.0);
+        QCOMPARE(at(id, 9), 90.0);
+        QCOMPARE(timeline.state().find(id)->effect("motion")->params.value("x").keys.size(), 3);
+        QCOMPARE(timeline.undoText(), QString("Time-Reverse Keyframes"));
+        timeline.undo();
+        QCOMPARE(at(id, 0), 0.0);
+    }
+
+    // Audit finding 9: Time-Reverse works on a clip that plays backwards
+    // (later frames, earlier source times).
+    void timeReverseOnABackwardsClip()
+    {
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 30, 1);
+        const int backwards = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        state.find(backwards)->reverse = true;
+        Clip *clip = state.find(backwards);
+        Param &x = clip->effect("motion")->params["x"];
+        x.setKey(clip->sourceAt(0), 0, 0);
+        x.setKey(clip->sourceAt(9), 90, 0);
+        x.setKey(clip->sourceAt(30), 500, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int motion = motionIndex(timeline.state().find(backwards));
+        QVariantList keys;
+        for (const int f : {0, 9, 30})
+            keys.append(QVariantMap{{"clipId", backwards}, {"index", motion}, {"key", "x"}, {"frame", f}});
+        auto at = [&](double frame) {
+            const Clip *c = timeline.state().find(backwards);
+            return c->effect("motion")->param("x", c->sourceAt(frame));
+        };
+        // All three reverse in their own span.
+        QVERIFY(tools.reverseKeys(keys));
+        QCOMPARE(at(0), 500.0);
+        QCOMPARE(at(21), 90.0);
+        QCOMPARE(at(30), 0.0);
+    }
+
+    // A 32 pixel parent box at the center and a 16 pixel child linked to
+    // it, the parent then moved 20 pixels right: the child is seen at
+    // (52, 24) though its own Position puts it at (32, 24).
+    static void makeParentRig(ParentRig &rig)
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 10, 1);
+        rig.parent = state.placeSynthetic("matte", 0, 0, -1, 20).first();
+        rig.child = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        setScale(state.find(rig.parent), 50);
+        setScale(state.find(rig.child), 25);
+        rig.timeline.reset(state);
+        rig.tools = std::make_unique<MotionTools>(&rig.timeline);
+        QVERIFY(rig.tools->setParent({rig.child}, rig.parent, 0));
+        rig.pm = motionIndex(rig.timeline.state().find(rig.parent));
+        const int parent = rig.parent, pm = rig.pm;
+        QVERIFY(rig.timeline.editWith("move parent", [&](TimelineState &s) { s.find(parent)->effects[pm].params["x"] = Param{20, {}}; }));
+        QCOMPARE(rig.pivot(5), QPointF(52, 24));
+    }
+    static QByteArray pointText(QPointF p) { return QString("%1,%2").arg(p.x()).arg(p.y()).toUtf8(); }
+
+    // Audit finding 14: the Anchor Point tool puts a parented clip's pivot
+    // under the pointer.
+    void anchorPointToolUnderAParent()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        QVERIFY(rig.tools->moveAnchorTo(rig.child, 5, 40, 20));
+        QVERIFY2(std::hypot(rig.pivot(5).x() - 40, rig.pivot(5).y() - 20) < 1e-6, pointText(rig.pivot(5)).constData());
+    }
+
+    // Audit finding 15: Motion Sketch on a parented clip follows the drawn
+    // path once, not with the parent's move added again.
+    void motionSketchUnderAParent()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        QVariantList line;
+        for (int f = 0; f <= 10; ++f)
+            line.append(QVariantMap{{"frame", f}, {"x", 10 + 4 * f}, {"y", 24}});
+        QVERIFY(rig.tools->writeSketch(rig.child, line, 0.5));
+        for (const int f : {0, 5, 10})
+            QVERIFY2(std::hypot(rig.pivot(f).x() - (10 + 4 * f), rig.pivot(f).y() - 24) < 0.5, pointText(rig.pivot(f)).constData());
+    }
+
+    // Audit finding 16: unlinking where the parent has moved and turned
+    // leaves the child where it is seen, in one undo step.
+    void unparentingKeepsTheChildInPlace()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        const int parent = rig.parent, pm = rig.pm;
+        QVERIFY(rig.timeline.editWith("turn parent", [&](TimelineState &s) {
+            Param &r = s.find(parent)->effects[pm].params["rotation"];
+            r.setKey(0, 0, 0);
+            r.setKey(10, 90, 0);
+        }));
+        const QPointF seen = rig.pivot(10);
+        const double turned = rig.tools->pivot(rig.child, 10).value("rotation").toDouble();
+        QVERIFY(rig.tools->setParent({rig.child}, 0, 10));
+        QCOMPARE(rig.tools->parentOf(rig.child), 0);
+        QVERIFY2(std::hypot(rig.pivot(10).x() - seen.x(), rig.pivot(10).y() - seen.y()) < 1e-6, pointText(rig.pivot(10)).constData());
+        QCOMPARE(rig.tools->pivot(rig.child, 10).value("rotation").toDouble(), turned);
+        rig.timeline.undo();
+        QCOMPARE(rig.tools->parentOf(rig.child), rig.parent);
+        QCOMPARE(rig.pivot(10), seen);
+    }
+
+    // Audit finding 13: a track attached to a parented clip moves it as far
+    // as the point moves, the parent's own move included, not twice.
+    void attachingToAParentedClip()
+    {
+        TimelineState rig = TimelineState::makeDefault();
+        rig.setFormat(64, 48, 10, 1);
+        const int null = rig.placeSynthetic("matte", 0, 0, -1, 20).first();
+        const int sticker = rig.placeSynthetic("matte", 0, 1, -1, 20).first();
+        QVERIFY(parenting::link(rig, sticker, null, 0));
+        Param &nx = rig.find(null)->effect("motion")->params["x"];
+        nx.setKey(0, 0, 0);
+        nx.setKey(10, 30, 0);
+        QVector<double> frames;
+        QVector<QPointF> points;
+        for (int f = 0; f <= 10; ++f) {
+            frames.append(f);
+            points.append(QPointF(10 + 3 * f, 10));
+        }
+        const QPointF from = parenting::poseOf(rig, *rig.find(sticker), 0).pivot;
+        QVERIFY(motiontrack::attach(rig, sticker, frames, points));
+        for (const int f : {5, 10}) {
+            const QPointF at = parenting::poseOf(rig, *rig.find(sticker), f).pivot;
+            QVERIFY2(std::hypot(at.x() - from.x() - 3 * f, at.y() - from.y()) < 1e-6, pointText(at).constData());
+        }
+    }
+
+    // Audit finding 13: tracking footage that rides on a moving parent
+    // follows the point where it's seen, parent's move and all.
+    void pointTrackerFollowsParentedFootage()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("slide-parent.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=0x5a5a5a:s=160x120:r=10:d=2[bg];color=c=white:s=20x20:r=10:d=2,"
+                        "drawbox=x=6:y=6:w=8:h=8:color=black:t=fill[b];[bg][b]overlay=x=20+30*t:y=50:shortest=1",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path}));
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 120, 10, 1);
+        const int footage = state.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        const int null = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        const int title = state.placeSynthetic("matte", 0, 2, -1, 20).first();
+        QVERIFY(parenting::link(state, footage, null, 0));
+        Param &nx = state.find(null)->effect("motion")->params["x"];
+        nx.setKey(0, 0, 0);
+        nx.setKey(10, 20, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        QSignalSpy done(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        QVERIFY(done.wait(20000));
+        const Clip *moved = timeline.state().find(title);
+        const double x = moved->effect("motion")->param("x", moved->sourceAt(10));
+        // 30 pixels of the footage's own and 20 of the parent's.
+        QVERIFY2(std::abs(x - 50) < 2, qPrintable(QString::number(x) + " " + done.first().first().toString()));
+    }
+
+    // Audit findings 5 and 6: Perspective Track keys the Mask Path, in the
+    // mask's own coordinates. A card drifting over black, tracked with a
+    // rectangle on it, or a polygon on it whose box sits elsewhere.
+    void perspectiveTrack(bool polygon)
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A 64 pixel test card drifting right and down over black.
+        const QString moving = m_media.filePath("perspective-card.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=black:s=320x180:r=25:d=2", "-f", "lavfi", "-i", "testsrc=s=64x64:r=25:d=2",
+                        "-filter_complex", "[0][1]overlay=x='40+t*50':y='60+t*10':shortest=1", "-pix_fmt", "yuv420p", moving}));
+        MediaPool pool;
+        pool.load({moving}, {});
+        {
+            Timeline timeline(&pool);
+            const int id = timeline.placeMedia(moving, 0).first().toInt();
+            QVERIFY(id);
+            int index = -1;
+            for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+                if (timeline.state().find(id)->effects[i].type == "opacity")
+                    index = i;
+            QVERIFY(index >= 0);
+            if (!polygon) {
+                QVERIFY(timeline.setParams(id, index, {{"maskShape", 2}, {"maskX", 72.0 / 320 * 100}, {"maskY", 92.0 / 180 * 100},
+                                                       {"maskWidth", 64.0 / 320 * 100}, {"maskHeight", 64.0 / 180 * 100}}, 0));
+            } else {
+                // The box at the frame's center, the points on the card,
+                // and the path already keyed.
+                QVERIFY(timeline.setParams(id, index, {{"maskShape", 3}, {"maskX", 50}, {"maskY", 50}, {"maskWidth", 50}, {"maskHeight", 50}}, 0));
+                QVERIFY(timeline.editWith("points", [&](TimelineState &s) {
+                    s.find(id)->effects[index].strings[effects::maskKey(1, QLatin1String("Points"))] =
+                        maskshape::formatPoints({{(40 - 160) / 160.0, (60 - 90) / 90.0}, {(104 - 160) / 160.0, (60 - 90) / 90.0},
+                                                 {(104 - 160) / 160.0, (124 - 90) / 90.0}, {(40 - 160) / 160.0, (124 - 90) / 90.0}});
+                }));
+                QVERIFY(timeline.setMaskPathAnimated(id, 0, true, index, 1));
+            }
+            QSignalSpy done(&timeline, &Timeline::maskTracked);
+            QVERIFY(timeline.trackMask(id, 0, 1, true, masktrack::kPerspective, index, 1));
+            QVERIFY(done.wait(60000));
+            const Clip *clip = timeline.state().find(id);
+            const Effect &fx = clip->effects[index];
+            const int frames = int(clip->end() - clip->start);
+            QCOMPARE(effects::shapeKeyTimes(fx.strings.value(effects::maskKey(1, QLatin1String("Shapes"))).toString()).size(), frames);
+            QCOMPARE(timeline.undoText(), QString("Perspective Track Mask"));
+            // A second in, the card's center is at (122, 102) of 320 x 180.
+            const double time = clip->sourceAt(double(clip->start) + 25);
+            QVector<QPointF> pts;
+            effects::maskShapeAt(fx, 1, time, &pts, nullptr);
+            QCOMPARE(pts.size(), 4);
+            QPointF center;
+            for (const QPointF &p : pts)
+                center += QPointF(fx.param("maskX", time) / 100 * 320 + p.x() * fx.param("maskWidth", time) / 100 * 320,
+                                  fx.param("maskY", time) / 100 * 180 + p.y() * fx.param("maskHeight", time) / 100 * 180) / 4;
+            QVERIFY2(std::hypot(center.x() - 122, center.y() - 102) < 3,
+                     qPrintable(QString("%1 %2,%3").arg(polygon).arg(center.x()).arg(center.y())));
+            // One History step.
+            timeline.undo();
+            QVERIFY(timeline.undoText() != "Perspective Track Mask");
+        }
+    }
+    // Finding 5: a plain rectangle mask gets its path keyed.
+    void perspectiveTrackKeysARectangle() { perspectiveTrack(false); }
+    // Finding 6: a pre-keyed polygon away from its box's center.
+    void perspectiveTrackKeysAnOffCenterPolygon() { perspectiveTrack(true); }
 
     void pointTrackerFollowsFootage()
     {
@@ -33264,6 +34064,31 @@ private slots:
         QCOMPARE(emptyAfter, int(tracks.size()));
         timeline.undo();
         QCOMPARE(timeline.tracks(), tracks);
+    }
+    // tracks() is made once while the tracks and clips are the same (each
+    // of its twenty-odd readers scanned every clip), and again once a clip
+    // lands on another track.
+    void tracksListKeptUntilTracksOrClipsChange()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false).first();
+        Timeline timeline;
+        timeline.reset(state);
+        const QVariantList first = timeline.tracks();
+        QCOMPARE(timeline.tracks().constData(), first.constData());
+        const int before = timeline.state().find(a)->track;
+        QVERIFY(timeline.moveClips({a}, 0, -1) || timeline.moveClips({a}, 0, 1));
+        const int after = timeline.state().find(a)->track;
+        QVERIFY(after != before);
+        const QVariantList moved = timeline.tracks();
+        QVERIFY(moved.constData() != first.constData());
+        for (const QVariant &t : moved) {
+            const QVariantMap m = t.toMap();
+            QCOMPARE(m.value("empty").toBool(), m.value("index").toInt() != after);
+        }
+        QCOMPARE(timeline.tracks().constData(), moved.constData());
+        timeline.undo();
+        QCOMPARE(timeline.tracks(), first);
     }
     // Neighbour/link/duplicate roles worked out only for the clips an edit
     // can reach match a full recompute (a fresh model of the same state).

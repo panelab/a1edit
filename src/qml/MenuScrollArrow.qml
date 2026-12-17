@@ -7,6 +7,7 @@ Rectangle {
     id: arrow
     property bool up: true
     property Flickable view: null
+    property var hostWindow: undefined // the menu's, for the icon
     readonly property bool more: view !== null && view.interactive
         && (up ? view.contentY > view.originY + 0.5
                : view.contentY + view.height < view.originY + view.contentHeight - 0.5)
@@ -17,6 +18,7 @@ Rectangle {
     y: up ? 0 : (view ? view.height - height : 0)
     color: Style.menu
     Icon {
+        hostWindow: arrow.hostWindow
         anchors.centerIn: parent
         name: arrow.up ? "chevronUp" : "chevronDown"
         size: 12

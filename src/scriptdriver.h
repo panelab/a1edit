@@ -12,7 +12,7 @@ class QQmlEngine;
 // checks without a person at the keyboard:
 //   [{"click": [x, y]}, {"drag": [x1, y1, x2, y2, "ctrl", "held.png"]}, {"key": "Ctrl+K"},
 //    {"wait": 300}, {"wait": 5000, "until": "mediaPool.paths().length > 3"}, {"shot": "out.png"}, {"check": "timeline.duration === 90"},
-//    {"run": "edit.selectAll"}, {"quit": 0}]
+//    {"run": "edit.selectAll"}, {"warnings": "Binding loop", "max": 0}, {"quit": 0}]
 // Coordinates are window pixels. A failing check prints and exits with 1.
 class ScriptDriver : public QObject {
     Q_OBJECT

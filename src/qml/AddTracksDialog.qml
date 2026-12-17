@@ -8,13 +8,18 @@ PDialog {
     objectName: "addTracksDialog"
     title: qsTr("Add Tracks")
     width: 440
-    readonly property var videoNames: timeline.tracks.filter(t => t.video).map(t => t.name).reverse()
-    readonly property var audioNames: timeline.tracks.filter(t => !t.video).map(t => t.name)
-    readonly property var submixNames: timeline.submixes.map(t => t.name)
+    // Read while open: closed, every track edit (a fader step) rebuilt
+    // these lists and the placement menus.
+    property bool live: false
+    onClosed: live = false
+    readonly property var videoNames: live ? timeline.tracks.filter(t => t.video).map(t => t.name).reverse() : []
+    readonly property var audioNames: live ? timeline.tracks.filter(t => !t.video).map(t => t.name) : []
+    readonly property var submixNames: live ? timeline.submixes.map(t => t.name) : []
     function placements(names) {
         return [qsTr("Before First Track")].concat(names.map(n => qsTr("After %1").arg(n)))
     }
     function openWith(video, audio) {
+        live = true
         videoCount.text = String(video === undefined ? 1 : video)
         audioCount.text = String(audio === undefined ? 1 : audio)
         submixCount.text = "0"

@@ -1,6 +1,8 @@
 #include "layerfx.h"
 
 #include "effects.h"
+#include "expressions.h"
+#include "timelinestate.h"
 #include "parallel.h"
 
 #include <QColor>
@@ -851,10 +853,74 @@ QImage drawParticles(const Effect &e, const Context &c, QSize pixels)
     // like the other effects' points, turned by its angle.
     const int emitter = std::clamp(int(p("emitter")), 0, 5);
     const float frameH = c.frame.height() > 0 ? float(c.frame.height()) : float(canvas.h);
-    const P2 emitterAt{p("emitterX") / frameH, p("emitterY") / frameH};
-    const float emitterW = std::max(0.0f, p("emitterWidth")) / frameH, emitterH = std::max(0.0f, p("emitterHeight")) / frameH;
-    const float emitterTurn = p("emitterAngle") * kTau / 360;
-    const float emitterCos = std::cos(emitterTurn), emitterSin = std::sin(emitterTurn);
+    // The emitter as it stood at a moment (key time): a particle leaves
+    // from where the emitter was when it was born, and a moving emitter
+    // leaves a trail rather than dragging what it already let go.
+    struct Emitter {
+        P2 at;
+        float w = 0, h = 0, cos = 1, sin = 0;
+    };
+    // Its keys found once: read at many moments when it moves.
+    const bool scripted = !e.strings.isEmpty() && expressions::any(e.strings);
+    static const QString emitterKeys[5] = {"emitterX", "emitterY", "emitterWidth", "emitterHeight", "emitterAngle"};
+    const Param *emitterParams[5] = {};
+    bool emitterMoves = emitter != WholeFrame && scripted;
+    for (int k = 0; k < 5; ++k) {
+        const auto it = e.params.find(emitterKeys[k]);
+        emitterParams[k] = it != e.params.end() ? &*it : nullptr;
+        emitterMoves = emitterMoves || (emitter != WholeFrame && emitterParams[k] && emitterParams[k]->animated());
+    }
+    const auto emitterAt = [&](double keyTime) {
+        auto q = [&](int k) {
+            return float(scripted || !emitterParams[k] ? e.param(emitterKeys[k], keyTime) : emitterParams[k]->at(keyTime));
+        };
+        Emitter m;
+        m.at = P2{q(0) / frameH, q(1) / frameH};
+        m.w = std::max(0.0f, q(2)) / frameH;
+        m.h = std::max(0.0f, q(3)) / frameH;
+        const float turn = q(4) * kTau / 360;
+        m.cos = std::cos(turn);
+        m.sin = std::sin(turn);
+        return m;
+    };
+    const Emitter now = emitterAt(time);
+    // Key frames per second of age (the clip's speed, backwards reversed).
+    const double keyRate = c.fps * (c.clip ? (c.clip->reverse ? -1 : 1) * std::abs(c.clip->speed) : 1);
+    // Read once per whole key frame either side and mixed in between (not
+    // five keyed values per particle), kept by how many key frames back
+    // from now.
+    const qint64 base = qint64(std::floor(time));
+    std::vector<Emitter> emitters;
+    std::vector<char> read;
+    const auto emitterBorn = [&](float age) {
+        if (!emitterMoves)
+            return now;
+        const double at = time - age * keyRate;
+        const double whole = std::floor(at);
+        const auto keyed = [&](qint64 k) {
+            const qint64 back = keyRate >= 0 ? base + 1 - k : k - base + 1;
+            if (back < 0 || back >= (1 << 16))
+                return emitterAt(double(k));
+            if (size_t(back) >= read.size()) {
+                read.resize(size_t(back) + 1, 0);
+                emitters.resize(size_t(back) + 1);
+            }
+            if (!read[size_t(back)]) {
+                emitters[size_t(back)] = emitterAt(double(k));
+                read[size_t(back)] = 1;
+            }
+            return emitters[size_t(back)];
+        };
+        const Emitter a = keyed(qint64(whole)), b = keyed(qint64(whole) + 1);
+        const float f = float(at - whole);
+        Emitter m;
+        m.at = a.at + (b.at - a.at) * f;
+        m.w = a.w + (b.w - a.w) * f;
+        m.h = a.h + (b.h - a.h) * f;
+        m.cos = a.cos + (b.cos - a.cos) * f;
+        m.sin = a.sin + (b.sin - a.sin) * f;
+        return m;
+    };
     // Born all at once (a burst) at Burst Time, again every Repeat seconds
     // when it has one, instead of one by one all along.
     const bool burstBirth = p("birthMode") >= 0.5f;
@@ -910,29 +976,29 @@ QImage drawParticles(const Effect &e, const Context &c, QSize pixels)
     const float up = heading * kTau / 360;
     const P2 ahead{std::sin(up), -std::cos(up)};
 
-    // A point inside the emitter for two numbers in [0, 1).
-    auto emitted = [&](float u, float v) {
+    // A point inside the emitter `m` for two numbers in [0, 1).
+    auto emitted = [&](const Emitter &m, float u, float v) {
         P2 at;
         switch (emitter) {
         case LineEmitter:
-            at = {(u - 0.5f) * emitterW, 0};
+            at = {(u - 0.5f) * m.w, 0};
             break;
         case BoxEmitter:
-            at = {(u - 0.5f) * emitterW, (v - 0.5f) * emitterH};
+            at = {(u - 0.5f) * m.w, (v - 0.5f) * m.h};
             break;
         case CircleEmitter: {
             // Even over the disc: the square root keeps the middle from crowding.
             const float r = std::sqrt(u), a = v * kTau;
-            at = {std::cos(a) * r * emitterW / 2, std::sin(a) * r * emitterH / 2};
+            at = {std::cos(a) * r * m.w / 2, std::sin(a) * r * m.h / 2};
             break;
         }
         case RingEmitter:
-            at = {std::cos(u * kTau) * emitterW / 2, std::sin(u * kTau) * emitterH / 2};
+            at = {std::cos(u * kTau) * m.w / 2, std::sin(u * kTau) * m.h / 2};
             break;
         default:
             break;
         }
-        return emitterAt + P2{at.x * emitterCos - at.y * emitterSin, at.x * emitterSin + at.y * emitterCos};
+        return m.at + P2{at.x * m.cos - at.y * m.sin, at.x * m.sin + at.y * m.cos};
     };
 
     for (int slot = 0; slot < count; ++slot) {
@@ -985,7 +1051,7 @@ QImage drawParticles(const Effect &e, const Context &c, QSize pixels)
             // From the emitter, a sparks burst's group all from one point of it.
             Dice place(seed, quint32(grouped ? group : slot), b, 5);
             const float u = place();
-            origin = emitted(u, place());
+            origin = emitted(emitterBorn(age), u, place());
         } else if (grouped) {
             // A burst's point, shared by its group, a little upstream.
             Dice place(seed, quint32(group), b, 3);

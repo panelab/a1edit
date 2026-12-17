@@ -1,0 +1,12 @@
+[
+ {"eval": "const C = Ui.transitionClipboard = {}; C.find = function f(o, n) { if (!o || o.visible === false) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }; C.at = (o, fx, fy) => { const g = o.mapToItem(null, o.width * (fx === undefined ? 0.5 : fx), o.height * (fy === undefined ? 0.5 : fy)); return [Math.round(g.x), Math.round(g.y)] }; C.tab = id => C.at(C.find(win.contentItem, 'dockTab_' + id)); C.item = id => id === 'timeline' ? timelinePanel : Ui.panelItems[id]; C.focusIn = id => { const t = C.item(id); for (let it = win.activeFocusItem; it; it = it.parent) if (it === t) return true; return false }; C.shown = id => id === 'timeline' ? !win.colorWorkspace && (Ui.maximizedPanel === '' || Ui.maximizedPanel === 'timeline') : Ui.frameOf(id) !== '' && Ui.currentOf(Ui.frameOf(id)) === id && (Ui.maximizedPanel === '' || Ui.frameOf(Ui.maximizedPanel) === Ui.frameOf(id)); C.mark = () => { C.s = source.position; C.p = program.position; return true }; session.loadSource(mediaPool.paths().find(p => p.endsWith('/a.mp4'))); true"},
+ {"wait": 500},
+ {"eval": "Ui.transitionClipboard.first = timeline.activeSequence; Ui.transitionClipboard.second = timeline.newSequence('B-roll', 1920, 1080, 30000, 1000, 0, 2); timeline.openSequence(Ui.transitionClipboard.second); true"},
+ {"wait": 300},
+ {"check": "timeline.openSequences.length === 2 && timelineFrame.current === 1", "note": "two sequences open, the new one in front"},
+ {"click": "Ui.transitionClipboard.at(timelineFrame, 0, 0).map((v, i) => v + (i === 0 ? 40 : 12))"},
+ {"check": "timeline.activeSequence === Ui.transitionClipboard.first && timelineFrame.current === 0", "note": "a click on the first tab opens it"},
+ {"eval": "timeline.openSequence(Ui.transitionClipboard.second); true"},
+ {"wait": 200},
+ {"check": "timeline.activeSequence === Ui.transitionClipboard.second && timelineFrame.current === 1", "note": "#10 the tab underline follows a sequence opened from code"}
+]

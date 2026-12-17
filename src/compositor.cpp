@@ -649,6 +649,18 @@ QImage Compositor::captionImage(const QString &text, QSize size, const CaptionSt
     return image;
 }
 
+// A clear picture `size` big, the same one while the size holds (so the
+// GPU keeps its upload): Transparent Video's, for effects to draw on.
+static QImage clearPicture(QSize size)
+{
+    thread_local QImage kept;
+    if (kept.size() != size) {
+        kept = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        kept.fill(Qt::transparent);
+    }
+    return kept;
+}
+
 // A synthetic clip's picture size in sequence pixels: its New Item width
 // and height (the sequence's when unset), widened by its pixel aspect
 // over the sequence's.
@@ -1083,6 +1095,10 @@ struct ColorGlyphs {
     QGlyphRun run;
 };
 thread_local QVector<ColorGlyphs> *t_colorGlyphs = nullptr;
+// The frame rate a graphic is drawn at (renderGraphic sets it), for the
+// Shape layer's operators that run in seconds; layer boxes asked for
+// without one take 30.
+thread_local double t_graphicFps = 30;
 
 bool isColorFont(const QRawFont &font)
 {
@@ -1312,7 +1328,7 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
             path.addRoundedRect(box, r, r);
         }
         // Offset, Wiggle and Trim Paths and the Repeater (shapelayer.h).
-        return shapelayer::operators(path, e, time);
+        return shapelayer::operators(path, e, time, t_graphicFps);
     }
     QString content = effects::shapeText(e.strings.value("text").toString());
     const QString caps = e.strings.value("caps").toString();
@@ -1425,22 +1441,86 @@ QPainterPath layerOutline(const Effect &e, double time, QRectF *background, QVec
         }
         width = columnWidth * lines.size();
         height = charHeight * longest;
+        // Under a text animator each stacked character is a glyph of its
+        // own, numbered by character, word and line (column) as horizontal
+        // text is, so the same animator reveals it.
+        const textpath::Animator animator = textpath::Animator::read(e, time);
+        QVector<textpath::Glyph> stacked;
+        int lineStart = 0, word = -1;
         for (int c = 0; c < columns.size(); ++c) {
             const QStringList &glyphs = columns[c];
             const double cx = width / 2 - columnWidth * (c + 0.5);
             const double top = -height / 2 + (align == "Left" ? 0 : align == "Right" ? height - charHeight * glyphs.size()
                                                                                      : (height - charHeight * glyphs.size()) / 2);
-            for (int i = 0; i < glyphs.size(); ++i)
-                addLayerText(path, cx - metrics.horizontalAdvance(glyphs[i]) / 2, top + i * charHeight + fullMetrics.ascent(), font, glyphs[i]);
+            int at = lineStart;
+            bool inWord = false;
+            for (int i = 0; i < glyphs.size(); ++i) {
+                const double x = cx - metrics.horizontalAdvance(glyphs[i]) / 2, baseline = top + i * charHeight + fullMetrics.ascent();
+                if (!animator.on) {
+                    addLayerText(path, x, baseline, font, glyphs[i]);
+                    continue;
+                }
+                textpath::Glyph g;
+                g.outline.addText(0, 0, font, glyphs[i]);
+                g.advance = metrics.horizontalAdvance(glyphs[i]);
+                g.place = QTransform::fromTranslate(x, baseline);
+                g.space = glyphs[i].trimmed().isEmpty();
+                if (!g.space && !inWord)
+                    ++word;
+                inWord = !g.space;
+                g.character = at;
+                g.word = std::max(0, word);
+                g.line = c;
+                stacked.append(g);
+                at += int(glyphs[i].size());
+            }
+            lineStart += int(lines[c].size()) + 1;
+        }
+        if (animator.on) {
+            path = textpath::compose(stacked, animator, false, QColor(e.strings.value("color", "#ffffff").toString()), parts);
+            *split = parts != nullptr;
+            if (parts && e.param("fauxItalic", time) >= 0.5)
+                for (textpath::Part &part : *parts)
+                    part.path = QTransform().shear(-0.21, 0).map(part.path);
         }
     } else if (const textpath::Animator animator = textpath::Animator::read(e, time); animator.on) {
-        // Animated: glyph by glyph, laid out as below (no underline), the
-        // block's faux italic applied after as below.
+        // Animated: glyph by glyph, laid out as below, the block's faux
+        // italic applied after as below.
         for (const QString &line : lines)
             width = qMax(width, metrics.horizontalAdvance(line));
         height = lineHeight * lines.size();
-        const QVector<textpath::Glyph> glyphs =
+        QVector<textpath::Glyph> glyphs =
             textpath::straight(lines, font, align, width, lineHeight, -height / 2 + fullMetrics.ascent() + shift);
+        // Underline: each letter carries its piece of the line, out to the
+        // next letter (spaces and a justified gap go with the letter before,
+        // leading spaces with the first), so the animator moves and fades
+        // it with its letter.
+        if (e.param("underline", time) >= 0.5) {
+            const double y = metrics.underlinePos(), thickness = qMax(1.0, metrics.lineWidth());
+            for (int from = 0; from < glyphs.size();) {
+                int to = from;
+                double left = glyphs[from].place.dx(), right = left;
+                while (to < glyphs.size() && glyphs[to].line == glyphs[from].line) {
+                    left = std::min(left, glyphs[to].place.dx());
+                    right = std::max(right, glyphs[to].place.dx() + glyphs[to].advance);
+                    ++to;
+                }
+                QVector<int> letters;
+                for (int i = from; i < to; ++i)
+                    if (!glyphs[i].space)
+                        letters.append(i);
+                std::sort(letters.begin(), letters.end(), [&](int a, int b) { return glyphs[a].place.dx() < glyphs[b].place.dx(); });
+                for (int k = 0; k < letters.size(); ++k) {
+                    textpath::Glyph &g = glyphs[letters[k]];
+                    const double x = g.place.dx();
+                    const double start = k == 0 ? left : x;
+                    const double end = k + 1 < letters.size() ? glyphs[letters[k + 1]].place.dx() : right;
+                    if (end > start)
+                        g.outline.addRect(start - x, y, end - start, thickness);
+                }
+                from = to;
+            }
+        }
         path = textpath::compose(glyphs, animator, false, QColor(e.strings.value("color", "#ffffff").toString()), parts);
         *split = parts != nullptr;
         if (parts && e.param("fauxItalic", time) >= 0.5)
@@ -1784,6 +1864,9 @@ QRectF Compositor::layerBox(const Effect &layer, double time)
 
 QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, double scale, QSize frame, double fps)
 {
+    const double outerFps = t_graphicFps;
+    t_graphicFps = fps > 0 ? fps : 30;
+    const auto restoreFps = qScopeGuard([outerFps] { t_graphicFps = outerFps; });
     const QVector<Effect> effectList = pinLayers(unpinned, time, QSizeF(frame));
     QImage image((QSizeF(frame) * scale).toSize().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -2600,6 +2683,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             layer.anchor = QPointF(clip.param("motion", "anchorX", time, 0), clip.param("motion", "anchorY", time, 0));
 
             bool ok = true;
+            bool clearLayer = false; // Transparent Video given a picture for its effects
             // A graphic's own cache entry, for Auto Align's box.
             TitleCache *graphic = nullptr;
             QString stabilizing, blurring, mediaPath = clip.path;
@@ -2626,7 +2710,19 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 layer.nested = below;
                 layer.size = QSizeF(W, H) * motionScale;
             } else if (clip.kind == "transparent") {
-                continue;
+                // Transparent Video: nothing to draw, unless an effect on it
+                // can make pixels (Particles, a gradient, a stylize pass):
+                // those get a clear picture to work on.
+                const bool makes = std::any_of(clip.effects.cbegin(), clip.effects.cend(), [](const Effect &e) {
+                    return e.enabled && (layerfx::handles(e.type) || stylize::handles(e.type));
+                });
+                if (!makes)
+                    continue;
+                clearLayer = true;
+                layer.kind = Layer::Image;
+                const QSizeF item = itemSize(clip, *state);
+                layer.image = clearPicture((item * scale).toSize().expandedTo(QSize(1, 1)));
+                layer.size = item * motionScale;
             } else if (clip.kind == "matte" || clip.kind == "black") {
                 layer.kind = Layer::Solid;
                 layer.solid = clip.kind == "black" ? QColor(Qt::black) : QColor(clip.effect("matte") ? clip.effect("matte")->strings.value("color").toString() : "#3a6ea5");
@@ -2842,6 +2938,12 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                         layer.fx[i].mask = mask;
                 }
                 return before;
+            };
+            // The layer's blur runs where the first blur stands among its
+            // passes (later blurs add to it).
+            const auto blurHere = [&] {
+                if (layer.blur <= 0)
+                    layer.blurAfter = int(layer.fx.size());
             };
             QVector<const Effect *> colorStack; // baked into one table after the loop
             std::deque<Effect> measured;        // the auto corrections' curves (fx_auto.cpp)
@@ -3095,6 +3197,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                     lens.params["percent"] = Param{2 * effect.param("blurriness", time) / 3 / qMax(1.0, 0.05 * frameHeight) * 100, {}};
                     addLayerPass(lens, effect);
                 } else if (effect.type == "blur") {
+                    blurHere();
                     layer.blur += effect.param("blurriness", time);
                     // One way only: across, down or along an angle.
                     if (const int dimensions = int(effect.param("dimensions", time)); dimensions > 0)
@@ -3102,6 +3205,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                                           : dimensions == 2 ? 90
                                                             : std::fmod(std::fmod(effect.param("angle", time), 180.0) + 180.0, 180.0);
                 } else if (effect.type == "directionalBlur") {
+                    blurHere();
                     layer.blur += effect.param("length", time);
                     layer.blurAngle = std::fmod(effect.param("direction", time) + 360.0, 180.0);
                 } else if (effect.type == "mirror") {
@@ -3163,6 +3267,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                                    m_options.backgroundJobs, &layer);
                 } else if (effect.type == "fastBlur") {
                     // Fast Blur is Gaussian Blur with a choice of direction.
+                    blurHere();
                     layer.blur += effect.param("blurriness", time);
                     if (const int dimensions = int(effect.param("dimensions", time)); dimensions > 0)
                         layer.blurAngle = dimensions == 1 ? 0 : 90;
@@ -3325,9 +3430,12 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // Motion blur (motionblur.cpp): where the layer stands across the
             // shutter, so its shadow and the layer blur alike.
             parenting::apply(parenting::delta(*state, clip, shownFrame), &layer);
-            // A color matte with a stylize pass (Grain, Noise HLS...) needs
-            // pixels for the pass to work on.
-            if (layer.kind == Layer::Solid && !layer.styles.isEmpty()) {
+            // Transparent Video whose effects drew nothing stays cheap.
+            if (clearLayer && layer.fx.isEmpty() && layer.styles.isEmpty())
+                continue;
+            // A color matte with a stylize or layer pass (Grain, Particles...)
+            // needs pixels for the pass to work on.
+            if (layer.kind == Layer::Solid && (!layer.styles.isEmpty() || !layer.fx.isEmpty())) {
                 QImage fill((layer.size * scale).toSize().expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
                 fill.fill(layer.solid);
                 layer.kind = Layer::Image;
@@ -5321,6 +5429,16 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                 source = padded;
             }
         }
+        // Passes placed before the blur (Particles under a Gaussian Blur).
+        const int blurAt = layer.blur > 0.5 ? std::clamp(layer.blurAfter, 0, int(layer.fx.size())) : 0;
+        if (blurAt > 0) {
+            layerfx::apply(source, layer.fx.mid(0, blurAt));
+            if (layer.silhouette) {
+                QPainter sp(&source);
+                sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                sp.fillRect(source.rect(), layer.silhouetteColor);
+            }
+        }
         if (layer.blur > 0.5 && layer.blurAngle < 0) {
             // Blurriness is in sequence pixels; the picture may be larger
             // or smaller than it's drawn, so the sigma follows its pixels.
@@ -5345,8 +5463,8 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             source = source.scaled(scaledDown, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                          .scaled(source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
-        if (!layer.fx.isEmpty()) {
-            layerfx::apply(source, layer.fx);
+        if (layer.fx.size() > blurAt) {
+            layerfx::apply(source, blurAt > 0 ? layer.fx.mid(blurAt) : layer.fx);
             if (layer.silhouette) {
                 QPainter sp(&source);
                 sp.setCompositionMode(QPainter::CompositionMode_SourceIn);
