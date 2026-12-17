@@ -1,0 +1,12 @@
+[
+ {"wait": 12000, "until": "timeline.duration > 300 && program.duration === timeline.duration"},
+ {"eval": "program.pause(); program.seek(0); true"},
+ {"wait": 500},
+ {"eval": "perf.reset(); program.resetStats(); program.play(); true"},
+ {"wait": 2500},
+ {"check": "program.playing && program.position >= 30 && program.shownFrame() > 0 && perf.stats().renderCount >= 30", "note": "playback actually advanced and rendered frames"},
+ {"eval": "'PLAYBACK ' + JSON.stringify(perf.stats())"},
+ {"eval": "program.pause(); program.seek(183); true"},
+ {"wait": 3000, "until": "program.shownFrame() === 183"},
+ {"check": "program.shownFrame() === 183", "note": "paused seek reaches the requested frame"}
+]

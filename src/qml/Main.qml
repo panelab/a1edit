@@ -1014,31 +1014,31 @@ ApplicationWindow {
               run: () => clipOps.markAudioLater(audioProcessDialog.audioClips(), "clicks", {}, qsTr("Find Clicks")) },
             { id: "new.generateAudio", label: qsTr("Generate Audio…"), category: qsTr("File"), keys: [], run: () => audioProcessDialog.openFor("generate") },
             { id: "clip.synchronize", label: qsTr("Synchronize…"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 1,
-              run: () => clipSyncDialog.openSync(timeline.selection) },
+              run: () => win.dlg(clipSyncLoader).openSync(timeline.selection) },
             { id: "clip.mergeClips", label: qsTr("Merge Clips…"), category: qsTr("Clip"), keys: [], enabled: () => ops.pickedMedia().length > 1,
-              run: () => clipSyncDialog.openMerge(ops.pickedMedia()) },
+              run: () => win.dlg(clipSyncLoader).openMerge(ops.pickedMedia()) },
             { id: "clip.sceneDetect", label: qsTr("Scene Edit Detection…"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.some(id => timeline.clipIsVideo(id)),
-              run: () => sceneDetectDialog.openFor(timeline.selection) },
+              run: () => win.dlg(sceneDetectLoader).openFor(timeline.selection) },
             { id: "clip.editSubclip", label: qsTr("Edit Subclip…"), category: qsTr("Clip"), keys: [], enabled: () => ops.pickedSubclip() !== "",
               run: () => editSubclipDialog.openFor(ops.pickedSubclip()) },
             { id: "clip.audioChannels", label: qsTr("Audio Channels…"), category: qsTr("Clip"), keys: [], enabled: () => ops.pickedMedia().length > 0,
-              run: () => audioChannelsDialog.openFor(ops.pickedMedia()) },
+              run: () => win.dlg(audioChannelsLoader).openFor(ops.pickedMedia()) },
             { id: "clip.modifyTimecode", label: qsTr("Timecode…"), category: qsTr("Clip"), keys: [], run: () => ops.modifyTimecode() },
             // Sequence
             { id: "sequence.analyzeLoudness", label: qsTr("Analyze Loudness"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0 && !clipOps.busy,
               run: () => clipOps.analyzeSequenceLoudness() },
             { id: "sequence.normalizeMaster", label: qsTr("Normalize Master Track…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0 && !clipOps.busy,
               run: () => ops.normalizeMaster() },
-            { id: "sequence.simplify", label: qsTr("Simplify Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => sequenceToolsDialog.openSimplify() },
+            { id: "sequence.simplify", label: qsTr("Simplify Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => win.dlg(sequenceToolsLoader).openSimplify() },
             { id: "template.youtubeTutorial", label: qsTr("YouTube Tutorial"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("youtubeTutorial", false) },
             { id: "template.short", label: qsTr("Short (9:16)"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("short", false) },
             { id: "template.podcastClip", label: qsTr("Podcast Clip (1:1)"), category: qsTr("Sequence"), keys: [], run: () => win.applyFormatTemplate("podcastClip", false) },
             { id: "template.newYoutubeTutorial", label: qsTr("YouTube Tutorial"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("youtubeTutorial", true) },
             { id: "template.newShort", label: qsTr("Short (9:16)"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("short", true) },
             { id: "template.newPodcastClip", label: qsTr("Podcast Clip (1:1)"), category: qsTr("File"), keys: [], run: () => win.applyFormatTemplate("podcastClip", true) },
-            { id: "sequence.autoReframe", label: qsTr("Auto Reframe Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => sequenceToolsDialog.openReframe() },
+            { id: "sequence.autoReframe", label: qsTr("Auto Reframe Sequence…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0, run: () => win.dlg(sequenceToolsLoader).openReframe() },
             { id: "sequence.sceneDetect", label: qsTr("Scene Edit Detection…"), category: qsTr("Sequence"), keys: [], enabled: () => timeline.duration > 0,
-              run: () => sceneDetectDialog.openFor(timeline.selection) },
+              run: () => win.dlg(sceneDetectLoader).openFor(timeline.selection) },
             // The Project panel's own keys (panel.project.*: only while it has the keyboard).
             ops.projectCommand("toggleView", qsTr("Toggle View"), ["|"]),
             ops.projectCommand("hoverScrub", qsTr("Hover Scrub"), ["Shift+H"], () => ops.projectView().hoverScrub !== false),
@@ -1048,7 +1048,7 @@ ApplicationWindow {
             ops.projectCommand("zoomIn", qsTr("Zoom In"), ["=", "+"]),
             ops.projectCommand("zoomOut", qsTr("Zoom Out"), ["-"]),
             Object.assign(ops.projectCommand("deleteOptions", qsTr("Delete Selection with Options…"), ["Ctrl+Del"]),
-                          { enabled: () => Ui.projectSelection.length > 0, run: () => deleteOptionsDialog.openFor(Ui.projectSelection) }),
+                          { enabled: () => Ui.projectSelection.length > 0, run: () => win.dlg(deleteOptionsLoader).openFor(Ui.projectSelection) }),
             ops.projectCommand("up", qsTr("Move Selection Up"), ["Up"]),
             ops.projectCommand("down", qsTr("Move Selection Down"), ["Down"]),
             ops.projectCommand("left", qsTr("Move Selection Left"), ["Left"]),
@@ -1078,7 +1078,7 @@ ApplicationWindow {
             { id: "project.newSearchBin", label: qsTr("New Search Bin"), category: qsTr("Project"), keys: [], run: () => { Ui.showPanel("project"); projectPanel.command("newSearchBin") } },
             { id: "project.automate", label: qsTr("Automate to Sequence…"), category: qsTr("Project"), keys: [],
               enabled: () => Ui.projectSelection.some(k => !k.startsWith("bin:") && !k.startsWith("search:")),
-              run: () => automateDialog.openFor(projectPanel.automateItems(false), projectPanel.automateItems(true)) },
+              run: () => win.dlg(automateLoader).openFor(projectPanel.automateItems(false), projectPanel.automateItems(true)) },
             // Multi-Camera Source Sequences' thumbnails: every angle in a grid,
             // or the first camera alone.
             { id: "project.multicamThumbsGrid", label: qsTr("Multi-Camera Thumbnails: All Angles"), category: qsTr("Project"), keys: [],
@@ -1122,7 +1122,7 @@ ApplicationWindow {
             { id: "workspace.slot4", label: qsTr("Workspace 4"), category: qsTr("Workspaces"), keys: ["Alt+Shift+4"], run: () => win.workspaceSlot(3) },
             { id: "workspace.slot5", label: qsTr("Workspace 5"), category: qsTr("Workspaces"), keys: ["Alt+Shift+5"], run: () => win.workspaceSlot(4) },
             { id: "workspace.slot6", label: qsTr("Workspace 6"), category: qsTr("Workspaces"), keys: ["Alt+Shift+6"], run: () => win.workspaceSlot(5) },
-            { id: "workspace.edit", label: qsTr("Edit Workspaces…"), category: qsTr("Workspaces"), keys: [], run: () => editWorkspacesDialog.openNow() },
+            { id: "workspace.edit", label: qsTr("Edit Workspaces…"), category: qsTr("Workspaces"), keys: [], run: () => win.dlg(editWorkspacesLoader).openNow() },
             { id: "workspace.fromProjects", label: qsTr("Import Workspace from Projects"), category: qsTr("Workspaces"), keys: [],
               checked: () => prefs.workspaceFromProjects === true, run: () => prefs.set("workspaceFromProjects", prefs.workspaceFromProjects !== true) },
             { id: "new.projectShortcut", label: qsTr("Project Shortcut…"), category: qsTr("File"), keys: [], run: () => win.openFiles("projectShortcut", qsTr("Project Shortcut"), false, qsTr("A1Edit project"), ["*.a1edit"]) },
@@ -1166,8 +1166,8 @@ ApplicationWindow {
               run: () => { const n = transcriber.transcribeSequence(); toast.show(transcriber.engine === "" ? qsTr("Install whisper.cpp or OpenAI Whisper to transcribe (Preferences > Media Analysis & Transcription).")
                                                                          : n > 0 ? qsTr("Transcribing %n file(s)…", "", n) : qsTr("Everything in the sequence is transcribed.")) } },
             { id: "captions.fromTranscript", label: qsTr("Create Captions from Transcript…"), category: qsTr("Captions"), keys: [],
-              run: () => createCaptionsDialog.openNew() },
-            { id: "captions.alignScript", label: qsTr("Align Script…"), category: qsTr("Captions"), keys: [], run: () => alignScriptDialog.openNow() },
+              run: () => win.dlg(createCaptionsLoader).openNew() },
+            { id: "captions.alignScript", label: qsTr("Align Script…"), category: qsTr("Captions"), keys: [], run: () => win.dlg(alignScriptLoader).openNow() },
             { id: "file.projectSettings", label: qsTr("Project Settings…"), category: qsTr("File"), keys: [], run: () => win.dlg(projectSettingsLoader).open(0) },
             { id: "edit.preferences", label: qsTr("Preferences…"), category: qsTr("Edit"), keys: ["Ctrl+,"], run: () => win.dlg(preferencesLoader).open(0) },
             { id: "edit.reset", label: qsTr("Reset Options…"), category: qsTr("Edit"), keys: [], run: () => resetDialog.open() },
@@ -1607,7 +1607,7 @@ ApplicationWindow {
               run: () => win.saveFile("templateExport", qsTr("Export As Motion Graphics Template"), (timeline.clip(graphicsPanel.graphicId).name || "Graphic") + ".pgt", qsTr("A1Edit graphics templates"), ["*.pgt"]) },
             { id: "graphics.installTemplate", label: qsTr("Install Motion Graphics Template…"), category: qsTr("Graphics and Titles"), keys: [],
               run: () => win.openFiles("templateInstall", qsTr("Install Motion Graphics Template"), false, qsTr("Graphics templates"), ["*.pgt", "*.json", "*.mogrt"]) },
-            { id: "graphics.replaceFonts", label: qsTr("Replace Fonts in Projects…"), category: qsTr("Graphics and Titles"), keys: [], run: () => replaceFontsDialog.openDialog() },
+            { id: "graphics.replaceFonts", label: qsTr("Replace Fonts in Projects…"), category: qsTr("Graphics and Titles"), keys: [], run: () => win.dlg(replaceFontsLoader).openDialog() },
             // Keyframe interpolation for the selected keys (Effect Controls,
             // the timeline's rubber bands): unbound by default, ready for the
             // Keyboard Shortcuts editor, as Premiere leaves them.
@@ -1649,8 +1649,8 @@ ApplicationWindow {
             { id: "effectControls.timelineView", label: qsTr("Show/Hide Timeline View"), category: qsTr("Effect Controls"), keys: [], run: () => effectControlsPanel.timelineView = !effectControlsPanel.timelineView },
             { id: "effectControls.filterKeyframed", label: qsTr("Show Only Keyframed Properties"), category: qsTr("Effect Controls"), keys: [], run: () => effectControlsPanel.onlyKeyframed = !effectControlsPanel.onlyKeyframed },
             { id: "captions.newTrack", label: qsTr("Add New Caption Track"), category: qsTr("Captions"), keys: ["Ctrl+Alt+A"],
-              run: () => newCaptionsDialog.openNew() },
-            { id: "new.captions", label: qsTr("Captions…"), category: qsTr("File"), keys: [], run: () => newCaptionsDialog.openNew() },
+              run: () => win.dlg(newCaptionsLoader).openNew() },
+            { id: "new.captions", label: qsTr("Captions…"), category: qsTr("File"), keys: [], run: () => win.dlg(newCaptionsLoader).openNew() },
             { id: "captions.nextTrack", label: qsTr("Activate Next Caption Track"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captionTracks.length > 1, run: () => timeline.activateCaptionTrack(1) },
             { id: "captions.previousTrack", label: qsTr("Activate Previous Caption Track"), category: qsTr("Captions"), keys: [], enabled: () => timeline.captionTracks.length > 1, run: () => timeline.activateCaptionTrack(-1) },
             { id: "view.colorComparison", label: qsTr("Color Comparison View"), category: qsTr("View"), keys: [],
@@ -1892,7 +1892,7 @@ ApplicationWindow {
                                                  : [Ui.selectedMedia]) },
             { id: "clip.createMulticam", label: qsTr("Create Multi-Camera Source Sequence…"), category: qsTr("Clip"), keys: [],
               enabled: () => Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://")).length >= 2,
-              run: () => multicamDialog.openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://"))) },
+              run: () => win.dlg(multicamLoader).openFor(Ui.projectSelection.filter(k => !k.startsWith("bin:") && !k.startsWith("sequence://") && !k.startsWith("subclip://"))) },
             { id: "view.beforeAfter", label: qsTr("Before/After Split"), category: qsTr("View"), keys: [],
               run: () => { Ui.compareSource = ""; program.compareEffect = ({}); program.compare = !program.compare } },
             { id: "view.comparison", label: qsTr("Comparison View"), category: qsTr("View"), keys: [],
@@ -1999,7 +1999,7 @@ ApplicationWindow {
             // Help
             { id: "help.shortcuts", label: qsTr("Keyboard"), category: qsTr("Help"), keys: ["?"], run: () => win.dlg(keyboardLoader).open() },
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => helpDialog.open() },
-            { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
+            { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => win.dlg(aboutLoader).open() },
             { id: "help.updates", label: qsTr("Check for Updates…"), category: qsTr("Help"), keys: [], enabled: () => updater.available, run: () => updater.checkNow() },
             { id: "help.compatibility", label: qsTr("System Compatibility Report"), category: qsTr("Help"), keys: [], run: () => prefs.checkCompatibility(true) },
             { id: "help.saveReport", label: qsTr("Save System Report…"), category: qsTr("Help"), keys: [],
@@ -4408,7 +4408,9 @@ ApplicationWindow {
     FrameHoldDialog { id: frameHoldDialog }
     FieldOptionsDialog { id: fieldOptionsDialog }
     SourceSettingsDialog { id: sourceSettingsDialog }
-    AudioChannelsDialog { id: audioChannelsDialog; objectName: "audioChannelsDialog" }
+    // Command dialogs stay alive after their first use. Scripts can also access them directly.
+    Loader { id: audioChannelsLoader; active: scripted; sourceComponent: Component { AudioChannelsDialog { objectName: "audioChannelsDialog" } } }
+    readonly property var audioChannelsDialog: audioChannelsLoader.item
     OverlaySettingsDialog { id: overlaySettingsDialog }
     // Gang Source and Program: either playhead moving takes the other the
     // same distance.
@@ -4446,14 +4448,18 @@ ApplicationWindow {
             gang.moving = false
         }
     }
-    CreateCaptionsDialog { id: createCaptionsDialog }
-    ReplaceFontsDialog { id: replaceFontsDialog }
+    Loader { id: createCaptionsLoader; active: scripted; sourceComponent: Component { CreateCaptionsDialog {} } }
+    readonly property var createCaptionsDialog: createCaptionsLoader.item
+    Loader { id: replaceFontsLoader; active: scripted; sourceComponent: Component { ReplaceFontsDialog {} } }
+    readonly property var replaceFontsDialog: replaceFontsLoader.item
     SavePresetDialog { id: savePresetDialog }
     RemoveAttributesDialog { id: removeAttributesDialog }
     PasteAttributesDialog { id: pasteAttributesDialog }
-    AlignScriptDialog { id: alignScriptDialog }
+    Loader { id: alignScriptLoader; active: scripted; sourceComponent: Component { AlignScriptDialog {} } }
+    readonly property var alignScriptDialog: alignScriptLoader.item
     PropertiesDialog { id: propertiesDialog }
-    AboutDialog { id: aboutDialog }
+    Loader { id: aboutLoader; active: scripted; sourceComponent: Component { AboutDialog {} } }
+    readonly property var aboutDialog: aboutLoader.item
     AudioGainDialog { id: audioGainDialog }
     VoiceOverRecorder { id: voiceOverRecorder }
     VoiceOverSettingsDialog { id: voiceOverSettings; transientParent: win }
@@ -4486,7 +4492,8 @@ ApplicationWindow {
         }
     }
     PromptDialog { id: prompt }
-    NewCaptionsDialog { id: newCaptionsDialog }
+    Loader { id: newCaptionsLoader; active: scripted; sourceComponent: Component { NewCaptionsDialog {} } }
+    readonly property var newCaptionsDialog: newCaptionsLoader.item
     ConfirmDialog { id: obsoleteAudioDialog }
     FxDashboard { id: fxDashboard; objectName: "fxDashboard" }
     MarkerDialog { id: markerDialog }
@@ -4529,16 +4536,23 @@ ApplicationWindow {
         function onButtonEditorRequested(monitor) { buttonEditor.openFor(monitor === "source" ? "source" : "program") }
         function onAddGuideRequested() { Ui.showPanel("program"); addGuideDialog.openFor(programPanel.guides) }
     }
-    MulticamDialog { id: multicamDialog }
+    Loader { id: multicamLoader; active: scripted; sourceComponent: Component { MulticamDialog {} } }
+    readonly property var multicamDialog: multicamLoader.item
     // Menus, project panel and workspaces
-    ClipSyncDialog { id: clipSyncDialog }
-    SceneDetectDialog { id: sceneDetectDialog }
+    Loader { id: clipSyncLoader; active: scripted; sourceComponent: Component { ClipSyncDialog {} } }
+    readonly property var clipSyncDialog: clipSyncLoader.item
+    Loader { id: sceneDetectLoader; active: scripted; sourceComponent: Component { SceneDetectDialog {} } }
+    readonly property var sceneDetectDialog: sceneDetectLoader.item
     AudioProcessDialog { id: audioProcessDialog }
-    SequenceToolsDialog { id: sequenceToolsDialog }
+    Loader { id: sequenceToolsLoader; active: scripted; sourceComponent: Component { SequenceToolsDialog {} } }
+    readonly property var sequenceToolsDialog: sequenceToolsLoader.item
     EditSubclipDialog { id: editSubclipDialog }
-    AutomateDialog { id: automateDialog }
-    DeleteOptionsDialog { id: deleteOptionsDialog }
-    EditWorkspacesDialog { id: editWorkspacesDialog }
+    Loader { id: automateLoader; active: scripted; sourceComponent: Component { AutomateDialog {} } }
+    readonly property var automateDialog: automateLoader.item
+    Loader { id: deleteOptionsLoader; active: scripted; sourceComponent: Component { DeleteOptionsDialog {} } }
+    readonly property var deleteOptionsDialog: deleteOptionsLoader.item
+    Loader { id: editWorkspacesLoader; active: scripted; sourceComponent: Component { EditWorkspacesDialog {} } }
+    readonly property var editWorkspacesDialog: editWorkspacesLoader.item
     // The mode tab's workspace menu: the mode's own workspaces, then
     // Reset, Save Changes, Save as New and Edit Workspaces. One shared menu;
     // its list is read only while it is open.

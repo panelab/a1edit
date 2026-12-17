@@ -250,6 +250,7 @@ public:
     // The output frame at sequence frame `frame` as these settings make it
     // (size, scaling, crop, overlays, LUT, limiter), rendered off the
     // interface thread; previewReady brings its file URL.
+    Q_INVOKABLE void cancelPreview();
     Q_INVOKABLE void renderPreview(qint64 frame, const QVariantMap &settings);
     // Export Frame: sequence frame `frame` as one still in an image
     // sequence's format (png, jpeg, tiff, targa, bmp, dpx, exr) at `path`.
@@ -380,6 +381,7 @@ signals:
     // An export asked to land in the Project panel when done.
     void importRequested(const QString &path);
     void previewReady(const QString &url);
+    void previewFailed();
     void presetsChanged();
     void frameExported(bool ok, const QString &path, const QString &error);
     void afterQueueChanged();

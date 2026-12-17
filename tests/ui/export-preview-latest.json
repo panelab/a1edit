@@ -1,0 +1,12 @@
+[
+ {"run":"file.export"},
+ {"wait":5000,"until":"exportDialog.visible && exportDialog.previewUrl !== ''"},
+ {"check":"exportDialog.visible && exportDialog.previewUrl !== '' && !exportDialog.previewFailed","note":"the first preview arrived"},
+ {"eval":"Ui.transitionClipboard = exportDialog.previewUrl; for (let i = 1; i <= 12; ++i) exportDialog.previewFrame = i; true"},
+ {"check":"exportDialog.previewPending && exportDialog.previewUrl === Ui.transitionClipboard","note":"keep the picture while the requested frame changes"},
+ {"wait":5000,"until":"!exportDialog.previewPending"},
+ {"check":"!exportDialog.previewFailed && exportDialog.previewUrl !== Ui.transitionClipboard","note":"the new picture replaced it"},
+ {"eval":"exportDialog.previewFrame = 16; exportDialog.close(); true"},
+ {"wait":300},
+ {"check":"!exportDialog.visible && !exportDialog.previewPending","note":"closing stops preview work"}
+]

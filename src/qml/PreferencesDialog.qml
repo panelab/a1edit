@@ -199,7 +199,11 @@ PDialog {
         return q === "" ? all : all.filter(c => (pageTexts[c.index] || "").indexOf(q) >= 0)
     }
     onShownCategoriesChanged: if (query !== "" && shownCategories.length > 0 && !shownCategories.some(c => c.index === category)) category = shownCategories[0].index
-    onQueryChanged: Qt.callLater(scrollToMatch)
+    onQueryChanged: {
+        if (query.trim() !== "" && pageTexts.length === 0)
+            indexPages()
+        Qt.callLater(scrollToMatch)
+    }
     // The first item on the shown page whose text matches, brought into view.
     function scrollToMatch() {
         const q = query.trim().toLowerCase()
@@ -231,7 +235,7 @@ PDialog {
             labelsPage.presetNames = prefs.labelPresets()
             dialog.query = ""
             prefSearch.text = ""
-            dialog.indexPages()
+            dialog.pageTexts = []
             Qt.callLater(() => prefSearch.forceActiveFocus())
         }
     }
@@ -244,7 +248,7 @@ PDialog {
             Layout.maximumWidth: 210
             Layout.fillHeight: true
             spacing: 6
-        PTextField {
+        PSearchField {
             id: prefSearch
             objectName: "preferencesSearch"
             Layout.fillWidth: true
@@ -310,13 +314,21 @@ PDialog {
                         font.pixelSize: Style.body
                         renderType: Text.NativeRendering
                     }
-                    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; onClicked: { dialog.category = pageIndex; Qt.callLater(dialog.scrollToMatch) } }
+                    MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { dialog.category = pageIndex; Qt.callLater(dialog.scrollToMatch) } }
                 }
             }
         }
         }
+        Label {
+            visible: dialog.shownCategories.length === 0
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("Try a different search or clear the field to see all settings.")
+            color: Style.textDim
+        }
         ScrollView {
             id: pageScroll
+            visible: dialog.shownCategories.length > 0
             objectName: "prefPageScroll"
             WheelScroller {}
             Layout.fillWidth: true
@@ -327,7 +339,11 @@ PDialog {
             contentHeight: pages.children[pages.currentIndex] ? pages.children[pages.currentIndex].implicitHeight : 0
             Connections {
                 target: dialog
-                function onCategoryChanged() { pageScroll.contentItem.contentY = 0 }
+                function onCategoryChanged() {
+                    pageScroll.contentItem.contentY = 0
+                    if (dialog.query !== "")
+                        Qt.callLater(dialog.scrollToMatch)
+                }
             }
             StackLayout {
                 id: pages

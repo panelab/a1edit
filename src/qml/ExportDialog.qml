@@ -303,7 +303,17 @@ PDialog {
         } else if (what === "savePresetFile")
             exporter.exportPreset(presetName, paths[0]) ? toast.show(qsTr("Saved %1").arg(paths[0].split("/").pop())) : toast.show(qsTr("Couldn't save the preset."))
     }
-    function refreshPreview() { if (visible && hasVideo) previewTimer.restart() }
+    property bool previewPending: false
+    property bool previewFailed: false
+    function refreshPreview() {
+        previewTimer.stop()
+        if (previewPending)
+            exporter.cancelPreview()
+        previewPending = visible && hasVideo
+        previewFailed = false
+        if (previewPending)
+            previewTimer.restart()
+    }
     // Only settings that change the picture render a new preview frame
     // (each is a one-frame export): not audio, upload or metadata ones.
     property string previewKey: ""
@@ -325,10 +335,17 @@ PDialog {
     onOutWidthChanged: refreshPreview()
     onOutHeightChanged: refreshPreview()
     onPreviewFrameChanged: refreshPreview()
-    Timer { id: previewTimer; interval: 250; onTriggered: exporter.renderPreview(dialog.previewFrame, Object.assign(dialog.settings(), { outputPath: dialog.outputPath })) }
+    Timer { id: previewTimer; interval: 120; onTriggered: exporter.renderPreview(dialog.previewFrame, Object.assign(dialog.settings(), { outputPath: dialog.outputPath })) }
     Connections {
         target: exporter
-        function onPreviewReady(url) { dialog.previewUrl = url }
+        function onPreviewReady(url) {
+            dialog.previewUrl = url
+            dialog.previewPending = false
+        }
+        function onPreviewFailed() {
+            dialog.previewPending = false
+            dialog.previewFailed = true
+        }
     }
 
     onAboutToShow: {
@@ -348,7 +365,7 @@ PDialog {
         // render waits until the window is up (refreshPreview checks visible).
         previewUrl = ""
     }
-    onVisibleChanged: if (visible) refreshPreview()
+    onVisibleChanged: refreshPreview()
     onPresetIdChanged: refreshPreview()
 
     RowLayout {
@@ -1337,10 +1354,28 @@ PDialog {
                     anchors.fill: parent
                     anchors.margins: 1
                     visible: dialog.hasVideo
+                    id: previewPicture
                     source: dialog.previewUrl
+                    retainWhileLoading: true
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
                     cache: false
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    visible: dialog.hasVideo && (dialog.previewPending || dialog.previewFailed
+                             || previewPicture.status === Image.Loading || previewPicture.status === Image.Error)
+                    width: previewStatus.implicitWidth + 20
+                    height: previewStatus.implicitHeight + 10
+                    color: "#cc151515"
+                    radius: 4
+                    Text {
+                        id: previewStatus
+                        anchors.centerIn: parent
+                        color: "white"
+                        text: dialog.previewFailed || (!dialog.previewPending && previewPicture.status === Image.Error)
+                              ? qsTr("Preview unavailable") : qsTr("Updating preview…")
+                    }
                 }
                 Text { anchors.centerIn: parent; visible: !dialog.hasVideo; text: qsTr("Audio only"); color: Style.textDim; renderType: Text.NativeRendering }
             }
