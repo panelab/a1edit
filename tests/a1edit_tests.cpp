@@ -4032,6 +4032,9 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(production.newFolder("Reels", "Season 1"), QString("Season 1/Reels"));
         QCOMPARE(production.newFolder("Season 1"), QString("Season 1 2")); // taken: numbered
         QVERIFY(production.newFolder("../Out").isEmpty());
+        // Removed Projects is the production's own: a top folder of that
+        // name would drop out of the panel.
+        QVERIFY(production.newFolder("Removed Projects").isEmpty());
         QVERIFY(production.newFolder(".hidden").isEmpty());
         QCOMPARE(production.newFolder("Deep", "Season 1/Reels"), QString("Season 1/Reels/Deep"));
         QVERIFY(production.newFolder("Deeper", "Season 1/Reels/Deep").isEmpty()); // three levels at most
@@ -4061,7 +4064,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(production.active());
         QCOMPARE(production.folder(), QFileInfo(folder).absoluteFilePath());
         QCOMPARE(project.productionFolder(), QFileInfo(folder).absoluteFilePath());
-        QVERIFY(QFileInfo::exists(QDir(folder).filePath(".inuse/Season 1%Ep 01.a1edit.json")));
+        QVERIFY(QFileInfo::exists(QDir(folder).filePath(".inuse/Season 1%2FEp 01.a1edit.json")));
         QVERIFY(!production.renameFolder("Season 1", "S1")); // its project is open
         QVERIFY(production.moveProject(ep1, "Season 2").isEmpty()); // open: refused
 
@@ -4078,6 +4081,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(!QFileInfo::exists(ep1));
         QCOMPARE(entry(moved).value("folder").toString(), QString("Season 2"));
         QCOMPARE(production.referenceSequence(moved, 1), ref); // already referenced
+        QVERIFY(!production.renameFolder("Season 1", "Removed Projects"));
         QVERIFY(production.renameFolder("Season 1", "S1"));
         QVERIFY(production.folders().contains("S1/Reels"));
         QVERIFY(!production.removeFolder("Season 2")); // holds a project
@@ -4266,6 +4270,11 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(!production.removeProject(one)); // open
         QVERIFY(production.removeProject(two));
         QVERIFY(QFileInfo::exists(QDir(folder).filePath("Removed Projects/Episode 2.a1edit")));
+        // Added again, it comes back into the production (it was taken as
+        // already in it, being inside the production's folder).
+        const QString back = production.addProject(QDir(folder).filePath("Removed Projects/Episode 2.a1edit"));
+        QVERIFY(!back.isEmpty() && !back.contains("Removed Projects"));
+        QVERIFY(QFileInfo::exists(back));
         project.newProject();
         QVERIFY(!production.active());
     }

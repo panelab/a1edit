@@ -69,8 +69,9 @@ bool writeJson(const QString &path, const QJsonObject &json)
 
 QString inUseName(QString relative)
 {
-    // Encode the folder too, so projects of the same name have distinct notes.
-    return relative.replace('/', '%') + ".json";
+    // Encode the folder too, so projects of the same name have distinct notes;
+    // a literal % first, so "a%b" and "a/b" don't share one.
+    return relative.replace('%', "%25").replace('/', "%2F") + ".json";
 }
 
 QString manifestPath(const QString &folder) { return QDir(folder).filePath("production.json"); }
@@ -198,6 +199,9 @@ QStringList Production::scanFolders()
                 if (out.size() + next.size() >= kMaxFolders)
                     break;
             }
+            // The cap holds across parents too, not only within one.
+            if (out.size() + next.size() >= kMaxFolders)
+                break;
         }
         out += next;
         level = next;
@@ -221,11 +225,19 @@ QString Production::resolveProject(const QString &relative) const
     const QString path = QDir(m_folder).filePath(relative);
     if (QFileInfo::exists(path))
         return path;
+    // Moved: found by its name, only when one project has it (two Edit
+    // projects in different folders, and the other would be imported).
     const QString name = QFileInfo(relative).fileName();
-    for (const QVariant &v : m_projects)
-        if (QFileInfo(v.toMap().value("path").toString()).fileName() == name)
-            return v.toMap().value("path").toString();
-    return path;
+    QString match;
+    for (const QVariant &v : m_projects) {
+        const QString candidate = v.toMap().value("path").toString();
+        if (QFileInfo(candidate).fileName() != name)
+            continue;
+        if (!match.isEmpty())
+            return path;
+        match = candidate;
+    }
+    return match.isEmpty() ? path : match;
 }
 
 bool Production::folderHoldsOpenProject(const QString &folder) const
@@ -563,9 +575,13 @@ QString Production::addProject(const QString &path)
         emit message(tr("Couldn't read %1: %2").arg(QFileInfo(path).fileName(), error));
         return {};
     }
-    // Already in the production (at its top or in one of its folders).
-    if (const QString rel = relativeProject(path); !rel.startsWith("..") && !QDir::isAbsolutePath(rel))
-        return path;
+    // Already in the production (at its top or in one of its folders). One
+    // in a folder the panel skips (Removed Projects) is added back.
+    if (const QString rel = relativeProject(path); !rel.startsWith("..") && !QDir::isAbsolutePath(rel)) {
+        const QString folder = QFileInfo(rel).path();
+        if (folder == QLatin1String(".") || m_folders.contains(folder))
+            return path;
+    }
     const QString target = uniquePath(m_folder, QFileInfo(path).completeBaseName());
     // Written again rather than copied, so its media paths relative to
     // the project are right in the new place.
@@ -624,6 +640,10 @@ QString Production::newFolder(const QString &name, const QString &parent)
         emit message(tr("Folders go up to %1 levels deep, with a name that doesn't start with a dot or hold a slash.").arg(kFolderDepth));
         return {};
     }
+    if (parent.isEmpty() && clean.compare(QLatin1String("Removed Projects"), Qt::CaseInsensitive) == 0) {
+        emit message(tr("“Removed Projects” is kept for removed projects: choose another name."));
+        return {};
+    }
     const QString base = parent.isEmpty() ? clean : parent + '/' + clean;
     QString rel = base;
     for (int i = 2; QFileInfo::exists(QDir(m_folder).filePath(rel)); ++i)
@@ -658,6 +678,11 @@ bool Production::renameFolder(const QString &folder, const QString &name)
         return false;
     }
     const int slash = folder.lastIndexOf('/');
+    // A top folder named Removed Projects would drop out of the panel.
+    if (slash < 0 && clean.compare(QLatin1String("Removed Projects"), Qt::CaseInsensitive) == 0) {
+        emit message(tr("“Removed Projects” is kept for removed projects: choose another name."));
+        return false;
+    }
     const QString target = (slash < 0 ? QString() : folder.left(slash + 1)) + clean;
     if (target == folder)
         return true;

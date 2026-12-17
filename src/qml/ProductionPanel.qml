@@ -65,11 +65,28 @@ Item {
         next[path] = !next[path]
         expanded = next
     }
-    // A project's row opened out (a Search panel result points here).
+    // A project's row opened out (a Search panel result points here), with
+    // the folders above it unfolded so the row is there to open.
     function reveal(path) {
         const next = Object.assign({}, expanded)
         next[path] = true
         expanded = next
+        const project = production.projects.find(p => p.path === path)
+        const folder = project ? project.folder || "" : ""
+        if (folder === "")
+            return
+        const open = Object.assign({}, collapsedFolders)
+        const parts = folder.split("/")
+        let changed = false
+        for (let i = 1; i <= parts.length; ++i) {
+            const above = parts.slice(0, i).join("/")
+            if (open[above]) {
+                delete open[above]
+                changed = true
+            }
+        }
+        if (changed)
+            collapsedFolders = open
     }
     // Reveal in Project of a clip whose media lives in another project of
     // the production: that project opened up here, the file picked out.
