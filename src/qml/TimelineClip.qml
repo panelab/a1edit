@@ -1249,6 +1249,10 @@ Item {
                 Qt.callLater(redraw)
         }
         function redraw() {
+            // Deferred: a clip item made asynchronously can be destroyed
+            // (a zoom ran past it) before this runs, its context gone.
+            if (typeof timeline === "undefined")
+                return
             curve = keys.length > 0 && visible && clipItem.band
                     ? timeline.bandCurve(clipItem.clipId, Math.max(8, Math.min(1024, Math.round(width / 3)))) : null
             if (lineLoader.item)
