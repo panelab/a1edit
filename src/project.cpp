@@ -882,6 +882,16 @@ int Project::copyItemsToTab(const QVariantList &keys, int tab, qint64 playhead)
     return importDocument(source, part, 0, false, false, false, nullptr);
 }
 
+int Project::tabHoldingMedia(const QString &mediaPath) const
+{
+    if (mediaPath.isEmpty())
+        return -1;
+    for (int i = 0; i < m_tabs.size(); ++i)
+        if (i != m_activeTab && m_tabs[i].doc.media.contains(mediaPath))
+            return i;
+    return -1;
+}
+
 bool Project::closeProjectTab(int index, bool force)
 {
     ensureTabSlot();

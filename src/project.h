@@ -69,6 +69,9 @@ public:
     // between two Project panels in Premiere. Returns how many came in, -1
     // when nothing could be copied. `playhead` is this tab's, to keep.
     Q_INVOKABLE int copyItemsToTab(const QVariantList &keys, int tab, qint64 playhead = 0);
+    // Reveal in Project across projects: the other open tab whose project
+    // has `mediaPath`, -1 when none does.
+    Q_INVOKABLE int tabHoldingMedia(const QString &mediaPath) const;
     // Open with the parse and the media probes on a worker: opening is true
     // meanwhile, then openFinished(ok, path). False while one is opening.
     Q_INVOKABLE bool openLater(const QString &path);

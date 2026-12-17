@@ -548,7 +548,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [x] 428. Markers on a source clip follow the read/write state of its owning project (gaps 788) — while a project is read-only (opened so, locked by another editor, or Project Read-Only) its source clip markers can't be added, removed or cleared; M says why
 - [~] 429. Move clips and sequences between projects by dragging onto a project name — partly: drag a bin onto a project name (or use its menu) to move it with its clips and sequences; single clips don't drag (gaps 789)
 - [~] 430. Copy clips across projects with references kept — partly: Import from another project brings the same file in (no copy); clip markers and labels don't come along (gaps 790)
-- [ ] 431. Find the source clip of a sequence clip in another project (Reveal in Project across projects) (gaps 791)
+- [x] 431. Find the source clip of a sequence clip in another project (Reveal in Project across projects) (gaps 791) — Reveal in Project finds the media in another open project tab (which comes forward) or the production project that has it (the Production panel opens on it, the file highlighted)
 - [~] 432. Read-only projects still allow Source Monitor edits into another project, playback and export — partly: read-only keeps playback, Source Monitor and export working; one project opens at a time, so there's no editing into another open project (gaps 802)
 
 ### Wide-gamut and HDR color

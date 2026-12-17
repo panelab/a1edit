@@ -3983,6 +3983,17 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(hits[1].toMap().value("path").toString(), QStringLiteral("/m/interview-cam-a.mp4"));
         QCOMPARE(production.search("interview", 1).size(), 1);
         QVERIFY(production.search("pilot", 10).isEmpty()); // the open project isn't searched here
+        // Reveal in Project across projects: which other project has a file.
+        QCOMPARE(production.projectHoldingMedia("/m/broll.mp4"), other);
+        QVERIFY(production.projectHoldingMedia("/m/nowhere.mp4").isEmpty());
+        // Open project tabs: the other tab holding the file.
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), -1);
+        QVERIFY(project.openInNewTab(other, 0));
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), -1); // the tab showing has it itself
+        QCOMPARE(project.switchProjectTab(0, 0), 0);
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), 1);
+        QCOMPARE(project.tabHoldingMedia("/m/nowhere.mp4"), -1);
+        QVERIFY(project.closeProjectTab(1, true));
 
         // A change to the other project is seen.
         QTest::qWait(1100);
