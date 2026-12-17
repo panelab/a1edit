@@ -1,0 +1,9 @@
+[
+ { "eval": "const id = timeline.clipAt(timeline.videoTarget, 0); timeline.selectIds([id]); timeline.addEffect([id], 'particles'); const fx = timeline.clip(id).effects.find(e => e.type === 'particles'); timeline.setParam(id, fx.index, 'shape', 6, 0); timeline.setString(id, fx.index, 'sprite', '/nonexistent/gone.png'); Ui.transitionClipboard = { id: id, index: fx.index, find: function find(o, n) { if (!o) return null; if (o.objectName === n && o.visible) return o; for (const c of Array.from(o.children || [])) { const b = find(c, n); if (b) return b } return null } }; Ui.showPanel('effectControls'); 'ok'", "note": "a particle layer drawing a sprite whose file is gone" },
+ { "wait": 600 },
+ { "check": "(() => { const t = Ui.transitionClipboard.find(effectControlsPanel, 'effectFileName'); return t && t.text === 'gone.png (missing)' && Qt.colorEqual(t.color, Style.danger) })()", "note": "the Sprite row says the file is missing, in the error color" },
+ { "check": "(() => { const b = Ui.transitionClipboard.find(effectControlsPanel, 'effectFileBrowse'); return b && b.text === 'Relink…' })()", "note": "its Browse button offers to relink it" },
+ { "eval": "const C = Ui.transitionClipboard; timeline.setString(C.id, C.index, 'sprite', ''); 'ok'" },
+ { "wait": 300 },
+ { "check": "(() => { const t = Ui.transitionClipboard.find(effectControlsPanel, 'effectFileName'); const b = Ui.transitionClipboard.find(effectControlsPanel, 'effectFileBrowse'); return t && t.text === 'None' && b && b.text === 'Browse…' })()", "note": "cleared, it's None and Browse again" }
+]
