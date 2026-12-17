@@ -3344,6 +3344,177 @@ Item {
                 }
             }
         }
+        // Mask Path keyframes: its stopwatch, navigator and keys in the
+        // lane (each key a whole path). Made only on Mask Path rows; the
+        // keys are read again only when the history moves.
+        Loader {
+            active: propertyRow.row.kind === "maskPath"
+            visible: active
+            width: parent.width
+            height: parent.height
+            z: 2 // over the row's own (empty) lane, which takes presses for its marquee
+            sourceComponent: Item {
+                id: pathKeys
+                readonly property int slot: propertyRow.row.slot || 1
+                readonly property var frames: { timeline.historyIndex; return timeline.maskPathKeys(propertyRow.clipId, propertyRow.effectIndex, slot) }
+                readonly property bool animated: frames.length > 0
+                readonly property bool onKey: frames.some(f => Math.abs(f - controls.playhead) < 0.5)
+                property int picked: -1     // the key picked in the lane (its index)
+                property real dragFrames: 0 // while one is dragged
+                IconButton {
+                    objectName: "maskPathStopwatch"
+                    x: 25
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24
+                    enabled: !propertyRow.locked
+                    icon: pathKeys.animated ? "stopwatchOn" : "stopwatch"
+                    iconSize: 17
+                    checked: pathKeys.animated
+                    tint: Style.text
+                    tip: qsTr("Toggle animation of the mask path")
+                    onClicked: {
+                        const set = (on) => timeline.setMaskPathAnimated(propertyRow.clipId, program.position, on, propertyRow.effectIndex, pathKeys.slot)
+                        if (!pathKeys.animated || pathKeys.frames.length <= 1) {
+                            set(!pathKeys.animated)
+                            return
+                        }
+                        confirm.ask(qsTr("Delete keyframes?"), qsTr("This action will delete existing keyframes. Do you want to continue?"),
+                                    qsTr("OK"), () => set(false))
+                    }
+                }
+                Row {
+                    objectName: "maskPathKeyNavigator"
+                    x: controls.leftWidth - 92
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: pathKeys.animated
+                    NavButton {
+                        iconSize: 17
+                        icon: "kfPrev"
+                        enabled: pathKeys.frames.some(f => f < controls.playhead - 0.5)
+                        ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                        tip: qsTr("Go to Previous Keyframe")
+                        onClicked: { const f = pathKeys.frames.filter(f => f < program.position - 0.5); if (f.length) program.seek(Math.max(...f)) }
+                    }
+                    NavButton {
+                        objectName: "maskPathAddKey"
+                        icon: pathKeys.onKey ? "kfLinear" : "keyframeOutline"
+                        iconSize: 13
+                        enabled: !propertyRow.locked
+                        ink: pathKeys.onKey ? Style.accent : Style.gray(0.62)
+                        tip: qsTr("Add/Remove Keyframe")
+                        onClicked: timeline.toggleMaskPathKey(propertyRow.clipId, program.position, propertyRow.effectIndex, pathKeys.slot)
+                    }
+                    NavButton {
+                        iconSize: 17
+                        icon: "kfNext"
+                        enabled: pathKeys.frames.some(f => f > controls.playhead + 0.5)
+                        ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                        tip: qsTr("Go to Next Keyframe")
+                        onClicked: { const f = pathKeys.frames.filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
+                    }
+                }
+                // The keys: a tracked mask has one on every frame, so they
+                // are drawn as one strip of ticks past 200 rather than an
+                // item each.
+                Item {
+                    x: controls.leftWidth
+                    width: controls.laneWidth
+                    height: parent.height
+                    clip: true
+                    visible: controls.lanesShown && pathKeys.animated
+                    Canvas {
+                        anchors.fill: parent
+                        visible: pathKeys.frames.length > 200
+                        renderStrategy: Canvas.Cooperative
+                        // Painted again when the keys or the lane's view change.
+                        readonly property var view: visible ? [pathKeys.frames, controls.viewStart, controls.viewSpan, controls.laneWidth,
+                                                               controls.clipStart, controls.clipLength] : []
+                        onViewChanged: if (visible) requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d")
+                            ctx.reset()
+                            ctx.fillStyle = Style.gray(0.86)
+                            let last = -1
+                            for (const f of pathKeys.frames) {
+                                const x = Math.round(controls.laneX(f))
+                                if (x === last || x < 0 || x > width)
+                                    continue
+                                ctx.fillRect(x, height / 2 - 4, 1, 8)
+                                last = x
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: pathKeys.frames.length <= 200 ? pathKeys.frames.length : 0
+                        Item {
+                            id: pathKey
+                            objectName: "maskPathKey"
+                            required property int index
+                            readonly property real frame: pathKeys.frames[index] !== undefined ? pathKeys.frames[index] : 0
+                            readonly property bool picked: pathKeys.picked === index
+                            readonly property real shownFrame: frame + (picked ? pathKeys.dragFrames : 0)
+                            x: controls.laneX(shownFrame) - width / 2
+                            width: 18
+                            height: parent.height
+                            Icon { anchors.centerIn: parent; name: "kfLinearEdge"; size: 19; color: Style.keyEdge }
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "kfLinear"
+                                size: pathKeyMouse.containsMouse ? 20 : 19
+                                color: pathKey.picked ? Style.accent : pathKeyMouse.containsMouse ? Style.keyHover : Style.gray(0.86)
+                            }
+                            MouseArea {
+                                id: pathKeyMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                preventStealing: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: pressed ? Qt.SizeHorCursor : Qt.PointingHandCursor
+                                property real pressFrame
+                                onPressed: (event) => {
+                                    pathKeys.picked = pathKey.index
+                                    pathKeys.dragFrames = 0
+                                    pressFrame = controls.frameAtLane(mapToItem(pathKey.parent, event.x, 0).x)
+                                    if (event.button === Qt.RightButton)
+                                        pathKeyMenu.createObject(pathKey, { frame: pathKey.frame }).popup()
+                                }
+                                onPositionChanged: (event) => {
+                                    if (!pressed || (pressedButtons & Qt.RightButton))
+                                        return
+                                    const at = controls.frameAtLane(mapToItem(pathKey.parent, event.x, 0).x)
+                                    const landed = Math.round(controls.snapKeyFrame(pathKey.frame + at - pressFrame, (event.modifiers & Qt.ShiftModifier) !== 0))
+                                    pathKeys.dragFrames = landed - pathKey.frame
+                                    if (pathKeys.dragFrames !== 0)
+                                        controls.showKeyHint(timeline.timecode(landed), pathKey, pathKey.width / 2)
+                                }
+                                onReleased: {
+                                    const delta = pathKeys.dragFrames
+                                    pathKeys.dragFrames = 0
+                                    controls.keyHint = ""
+                                    if (delta !== 0)
+                                        timeline.moveMaskPathKey(propertyRow.clipId, pathKey.frame, pathKey.frame + delta, propertyRow.effectIndex, pathKeys.slot)
+                                }
+                                onCanceled: { pathKeys.dragFrames = 0; controls.keyHint = "" }
+                                onDoubleClicked: program.seek(Math.round(pathKey.frame))
+                            }
+                        }
+                    }
+                    Component {
+                        id: pathKeyMenu
+                        PMenu {
+                            id: pathMenu
+                            property real frame
+                            onClosed: destroy()
+                            PMenuItem { text: qsTr("Go to Keyframe"); onTriggered: program.seek(Math.round(pathMenu.frame)) }
+                            PMenuItem {
+                                text: qsTr("Delete Keyframe")
+                                onTriggered: timeline.toggleMaskPathKey(propertyRow.clipId, Math.round(pathMenu.frame), propertyRow.effectIndex, pathKeys.slot)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Premiere's keyframe navigator: previous, add/remove (blue on a
         // keyframe), next; the arrows dim when there's no key that way.
         // Made while the property is keyframed.
