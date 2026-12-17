@@ -1,4 +1,5 @@
 #include "vst3host.h"
+#include "vst3processor.h"
 
 #include "audiorack.h"
 #include "effects.h"
@@ -89,7 +90,7 @@ QString findBundleBinary(const QString &bundlePath)
 // when the plug-in is missing on another machine (#108).
 class Vst3Node final : public AudioNode {
 public:
-    explicit Vst3Node(Plugin info) : m_info(std::move(info)) {}
+    explicit Vst3Node(Plugin info) : m_info(std::move(info)), m_processor(m_info) {}
 
     void process(const Effect &e, double time, float *samples, int frames, int rate) override
     {
@@ -102,7 +103,18 @@ public:
         const float mix = float(std::clamp(e.param(QStringLiteral("mix"), time) / 100.0, 0.0, 1.0));
         const double delayMs = std::clamp(e.param(QStringLiteral("delay"), time), 0.0, 500.0);
         const int delayFrames = int(std::lround(delayMs * rate / 1000.0));
-        m_lastLatency = m_info.latencySamples + delayFrames;
+        const float *wet = samples;
+        int latency = m_info.latencySamples;
+        if (!m_info.binary.isEmpty()) {
+            m_processed.resize(size_t(frames) * 2);
+            if (!m_processor.render(samples, m_processed.data(), frames, rate)) {
+                m_lastLatency = 0;
+                return;
+            }
+            wet = m_processed.data();
+            latency = m_processor.latency();
+        }
+        m_lastLatency = latency + delayFrames;
 
         if (delayFrames > 0) {
             const size_t need = size_t(delayFrames + 1) * 2;
@@ -117,23 +129,21 @@ public:
                 const size_t readPos = (m_writePos + ringFrames - size_t(delayFrames)) % ringFrames;
                 const float wetL = m_delayBuf[readPos * 2] * gain;
                 const float wetR = m_delayBuf[readPos * 2 + 1] * gain;
-                m_delayBuf[m_writePos * 2] = dryL;
-                m_delayBuf[m_writePos * 2 + 1] = dryR;
+                m_delayBuf[m_writePos * 2] = wet[i * 2];
+                m_delayBuf[m_writePos * 2 + 1] = wet[i * 2 + 1];
                 m_writePos = (m_writePos + 1) % ringFrames;
                 samples[i * 2] = dryL * (1.0f - mix) + wetL * mix;
                 samples[i * 2 + 1] = dryR * (1.0f - mix) + wetR * mix;
             }
         } else {
-            const float effGain = (1.0f - mix) + gain * mix;
-            if (std::abs(effGain - 1.0f) < 1e-6f)
-                return;
             for (int i = 0; i < frames * 2; ++i)
-                samples[i] *= effGain;
+                samples[i] = samples[i] * (1.f - mix) + wet[i] * gain * mix;
         }
     }
 
     void reset() override
     {
+        m_processor.reset();
         std::fill(m_delayBuf.begin(), m_delayBuf.end(), 0.0f);
         m_writePos = 0;
     }
@@ -142,7 +152,8 @@ public:
 
 private:
     Plugin m_info;
-    std::vector<float> m_delayBuf;
+    Processor m_processor;
+    std::vector<float> m_delayBuf, m_processed;
     size_t m_writePos = 0;
     int m_lastLatency = 0;
 };
@@ -216,6 +227,7 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                 Plugin p;
                 p.bundle = bundlePath;
                 p.binary = binPath;
+                p.useFirstClass = true;
                 p.name = fi.completeBaseName();
                 p.vendor = QObject::tr("VST3");
                 p.cid = QString::fromLatin1(QCryptographicHash::hash(bundlePath.toUtf8(), QCryptographicHash::Md5).toHex());
@@ -343,7 +355,9 @@ std::unique_ptr<AudioNode> makeNode(const QString &type)
     const auto it = pluginStore().constFind(type);
     if (it == pluginStore().constEnd())
         return nullptr;
-    return std::make_unique<Vst3Node>(*it);
+    const Plugin plugin = *it;
+    lock.unlock();
+    return std::make_unique<Vst3Node>(plugin);
 }
 
 QVector<Plugin> known()

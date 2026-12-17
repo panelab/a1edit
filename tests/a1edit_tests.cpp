@@ -47,6 +47,7 @@
 #include "audiofx.h"
 #include "audiorack.h"
 #include "vst3host.h"
+#include "vst3processor.h"
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -1022,6 +1023,52 @@ private slots:
         QVERIFY(!state.move(state.withLinked({a[0]}), 10, 0));
         QVERIFY(state.split({a[0]}, 10).isEmpty());
         QVERIFY(!state.remove({a[0]}, false));
+    }
+
+    void linkedComponentGaps()
+    {
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        const auto ids = st.place(fakeMedia("/gap.mp4", 4, true, true), 0, -1, 10, 0, 2, false);
+        QCOMPARE(ids.size(), 2);
+        Clip *part = st.find(ids.last());
+        part->start += 10;
+        part->duration -= 20;
+        const qint64 end = part->end();
+        QVERIFY(st.trim(ids.first(), true, 6, false));
+        QCOMPARE(st.find(ids.last())->start, 20);
+        QCOMPARE(st.find(ids.last())->in, 0);
+        QVERIFY(st.trim(ids.first(), true, 7, false));
+        QCOMPARE(st.find(ids.last())->start, 23);
+        QCOMPARE(st.find(ids.last())->in, 3);
+        QVERIFY(st.trim(ids.first(), false, -8, false));
+        QCOMPARE(st.find(ids.last())->end(), end);
+        QVERIFY(st.trim(ids.first(), false, -5, false));
+        QCOMPARE(st.find(ids.last())->end(), end - 3);
+    }
+
+    void linkedSourceEdit()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        Player program, source;
+        Session session(&pool, &tl, &program, &source);
+        const auto media = fakeMedia("/tmp/linked.mp4", 4, true, true);
+        pool.addProbed(media, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        st.adoptFormat(media);
+        const auto ids = st.place(media, 0, -1, 0, 0, 2, false);
+        QCOMPARE(ids.size(), 2);
+        tl.reset(st);
+        QVERIFY(session.openLinkedSource(ids.first()));
+        QCOMPARE(session.linkedSources().size(), 2);
+        session.setSourceRangeFrames(4, 24);
+        QVERIFY(session.trimLinkedSource());
+        for (int id : ids) {
+            QCOMPARE(tl.state().find(id)->start, 4);
+            QCOMPARE(tl.state().find(id)->end(), 24);
+        }
+        tl.undo();
+        QCOMPARE(tl.state().find(ids.last())->start, 0);
     }
 
     void trimRespectsSourceAndNeighbors()
@@ -21298,6 +21345,12 @@ private slots:
         compositor.mixAudio(single(state), 4800, 4800, two.data(), nullptr, 2);
         QVERIFY(std::abs(energy(two, 2, 0) / energy(six, 6, 2) - 0.5) < 0.05);
 
+        // Direct output assignment moves the center to the rear right.
+        TimelineState routed = state;
+        QVERIFY(routed.setTrackFlag(clip->track, "routes", QVariantList{0, 1, 5, 3, 4, -1}));
+        compositor.mixAudio(single(routed), 4800, 4800, six.data(), nullptr, 6);
+        QVERIFY(energy(six, 6, 5) > 10 && energy(six, 6, 2) < 1e-3);
+
         // A stereo clip on a standard track: the surround panner moves it.
         TimelineState pan = TimelineState::makeDefault();
         pan.settings.audioMix = "5.1";
@@ -31790,12 +31843,16 @@ private slots:
         // arrow, and each one differs from the others.
         TrimCursors cursors;
         QHash<QString, QImage> drawn;
-        for (const QString kind : {"trim", "ripple", "roll", "slip", "slide"}) {
+        for (const QString kind : {"trim", "ripple", "roll", "slip", "slide", "move"}) {
             QQuickItem item;
             cursors.apply(&item, kind, false);
             QCOMPARE(item.cursor().shape(), Qt::BitmapCursor);
             const QPixmap pixmap = item.cursor().pixmap();
             QVERIFY(!pixmap.isNull());
+            QVERIFY(pixmap.devicePixelRatio() >= qGuiApp->devicePixelRatio());
+#ifdef Q_OS_MACOS
+            QVERIFY(pixmap.width() >= 64);
+#endif
             // HiDPI: drawn at the screen's ratio, 32 logical pixels across.
             QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(32, 32));
             // Trim and ripple point with their bracket's bar (a tail edge's
@@ -33937,6 +33994,29 @@ private slots:
 
     // The VST3 scan lists effects, leaves out instruments, records a broken
     // bundle without stopping, and spots a plug-in missing here (#108).
+    void vst3NativeProcessing()
+    {
+        vst3::Plugin plugin;
+        plugin.binary = QString::fromUtf8(VST3_FIXTURE_PATH);
+        plugin.cid = "0123456789ABCDEF0123456789ABCDEF";
+        vst3::Processor processor(plugin);
+        std::vector<float> in(2050 * 2), out(in.size());
+        for (int i = 0; i < 2050; ++i) {
+            in[2 * i] = 0.25f;
+            in[2 * i + 1] = -0.75f;
+        }
+        for (int rate : {48000, 44100}) {
+            QVERIFY(processor.render(in.data(), out.data(), 2050, rate));
+            QCOMPARE(processor.latency(), 17);
+            QCOMPARE(out[0], -0.375f);
+            QCOMPARE(out.back(), 0.125f);
+            processor.reset();
+        }
+        plugin.cid = QString(32, '0');
+        vst3::Processor wrong(plugin);
+        QVERIFY(!wrong.render(in.data(), out.data(), 1, 48000));
+    }
+
     void vst3ScanFindsEffectsAndSkipsBroken()
     {
         QTemporaryDir dir;

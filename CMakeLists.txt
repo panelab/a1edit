@@ -315,6 +315,10 @@ if(A1EDIT_TESTS)
     qt_add_executable(a1edit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/a1edit_tests.cpp"
                                  "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp")
     target_link_libraries(a1edit_tests PRIVATE a1edit_core Qt6::Test)
+    add_library(vst3_fixture MODULE tests/vst3fixture.cpp)
+    target_include_directories(vst3_fixture PRIVATE "${SRC}")
+    add_dependencies(a1edit_tests vst3_fixture)
+    target_compile_definitions(a1edit_tests PRIVATE VST3_FIXTURE_PATH="$<TARGET_FILE:vst3_fixture>")
     if(MSVC)
         # One very large test file: more sections than an object holds.
         target_compile_options(a1edit_tests PRIVATE /bigobj)
