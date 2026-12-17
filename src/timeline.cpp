@@ -328,10 +328,25 @@ public:
                     const bool mayChangeVis = roles.isEmpty() || roles.contains(Timeline::StartRole)
                                            || roles.contains(Timeline::DurationRole) || roles.contains(Timeline::TrackRole)
                                            || roles.contains(Timeline::RowRole);
-                    if (mayChangeVis)
+                    // An edit announces its rows in runs (one a clip, when
+                    // every other clip changed): the view is worked out once
+                    // the edit is applied, not once a run (a pass over every
+                    // clip each time: 500 passes for a paste on 500 clips).
+                    if (mayChangeVis && m_tl->m_applying)
+                        m_syncDeferred = true;
+                    else if (mayChangeVis)
                         sync();
                     notifySourceRange(first, last, roles);
                 });
+    }
+
+    // The sync an edit's runs held back (Timeline::applyState).
+    void flushDeferredSync()
+    {
+        if (!m_syncDeferred)
+            return;
+        m_syncDeferred = false;
+        sync();
     }
 
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_slotToRow.size()); }
@@ -707,6 +722,7 @@ private:
     }
 
     Timeline *m_tl;
+    bool m_syncDeferred = false;
     QVector<int> m_slotToRow;
     QVector<int> m_slotToId;
     QVector<bool> m_slotInView;
@@ -1825,6 +1841,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     // Only the rows whose neighbour-dependent values changed.
     if (!placementChanged) {
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
     } else {
         QSet<int> only;
         if (!everyDerived) {
@@ -1852,6 +1869,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 m_derived.insert(it.key(), std::move(it.value()));
         }
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
         if (!moved.isEmpty()) {
             static const QList<int> derivedRoles{PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
                                                  ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole};
@@ -3029,11 +3047,18 @@ QVariantList Timeline::tracks() const
     // Which tracks hold a clip, in one pass; with the tracks themselves
     // unchanged (shared data) and the same rate, the list made last time
     // stands. It was a scan of every clip per track on each of ~20 reads.
+    const int rate = m_state.sampleRate();
+    // The same tracks and clips as last time: no scan at all. A track edit
+    // (a fader step) has twenty-odd readers, and each scanned all 2,000
+    // clips again to find which tracks hold one.
+    if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksClipsKey.isSharedWith(m_state.clips)
+        && m_tracksRate == rate)
+        return m_tracksCache;
     QVector<bool> used(m_state.tracks.size(), false);
     for (const Clip &clip : m_state.clips)
         if (clip.track >= 0 && clip.track < used.size())
             used[clip.track] = true;
-    const int rate = m_state.sampleRate();
+    m_tracksClipsKey = m_state.clips;
     if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksUsed == used && m_tracksRate == rate)
         return m_tracksCache;
     QVariantList list;
