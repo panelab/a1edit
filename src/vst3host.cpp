@@ -11,7 +11,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLibrary>
+#include <QCoreApplication>
+#include <QProcess>
 #include <QMutex>
 #include <algorithm>
 #include <cmath>
@@ -37,6 +38,28 @@ QVector<Failure> &failureStore()
 {
     static QVector<Failure> f;
     return f;
+}
+
+// Native modules can crash or hang in a static initializer, even before
+// GetPluginFactory runs. Probe one binary per child and bound the wait.
+QString probeFailure(const QString &binary)
+{
+    QProcess probe;
+    probe.setStandardOutputFile(QProcess::nullDevice());
+    probe.setStandardErrorFile(QProcess::nullDevice());
+    probe.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--probe-vst3"), binary});
+    if (!probe.waitForStarted(5000))
+        return QObject::tr("Could not start the VST3 scanner.");
+    if (!probe.waitForFinished(10000)) {
+        probe.kill();
+        probe.waitForFinished();
+        return QObject::tr("VST3 scan timed out.");
+    }
+    if (probe.exitStatus() == QProcess::CrashExit)
+        return QObject::tr("Plug-in crashed during scanning.");
+    if (probe.exitCode() != 0)
+        return QObject::tr("Could not load the VST3 binary or find GetPluginFactory.");
+    return {};
 }
 
 QString findBundleBinary(const QString &bundlePath)
@@ -155,7 +178,8 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
 {
     QVector<EffectDef> defs;
     QVector<Failure> newFailures;
-    QSet<QString> seenCids;
+    QSet<QString> seenCids, seenBundles;
+    QHash<QString, Plugin> scanned;
 
     for (const QString &root : dirs) {
         if (!QFileInfo(root).isDir())
@@ -163,7 +187,13 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
         QDirIterator it(root, {"*.vst3"}, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString bundlePath = QDir::cleanPath(it.next());
+            if (seenBundles.contains(bundlePath))
+                continue;
+            seenBundles.insert(bundlePath);
             const QFileInfo fi(bundlePath);
+            // Windows bundles contain a second .vst3 file inside Contents.
+            if (bundlePath.contains(QStringLiteral(".vst3/Contents/"), Qt::CaseInsensitive))
+                continue;
             if (!fi.isDir()) {
                 newFailures.append({bundlePath, QObject::tr("Not a valid VST3 bundle directory.")});
                 continue;
@@ -177,15 +207,8 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                     newFailures.append({bundlePath, QObject::tr("Missing moduleinfo.json and native VST3 binary.")});
                     continue;
                 }
-                QLibrary lib(binPath);
-                if (!lib.load()) {
-                    newFailures.append({bundlePath, QObject::tr("Failed to load binary: %1").arg(lib.errorString())});
-                    continue;
-                }
-                const bool hasFactory = lib.resolve("GetPluginFactory") != nullptr;
-                lib.unload();
-                if (!hasFactory) {
-                    newFailures.append({bundlePath, QObject::tr("Binary does not export GetPluginFactory.")});
+                if (const QString failure = probeFailure(binPath); !failure.isEmpty()) {
+                    newFailures.append({bundlePath, failure});
                     continue;
                 }
                 Plugin p;
@@ -198,8 +221,7 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                 if (!seenCids.contains(p.cid)) {
                     seenCids.insert(p.cid);
                     if (found) found->append(p);
-                    QMutexLocker lock(&storeMutex());
-                    pluginStore().insert(QStringLiteral("vst3:") + p.cid, p);
+                    scanned.insert(QStringLiteral("vst3:") + p.cid, p);
                     EffectDef def;
                     def.type = QStringLiteral("vst3:") + p.cid;
                     def.name = p.name;
@@ -234,13 +256,10 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
             }
             // Validate native binary symbol if a binary exists inside the bundle.
             if (!binPath.isEmpty()) {
-                QLibrary lib(binPath);
-                if (!lib.load() || !lib.resolve("GetPluginFactory")) {
-                    newFailures.append({bundlePath, QObject::tr("Binary failed verification: %1").arg(lib.errorString())});
-                    if (lib.isLoaded()) lib.unload();
+                if (const QString failure = probeFailure(binPath); !failure.isEmpty()) {
+                    newFailures.append({bundlePath, failure});
                     continue;
                 }
-                lib.unload();
             }
             for (const QJsonValue &cv : classes) {
                 const QJsonObject cls = cv.toObject();
@@ -279,8 +298,7 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                     found->append(p);
                 const QString type = QStringLiteral("vst3:") + cid;
                 {
-                    QMutexLocker lock(&storeMutex());
-                    pluginStore().insert(type, p);
+                    scanned.insert(type, p);
                 }
                 EffectDef def;
                 def.type = type;
@@ -300,6 +318,7 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
 
     {
         QMutexLocker lock(&storeMutex());
+        pluginStore() = std::move(scanned);
         failureStore() = std::move(newFailures);
     }
     return defs;

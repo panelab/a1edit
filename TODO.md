@@ -587,7 +587,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 ### Plug-ins, scripting and round trips
 
 - [ ] 457. **VST3** audio plug-ins (gaps 851)
-- [ ] 458. Audio plug-in manager entry for VST3 folders (gaps 852)
+- [x] 458. Audio plug-in manager entry for VST3 folders (gaps 852)
 - [ ] 459. UXP extensions panel framework for scripted panels (gaps 854)
 - [~] 460. Scripting API for automation (Premiere's UXP API) — partly: every command is scriptable over the MCP server (stdio, local socket, localhost HTTP); no UXP-compatible API (gaps 855)
 - [ ] 461. Import an After Effects composition as a live clip (gaps 841)
