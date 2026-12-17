@@ -11737,6 +11737,59 @@ bool Timeline::closeGaps()
     return edit(tr("Close Gap"), [&](TimelineState &state) { state.closeGaps(from, to); });
 }
 
+QVariantMap Timeline::gapAtPlayhead(qint64 frame) const
+{
+    // #83: check targeted tracks first, then fallback to first editable track with a gap at frame.
+    const QList<int> targets = targetedTracks();
+    for (const int t : targets) {
+        if (!m_state.validTrack(t) || !m_state.editable(t))
+            continue;
+        const QVariantMap g = gapAt(t, frame);
+        if (!g.isEmpty())
+            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}};
+    }
+    for (int t = 0; t < int(m_state.tracks.size()); ++t) {
+        if (!m_state.editable(t))
+            continue;
+        const QVariantMap g = gapAt(t, frame);
+        if (!g.isEmpty())
+            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}};
+    }
+    return {};
+}
+
+QVariantMap Timeline::stepGap(qint64 frame, bool forward, int track) const
+{
+    QList<int> tracks;
+    if (m_state.validTrack(track))
+        tracks.append(track);
+    else {
+        tracks = targetedTracks();
+        if (tracks.isEmpty())
+            for (int t = 0; t < int(m_state.tracks.size()); ++t)
+                tracks.append(t);
+    }
+    int bestTrack = -1;
+    qint64 bestStart = -1;
+    for (const int t : tracks) {
+        if (!m_state.validTrack(t))
+            continue;
+        const qint64 cand = gapOnTrack(t, frame, forward);
+        if (cand == frame)
+            continue;
+        if (bestTrack < 0 || (forward ? cand < bestStart : cand > bestStart)) {
+            bestTrack = t;
+            bestStart = cand;
+        }
+    }
+    if (bestTrack < 0)
+        return {};
+    const QVariantMap g = gapAt(bestTrack, bestStart);
+    if (g.isEmpty())
+        return {};
+    return QVariantMap{{"track", bestTrack}, {"start", g.value("start")}, {"end", g.value("end")}};
+}
+
 int Timeline::selectTrack(int track)
 {
     if (!m_state.validTrack(track))

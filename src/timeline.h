@@ -1383,6 +1383,9 @@ public:
     // Go to Gap > Next/Previous in Track: the next start of an empty span on
     // one track (the targeted one), between clips or before its first.
     Q_INVOKABLE qint64 gapOnTrack(int track, qint64 frame, bool forward) const;
+    // #83: gap under playhead on targeted tracks, plus next/previous gap descriptor {track, start, end}.
+    Q_INVOKABLE QVariantMap gapAtPlayhead(qint64 frame) const;
+    Q_INVOKABLE QVariantMap stepGap(qint64 frame, bool forward, int track = -1) const;
     // #64: select all clips on one track, all video, all audio, or list/batch-edit transitions.
     Q_INVOKABLE int selectTrack(int track);
     Q_INVOKABLE int selectAllVideo();

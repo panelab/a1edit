@@ -888,6 +888,10 @@ ApplicationWindow {
               run: () => { const list = timeline.transitionsOnTrack(-1); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s).").arg(list.length)) } },
             { id: "select.transitionsOnTrack", label: qsTr("Select Transitions on Targeted Track"), category: qsTr("Edit"), keys: [],
               run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; const list = t >= 0 ? timeline.transitionsOnTrack(t) : []; timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s) on track.").arg(list.length)) } },
+            { id: "select.nextGap", label: qsTr("Select Next Gap"), category: qsTr("Sequence"), keys: [],
+              run: () => { const g = timeline.stepGap(program.position, true); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
+            { id: "select.previousGap", label: qsTr("Select Previous Gap"), category: qsTr("Sequence"), keys: [],
+              run: () => { const g = timeline.stepGap(program.position, false); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
             { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
             // View: each acts on the active monitor, as Premiere's View menu does.
@@ -2403,8 +2407,14 @@ ApplicationWindow {
         function onPositionChanged() {
             if (Ui.openMenus > 0 || timelinePanel.dragMode !== "")
                 return
-            if (!timeline.selectAtPlayhead(program.position))
+            if (!timeline.selectAtPlayhead(program.position)) {
                 timeline.clearSelection()
+                const gap = timeline.gapAtPlayhead(program.position)
+                if (gap.start !== undefined)
+                    Ui.selectedGap = { track: gap.track, row: timelinePanel.rowOfTrack[gap.track], start: gap.start, end: gap.end }
+                else
+                    Ui.selectedGap = null
+            }
         }
     }
     // Select All where the work is, as in Premiere: every keyframe of the
