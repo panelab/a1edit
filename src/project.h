@@ -31,6 +31,8 @@ class Project : public QObject {
     // Project Settings (General, Color, Scratch Disks, Ingest Settings),
     // saved in the project file; defaultSettings() fills what a file lacks.
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    // Ambiguous matches from Search Folder (#98): offline items with >1 readable candidate.
+    Q_PROPERTY(QVariantList ambiguousRelinks READ ambiguousRelinks NOTIFY ambiguousRelinksChanged)
 
 public:
     Project(MediaPool *pool, Timeline *timeline, const QString &stateDirectory = {}, QObject *parent = nullptr);
@@ -82,9 +84,16 @@ public:
     Q_INVOKABLE static bool isProjectFile(const QString &path);
     // Link Media: looks through `folder` (and below) for offline files by
     // name, preferring the same size; returns how many were relinked.
+    struct FolderMatch {
+        QHash<QString, MediaInfo> unique;
+        QVariantList ambiguous;
+    };
     Q_INVOKABLE int relinkFromFolder(const QString &folder);
     // The same with the walk and the probes on a worker; relinkedFromFolder(count).
     Q_INVOKABLE bool relinkFromFolderLater(const QString &folder);
+    QVariantList ambiguousRelinks() const { return m_ambiguousRelinks; }
+    Q_INVOKABLE void skipAmbiguousRelink(const QString &offlinePath);
+    Q_INVOKABLE void clearAmbiguousRelinks();
     // A file with fewer audio channels than `from` orphans the clips that
     // use the missing ones: with `orphans` empty that stops the relink and
     // asks (fewerAudioChannels); "remove" or "disable" goes ahead.
@@ -198,6 +207,7 @@ public:
 
 signals:
     void relinkedFromFolder(int linked);
+    void ambiguousRelinksChanged();
     void duplicatesConsolidated(int removed);
     void filesCollected(const QString &report);
     void pathChanged();
@@ -231,7 +241,8 @@ private:
     bool m_opening = false;
     mutable QString m_title, m_titleFor;
     QDateTime m_recoveryModified;
-    int applyRelinks(const QHash<QString, MediaInfo> &found, int total);
+    int applyRelinks(const FolderMatch &match, int total);
+    QVariantList m_ambiguousRelinks;
     int consolidateWith(const QHash<QString, QString> &canonical);
     static QString collectInto(const QString &folder, Document doc, const QString &name);
     void autosave();
