@@ -6,13 +6,60 @@ import QtQuick.Layouts
 // with its sequences and media. Double-click a project to open it; from
 // another project, reference a sequence here or import its media (same
 // files, same shared media cache); move a bin of the open project into
-// another one from its menu, or by dragging the bin onto it.
+// another one from its menu, or by dragging the bin onto it. Folders are
+// real folders inside the production folder: drag a project onto one (or
+// use its menu) to move it there.
 Item {
     id: panel
     // The pool's paths as a set, once per pool change: each row asked for a
     // fresh copy of the whole list twice, on every probe of an import.
     readonly property var poolPaths: { mediaPool.revision; return new Set(mediaPool.paths()) }
     property var expanded: ({})
+    property var collapsedFolders: ({})
+    // Folder headers and the projects under them, in one list; rebuilt only
+    // when the production's listing changes (a 5 s poll that found nothing
+    // new keeps it). A folded folder hides everything below it.
+    readonly property var rows: {
+        const projects = production.projects, folders = production.folders
+        const byFolder = {}
+        for (const p of projects)
+            (byFolder[p.folder || ""] = byFolder[p.folder || ""] || []).push(p)
+        const out = []
+        const hidden = (folder) => {
+            const parts = folder.split("/")
+            for (let i = 1; i < parts.length; ++i)
+                if (collapsedFolders[parts.slice(0, i).join("/")])
+                    return true
+            return false
+        }
+        const addProjects = (folder, depth) => {
+            for (const p of byFolder[folder] || [])
+                out.push(Object.assign({ kind: "project", depth: depth }, p))
+        }
+        addProjects("", 0)
+        for (const folder of folders) {
+            if (hidden(folder))
+                continue
+            const depth = folder.split("/").length
+            let count = 0
+            for (const key in byFolder)
+                if (key === folder || key.startsWith(folder + "/"))
+                    count += byFolder[key].length
+            out.push({ kind: "folder", folder: folder, name: folder.split("/").pop(), depth: depth - 1, count: count,
+                       path: "folder:" + folder, current: false, inUseBy: "", sequences: [], bins: [], media: 0 })
+            if (!collapsedFolders[folder])
+                addProjects(folder, depth)
+        }
+        return out
+    }
+    function toggleFolder(folder) {
+        const next = Object.assign({}, collapsedFolders)
+        next[folder] = !next[folder]
+        collapsedFolders = next
+    }
+    function moveProject(path, folder) {
+        production.moveProject(path, folder)
+    }
     function toggle(path) {
         const next = Object.assign({}, expanded)
         next[path] = !next[path]
@@ -61,6 +108,12 @@ Item {
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
+            IconButton {
+                objectName: "productionNewFolder"
+                icon: "folder"
+                tip: qsTr("New Folder")
+                onClicked: newDialog.ask(qsTr("New Folder"), qsTr("Folder %1").arg(production.folders.length + 1), (name) => production.newFolder(name))
+            }
             IconButton { icon: "plus"; tip: qsTr("New Project"); onClicked: newDialog.ask(qsTr("New Project"), qsTr("Project %1").arg(production.projects.length + 1), (name) => production.newProject(name)) }
             IconButton {
                 icon: "import"
@@ -88,7 +141,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: production.projects
+            model: panel.rows
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
@@ -96,12 +149,90 @@ Item {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool open: !!panel.expanded[modelData.path]
+                readonly property bool isFolder: modelData.kind === "folder"
+                readonly property bool open: !isFolder && !!panel.expanded[modelData.path]
+                readonly property int indent: modelData.depth * 14
                 width: ListView.view.width
 
+                // A folder of the production: fold it, drop projects on it.
                 Rectangle {
+                    visible: entry.isFolder
                     width: parent.width
-                    height: 28
+                    height: visible ? 26 : 0
+                    color: folderDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : folderMouse.containsMouse ? Style.hover : "transparent"
+                    MouseArea {
+                        id: folderMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (event) => {
+                            if (event.button === Qt.RightButton) {
+                                folderMenuLoader.active = true
+                                folderMenuLoader.item.popup()
+                            } else {
+                                panel.toggleFolder(entry.modelData.folder)
+                            }
+                        }
+                    }
+                    DropArea {
+                        id: folderDrop
+                        objectName: "productionFolderDrop"
+                        anchors.fill: parent
+                        keys: ["a1edit/production-project"]
+                        enabled: entry.isFolder
+                        onDropped: {
+                            const item = Ui.dragMedia
+                            if (item && item.productionProject)
+                                panel.moveProject(item.productionProject, entry.modelData.folder)
+                        }
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6 + entry.indent
+                        anchors.rightMargin: 6
+                        spacing: 6
+                        Icon { name: panel.collapsedFolders[entry.modelData.folder] ? "chevronRight" : "chevronDown"; size: 12; color: Style.textDim }
+                        Icon { name: "folder"; size: 14; color: Style.textDim }
+                        Label { Layout.fillWidth: true; text: entry.modelData.name; elide: Text.ElideRight }
+                        Label {
+                            text: entry.modelData.count === 1 ? qsTr("1 project") : qsTr("%1 projects").arg(entry.modelData.count)
+                            color: Style.textFaint
+                            font.pixelSize: Style.small
+                        }
+                    }
+                    // One menu per folder, made on first right-click.
+                    Loader {
+                        id: folderMenuLoader
+                        active: false
+                        sourceComponent: PMenu {
+                            PMenuItem {
+                                text: qsTr("New Project Here...")
+                                onTriggered: newDialog.ask(qsTr("New Project"), qsTr("Project %1").arg(production.projects.length + 1),
+                                                           (name) => production.newProject(name, entry.modelData.folder))
+                            }
+                            PMenuItem {
+                                text: qsTr("New Folder Inside...")
+                                enabled: entry.modelData.depth < 2
+                                onTriggered: newDialog.ask(qsTr("New Folder"), qsTr("Folder"), (name) => production.newFolder(name, entry.modelData.folder))
+                            }
+                            PMenuItem {
+                                text: qsTr("Rename Folder...")
+                                onTriggered: newDialog.ask(qsTr("Rename Folder"), entry.modelData.name, (name) => production.renameFolder(entry.modelData.folder, name))
+                            }
+                            PMenuSeparator {}
+                            PMenuItem {
+                                text: qsTr("Remove Folder")
+                                enabled: entry.modelData.count === 0
+                                onTriggered: production.removeFolder(entry.modelData.folder)
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: !entry.isFolder
+                    width: parent.width
+                    height: visible ? 28 : 0
                     color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : entry.modelData.current ? Style.selection : rowMouse.containsMouse ? Style.hover : "transparent"
                     MouseArea {
                         id: rowMouse
@@ -115,6 +246,16 @@ Item {
                                 panel.toggle(entry.modelData.path)
                         }
                         onDoubleClicked: if (!entry.modelData.current) panel.openProject(entry.modelData.path)
+                        // A closed project drags onto a folder to move there.
+                        drag.target: entry.modelData.current ? null : Ui.dragProxy
+                        onPressed: (event) => Ui.placeDragProxy(this, event.x, event.y)
+                        onPositionChanged: (event) => Ui.followPointer(this, event.x, event.y)
+                        drag.onActiveChanged: {
+                            if (drag.active)
+                                Ui.beginMediaDrag({ name: entry.modelData.name, productionProject: entry.modelData.path }, ["a1edit/production-project"])
+                            else
+                                Ui.endMediaDrag()
+                        }
                     }
                     // A bin dragged from the Project panel moves into this project.
                     DropArea {
@@ -131,7 +272,7 @@ Item {
                     }
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 6
+                        anchors.leftMargin: 6 + entry.indent
                         anchors.rightMargin: 6
                         spacing: 6
                         Icon { name: entry.open ? "chevronDown" : "chevronRight"; size: 12; color: Style.textDim }
@@ -171,6 +312,24 @@ Item {
                                     required property var modelData
                                     text: modelData.name
                                     onTriggered: production.moveBin(modelData.id, entry.modelData.path)
+                                }
+                            }
+                        }
+                        PMenu {
+                            title: qsTr("Move to Folder")
+                            enabled: !entry.modelData.current
+                            PMenuItem {
+                                text: qsTr("Top of the Production")
+                                enabled: (entry.modelData.folder || "") !== ""
+                                onTriggered: panel.moveProject(entry.modelData.path, "")
+                            }
+                            Repeater {
+                                model: entry.modelData.current ? [] : production.folders
+                                PMenuItem {
+                                    required property var modelData
+                                    text: modelData
+                                    enabled: modelData !== entry.modelData.folder
+                                    onTriggered: panel.moveProject(entry.modelData.path, modelData)
                                 }
                             }
                         }

@@ -7,6 +7,7 @@
 #include "compositor.h"
 
 #include "mediapool.h"
+#include "production.h"
 #include "timeline.h"
 
 #include <QClipboard>
@@ -510,11 +511,24 @@ void Project::setSettings(const QVariantMap &values)
         return;
     m_settings = next;
     emit settingsChanged();
+    emit settingsEdited();
     const bool was = dirty();
     m_mediaDirty = true;
     ++m_mediaEdits;
     if (!was)
         emit dirtyChanged();
+}
+
+void Project::adoptSettings(const QVariantMap &values)
+{
+    QVariantMap next = m_settings;
+    for (auto it = values.begin(); it != values.end(); ++it)
+        if (next.contains(it.key()))
+            next.insert(it.key(), it.value());
+    if (next == m_settings)
+        return;
+    m_settings = next;
+    emit settingsChanged();
 }
 
 QVariantMap Project::pasteClipboard(int binId)
@@ -588,7 +602,46 @@ QString Project::scratchFolder(const QString &kind) const
     }
     if (choice == "project")
         return QFileInfo(m_path).absoluteDir().filePath(name);
+    if (choice == "production" || choice.startsWith("production:")) {
+        // Out of its Production (copied elsewhere): beside the project.
+        const QString production = productionFolder();
+        const QString base = production.isEmpty() ? QFileInfo(m_path).absolutePath() : production;
+        return QDir(QDir(base).filePath(choice.mid(11))).filePath(name);
+    }
     return QDir(choice).filePath(name);
+}
+
+QString Project::productionFolder() const
+{
+    // A project of a Production sits in its folder, next to production.json,
+    // or in one of its folders (read once per project path).
+    if (m_productionFor != m_path || m_path.isEmpty()) {
+        m_productionFor = m_path;
+        m_productionFolder = m_path.isEmpty() ? QString() : Production::rootOf(QFileInfo(m_path).absolutePath());
+    }
+    return m_productionFolder;
+}
+
+QString Project::scratchChoiceFor(const QString &folder) const
+{
+    const QString production = productionFolder();
+    if (production.isEmpty() || folder.isEmpty())
+        return folder;
+    const QString relative = QDir(production).relativeFilePath(QDir::cleanPath(folder));
+    if (relative.isEmpty() || relative == ".")
+        return QStringLiteral("production");
+    if (relative.startsWith("..") || QDir::isAbsolutePath(relative))
+        return folder;
+    return QStringLiteral("production:") + relative;
+}
+
+QString Project::resolveScratchChoice(const QString &choice) const
+{
+    if (choice != "production" && !choice.startsWith("production:"))
+        return choice;
+    const QString production = productionFolder();
+    const QString base = production.isEmpty() ? QFileInfo(m_path).absolutePath() : production;
+    return QDir::cleanPath(QDir(base).filePath(choice.mid(11)));
 }
 
 double Project::freeSpace(const QString &folder)

@@ -3948,6 +3948,177 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(!error.isEmpty());
     }
 
+    void productionScratchDisksRelative()
+    {
+        // In a Production, scratch disks can be Same as Production or a
+        // folder inside it, kept relative so the Production can move.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(project.save(dir.filePath("Solo.a1edit")));
+        QVERIFY(project.productionFolder().isEmpty()); // not in a production
+        QCOMPARE(project.scratchChoiceFor(dir.filePath("x")), dir.filePath("x"));
+        const QString folder = production.convertProject(dir.path(), "Show");
+        QVERIFY(Production::isProduction(folder));
+        QCOMPARE(project.productionFolder(), QFileInfo(folder).absoluteFilePath());
+
+        QCOMPARE(project.scratchChoiceFor(folder), QString("production"));
+        QCOMPARE(project.scratchChoiceFor(QDir(folder).filePath("Renders/Previews")), QString("production:Renders/Previews"));
+        QCOMPARE(project.scratchChoiceFor(dir.filePath("Elsewhere")), dir.filePath("Elsewhere")); // outside: as it is
+        project.setSettings({{"scratchVideoPreviews", "production:Renders/Previews"}, {"scratchAutoSave", "production"}});
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(folder).filePath("Renders/Previews/A1Edit Video Previews"));
+        QCOMPARE(project.scratchFolder("autoSave"), QDir(folder).filePath("A1Edit Auto-Save"));
+        QCOMPARE(project.resolveScratchChoice("production:Renders/Previews"), QDir(folder).filePath("Renders/Previews"));
+        QVERIFY(project.save(project.path()));
+
+        // The Production moved: the same settings follow it.
+        production.close(); // Release directory watches before moving the tree on Windows.
+        const QString moved = dir.filePath("Moved Show");
+        QVERIFY(QDir().rename(folder, moved));
+        const QString projectFile = QDir(moved).filePath(QFileInfo(project.path()).fileName());
+        QVERIFY(project.open(projectFile));
+        QCOMPARE(project.productionFolder(), QFileInfo(moved).absoluteFilePath());
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(moved).filePath("Renders/Previews/A1Edit Video Previews"));
+    }
+
+    void productionSharesSettings()
+    {
+        // Color and Scratch Disks are the Production's: a project changing
+        // them changes production.json, and another project opening there
+        // takes them on without being marked changed.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(project.save(dir.filePath("First.a1edit")));
+        const QString folder = production.convertProject(dir.path(), "Show");
+        QVERIFY(production.active());
+        QVERIFY(production.isSharedSetting("viewerGamma") && !production.isSharedSetting("titleSafeH"));
+        QCOMPARE(production.sharedSettings().value("viewerGamma").toDouble(), 2.4); // the first project's
+
+        project.setSettings({{"viewerGamma", 2.2}, {"scratchVideoPreviews", "production"}, {"titleSafeH", 15.0}});
+        QCOMPARE(production.sharedSettings().value("viewerGamma").toDouble(), 2.2);
+        QCOMPARE(production.sharedSettings().value("scratchVideoPreviews").toString(), QString("production"));
+        QVERIFY(!production.sharedSettings().contains("titleSafeH")); // General stays the project's
+        QVERIFY(project.save(project.path()));
+
+        // A second project of the production, saved with other settings.
+        const QString second = production.newProject("Second");
+        QVERIFY(!second.isEmpty());
+        QVERIFY(project.open(second));
+        QCOMPARE(project.settings().value("viewerGamma").toDouble(), 2.2);
+        QCOMPARE(project.settings().value("scratchVideoPreviews").toString(), QString("production"));
+        QCOMPARE(project.settings().value("titleSafeH").toDouble(), 20.0);
+        QVERIFY(!project.dirty());
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(folder).filePath("A1Edit Video Previews"));
+    }
+
+    void productionFoldersOnDisk()
+    {
+        // Production folders are folders on disk: projects in them are the
+        // production's, open there, move between them, and references to a
+        // moved project still resolve.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        const QString folder = production.create(dir.path(), "Show");
+        QVERIFY(production.active());
+        QCOMPARE(production.newFolder("Season 1"), QString("Season 1"));
+        QCOMPARE(production.newFolder("Reels", "Season 1"), QString("Season 1/Reels"));
+        QCOMPARE(production.newFolder("Season 1"), QString("Season 1 2")); // taken: numbered
+        QVERIFY(production.newFolder("../Out").isEmpty());
+        QVERIFY(production.newFolder(".hidden").isEmpty());
+        QCOMPARE(production.newFolder("Deep", "Season 1/Reels"), QString("Season 1/Reels/Deep"));
+        QVERIFY(production.newFolder("Deeper", "Season 1/Reels/Deep").isEmpty()); // three levels at most
+        QVERIFY(QDir(folder).rmdir("Season 1/Reels/Deep"));
+        production.refresh();
+        QVERIFY(QFileInfo(QDir(folder).filePath("Season 1/Reels")).isDir());
+        QCOMPARE(production.folders(), QStringList({"Season 1", "Season 1 2", "Season 1/Reels"}));
+
+        // A folder made in a file browser is listed; the cache isn't.
+        QVERIFY(QDir(folder).mkpath("Season 2"));
+        production.refresh();
+        QVERIFY(production.folders().contains("Season 2"));
+        QVERIFY(!production.folders().contains("Media Cache"));
+
+        const QString ep1 = production.newProject("Ep 01", "Season 1");
+        QCOMPARE(ep1, QDir(folder).filePath("Season 1/Ep 01.a1edit"));
+        auto entry = [&](const QString &path) {
+            for (const QVariant &v : production.projects())
+                if (v.toMap().value("path").toString() == path)
+                    return v.toMap();
+            return QVariantMap();
+        };
+        QCOMPARE(entry(ep1).value("folder").toString(), QString("Season 1"));
+
+        // Opening a project in a folder keeps the production open.
+        QVERIFY(project.open(ep1));
+        QVERIFY(production.active());
+        QCOMPARE(production.folder(), QFileInfo(folder).absoluteFilePath());
+        QCOMPARE(project.productionFolder(), QFileInfo(folder).absoluteFilePath());
+        QVERIFY(QFileInfo::exists(QDir(folder).filePath(".inuse/Season 1%Ep 01.a1edit.json")));
+        QVERIFY(!production.renameFolder("Season 1", "S1")); // its project is open
+        QVERIFY(production.moveProject(ep1, "Season 2").isEmpty()); // open: refused
+
+        // Back to the first project; a reference to Ep 01's sequence.
+        const QString first = QDir(folder).filePath("Project 01.a1edit");
+        QVERIFY(project.open(first));
+        const int ref = production.referenceSequence(ep1, 1);
+        QVERIFY(ref > 1);
+        QCOMPARE(production.references().value(QString::number(ref)).toMap().value("project").toString(), QString("Season 1/Ep 01.a1edit"));
+
+        // Ep 01 moves to Season 2: the file goes, the reference follows.
+        const QString moved = production.moveProject(ep1, "Season 2");
+        QCOMPARE(moved, QDir(folder).filePath("Season 2/Ep 01.a1edit"));
+        QVERIFY(!QFileInfo::exists(ep1));
+        QCOMPARE(entry(moved).value("folder").toString(), QString("Season 2"));
+        QCOMPARE(production.referenceSequence(moved, 1), ref); // already referenced
+        QVERIFY(production.renameFolder("Season 1", "S1"));
+        QVERIFY(production.folders().contains("S1/Reels"));
+        QVERIFY(!production.removeFolder("Season 2")); // holds a project
+        QVERIFY(production.removeFolder("S1"));        // only empty folders under it
+        QVERIFY(!QFileInfo::exists(QDir(folder).filePath("S1")));
+        // Back to the top.
+        QCOMPARE(production.moveProject(moved, ""), QDir(folder).filePath("Ep 01.a1edit"));
+
+        // Open Production finds the newest project in any folder.
+        const QString late = production.newProject("Late", "Season 2");
+        QFile touch(late);
+        QVERIFY(touch.open(QIODevice::Append));
+        touch.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime);
+        touch.close();
+        production.close();
+        QVERIFY(production.openProduction(folder));
+        QCOMPARE(project.path(), late);
+
+        // Cost of the 5 s listing on a big production: 40 folders, 200
+        // projects, and a footage folder of 3000 files.
+        for (int f = 0; f < 40; ++f) {
+            const QString sub = production.newFolder(QString("Episode %1").arg(f, 2, 10, QChar('0')));
+            for (int p = 0; p < 5; ++p)
+                QVERIFY(!production.newProject(QString("Cut %1").arg(p), sub).isEmpty());
+        }
+        QVERIFY(QDir(folder).mkpath("Footage"));
+        for (int i = 0; i < 3000; ++i) {
+            QFile f(QDir(folder).filePath(QString("Footage/clip%1.mov").arg(i)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        production.refresh(); // parse once
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 10; ++i)
+            production.refresh();
+        const double each = t.nsecsElapsed() / 1e6 / 10;
+        qInfo("production refresh: %d projects in %d folders, %.2f ms each", int(production.projects().size()), int(production.folders().size()), each);
+        QVERIFY(production.projects().size() >= 202);
+        QVERIFY2(each < 50, qPrintable(QString::number(each)));
+    }
+
     void productionConvertAndSearch()
     {
         QTemporaryDir dir;
