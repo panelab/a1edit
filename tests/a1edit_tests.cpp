@@ -27792,8 +27792,14 @@ private slots:
         const int nullIndex = int(nullMotion - timeline.state().find(null)->effects.data());
         QVERIFY(timeline.setParam(null, nullIndex, "x", nullMotion->param("x", 0) + 300, 0));
         QVERIFY2(std::abs(clicked(w / 2 + 300) - 0.5) < 0.002, qPrintable(QString::number(clicked(w / 2 + 300))));
+        // Unparented, it stays where it's seen (its own Position takes the
+        // null's 300 pixels); centered again, a click in the middle is its middle.
         QVERIFY(motion.setParent({id}, 0, 0));
-        QVERIFY(std::abs(clicked(w / 2) - 0.5) < 0.002);
+        QVERIFY2(std::abs(clicked(w / 2 + 300) - 0.5) < 0.002, qPrintable(QString::number(clicked(w / 2 + 300))));
+        const Effect *ownMotion = timeline.state().find(id)->effect("motion");
+        QVERIFY(ownMotion);
+        QVERIFY(timeline.setParam(id, int(ownMotion - timeline.state().find(id)->effects.data()), "x", 0, 0));
+        QVERIFY2(std::abs(clicked(w / 2) - 0.5) < 0.002, qPrintable(QString::number(clicked(w / 2))));
         // Moved by Transform instead.
         QVERIFY(timeline.addEffect({id}, "transform"));
         const int transform = int(timeline.state().find(id)->effects.size()) - 1;
