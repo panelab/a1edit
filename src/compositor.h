@@ -405,6 +405,16 @@ private:
     // even when its output is off, as Premiere's matte tracks do.
     void build(const SequenceSet &set, int sequenceId, qint64 frame, double scale, int depth, FrameLayers *out,
                int onlyTrack = -1, bool matteSource = false);
+    // Keep the original layer and mix order. Prefix ends and suffix starts
+    // bound a contiguous slice even when transitions overlap or clips nest.
+    struct VideoPlan {
+        QVector<Clip> clips;
+        QVector<Track> tracks;
+        struct Entry { int index; qint64 from, to, latestEnd, earliestStart; };
+        QVector<QVector<Entry>> rows;
+    };
+    QHash<int, VideoPlan> m_videoPlans;
+    VideoPlan videoPlan(const TimelineState &state, int sequenceId);
     QImage banner(const QString &text, QSize size);
     void mix(const SequenceSet &set, int sequenceId, qint64 startSample, int frames, float *out,
              QVector<float> *trackPeaks, int depth, int outChannels = 2);
@@ -454,12 +464,12 @@ private:
     struct MixPlan {
         QVector<Clip> clips;   // held: keeps the identity unique
         QVector<Track> tracks;
-        int rate = 0;
-        struct Entry { int index; qint64 from, to; int latency; };
+        int rate = 0, fpsNum = 0, fpsDen = 0;
+        struct Entry { int index; qint64 from, to; int latency; qint64 latestEnd, earliestStart; };
         QVector<Entry> entries;
     };
     QHash<int, MixPlan> m_mixPlans;
-    const MixPlan &mixPlan(const TimelineState &state, int sequenceId);
+    MixPlan mixPlan(const TimelineState &state, int sequenceId);
     qint64 toSamples(const TimelineState &state, qint64 frames) const
     {
         return frames * m_rate * state.fpsDen / state.fpsNum;

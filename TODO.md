@@ -620,3 +620,13 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [ ] 479. Two-finger scrub in Icon View and the Program Monitor (gaps 989)
 - [~] 480. Dialogs fully usable with Tab, arrow keys and Enter — Enter presses the default button in every dialog and Tab moves through its buttons, fields, checkboxes and dropdowns; icon-only buttons are not in the Tab chain yet (gaps 993)
 - [~] 481. Screen magnifier friendly focus tracking — focused Qt Quick controls report focus to the accessibility bus; custom canvases (timeline lanes, monitors) do not (gaps 997)
+
+### Editing performance follow-ups (17 December 2026)
+
+- [ ] 482. **Verify the release build.** Build and run the Qt and UI tests on Linux with and without Vulkan headers. Check the OpenGL and CPU export fallbacks, then repeat the editing and export checks on Windows and macOS.
+- [ ] 483. **Measure visible editing latency.** Run the previous and current release builds against the same project and saved layout. Record median and 95th percentile input-to-frame times for selection, scrubbing, razor cuts, ripple trims, undo and redo. Report keyframe insertion separately from whole-editor timings.
+- [ ] 484. **Heavy effects.** Repeat `tests/perf/effects-bench.json` with Effect Controls alone and with Properties visible. Profile clip selection, slider drags, adding and reordering effects, and keyframe moves on the 17-effect clip. Verify values and key positions after undo.
+- [ ] 485. **Large projects and imports.** Time project open, save, folder drops and numbered image sequences. Check duplicate drops during an active scan, cancellation and shutdown while probes are pending. Track peak memory and UI stalls.
+- [ ] 486. **Audio and masks.** Measure gain edits and waveform scrubbing during playback on real audio devices. Check for dropouts. Profile animated mask drags and feathering with multiple masks and compare output pixels and temporary memory use.
+- [ ] 487. **Playback and GPU export.** Compare isolated and combined redraw timings, sustained playback, frame drops and export throughput on integrated and discrete GPUs. Verify repeated-frame output, changing timecode, preview cancellation and CPU fallback.
+- [ ] 488. **Panel responsiveness.** Measure first-open and first-search latency in Preferences, Project and Effects. Check search clearing, keyboard focus, empty results and small control targets on Linux at fractional display scaling.

@@ -358,16 +358,23 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             if (!relative.isEmpty())
                 tries.append(base.filePath(relative));
             tries += earlier;
-            tries += crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes());
-            for (const QString &candidate : std::as_const(tries))
-                if (present(candidate)) {
-                    const QString found = QFileInfo(candidate).absoluteFilePath();
-                    document->relocated.insert(media, found);
-                    earlier.removeAll(found);
-                    earlier.prepend(media);
-                    media = found;
-                    break;
-                }
+            // Opening a project copied with its media should never have
+            // to enumerate unrelated volumes (which can be slow mounts).
+            const auto firstPresent = [&](const QStringList &paths) -> QString {
+                for (const QString &candidate : paths)
+                    if (present(candidate))
+                        return QFileInfo(candidate).absoluteFilePath();
+                return {};
+            };
+            QString found = firstPresent(tries);
+            if (found.isEmpty())
+                found = firstPresent(crossPlatformCandidates(media, base.absolutePath(), mountRoots, volumes()));
+            if (!found.isEmpty()) {
+                document->relocated.insert(media, found);
+                earlier.removeAll(found);
+                earlier.prepend(media);
+                media = found;
+            }
         }
         if (media.isEmpty() || listed.contains(media))
             continue;

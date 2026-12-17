@@ -1506,7 +1506,7 @@ Item {
             Layout.leftMargin: 6
             Layout.rightMargin: 6
             spacing: 4
-            PTextField {
+            PSearchField {
                 id: searchField
                 objectName: "projectSearch"
                 Layout.fillWidth: true

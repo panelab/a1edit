@@ -1,0 +1,7 @@
+[
+ { "wait": 500 },
+ { "eval": "const id = timeline.topVideoClipAt(30); const fx = timeline.clip(id).effects.find(e => e.type === 'opacity'); timeline.beginGesture(); timeline.setAnimated(id, fx.index, 'opacity', true, 0); for (let i = 0; i < 180; ++i) timeline.setParam(id, fx.index, 'opacity', i % 2 ? 90 : 10, i); timeline.endGesture(); Ui.transitionClipboard = { id, index: fx.index }; true" },
+ { "check": "timeline.clip(Ui.transitionClipboard.id).effects[Ui.transitionClipboard.index].params.find(p => p.key === 'opacity').keys.length === 180", "note": "the benchmark exercises a dense animated parameter" },
+ { "eval": "const b = Ui.transitionClipboard; let prev = Ui.shareClip(b.id, 0, null); let sum = 0; const t = Date.now(); for (let i = 0; i < 600; ++i) { prev = Ui.shareClip(b.id, i % 180, prev); sum += prev.effects[b.index].params.find(p => p.key === 'opacity').value } b.sum = sum; console.log('BENCH 600 animated reads ' + (Date.now() - t) + ' ms, sum ' + sum); true" },
+ { "check": "Ui.transitionClipboard.sum === 30000", "note": "each read follows the playhead" }
+]

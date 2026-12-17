@@ -1831,6 +1831,15 @@ private:
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    // The UI repeatedly selects small linked sets from the same snapshot.
+    struct SelectionIndex {
+        QVector<Clip> clips;
+        QHash<int, int> rows;
+        QHash<int, QList<int>> groups, links;
+    };
+    mutable SelectionIndex m_selectionIndex;
+    const SelectionIndex &selectionIndex() const;
+    QList<int> selectionRows(const QSet<int> &ids) const;
     // clip() leaves out effects not of these types, while set (clipJson).
     mutable QStringList m_effectFilter;
     // Each sequence's selection while another tab is shown.

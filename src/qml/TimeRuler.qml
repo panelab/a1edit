@@ -86,8 +86,17 @@ Item {
         width: Math.max(2, (ruler.shownOut >= 0 ? ruler.shownOut : ruler.duration) * ruler.ppf - ruler.offset - x)
         height: parent.height
         color: Qt.alpha(Style.accent, ruler.dragIn >= 0 ? 0.30 : 0.18)
-        Rectangle { width: 1; height: parent.height; color: Qt.alpha(Style.accent, 0.9) }
-        Rectangle { x: parent.width - 1; width: 1; height: parent.height; color: Qt.alpha(Style.accent, 0.9) }
+        Rectangle {
+            width: rangeMouse.activeMode === "in" ? 2 : 1
+            height: parent.height
+            color: width > 1 ? Style.strong : Qt.alpha(Style.accent, 0.9)
+        }
+        Rectangle {
+            anchors.right: parent.right
+            width: rangeMouse.activeMode === "out" ? 2 : 1
+            height: parent.height
+            color: width > 1 ? Style.strong : Qt.alpha(Style.accent, 0.9)
+        }
         // The grip: three short lines, lit under the pointer.
         Row {
             visible: rangeMouse.hasGrip
@@ -99,7 +108,7 @@ Item {
                 Rectangle {
                     width: 1.5
                     height: 7
-                    color: rangeMouse.pressed && rangeMouse.mode === "move" || rangeMouse.hoverMode === "move" ? "white" : Qt.rgba(1, 1, 1, 0.6)
+                    color: rangeMouse.activeMode === "move" ? "white" : Qt.rgba(1, 1, 1, 0.6)
                 }
             }
         }
@@ -335,7 +344,7 @@ Item {
         property real startIn: 0
         property real startOut: 0
         property bool moved: false
-        readonly property real endZone: Math.min(7, width / 3)
+        readonly property real endZone: Math.min(10, width / 3)
         // A range too narrow for a grip moves from its middle third.
         readonly property bool hasGrip: width >= 56
         function modeAt(x) {
@@ -345,9 +354,9 @@ Item {
                 return "out"
             return Math.abs(x - width / 2) <= (hasGrip ? 9 : width / 6) ? "move" : ""
         }
-        readonly property string hoverMode: containsMouse && !pressed ? modeAt(mouseX) : ""
+        readonly property string activeMode: pressed ? mode : containsMouse ? modeAt(mouseX) : ""
         cursorShape: {
-            const m = pressed ? mode : modeAt(mouseX)
+            const m = activeMode
             return m === "move" ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : m === "" ? Qt.ArrowCursor : Qt.SizeHorCursor
         }
         onPressed: (event) => {
@@ -558,6 +567,11 @@ Item {
         MouseArea {
             id: offPillMouse
             anchors.fill: parent
+            // Extend the target to the viewport edge without enlarging the pill.
+            anchors.leftMargin: ruler.playheadOffLeft ? -4 : 0
+            anchors.rightMargin: ruler.playheadOffRight ? -4 : 0
+            anchors.topMargin: -Math.min(4, Math.max(0, (ruler.height - parent.height) / 2))
+            anchors.bottomMargin: anchors.topMargin
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: ruler.revealPlayheadRequested()
