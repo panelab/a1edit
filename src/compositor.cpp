@@ -1885,7 +1885,7 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
                 rounded.addRoundedRect(box, r, r);
                 painter.fillPath(rounded, bg);
             };
-            if (effects::graphicsOptions().backgroundPerLine)
+            if (e.param("bgPerLine", time) >= 0.5 || effects::graphicsOptions().backgroundPerLine)
                 for (const QRectF &box : std::as_const(lineBoxes))
                     fillBox(box);
             else
