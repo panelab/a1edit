@@ -599,7 +599,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 ### Export and formats
 
 - [~] 466. Smart rendering for AVC-Intra and XDCAM HD — a new MXF OP1a · AVC-Intra 100 preset smart renders: untouched AVC-Intra 100 stretches are copied byte for byte (every frame is a key frame). Not done: XDCAM HD (long-GOP MPEG-2 can only be cut at GOP edges) and P2 card output (gaps 881)
-- [ ] 467. Render bar state for segments that will smart render (gaps 883)
+- [x] 467. Render bar state for segments that will smart render (gaps 883) — blue on the render bar where a ProRes or DNxHR preview (and an export in that codec) copies untouched source; worked out off the interface thread
 - [~] 468. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT — Program or Source Monitor sent over SRT (H.264 + AAC in MPEG-TS through ffmpeg libsrt), Preferences > Playback; Linux and macOS (named pipes), not yet Windows (gaps 884)
 - [~] 469. **Preset Manager**: import and export .epr preset files — presets import and export as files (with their group); Adobe .epr files are not read (gaps 913)
 - [~] 470. XDCAM and P2 card structures read as clips with spanned files joined — importing a card folder (or its CONTENTS / XDROOT / BPAV / PRIVATE folder) brings in its clips, not the files, whether folder import is on or not (cards.h). P2 joins a clip's OP-Atom video and per-channel audio, and spans the camera tied together with the XML Connection on the same card, into one MOV by stream copy on a worker (the media cache's Card Clips folder, reused while it's newer than the card). XDCAM HD and EX clips import as they are. Not done: spans that continue on another card, and XDCAM EX spanned clip folders (gaps 943)
