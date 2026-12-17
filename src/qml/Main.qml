@@ -1810,7 +1810,7 @@ ApplicationWindow {
               enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
               run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"],
-              run: () => { if (Ui.activePanel === "timeline") timelinePanel.revealPlayhead(); else { Ui.activePanel = "timeline"; timelinePanel.forceActiveFocus() } } },
+              run: () => { if (Ui.activePanel === "timeline" && Ui.panelShown("timeline")) timelinePanel.revealPlayhead(); else Ui.showPanel("timeline") } },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
@@ -2268,7 +2268,7 @@ ApplicationWindow {
         if (voiceOverRecorder.runRecordingKey(sequence))
             return
         const before = Ui.tool
-        commands.runKey(id)
+        Ui.runKey(id, () => commands.runKey(id))
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
         if (id.startsWith("tool.") && single && Ui.tool !== before)
             momentaryTool = { previous: before, key: sequence.toUpperCase(), at: Date.now() }

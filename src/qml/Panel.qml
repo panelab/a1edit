@@ -35,8 +35,22 @@ Rectangle {
     clip: true
     RoundCorners { borderColor: panel.border.color }
 
+    // The panel under the pointer, given up on exit or hide unless
+    // another has taken it since (as DockFrame's).
     HoverHandler {
-        onHoveredChanged: if (hovered) Ui.hoveredPanel = panel.panelId
+        id: hover
+        onHoveredChanged: panel.syncHover()
+    }
+    onVisibleChanged: syncHover()
+    Component.onDestruction: if (hoverHeld && Ui.hoveredPanel === panelId) Ui.hoveredPanel = ""
+    property bool hoverHeld: false
+    function syncHover() {
+        const on = hover.hovered && visible
+        if (on)
+            Ui.hoveredPanel = panelId
+        else if (hoverHeld && Ui.hoveredPanel === panelId)
+            Ui.hoveredPanel = ""
+        hoverHeld = on
     }
 
     Rectangle {
@@ -108,8 +122,9 @@ Rectangle {
                                     panel.tabClosed(index)
                                 return
                             }
-                            panel.current = index
-                            Ui.activePanel = panel.panelId
+                            // The owner's model moves `current` (setting it
+                            // here broke its binding to the active sequence).
+                            Ui.activatePanel(panel.panelId)
                             panel.tabClicked(index)
                             if (event.button === Qt.RightButton)
                                 panel.tabMenu(index)

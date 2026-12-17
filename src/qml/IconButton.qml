@@ -35,6 +35,8 @@ Item {
     // From the keyboard too: Tab reaches it (a click doesn't take focus),
     // Space or Enter presses it, and a ring shows where focus is.
     activeFocusOnTab: true
+    // A click elsewhere takes its focus ring away (FocusGuard).
+    readonly property bool keyboardFocusOnly: true
     Keys.onSpacePressed: (event) => { if (enabled) clicked(); event.accepted = true }
     Keys.onReturnPressed: (event) => { if (enabled) clicked(); event.accepted = true }
     Keys.onEnterPressed: (event) => { if (enabled) clicked(); event.accepted = true }
