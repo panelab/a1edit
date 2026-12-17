@@ -140,7 +140,16 @@ private:
     QJsonObject manifest() const;
     // The production's folders (relative, sorted), three levels deep;
     // hidden ones, the media cache and Removed Projects aren't listed.
-    QStringList scanFolders() const;
+    QStringList scanFolders();
+    void unwatchTree(const QString &folder);
+    // Avoid walking thousands of media files on every refresh. Only directory
+    // entries are cached. Project contents and lock notes are checked each time.
+    struct DirectoryEntries {
+        QDateTime modified;
+        QStringList folders, projects;
+    };
+    QHash<QString, DirectoryEntries> m_entries;
+    const DirectoryEntries &entries(const QString &path);
     QString inUsePath(const QString &projectPath) const;
     QString relativeProject(const QString &projectPath) const;
     // A reference's project: its relative path, or a project of that file

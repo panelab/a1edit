@@ -92,7 +92,10 @@ Production::Production(Project *project, Timeline *timeline, MediaPool *pool, Se
         if (m_project->path().isEmpty())
             projectOpened({});
     });
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &Production::refresh);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
+        m_entries.remove(path);
+        refresh();
+    });
     m_poll.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, &Production::refresh);
 }
@@ -121,7 +124,21 @@ QString Production::rootOf(const QString &folder)
     return {};
 }
 
-QStringList Production::scanFolders() const
+const Production::DirectoryEntries &Production::entries(const QString &path)
+{
+    const QDateTime modified = QFileInfo(path).lastModified();
+    auto &entry = m_entries[path];
+    if (modified.isValid() && modified == entry.modified)
+        return entry;
+    const QDir dir(path);
+    // Two edits can share a millisecond before watcher events arrive.
+    entry.modified = modified.msecsTo(QDateTime::currentDateTime()) > 10 ? modified : QDateTime();
+    entry.folders = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::IgnoreCase);
+    entry.projects = dir.entryList({"*.a1edit"}, QDir::Files, QDir::Name);
+    return entry;
+}
+
+QStringList Production::scanFolders()
 {
     QStringList out;
     if (!active())
@@ -135,8 +152,8 @@ QStringList Production::scanFolders() const
         QStringList next;
         for (const QString &rel : std::as_const(level)) {
             const QDir dir(rel.isEmpty() ? m_folder : root.filePath(rel));
-            for (const QFileInfo &sub : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
-                const QString name = sub.fileName();
+            for (const QString &name : entries(dir.absolutePath()).folders) {
+                const QFileInfo sub(dir, name);
                 if (name.startsWith('.') || (rel.isEmpty() && name == QLatin1String("Removed Projects"))
                     || sub.absoluteFilePath() == cache || QFileInfo::exists(manifestPath(sub.absoluteFilePath())))
                     continue;
@@ -291,6 +308,7 @@ void Production::activate(const QString &folder)
         return;
     if (!m_watcher.directories().isEmpty())
         m_watcher.removePaths(m_watcher.directories());
+    m_entries.clear();
     m_folder = absolute;
     QDir(m_folder).mkpath(".inuse");
     m_watcher.addPaths({m_folder, QDir(m_folder).filePath(".inuse")});
@@ -315,6 +333,8 @@ void Production::close()
     if (!m_watcher.directories().isEmpty())
         m_watcher.removePaths(m_watcher.directories());
     m_poll.stop();
+    m_entries.clear();
+    m_folders.clear();
     m_folder.clear();
     m_projects.clear();
     if (m_prefs && !m_prefs->get("productionSavedCache").toString().isEmpty()) {
@@ -401,45 +421,52 @@ void Production::refresh()
     const QString current = QFileInfo(m_project->path()).absoluteFilePath();
     QVariantList list;
     const QStringList folders = scanFolders();
-    for (const QString &folder : QStringList{QString()} + folders)
-    for (const QFileInfo &file : QDir(folder.isEmpty() ? m_folder : QDir(m_folder).filePath(folder)).entryInfoList({"*.a1edit"}, QDir::Files, QDir::Name)) {
-        const QString path = file.absoluteFilePath();
-        // Each project is read and parsed again only when it changed on
-        // disk: this runs every 5 s, and a production's projects can be
-        // megabytes each.
-        Summary &summary = m_summaries[path];
-        const qint64 modified = file.lastModified().toMSecsSinceEpoch();
-        if (summary.size != file.size() || summary.modified != modified) {
-            const QJsonObject json = readJson(path);
-            summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
-            const QJsonObject refs = json.value("production").toObject().value("references").toObject();
-            for (const QJsonValue v : json.value("sequences").toArray()) {
-                const QJsonObject o = v.toObject();
-                summary.sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
-                                                     {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+    const QDir notes(QDir(m_folder).filePath(".inuse"));
+    const auto noteNames = notes.entryList({"*.json"}, QDir::Files);
+    const QSet<QString> locks(noteNames.cbegin(), noteNames.cend());
+    for (const QString &folder : QStringList{QString()} + folders) {
+        const QDir dir(folder.isEmpty() ? m_folder : QDir(m_folder).filePath(folder));
+        for (const QString &name : entries(dir.absolutePath()).projects) {
+            const QFileInfo file(dir, name);
+            const QString path = file.absoluteFilePath();
+            // Each project is read and parsed again only when it changed on
+            // disk: this runs every 5 s, and a production's projects can be
+            // megabytes each.
+            Summary &summary = m_summaries[path];
+            const qint64 modified = file.lastModified().toMSecsSinceEpoch();
+            if (summary.size != file.size() || summary.modified != modified) {
+                const QJsonObject json = readJson(path);
+                summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
+                const QJsonObject refs = json.value("production").toObject().value("references").toObject();
+                for (const QJsonValue v : json.value("sequences").toArray()) {
+                    const QJsonObject o = v.toObject();
+                    summary.sequences.append(QVariantMap{{"id", o.value("id").toInt()}, {"name", o.value("name").toString()},
+                                                         {"referenced", refs.contains(QString::number(o.value("id").toInt()))}});
+                }
+                for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
+                    summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
             }
-            for (const QJsonValue v : json.value("organization").toObject().value("bins").toArray())
-                summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
+            const QVariantList &sequences = summary.sequences, &bins = summary.bins;
+            const QString note = QFileInfo(inUsePath(path)).fileName();
+            const QJsonObject use = locks.contains(note) ? readJson(notes.filePath(note)) : QJsonObject();
+            QString inUseBy;
+            if (!use.isEmpty() && path != current) {
+                // A note left by a window that's gone (it crashed) on this
+                // machine says nothing.
+                const bool here = use.value("host").toString() == QSysInfo::machineHostName();
+                if (!here || QFileInfo::exists(QString("/proc/%1").arg(use.value("pid").toInt())) || !QFileInfo::exists("/proc"))
+                    inUseBy = use.value("author").toString();
+            }
+            list.append(QVariantMap{{"name", file.completeBaseName()},
+                                    {"path", path},
+                                    {"folder", folder},
+                                    {"current", path == current},
+                                    {"inUseBy", inUseBy},
+                                    {"modified", file.lastModified()},
+                                    {"sequences", sequences},
+                                    {"bins", bins},
+                                    {"media", summary.media}});
         }
-        const QVariantList &sequences = summary.sequences, &bins = summary.bins;
-        const QJsonObject use = readJson(inUsePath(path));
-        QString inUseBy;
-        if (!use.isEmpty() && path != current) {
-            // A note left by a window that's gone (it crashed) on this
-            // machine says nothing.
-            const bool here = use.value("host").toString() == QSysInfo::machineHostName();
-            if (!here || QFileInfo::exists(QString("/proc/%1").arg(use.value("pid").toInt())) || !QFileInfo::exists("/proc"))
-                inUseBy = use.value("author").toString();
-        }
-        list.append(QVariantMap{{"name", file.completeBaseName()},
-                                {"path", path},
-                                {"folder", folder},
-                                {"current", path == current},
-                                {"inUseBy", inUseBy},
-                                {"modified", file.lastModified()},
-                                {"sequences", sequences},
-                                {"bins", bins},
-                                {"media", summary.media}});
     }
     // Folders made or renamed in a file browser show up at once.
     QStringList watch;
@@ -450,6 +477,8 @@ void Production::refresh()
     for (const QString &dir : now)
         if (dir != m_folder && !dir.endsWith("/.inuse") && !watch.contains(dir))
             stale.append(dir);
+    for (const QString &dir : std::as_const(stale))
+        m_entries.remove(dir);
     if (!stale.isEmpty())
         m_watcher.removePaths(stale);
     QStringList fresh;
@@ -478,6 +507,7 @@ QString Production::newProject(const QString &name, const QString &folder)
         emit message(tr("Couldn't make the project: %1").arg(error));
         return {};
     }
+    m_entries.remove(where);
     refresh();
     return path;
 }
@@ -502,6 +532,7 @@ QString Production::addProject(const QString &path)
         emit message(tr("Couldn't add %1: %2").arg(QFileInfo(path).fileName(), error));
         return {};
     }
+    m_entries.remove(m_folder);
     refresh();
     emit message(tr("Added %1 to the production").arg(QFileInfo(target).completeBaseName()));
     return target;
@@ -522,6 +553,7 @@ bool Production::removeProject(const QString &path)
         emit message(tr("Couldn't remove %1").arg(QFileInfo(path).fileName()));
         return false;
     }
+    m_entries.remove(QFileInfo(path).absolutePath());
     refresh();
     return true;
 }
@@ -538,6 +570,7 @@ bool Production::renameProject(const QString &path, const QString &name)
     const QString target = QDir(QFileInfo(path).absolutePath()).filePath(name.trimmed() + ".a1edit");
     if (QFileInfo::exists(target) || !QFile::rename(path, target))
         return false;
+    m_entries.remove(QFileInfo(path).absolutePath());
     refresh();
     return true;
 }
@@ -558,8 +591,20 @@ QString Production::newFolder(const QString &name, const QString &parent)
         emit message(tr("Couldn't make the folder %1").arg(rel));
         return {};
     }
+    m_entries.remove(QFileInfo(QDir(m_folder), rel).absolutePath());
     refresh();
     return rel;
+}
+
+void Production::unwatchTree(const QString &folder)
+{
+    // Windows keeps watched descendants open, blocking a parent rename.
+    const QString root = QDir(m_folder).filePath(folder);
+    const auto watched = m_watcher.directories();
+    for (const QString &path : watched)
+        if (path == root || path.startsWith(root + '/'))
+            m_watcher.removePath(path);
+    m_entries.clear();
 }
 
 bool Production::renameFolder(const QString &folder, const QString &name)
@@ -575,11 +620,13 @@ bool Production::renameFolder(const QString &folder, const QString &name)
     const QString target = (slash < 0 ? QString() : folder.left(slash + 1)) + clean;
     if (target == folder)
         return true;
-    if (QFileInfo::exists(QDir(m_folder).filePath(target)) || !QDir(m_folder).rename(folder, target)) {
+    unwatchTree(folder);
+    const bool renamed = !QFileInfo::exists(QDir(m_folder).filePath(target)) && QDir(m_folder).rename(folder, target);
+    refresh(); // Restore the watches even if the operation failed.
+    if (!renamed) {
         emit message(tr("Couldn't rename %1").arg(folder));
         return false;
     }
-    refresh();
     return true;
 }
 
@@ -593,10 +640,10 @@ bool Production::removeFolder(const QString &folder)
         emit message(tr("%1 isn't empty: move its projects out first.").arg(folder));
         return false;
     }
-    if (!QDir(QDir(m_folder).filePath(folder)).removeRecursively())
-        return false;
+    unwatchTree(folder);
+    const bool removed = QDir(QDir(m_folder).filePath(folder)).removeRecursively();
     refresh();
-    return true;
+    return removed;
 }
 
 QString Production::moveProject(const QString &path, const QString &folder)
@@ -625,6 +672,8 @@ QString Production::moveProject(const QString &path, const QString &folder)
     }
     QFile::remove(path);
     m_summaries.remove(path);
+    m_entries.remove(where);
+    m_entries.remove(QFileInfo(path).absolutePath());
     refresh();
     return target;
 }
