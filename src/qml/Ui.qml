@@ -94,6 +94,21 @@ QtObject {
         rest = decodeURIComponent(rest)
         return /^\/[A-Za-z]:/.test(rest) ? rest.slice(1) : rest
     }
+    // A playhead move changes the final numeric value in the sorted
+    // parameter JSON. Reuse the keys only if all earlier fields still match.
+    function readParam(text, before, param) {
+        if (param && param.animated && before) {
+            const marker = ',"value":'
+            const at = text.lastIndexOf(marker)
+            if (at >= 0 && before.lastIndexOf(marker) === at && text.slice(0, at) === before.slice(0, at)) {
+                const tail = text.slice(at + marker.length, -1)
+                const value = Number(tail)
+                if (tail !== "" && isFinite(value))
+                    return Object.assign({}, param, { value: value })
+            }
+        }
+        return JSON.parse(text)
+    }
     function shareClip(id, frame, previous) {
         const was = previous && previous.__parts
         const got = timeline.clipParts(id || 0, frame, was || [])
@@ -145,8 +160,11 @@ QtObject {
                     if (e === null)
                         e = Object.assign({}, o)
                     e.params = new Array(params)
-                    for (let j = 0; j < params; ++j)
-                        e.params[j] = layout && kept(k + 1 + j) ? o.params[j] : JSON.parse(texts[k + 1 + j])
+                    for (let j = 0; j < params; ++j) {
+                        const part = k + 1 + j
+                        e.params[j] = layout && kept(part) ? o.params[j]
+                                    : readParam(texts[part], layout && was[part], layout && o.params[j])
+                    }
                     e.strings = new Array(strings)
                     for (let j = 0; j < strings; ++j)
                         e.strings[j] = layout && kept(k + 1 + params + j) ? o.strings[j] : JSON.parse(texts[k + 1 + params + j])

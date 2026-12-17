@@ -2060,13 +2060,30 @@ QList<int> TimelineState::split(const QList<int> &ids, qint64 frame)
 {
     QList<int> created;
     QHash<int, int> links;
-    for (const int id : ids) {
-        const int index = rowOf(id);
-        if (index < 0)
+    // Resolve rows before appending. Each append changes the array size
+    // and used to invalidate rowOf() for the rest of a large selection.
+    QHash<int, int> crossing;
+    if (ids.size() > 8) {
+        for (int row = 0; row < clips.size(); ++row) {
+            const Clip &clip = clips.at(row);
+            if (clip.start < frame && frame < clip.end())
+                crossing.insert(clip.id, row);
+        }
+    }
+    QList<int> rows;
+    for (int id : ids) {
+        const int row = ids.size() > 8 ? crossing.value(id, -1) : indexOf(id);
+        if (row < 0)
             continue;
-        const Clip &clip = clips[index];
+        const Clip &clip = clips.at(row);
         if (editable(clip.track) && clip.start < frame && frame < clip.end())
-            created.append(splitClip(*this, index, frame, &links));
+            rows.append(row);
+    }
+    if (!rows.isEmpty()) {
+        clips.reserve(clips.size() + rows.size());
+        for (int row : std::as_const(rows))
+            if (frame < clips.at(row).end()) // repeated id
+                created.append(splitClip(*this, row, frame, &links));
     }
     return created;
 }
@@ -3111,6 +3128,48 @@ bool TimelineState::nearestTrackEdge(int track, qint64 frame, qint64 *edge, int 
     return true;
 }
 
+qint64 TimelineState::editOnTracks(qint64 frame, bool forward, const QVector<char> &targeted) const
+{
+    qint64 best = forward ? std::numeric_limits<qint64>::max() : -1;
+    if (const auto index = spans()) {
+        // Starts and ends are sorted independently, even for overlapping clips.
+        auto visit = [&](const auto &tracks, auto edge) {
+            for (int t = 0; t < targeted.size(); ++t) {
+                if (!targeted[t])
+                    continue;
+                const auto list = tracks.constFind(t);
+                if (list == tracks.constEnd())
+                    continue;
+                if (forward) {
+                    const auto it = std::ranges::upper_bound(*list, frame, {}, edge);
+                    if (it != list->end())
+                        best = qMin(best, (*it).*edge);
+                } else {
+                    const auto it = std::ranges::lower_bound(*list, frame, {}, edge);
+                    if (it != list->begin())
+                        best = qMax(best, (*(it - 1)).*edge);
+                }
+            }
+        };
+        visit(index->byStart, &SpanIndex::Span::start);
+        visit(index->byEnd, &SpanIndex::Span::end);
+    } else {
+        for (const Clip &clip : clips) {
+            if (!targeted.value(clip.track))
+                continue;
+            for (const qint64 edge : {clip.start, clip.end()}) {
+                if (forward && edge > frame)
+                    best = qMin(best, edge);
+                else if (!forward && edge < frame)
+                    best = qMax(best, edge);
+            }
+        }
+    }
+    if (forward)
+        return best == std::numeric_limits<qint64>::max() ? frame : best;
+    return best < 0 ? 0 : best;
+}
+
 qint64 TimelineState::nextEdit(qint64 frame) const
 {
     if (const auto index = spans()) {
@@ -3268,10 +3327,18 @@ QJsonObject TimelineState::toJson() const
     for (const Track &track : submixes)
         submixArray.append(trackJson(track));
     QJsonArray clipArray;
+    // Linked video and audio usually alternate. Reuse the serialized stack
+    // only for identical shared data, without comparing arbitrary variants.
+    struct SavedStack { const Clip *clip = nullptr; QJsonArray json; } saved[2];
     for (const Clip &clip : clips) {
-        QJsonArray effectArray;
-        for (const Effect &effect : clip.effects)
-            effectArray.append(effectToJson(effect));
+        auto &stack = saved[clip.video];
+        if (!stack.clip || !clip.effects.isSharedWith(stack.clip->effects)) {
+            stack.clip = &clip;
+            stack.json = {};
+            for (const Effect &effect : clip.effects)
+                stack.json.append(effectToJson(effect));
+        }
+        const auto &effectArray = stack.json;
         QJsonObject clipObject{
             {"id", clip.id}, {"kind", clip.kind}, {"path", clip.path}, {"sequenceId", clip.sequenceId},
             {"name", clip.name}, {"track", clip.track}, {"start", double(clip.start)},
@@ -3512,7 +3579,12 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
             if (send.target >= state.submixes.size())
                 send.target = -1;
     }
-    for (const QJsonValue value : json.value("clips").toArray()) {
+    const QJsonArray clipArray = json.value("clips").toArray();
+    state.clips.reserve(clipArray.size());
+    // Most adjacent cuts carry the same intrinsic effects. Keep just the
+    // last stack of each kind, scoped to this load and copied on write.
+    struct LoadedStack { QJsonArray json; QVector<Effect> effects; } loaded[2];
+    for (const QJsonValue value : clipArray) {
         const QJsonObject object = value.toObject();
         Clip clip;
         clip.id = object.value("id").toInt();
@@ -3562,8 +3634,16 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
             if (marker.isObject())
                 clip.markers.append(markerFromJson(marker.toObject()));
         if (object.contains("effects")) {
-            for (const QJsonValue effect : object.value("effects").toArray())
-                clip.effects.append(effectFromJson(effect.toObject()));
+            const QJsonArray effects = object.value("effects").toArray();
+            auto &stack = loaded[clip.video];
+            if (effects != stack.json) {
+                stack.json = effects;
+                stack.effects.clear();
+                stack.effects.reserve(effects.size());
+                for (const QJsonValue effect : effects)
+                    stack.effects.append(effectFromJson(effect.toObject()));
+            }
+            clip.effects = stack.effects;
         } else {
             // Version 1 projects kept Motion, Opacity and Volume as fields.
             addDefaultEffects(clip);
@@ -3581,7 +3661,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
             if (!clip.video)
                 clip.transInType = clip.transOutType = "crossfade";
         }
-        state.clips.append(clip);
+        state.clips.append(std::move(clip));
     }
     // Audio Invert, Channel Mixer and Echo were saved under the video
     // effects' type names; on audio they're the audio ones. (Master clip
@@ -3604,8 +3684,11 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
     };
     for (Clip &clip : state.clips)
         if (!clip.video)
-            for (Effect &e : clip.effects)
-                audioType(e, true);
+            for (int i = 0; i < clip.effects.size(); ++i) {
+                const QString &type = clip.effects.at(i).type;
+                if (type == QLatin1String("invert") || type == QLatin1String("channelMixer") || type == QLatin1String("echo"))
+                    audioType(clip.effects[i], true);
+            }
     for (Track &track : state.tracks)
         if (!track.video)
             for (Effect &e : track.effects)
@@ -3681,18 +3764,19 @@ void TimelineState::sanitize()
             const EffectDef *def = effects::find(e.type);
             return e.type.isEmpty() || (def && def->video != clip.video);
         });
-        const QStringList required = clip.video ? QStringList{"motion", "opacity"} : QStringList{"volume", "panner"};
+        static const QStringList videoRequired{"motion", "opacity"}, audioRequired{"volume", "panner"};
+        const auto &required = clip.video ? videoRequired : audioRequired;
         for (const QString &type : required)
-            if (!clip.effect(type))
+            if (!std::as_const(clip).effect(type))
                 clip.effects.append(effects::make(type));
-        if (clip.video && !clip.effect("timeRemap")) {
+        if (clip.video && !std::as_const(clip).effect("timeRemap")) {
             int at = 0;
             while (at < clip.effects.size() && clip.effects[at].type != "opacity")
                 ++at;
             clip.effects.insert(qMin(at + 1, int(clip.effects.size())), effects::make("timeRemap"));
         }
         // Channel Volume came later: older projects get it after Volume.
-        if (!clip.video && !clip.effect("channelGain")) {
+        if (!clip.video && !std::as_const(clip).effect("channelGain")) {
             int at = 0;
             while (at < clip.effects.size() && clip.effects[at].type != "volume")
                 ++at;
@@ -3700,7 +3784,7 @@ void TimelineState::sanitize()
         }
         if (clip.kind != "title")
             clip.effects.removeIf([](const Effect &e) { return effects::isLayer(e.type); });
-        if (clip.kind == "matte" && !clip.effect("matte"))
+        if (clip.kind == "matte" && !std::as_const(clip).effect("matte"))
             clip.effects.prepend(effects::make("matte"));
         maxLink = qMax(maxLink, clip.link);
     }

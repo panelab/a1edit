@@ -37,10 +37,8 @@ Item {
     property string tab: "video"
     property int poolRevision: 0
 
-    readonly property bool hasVideo: ids.some(id => timeline.clipIsVideo(id))
-    // The selection's ids are clips that exist; clipIsVideo is cheap where
-    // timeline.clip() converted every effect of every selected clip.
-    readonly property bool hasAudio: ids.some(id => !timeline.clipIsVideo(id))
+    readonly property bool hasVideo: timeline.firstSelectedVideo > 0
+    readonly property bool hasAudio: timeline.firstSelectedAudio > 0
     // A tab with nothing for the selection reads dim and can't be picked.
     function tabEnabled(t) {
         if (t === "video")

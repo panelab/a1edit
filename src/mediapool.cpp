@@ -285,6 +285,8 @@ void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64
     // announced once at the end: no rebuild of every view per file.
     const QList<MediaInfo> infos = probed && probed->size() == paths.size() ? *probed : probeAll(paths);
     beginResetModel();
+    m_items.reserve(infos.size());
+    m_rowCache.reserve(infos.size());
     for (int i = 0; i < infos.size(); ++i) {
         int row = rowOf(infos[i].path);
         if (row >= 0) {
@@ -402,18 +404,28 @@ void MediaPool::importWalked(const QString &path, const FolderWalk &walk, int bi
         emit message(tr("%1 has no media files.").arg(QFileInfo(path).fileName()));
     if (asSequence) {
         // Each numbered run goes into the bin its first still was headed for.
+        QSet<QString> grouped;
         for (const QString &item : imageseq::group(found)) {
             if (!imageseq::isPattern(item) || rowOf(item) >= 0 || m_inFlight.contains(item))
                 continue;
             const std::shared_ptr<const imageseq::Run> run = imageseq::scan(item);
+            if (!run || run->files.isEmpty())
+                continue;
             const int target = m_arrivingBin.value(run->files.first());
             for (const QString &file : run->files)
-                if (found.removeOne(file))
-                    m_arrivingBin.remove(file);
+                grouped.insert(file);
             found.append(item);
             if (target)
                 m_arrivingBin.insert(item, target);
         }
+        // Compact once even when the folder contains thousands of stills.
+        if (!grouped.isEmpty())
+            found.removeIf([&](const QString &file) {
+                if (!grouped.contains(file))
+                    return false;
+                m_arrivingBin.remove(file);
+                return true;
+            });
     }
     startProbes(found);
 }
@@ -517,10 +529,16 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
     // One QFileInfo per dropped path (each was statted three or four times).
     QVector<QFileInfo> dropped;
     dropped.reserve(pathsOrUrls.size());
+    QSet<QString> seen;
     for (const QVariant &value : pathsOrUrls) {
         const QString text = value.toString();
         const QUrl url = value.toUrl();
-        dropped.append(QFileInfo(url.isLocalFile() ? url.toLocalFile() : text.startsWith("file:") ? QUrl(text).toLocalFile() : text));
+        const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : text.startsWith("file:") ? QUrl(text).toLocalFile() : text);
+        const QString path = info.absoluteFilePath();
+        if (path.isEmpty() || seen.contains(path) || rowOf(path) >= 0 || m_inFlight.contains(path))
+            continue;
+        seen.insert(path);
+        dropped.append(info);
     }
     // Image Sequence: every dropped still's run, each folder listed once
     // (a listing and a regex pass over it per still made 500 stills slow).
@@ -549,6 +567,7 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
                                  .arg(QFileInfo(path).fileName()));
                 continue;
             }
+            m_inFlight.insert(path);
             // The folder tree is walked on a worker (a drive's worth of
             // folders froze the window); its bins and probes follow there.
             ++m_pending;
@@ -561,6 +580,7 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
                         return;
                     --self->m_pending;
                     self->importWalked(path, walk, bin, asSequence);
+                    self->m_inFlight.remove(path);
                     if (self->m_pending <= 0)
                         self->flushArrived(); // says pendingChanged
                     else
@@ -619,6 +639,8 @@ void MediaPool::importFiles(const QVariantList &pathsOrUrls, int bin, int sequen
 void MediaPool::startProbes(const QStringList &paths)
 {
     for (const QString &path : paths) {
+        if (m_inFlight.contains(path))
+            continue;
         m_inFlight.insert(path);
         ++m_pending;
         QPointer<MediaPool> self(this);
@@ -648,9 +670,9 @@ void MediaPool::startProbes(const QStringList &paths)
 // of an import goes in at once, so pending() reaching 0 means it's all in.
 void MediaPool::arrive(const MediaInfo &info)
 {
-    m_inFlight.remove(info.path);
     --m_pending;
     if (!info.valid) {
+        m_inFlight.remove(info.path);
         m_arrivingBin.remove(info.path);
         emit message(info.error);
     } else {
@@ -675,9 +697,10 @@ void MediaPool::flushArrived()
     if (m_arriveTimer)
         m_arriveTimer->stop();
     const QVector<MediaInfo> arrived = std::exchange(m_arrived, {});
-    emit pendingChanged();
-    if (arrived.isEmpty())
+    if (arrived.isEmpty()) {
+        emit pendingChanged();
         return;
+    }
     QStringList paths;
     QVector<MediaInfo> fresh;
     for (const MediaInfo &info : arrived) {
@@ -708,6 +731,11 @@ void MediaPool::flushArrived()
     for (auto it = byBin.cbegin(); it != byBin.cend(); ++it)
         moveToBin(it.value(), it.key());
     emit edited();
+    // Keep successful probes reserved until the rows are visible. A drop
+    // during the batching delay must not queue another copy.
+    for (const QString &path : std::as_const(paths))
+        m_inFlight.remove(path);
+    emit pendingChanged();
     emit imported(paths);
 }
 

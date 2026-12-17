@@ -148,7 +148,7 @@ public:
     qint64 position() const { return m_position; }
     bool playing() const { return m_playing; }
     double rate() const { return m_playing ? m_rate : 0; }
-    qint64 duration() const { return m_state.duration(); }
+    qint64 duration() const { return m_duration; }
     double fps() const { return m_state.fps(); }
     int frameWidth() const { return m_state.width; }
     int frameHeight() const { return m_state.height; }
@@ -377,6 +377,7 @@ public:
 
 private:
     qint64 lastFrame() const;
+    qint64 boundedPosition(qint64 frame) const;
     bool m_returnToStart = true;
     double m_audioOffset = 0;
     qint64 m_timecodeStart = 0;
@@ -433,6 +434,7 @@ private:
 
     // GUI thread only.
     TimelineState m_state;
+    qint64 m_duration = 0; // immutable between setScene calls
     SequenceSet m_scene;
     RenderOptions m_options;
     QVector<float> m_trackLevels;

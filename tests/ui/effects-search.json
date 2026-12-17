@@ -1,5 +1,7 @@
 [
  { "check": "effectsPanel.matches({ name: 'Wonder Glow', aliases: ['Bloom'] }) === true", "note": "the panel's search is reachable" },
+ { "eval": "effectsPanel.filter = 'zzqxzzyy123456789'" },
+ { "check": "effectsPanel.rows.length === 0", "note": "no empty folders hide the no-results message" },
  { "eval": "effectsPanel.filter = 'bloom'" },
  { "check": "effectsPanel.rows.filter(r => !r.folder).map(r => r.name).indexOf('Wonder Glow') >= 0 && effectsPanel.rows.filter(r => !r.folder).map(r => r.name).indexOf('Glow') >= 0", "note": "a synonym (Bloom) finds the glows" },
  { "eval": "effectsPanel.filter = 'chromatic aberation'" },

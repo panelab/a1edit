@@ -252,22 +252,31 @@ Item {
             return false
         return text.split(/[^a-z0-9]+/).some(t => near(word, t) || (t.length > word.length && near(word, t.substring(0, word.length))))
     }
-    function exactMatch(item) {
-        const name = item.name.toLowerCase()
-        return name.indexOf(filter) >= 0 || (item.aliases || []).some(a => a.toLowerCase().indexOf(filter) >= 0)
+    // Category paths and localized synonyms only change with the catalog.
+    function searchNames(item) {
+        return [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase()))
+    }
+    readonly property var searchCatalog: shownCatalog.map(item => ({
+        item: item, names: searchNames(item), path: item.category.split("/")
+    }))
+    function exactMatch(names) {
+        return names.some(name => name.includes(filter))
     }
     // Typos are forgiven only when nothing matches as typed, so a search
     // that finds something never fills up with near misses.
-    readonly property bool fuzzy: filter !== "" && !catalog.some(i => exactMatch(i))
-    function matches(item) {
+    readonly property bool fuzzy: filter !== "" && !searchCatalog.some(entry => exactMatch(entry.names))
+    function matches(item, names) {
         if (badgeFilter && !hasBadges(item))
             return false
-        if (filter === "" || exactMatch(item))
+        if (filter === "")
+            return true
+        names = names || searchNames(item)
+        if (exactMatch(names))
             return true
         if (!fuzzy)
             return false
         // Every word somewhere in the name or a synonym, typos allowed.
-        const text = [item.name.toLowerCase()].concat((item.aliases || []).map(a => a.toLowerCase())).join(" ")
+        const text = names.join(" ")
         return filterWords.every(w => wordMatches(w, text))
     }
     // The Accelerated, 32-bit and YUV filters (the buttons by the search):
@@ -284,13 +293,14 @@ Item {
     // Flattened tree rows: folders then their items.
     readonly property var rows: {
         const groups = {}
-        for (const item of shownCatalog) {
-            const parts = item.category.split("/")
+        for (const entry of searchCatalog) {
+            if (!matches(entry.item, entry.names))
+                continue
+            const parts = entry.path
             const top = parts[0], sub = parts[1] || ""
             groups[top] = groups[top] || {}
             groups[top][sub] = groups[top][sub] || []
-            if (matches(item))
-                groups[top][sub].push(item)
+            groups[top][sub].push(entry)
         }
         const list = []
         // Presets first, as Premiere lists them.
@@ -344,8 +354,6 @@ Item {
             if (!groups[top])
                 continue
             // A badge filter opens every folder with a match, as a search does.
-            if (badgeFilter && !Object.keys(groups[top]).some(sub => groups[top][sub].length > 0))
-                continue
             list.push({ folder: true, name: panel.topNames[top] || top, depth: 0, key: top })
             if (!openFolders[top] && filter === "" && !badgeFilter)
                 continue
@@ -361,12 +369,14 @@ Item {
                     continue
                 // Deeper folders (Plugins > LADSPA > maker) nest further.
                 const nest = (prefix, depth, entries) => {
-                    const leaves = entries.filter(e => e.category.split("/").length <= depth)
+                    const leaves = []
                     const deeper = {}
                     for (const e of entries) {
-                        const parts = e.category.split("/")
+                        const parts = e.path
                         if (parts.length > depth)
                             (deeper[parts[depth]] = deeper[parts[depth]] || []).push(e)
+                        else
+                            leaves.push(e.item)
                     }
                     for (const name of Object.keys(deeper).sort()) {
                         const k = prefix + "/" + name
@@ -437,8 +447,9 @@ Item {
         spacing: 6
         RowLayout {
             Layout.fillWidth: true
-            PTextField {
+            PSearchField {
                 id: effectSearch
+                objectName: "effectSearch"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search effects and presets")
                 // Coalesce rapid typing while keeping clear/Enter/Down instant (#119).
@@ -467,7 +478,9 @@ Item {
                         effectsList.forceActiveFocus()
                     }
                 }
-                Keys.onReturnPressed: {
+                Keys.onReturnPressed: applyFirst()
+                Keys.onEnterPressed: applyFirst()
+                function applyFirst() {
                     flushSearch()
                     const top = panel.rows.find(r => !r.folder)
                     if (top)
@@ -566,6 +579,17 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: panel.rows
+            Text {
+                visible: effectsList.count === 0 && panel.filter !== ""
+                parent: effectsList
+                anchors.centerIn: parent
+                width: Math.max(0, parent.width - 16)
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: qsTr("No matching effects or presets")
+                color: Style.textDim
+                font.pixelSize: Style.body
+            }
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             delegate: Rectangle {

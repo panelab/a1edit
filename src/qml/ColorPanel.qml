@@ -47,10 +47,7 @@ Rectangle {
             return lastClipTarget
         timeline.historyIndex
         program.position
-        for (const id of timeline.selection)
-            if (timeline.clipIsVideo(id))
-                return id
-        return timeline.topVideoClipAt(program.position)
+        return timeline.firstSelectedVideo || timeline.topVideoClipAt(program.position)
     }
     property int lastClipTarget: 0
     // The Custom Group shown: picked from its menu, else the first one the
@@ -926,7 +923,7 @@ Rectangle {
         PMenuItem {
             objectName: "colorGroupNew"
             text: qsTr("New Custom Group from Selection")
-            enabled: timeline.selection.length > 0 || panel.clipTargetId > 0
+            enabled: timeline.selectionCount > 0 || panel.clipTargetId > 0
             onTriggered: {
                 const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
                 const g = timeline.addColorGroup("", ids.length ? ids : [panel.clipTargetId])
@@ -936,12 +933,12 @@ Rectangle {
         }
         PMenuItem {
             text: qsTr("Add Selection to %1").arg(panel.groupName)
-            enabled: panel.shownGroup > 0 && timeline.selection.length > 0
+            enabled: panel.shownGroup > 0 && timeline.selectionCount > 0
             onTriggered: timeline.addToColorGroups([panel.shownGroup], timeline.selection)
         }
         PMenuItem {
             text: qsTr("Remove Selection from %1").arg(panel.groupName)
-            enabled: panel.shownGroup > 0 && timeline.selection.length > 0
+            enabled: panel.shownGroup > 0 && timeline.selectionCount > 0
             onTriggered: timeline.removeFromColorGroup(panel.shownGroup, timeline.selection)
         }
         PMenuItem {

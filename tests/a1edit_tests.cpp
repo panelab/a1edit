@@ -147,6 +147,11 @@
 #include "timelinestate.h"
 #include "transitions.h"
 #include "fx_modern.h"
+
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX) && __has_include(<vulkan/vulkan.h>)
+#define A1EDIT_TEST_VULKAN 1
+#endif
+
 namespace particlesref {
 // The Particles drawer before A1 82 (tests/particles_reference.cpp).
 QImage drawParticles(const Effect &effect, const layerfx::Context &context, QSize pixels);
@@ -378,7 +383,7 @@ private:
     QString m_tone;
     QString m_noise;
     // gpuPicture()'s device, made the first time it's asked for.
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
     std::unique_ptr<QVulkanInstance> m_vulkan;
 #endif
     std::unique_ptr<QRhi> m_rhi;
@@ -1108,6 +1113,331 @@ private slots:
         QVERIFY(state.lift(30, 60, true));
         QCOMPARE(state.duration(), 60);
         QCOMPARE(onTrack(state, 0, 45)->in, 60);
+    }
+
+    void repeatedDropsImportOneFile()
+    {
+        QTemporaryDir dir;
+        QImage image(16, 12, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        const QString file = dir.filePath("one.png");
+        QVERIFY(image.save(file));
+        MediaPool pool;
+        QSignalSpy imports(&pool, &MediaPool::imported);
+        pool.importFiles({file, QUrl::fromLocalFile(file), file}, 0, 0);
+        QCOMPARE(pool.pending(), 1);
+        pool.importFiles({file}, 0, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(pool.pending(), 0, 5000);
+        QCOMPARE(pool.rowCount(), 1);
+        QCOMPARE(imports.size(), 1);
+        QCOMPARE(imports.first().first().toStringList(), QStringList{file});
+    }
+
+    void maskFeatherMatchesClampedBoxes()
+    {
+        for (QSize size : {QSize(1, 17), QSize(81, 3), QSize(129, 87), QSize(333, 161)}) {
+            const QRectF box(-3, -2, size.width() * 0.6 + 3, size.height() * 0.75 + 2);
+            auto mask = [&](double feather) {
+                return maskshape::coverage(maskshape::Ellipse, box, 13, 0, feather, {}, size, size);
+            };
+            QImage reference = mask(0);
+            const int radius = 5;
+            for (int pass = 0; pass < 6; ++pass) {
+                const QImage src = reference;
+                for (int y = 0; y < size.height(); ++y) {
+                    uchar *out = reference.scanLine(y);
+                    for (int x = 0; x < size.width(); ++x) {
+                        int sum = 0;
+                        for (int k = -radius; k <= radius; ++k)
+                            sum += src.constScanLine(qBound(0, y + (pass % 2 ? k : 0), size.height() - 1))
+                                      [qBound(0, x + (pass % 2 ? 0 : k), size.width() - 1)];
+                        out[x] = uchar(sum / (2 * radius + 1));
+                    }
+                }
+            }
+            QCOMPARE(mask(radius * 1.7), reference);
+        }
+    }
+
+    void sortedKeyEdits()
+    {
+        Param p;
+        p.setKey(10, 60, 4);
+        p.setKey(0, 0, 2);
+        QVERIFY(p.setSpatial(0, 3));
+        p.setKey(5, 30);
+        QCOMPARE(p.keys.at(1).interpolation, 2);
+        QCOMPARE(p.keys.at(1).spatialOut, 10.0);
+        QCOMPARE(p.keys.at(1).spatialIn, -10.0);
+        p.setKey(5.5, 33);
+        p.setKey(5.25, 31); // First match wins when both neighbours qualify.
+        QCOMPARE(p.keys.size(), 4);
+        QCOMPARE(p.keys.at(1).value, 31.0);
+        QCOMPARE(p.keys.at(2).value, 33.0);
+        const auto before = p.keys;
+        QVERIFY(p.moveKey(10, 5.25, 42));
+        QCOMPARE(p.keys.size(), 2);
+        QCOMPARE(p.keys.last().time, 5.25);
+        QCOMPARE(p.keys.last().interpolation, 4);
+        QCOMPARE(before.last().time, 10.0);
+        p.setKey(-1, -1);
+        QCOMPARE(p.keys.first().time, -1.0);
+        QVERIFY(p.moveKey(-1, 20, 5));
+        QCOMPARE(p.keys.last().time, 20.0);
+    }
+
+    void benchEditingTools()
+    {
+        if (!qEnvironmentVariableIsSet("A1EDIT_TOOLS_BENCH"))
+            QSKIP("Set A1EDIT_TOOLS_BENCH to time editing tools");
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        QList<int> ids;
+        for (int i = 0; i < 4000; ++i) {
+            Clip clip;
+            clip.id = ++state.nextId;
+            clip.video = i % 2 == 0;
+            clip.track = clip.video ? 0 : 1;
+            clip.start = (i / 2) * 60;
+            clip.duration = 60;
+            clip.effects = {effects::make(clip.video ? "opacity" : "volume")};
+            ids.append(clip.id);
+            state.clips.append(clip);
+        }
+        ++state.nextId;
+        Timeline tl;
+        tl.reset(state);
+        auto measure = [](const char *name, int count, auto work) {
+            work(0);
+            QElapsedTimer timer;
+            timer.start();
+            qint64 checksum = 0;
+            for (int i = 0; i < count; ++i)
+                checksum += work(i);
+            qInfo() << name << timer.nsecsElapsed() / (1000.0 * count) << "us/call, checksum" << checksum;
+        };
+        measure("record 4096 keys", 3, [](int) {
+            Param curve;
+            for (int i = 0; i < 4096; ++i)
+                curve.setKey(i, i % 100);
+            return curve.keys.size();
+        });
+        measure("razor selection", 25, [&](int) { auto next = state; return next.split(ids, 30).size(); });
+        measure("empty cut", 100, [&](int i) { return tl.splitAt(60 * (i + 1), true); });
+        measure("audio gain", 30, [&](int i) { return tl.setAudioLevel({ids.last()}, i % 2 ? -4 : -6, false); });
+        const int id = ids.at(ids.size() - 2);
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(tl.addEffect({id}, "blur"));
+        measure("static properties", 1000, [&](int i) { return tl.propertiesKey({id}, i).size(); });
+        measure("static effects", 1000, [&](int i) { return tl.clipParts(id, i, {}).size(); });
+        const QSize size(1280, 720);
+        measure("mask feather", 60, [&](int i) {
+            const auto image = maskshape::coverage(maskshape::Ellipse, QRectF(90, 25, 990, 630), i, 0, 25, {}, size, size);
+            return image.constScanLine(200)[200];
+        });
+    }
+
+    void viewportChangesMatchFullScan()
+    {
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 2049; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.start = (i / 128) * 1800 + (127 - i % 128) * 12;
+            clip.duration = i == 5 ? 9000 : i % 15 + 1;
+            state.clips.append(clip);
+        }
+        Timeline tl;
+        tl.reset(state);
+        QSet<int> notified;
+        connect(&tl, &Timeline::dataChanged, &tl, [&](const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) {
+            if (roles.contains(Timeline::InViewRole))
+                for (int row = first.row(); row <= last.row(); ++row)
+                    notified.insert(row);
+        });
+        Timeline::ViewRange previous;
+        for (int i = 0; i < 50; ++i) {
+            const double at = (i * 3677) % 29000;
+            Timeline::ViewRange view{at, at + 160, i % 2 ? 50.5 : 1.0, double(i % 5)};
+            notified.clear();
+            tl.setViewRange(view.from, view.to, view.minFrames, view.wideFrames);
+            QSet<int> changed, visible, actual;
+            for (int row = 0; row < state.clips.size(); ++row) {
+                const auto &clip = state.clips.at(row);
+                if (previous.contains(clip) != view.contains(clip))
+                    changed.insert(row);
+                if (view.contains(clip))
+                    visible.insert(clip.id);
+            }
+            QCOMPARE(notified, changed);
+            auto *model = tl.visibleClips();
+            for (int slot = 0; slot < model->rowCount(); ++slot) {
+                const auto index = model->index(slot, 0);
+                if (model->data(index, Timeline::InViewRole).toBool())
+                    actual.insert(model->data(index, Timeline::IdRole).toInt());
+            }
+            QCOMPARE(actual, visible);
+            previous = view;
+        }
+    }
+
+    void sparseSelectionFollowsGroupsLinksAndReset()
+    {
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 1000; ++i) {
+            Clip c;
+            c.id = 1000 - i;
+            c.start = i * 12;
+            c.duration = 10;
+            c.video = i % 2 == 0;
+            c.track = c.video ? 0 : 1;
+            c.link = 1 + i / 2;
+            c.group = i == 7 || i == 10 ? 1 : 0;
+            state.clips.append(c);
+        }
+        Timeline tl;
+        tl.reset(state);
+        tl.setLinkedSelection(true);
+        for (int i = 0; i < 12; ++i) {
+            tl.selectIds({994, 994, 2000});
+            QCOMPARE(tl.selection(), QVariantList({994, 993, 990}));
+            QCOMPARE(tl.firstSelectedVideo(), 994);
+            QCOMPARE(tl.firstSelectedAudio(), 993);
+            tl.clearSelection();
+            QVERIFY(tl.selection().isEmpty());
+        }
+        state.clips[7].group = 0;
+        state.clips.swapItemsAt(6, 7);
+        tl.reset(state);
+        tl.select(994, false);
+        QCOMPARE(tl.selection(), QVariantList({993, 994}));
+        tl.setLinkedSelection(false);
+        tl.select(994, false);
+        QCOMPARE(tl.selection(), QVariantList{QVariant(994)});
+    }
+
+    void exportPreviewOnlyPublishesTheLatestRequest()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg unavailable");
+        Exporter exporter;
+        QSignalSpy ready(&exporter, &Exporter::previewReady);
+        QSignalSpy failed(&exporter, &Exporter::previewFailed);
+        exporter.renderPreview(0, {});
+        QCOMPARE(failed.size(), 1);
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false);
+        exporter.setScene(single(state));
+        for (int i = 0; i < 10; ++i)
+            exporter.renderPreview(i, {});
+        exporter.cancelPreview();
+        exporter.renderPreview(qRound(1.5 * state.fps()), {});
+        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 12000);
+        const QImage picture(ready.first().first().toUrl().toLocalFile());
+        QVERIFY(!picture.isNull());
+        const QColor center(picture.pixel(picture.width() / 2, picture.height() / 2));
+        QVERIFY(center.green() > 80 && center.red() < 40);
+        QCOMPARE(failed.size(), 1);
+    }
+
+    void exportRepeatedSequenceFrames()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg unavailable");
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false);
+        Exporter::Settings settings;
+        settings.width = 640;
+        settings.height = 360;
+        settings.fpsNum = 2 * state.fpsNum;
+        settings.fpsDen = state.fpsDen;
+        const int cut = qRound(state.fps());
+        for (bool preferGpu : {true, false}) {
+            QString error, renderer;
+            const QString path = m_media.filePath(preferGpu ? "repeat-gpu.mp4" : "repeat-cpu.mp4");
+            QElapsedTimer timer;
+            timer.start();
+            QVERIFY2(Exporter::run(single(state), 0, 2 * cut, path, "h264", [](double) { return true; }, &error, preferGpu, {}, &renderer, settings),
+                     qPrintable(error));
+            qInfo() << "double rate export" << renderer << timer.elapsed() << "ms";
+            VideoDecoder decoder(path, false);
+            for (int i : {0, 1, 2 * cut - 1, 2 * cut, 2 * cut + 1, 4 * cut - 1}) {
+                const QImage image = decoder.frameAt(qRound64(i * 500000.0 / state.fps()));
+                QVERIFY(!image.isNull());
+                const QColor center(image.pixel(320, 180));
+                QVERIFY(i < 2 * cut ? center.red() > 150 : center.green() > 80);
+            }
+        }
+    }
+
+    void compositorPlansFollowEditsAndFrameRate()
+    {
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        state.fpsNum = 30;
+        state.fpsDen = 1;
+        Compositor compositor;
+        // Storage order differs from drawing order. The long clip stays
+        // visible past the ends of the two shorter clips inside it.
+        for (const auto &[start, duration] : {std::pair{80, 10}, {0, 150}, {20, 10}}) {
+            Clip clip;
+            clip.id = int(state.clips.size()) + 1;
+            clip.kind = "black";
+            clip.track = 0;
+            clip.start = start;
+            clip.duration = duration;
+            state.clips.append(clip);
+        }
+        for (int f : {0, 20, 29, 30, 80, 90, 149, 150, 21}) {
+            int active = 0;
+            for (const Clip &clip : std::as_const(state.clips))
+                active += clip.start <= f && f < clip.end();
+            QCOMPARE(compositor.layers(state, f, 1).layers.size(), active);
+        }
+        state.clips[1].duration = 15;
+        QCOMPARE(compositor.layers(state, 16, 1).layers.size(), 0);
+        state.tracks[0].hidden = true;
+        QCOMPARE(compositor.layers(state, 20, 1).layers.size(), 0);
+
+        Clip tone;
+        tone.id = 4;
+        tone.kind = "bars";
+        tone.track = 1;
+        tone.video = false;
+        tone.start = 120;
+        tone.duration = 30;
+        state.clips.append(tone);
+        auto audible = [&](int second) {
+            float block[512]{};
+            compositor.mixAudio(state, qint64(second) * state.sampleRate(), 256, block);
+            return std::any_of(std::begin(block), std::end(block), [](float value) { return std::abs(value) > 0.001f; });
+        };
+        QVERIFY(audible(4));
+        state.fpsNum = 60;
+        QVERIFY(audible(2));
+        QVERIFY(!audible(4));
+    }
+
+    void repeatedEffectStacksRemainIndependent()
+    {
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 4; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.track = 0;
+            clip.kind = "black";
+            clip.start = 30 * i;
+            clip.duration = 30;
+            clip.effects.append(effects::make("opacity"));
+            clip.effects[0].params["opacity"].value = i == 2 ? 20 : 70;
+            state.clips.append(clip);
+        }
+        TimelineState loaded = TimelineState::fromJson(state.toJson());
+        QCOMPARE(loaded.clips.size(), 4);
+        loaded.clips[0].effect("opacity")->params["opacity"].value = 35;
+        const TimelineState saved = TimelineState::fromJson(loaded.toJson());
+        QCOMPARE(saved.clips.size(), 4);
+        const int expected[] = {35, 70, 20, 70};
+        for (int i = 0; i < 4; ++i)
+            QCOMPARE(saved.clips[i].param("opacity", "opacity", 0, -1), expected[i]);
     }
 
     void transitionsBlendAcrossTheCut()
@@ -15575,7 +15905,7 @@ private slots:
         ScopeSource::instance()->deliver(pqFrame, QRectF(0, 0, 1, 1), 0);
         QTRY_COMPARE(ScopeSource::instance()->transfer(), 0);
 
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         if (QGuiApplication::platformName() == "offscreen")
             QSKIP("the working copy needs the GPU (Vulkan under a window system)");
         QVulkanInstance vulkan;
@@ -16796,7 +17126,7 @@ private slots:
     // only (the offscreen platform has none). Null when there's no GPU.
     QImage gpuPicture(const FrameLayers &frame, QSize size)
     {
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         if (QGuiApplication::platformName() == "offscreen")
             return {};
         if (!m_vulkan) {
@@ -16844,15 +17174,28 @@ private slots:
     // hover) finds its 4K video planes, its title and its drawn mask already
     // on the GPU instead of converting and uploading them again, and a
     // title that changes every frame doesn't keep textures piling up. Metal,
-    // headless, on macOS; skipped elsewhere. A1EDIT_GPU_BENCH=1 prints the
+    // Direct3D 11 or Vulkan, when available. A1EDIT_GPU_BENCH=1 prints the
     // per-redraw time.
     void gpuUploadsKeptAcrossRedraws()
     {
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(A1EDIT_TEST_VULKAN)
 #if defined(Q_OS_MACOS)
         QRhiMetalInitParams params;
         std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Metal, &params));
+#elif defined(Q_OS_WIN)
+        QRhiD3D11InitParams params;
+        std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::D3D11, &params));
+#else
+        QVulkanInstance instance;
+        instance.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+        if (!instance.create())
+            QSKIP("Vulkan unavailable");
+        QRhiVulkanInitParams params;
+        params.inst = &instance;
+        std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Vulkan, &params));
+#endif
         if (!rhi)
-            QSKIP("no Metal device");
+            QSKIP("No GPU device");
         GpuRenderer gpu(rhi.get());
         QVERIFY2(gpu.isValid(), qPrintable(gpu.error()));
         const QString clip = m_media.filePath("uhd.mp4");
@@ -16982,7 +17325,7 @@ private slots:
         }
         QVERIFY2(gpu.pooledTextures() <= before + 4, qPrintable(QString::number(gpu.pooledTextures())));
 #else
-        QSKIP("headless Metal only");
+        QSKIP("Unsupported graphics backend");
 #endif
     }
 
@@ -19062,12 +19405,12 @@ private slots:
 
         // The GPU, offscreen, when there is one: Vulkan under a window
         // system (the offscreen platform has none, so only the CPU is checked).
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         std::unique_ptr<QVulkanInstance> vulkan;
 #endif
         std::unique_ptr<QRhi> rhi;
         std::unique_ptr<GpuRenderer> gpu;
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         if (QGuiApplication::platformName() != "offscreen") {
             vulkan = std::make_unique<QVulkanInstance>();
             vulkan->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
@@ -19820,11 +20163,11 @@ private slots:
         QVERIFY(changed(everywhere, 185, 40) && changed(everywhere, 57, 22));
 
         // The GPU, offscreen, when there is one (as videoTransitionsOnBothRenderers).
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         std::unique_ptr<QVulkanInstance> vulkan;
 #endif
         std::unique_ptr<QRhi> rhi;
-#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+#if defined(A1EDIT_TEST_VULKAN)
         if (QGuiApplication::platformName() != "offscreen") {
             vulkan = std::make_unique<QVulkanInstance>();
             vulkan->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
@@ -32260,6 +32603,143 @@ private slots:
         timeline.undoStack()->undo();
         QVERIFY(!pool.viewState("guides:program").isValid() || pool.viewState("guides:program").toList().isEmpty());
     }
+    // A1EDIT_NAV_BENCH=10000 a1edit_tests benchTimelineNavigation
+    // Measures GUI dispatch only. Decoding and presentation are asynchronous.
+    void benchTimelineNavigation()
+    {
+        const int count = qEnvironmentVariableIntValue("A1EDIT_NAV_BENCH");
+        if (count < 32)
+            QSKIP("Set A1EDIT_NAV_BENCH to the number of clips (at least 32)");
+        TimelineState state = TimelineState::makeDefault(3, 3);
+        state.clips.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            Clip c;
+            c.id = i + 1;
+            c.track = i % 6;
+            c.video = c.track < 3;
+            c.link = i / 2 + 1;
+            c.enabled = false;
+            c.start = 30LL * (i / 6) + c.track;
+            c.duration = 24;
+            state.clips.append(c);
+        }
+        MediaPool pool;
+        Timeline timeline(&pool);
+        timeline.reset(state);
+        Player player;
+        player.setScrubAudio(false);
+        player.setScene(timeline.scene());
+        const qint64 length = player.duration();
+        QCOMPARE(length, state.duration());
+        auto measure = [&](const char *name, auto operation) {
+            qint64 sum = 0;
+            for (int i = 0; i < 16; ++i)
+                operation(i);
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 5000; ++i)
+                sum += operation((i * 17) % length);
+            const auto ns = timer.nsecsElapsed();
+            qInfo() << name << count << "clips," << ns / 5000.0 << "ns/call, checksum" << sum;
+        };
+        measure("targeted edit", [&](qint64 f) { return timeline.nextTargetedEdit(f, true); });
+        measure("viewport", [&](qint64 f) {
+            timeline.setViewRange(f, f + 120, 1, 0);
+            return timeline.visibleClips()->rowCount();
+        });
+        measure("linked selection", [&](qint64 f) {
+            timeline.select(int(f % count) + 1, false);
+            return timeline.firstSelectedVideo() + timeline.firstSelectedAudio() + timeline.selection().size();
+        });
+        measure("scrub", [&](qint64 f) { player.scrub(f); return player.position(); });
+        measure("repeat scrub", [&](qint64) { player.scrub(17); return player.position(); });
+    }
+
+    void scrubSuppressesDuplicatesAndTracksSceneBounds()
+    {
+        Player player;
+        player.setScrubAudio(false);
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        Clip clip;
+        clip.id = 1;
+        clip.duration = 90;
+        clip.enabled = false;
+        state.clips.append(clip);
+        player.setState(state);
+        QCOMPARE(player.duration(), 90);
+        QSignalSpy positions(&player, &Player::positionChanged);
+        QSignalSpy durations(&player, &Player::durationChanged);
+        player.scrub(50);
+        player.scrub(50);
+        QCOMPARE(positions.size(), 1);
+        player.preview(12);
+        player.preview(12);
+        QTRY_COMPARE(player.shownFrame(), 12);
+        player.scrub(50);
+        QTRY_COMPARE(player.shownFrame(), 50);
+        player.scrub(150);
+        positions.clear();
+        player.scrub(151);
+        QCOMPARE(positions.size(), 0);
+        QCOMPARE(player.position(), 90);
+        state.inPoint = 1;
+        player.setState(state);
+        QCOMPARE(durations.size(), 0);
+        state.clips[0].duration = 30;
+        player.setState(state);
+        QCOMPARE(durations.size(), 1);
+        QCOMPARE(player.position(), 30);
+        QCOMPARE(player.duration(), 30);
+        player.setAllowPastEnd(true);
+        player.scrub(75);
+        QCOMPARE(player.position(), 75);
+        state.clips.clear();
+        player.setState(state);
+        QCOMPARE(player.duration(), 0);
+        QCOMPARE(player.position(), 75);
+    }
+
+    void targetedNavigationMatchesScans()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(3, 3);
+        for (int i = 0; i < 96; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.track = i % 6;
+            clip.video = clip.track < 3;
+            clip.start = (i * 37) % 300;
+            clip.duration = 5 + i % 31;
+            state.clips.append(clip);
+        }
+        timeline.reset(state);
+        auto check = [&] {
+            const auto targets = timeline.targetedTracks();
+            for (qint64 f = 0; f <= 340; ++f) {
+                qint64 prev = 0, next = f;
+                for (const Clip &clip : std::as_const(state.clips)) {
+                    if (!targets.isEmpty() && !targets.contains(clip.track))
+                        continue;
+                    for (qint64 edge : {clip.start, clip.end()}) {
+                        if (edge < f)
+                            prev = qMax(prev, edge);
+                        if (edge > f && (next == f || edge < next))
+                            next = edge;
+                    }
+                }
+                QCOMPARE(timeline.nextTargetedEdit(f, true), next);
+                QCOMPARE(timeline.nextTargetedEdit(f, false), prev);
+            }
+        };
+        check();
+        timeline.setTrackTargeted(2, true);
+        timeline.setTargeted(false, false);
+        check();
+        timeline.setTargeted(true, false);
+        check();
+    }
+
     // The span index answers as the scans did, and an edit in place makes
     // it stale (never wrong).
     void auditA_spanIndexMatchesScans()
@@ -33293,6 +33773,72 @@ private slots:
         qInfo("BENCH paramGraph (500 keys, 1000 samples): old=%.1f us, fast=%.1f us (%.1fx faster)",
               oldNs / 1e3, fastNs / 1e3, double(oldNs) / std::max<qint64>(1, fastNs));
         QVERIFY(fastNs * 5 < oldNs);
+    }
+
+    // A 2,000-clip sequence keeps only the clips in view as items, adds and
+    // undoes a track quickly, and answers selection questions without copying it.
+    void timelineVisibleSlotsAndSelectionSummary()
+    {
+        Timeline tl;
+        TimelineState st = TimelineState::makeDefault(8, 8);
+        st.clips.reserve(2000);
+        int id = 1;
+        for (int tr = 0; tr < 8; ++tr) {
+            for (int k = 0; k < 125; ++k) {
+                Clip v;
+                v.id = id++;
+                v.video = true;
+                v.track = tr;
+                v.start = k * 90;
+                v.duration = 80;
+                v.name = "V";
+                v.path = "/tmp/a.mp4";
+                v.effects = {effects::make("motion"), effects::make("opacity")};
+                Clip a = v;
+                a.id = id++;
+                a.video = false;
+                a.track = 8 + tr;
+                a.name = "A";
+                a.effects = {effects::make("volume")};
+                st.clips.append(v);
+                st.clips.append(a);
+            }
+        }
+        st.nextId = id;
+        tl.reset(st);
+        tl.setViewRange(0, 600, 1, 2);
+        tl.setRowsShown(QStringLiteral("1111111111111111"));
+        QAbstractItemModel *vis = tl.visibleClips();
+        QVERIFY(vis != nullptr);
+        QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                 qPrintable(QString("expected <= 256 visible slots, got %1").arg(vis->rowCount())));
+        tl.trimVisiblePool();
+        QVERIFY2(vis->rowCount() > 0 && vis->rowCount() <= 256,
+                 qPrintable(QString("expected <= 256 slots after trim, got %1").arg(vis->rowCount())));
+        // Zero-copy addTrack + undo benchmark
+        QElapsedTimer tAdd;
+        tAdd.start();
+        for (int i = 0; i < 10; ++i) {
+            QVERIFY(tl.addTrack(true));
+            tl.undo();
+        }
+        const double addMs = tAdd.nsecsElapsed() / 1e6 / 20.0;
+        // O(1) selection summary benchmark on 2,000 selected clips
+        tl.selectAll();
+        QCOMPARE(tl.selectionCount(), 2000);
+        QVERIFY(tl.firstSelectedVideo() > 0);
+        QVERIFY(tl.firstSelectedAudio() > 0);
+        QCOMPARE(tl.singleSelectedTitle(), 0);
+        QElapsedTimer tSel;
+        tSel.start();
+        int selSink = 0;
+        for (int i = 0; i < 1000; ++i)
+            selSink += tl.selectionCount() + tl.firstSelectedVideo() + tl.firstSelectedAudio() + tl.singleSelectedTitle();
+        const double selUs = tSel.nsecsElapsed() / 1e3 / 1000.0;
+        QVERIFY(selSink > 0);
+        qInfo("BENCH timeline (2000 clips): visibleSlots=%d, addTrack/undo=%.3f ms/op, selectionSummary=%.3f us/call",
+              vis->rowCount(), addMs, selUs);
+        QVERIFY(addMs < 10.0);
     }
 
     // The Project panel's item list is built once per change, not per read.

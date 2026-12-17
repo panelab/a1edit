@@ -703,7 +703,13 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             Texture *texture = keptUpload(key);
             if (!texture) {
                 const qint64 bytes = qint64(frame.stride(plane)) * planeSize.height();
-                QRhiTextureSubresourceUploadDescription description(frame.data(plane), quint32(bytes));
+                // Vulkan copies into its staging buffer when the batch is
+                // recorded. Borrow the decoded plane for that copy. Keep
+                // owned data on backends that can defer reading the batch.
+                const auto *data = reinterpret_cast<const char *>(frame.data(plane));
+                const QByteArray pixels = m_rhi->backend() == QRhi::Vulkan
+                    ? QByteArray::fromRawData(data, bytes) : QByteArray(data, bytes);
+                QRhiTextureSubresourceUploadDescription description(pixels);
                 description.setDataStride(quint32(frame.stride(plane)));
                 description.setSourceSize(planeSize);
                 texture = keepUpload(updates, key, planeSize, format, QRhiTextureUploadDescription({0, 0, description}), bytes,

@@ -80,6 +80,10 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(qint64 outPoint READ outPoint NOTIFY inOutChanged)
     Q_PROPERTY(double masterVolume READ masterVolume NOTIFY masterVolumeChanged)
     Q_PROPERTY(QVariantList selection READ selection NOTIFY selectionChanged)
+    Q_PROPERTY(int selectionCount READ selectionCount NOTIFY selectionChanged)
+    Q_PROPERTY(int firstSelectedVideo READ firstSelectedVideo NOTIFY selectionChanged)
+    Q_PROPERTY(int firstSelectedAudio READ firstSelectedAudio NOTIFY selectionChanged)
+    Q_PROPERTY(int singleSelectedTitle READ singleSelectedTitle NOTIFY selectionChanged)
     Q_PROPERTY(int videoTarget READ videoTarget NOTIFY targetsChanged)
     // Ctrl+0 / Ctrl+9 untarget (or retarget) every video / audio track.
     Q_PROPERTY(bool videoTargeted READ videoTargeted NOTIFY targetsChanged)
@@ -309,6 +313,10 @@ public:
     Q_INVOKABLE double masterVolumeAt(qint64 frame) const { return m_state.masterAt(double(frame)); }
     Q_INVOKABLE QString masterAutomation() const { return m_state.masterAutomation; }
     Q_INVOKABLE QVariantList masterAutomationKeys() const;
+    int selectionCount() const { return int(m_selection.size()); }
+    int firstSelectedVideo() const;
+    int firstSelectedAudio() const;
+    int singleSelectedTitle() const;
     QVariantList selection() const;
     int videoTarget() const { return m_videoTarget; }
     bool videoTargeted() const { return m_videoTargeted; }
@@ -1823,6 +1831,15 @@ private:
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
     QSet<int> m_selection;
+    // The UI repeatedly selects small linked sets from the same snapshot.
+    struct SelectionIndex {
+        QVector<Clip> clips;
+        QHash<int, int> rows;
+        QHash<int, QList<int>> groups, links;
+    };
+    mutable SelectionIndex m_selectionIndex;
+    const SelectionIndex &selectionIndex() const;
+    QList<int> selectionRows(const QSet<int> &ids) const;
     // clip() leaves out effects not of these types, while set (clipJson).
     mutable QStringList m_effectFilter;
     // Each sequence's selection while another tab is shown.
@@ -1830,6 +1847,11 @@ private:
     // Sequences whose ducking was measured while another was open.
     QSet<int> m_duckPending;
     mutable QVariantList m_selectionList; // selection(), in clip order
+    mutable bool m_selectionSummaryValid = false;
+    mutable int m_firstSelVideo = 0;
+    mutable int m_firstSelAudio = 0;
+    mutable int m_singleSelTitle = 0;
+    void ensureSelectionSummary() const;
     // Bumped by any signal that may change what the panels show.
     quint64 m_revision = 0;
     // Answers QML bindings ask again on every graphic change (roll distance,
