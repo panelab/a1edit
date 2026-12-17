@@ -22,9 +22,9 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
 // Any SDR picture (titles, stills, nests made in SDR) lifted into it.
 // `keep`: the picture is shown again (a title, a caption): the lifted copy
 // is remembered by its cache key, so the next frames don't redo it.
-QImage sdrToWorking(const QImage &sdr, int working, bool keep = false);
+QImage sdrToWorking(const QImage &sdr, int working, bool keep = false, const hdr::ToneMap &map = {});
 // An SDR color lifted into it (solids).
-QColor colorToWorking(const QColor &sdr, int working);
+QColor colorToWorking(const QColor &sdr, int working, const hdr::ToneMap &map = {});
 // Lumetri and the other color effects on a picture in the working space:
 // Basic Correction on light relative to HDR White as fx.frag's grade()
 // does, HDR Specular and HDR Peak on what's above it.

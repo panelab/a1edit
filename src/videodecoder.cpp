@@ -866,7 +866,7 @@ void VideoDecoder::keepBehind(qint64 from, qint64 until)
     VideoFramePtr frame = normalize();
     if (!frame)
         return;
-    const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
+    const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA64 ? 8 : frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
     m_back.emplace(from, Cached{frame, until, bytes});
     m_backBytes += bytes;
     g_scrubBytes += bytes;
@@ -991,7 +991,7 @@ VideoFramePtr VideoDecoder::normalize()
     const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
     const bool rgba = descriptor && (descriptor->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_ALPHA | AV_PIX_FMT_FLAG_PAL));
     const int depth = descriptor ? descriptor->comp[0].depth : 8;
-    const AVPixelFormat target = rgba ? AV_PIX_FMT_RGBA
+    const AVPixelFormat target = rgba ? (depth > 8 ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA)
                                : depth > 10 ? AV_PIX_FMT_YUV420P12LE : depth > 8 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
     m_normalizeSws = sws_getCachedContext(m_normalizeSws, src->width, src->height, format, src->width, src->height,
                                           target, SWS_BILINEAR, nullptr, nullptr, nullptr);
@@ -1036,6 +1036,17 @@ VideoFramePtr VideoDecoder::normalize()
         parallelFor(out->height, qint64(width) * out->height, [&](int first, int last) {
             for (int y = first; y < last; ++y) {
                 uint8_t *px = base + size_t(y) * stride;
+                if (target == AV_PIX_FMT_RGBA64LE) {
+                    auto *p = reinterpret_cast<quint16 *>(px);
+                    for (int x = 0; x < width; ++x, p += 4) {
+                        if (mode == 0) p[3] = 65535;
+                        else if (mode == 1) p[3] = 65535 - p[3];
+                        else if (p[3])
+                            for (int k = 0; k < 3; ++k)
+                                p[k] = quint16(std::min(65535u, (p[k] * 65535u + p[3] / 2) / p[3]));
+                    }
+                    continue;
+                }
                 if (mode == 0) {
                     for (int x = 0; x < width; ++x, px += 4)
                         px[3] = 255;
@@ -1054,8 +1065,8 @@ VideoFramePtr VideoDecoder::normalize()
             }
         });
     }
-    result->format = rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
-    result->bits = target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
+    result->format = target == AV_PIX_FMT_RGBA64LE ? VideoFrame::RGBA64 : rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
+    result->bits = target == AV_PIX_FMT_RGBA64LE ? 16 : target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
     result->fullRange = rgba ? true : result->fullRange;
     // RGB stills aren't guessed to be camera log (the auto detection reads
     // video files), but their HDR tags and a Source Settings override stand.
@@ -1210,6 +1221,7 @@ void toSdrFromLight(float l[3], const ToneMap &map)
 
 int workingTransfer(const QString &space)
 {
+    if (space == QLatin1String("acescct")) return colorpipe::AcesCct;
     return space == QLatin1String("rec2100pq") ? int(VideoFrame::Pq) : space == QLatin1String("rec2100hlg") ? int(VideoFrame::Hlg) : 0;
 }
 
@@ -1230,6 +1242,19 @@ float sceneToHlg(float l)
 
 void encodeHdr(float rgb[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct) {
+        // Rec. 2020 display light to AP1, with diffuse white at scene 1.
+        const float r = rgb[0], g = rgb[1], b = rgb[2];
+        rgb[0] = .974903f*r + .019578f*g + .005519f*b;
+        rgb[1] = .002170f*r + .995587f*g + .002243f*b;
+        rgb[2] = .004781f*r + .024553f*g + .970666f*b;
+        const float white = std::clamp(colorpipe::options().hdrWhite.load(), 50.f, 1000.f);
+        for (int i = 0; i < 3; ++i) {
+            const float x = rgb[i] / white;
+            rgb[i] = x <= .0078125f ? 10.54023774f*x + .072905534f : (std::log2(x) + 9.72f) / 17.52f;
+        }
+        return;
+    }
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
             rgb[i] = nitsToPq(rgb[i]);
@@ -1246,6 +1271,17 @@ void encodeHdr(float rgb[3], int transfer)
 
 void decodeHdr(float rgb[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct) {
+        const float white = std::clamp(colorpipe::options().hdrWhite.load(), 50.f, 1000.f);
+        auto light = [white](float x) {
+            return white * (x <= .15525114f ? (x - .072905534f) / 10.54023774f : std::exp2(x*17.52f - 9.72f));
+        };
+        const float r = light(rgb[0]), g = light(rgb[1]), b = light(rgb[2]);
+        rgb[0] = 1.025816f*r - .020030f*g - .005786f*b;
+        rgb[1] = -.002225f*r + 1.004534f*g - .002309f*b;
+        rgb[2] = -.004997f*r - .025311f*g + 1.030308f*b;
+        return;
+    }
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
             rgb[i] = pqToNits(rgb[i]);
@@ -1272,6 +1308,16 @@ void sdrToHdr(float rgb[3], int transfer, float white)
 
 void sdrImageToHdr(uchar *data, qsizetype pixels, int transfer, float white)
 {
+    if (transfer == colorpipe::AcesCct) {
+        auto *p = reinterpret_cast<quint16 *>(data);
+        for (qsizetype i = 0; i < pixels; ++i, p += 4) {
+            float rgb[3] = {p[0]/65535.f, p[1]/65535.f, p[2]/65535.f};
+            sdrToHdr(rgb, transfer, white);
+            for (int k = 0; k < 3; ++k)
+                p[k] = quint16(std::clamp(rgb[k], 0.f, 1.f)*65535.f + .5f);
+        }
+        return;
+    }
     // A table per channel to linear light; the primaries mix; then a fine
     // table from linear (0..1 of white) to the signal, interpolated. Made
     // once per transfer and white, shared by the threads.
@@ -1361,13 +1407,13 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
         target = target.scaled(maxSize, Qt::KeepAspectRatio);
     target = target.expandedTo(QSize(2, 2));
     const QSize scaled = (rotation == 90 || rotation == 270) ? target.transposed() : target;
-    const AVPixelFormat source = format == RGBA ? AV_PIX_FMT_RGBA : format == NV12 ? AV_PIX_FMT_NV12
+    const AVPixelFormat source = format == RGBA64 ? AV_PIX_FMT_RGBA64LE : format == RGBA ? AV_PIX_FMT_RGBA : format == NV12 ? AV_PIX_FMT_NV12
                                : format == P010 ? AV_PIX_FMT_P010LE
                                : format == YUV420P16 ? (bits == 12 ? AV_PIX_FMT_YUV420P12LE : AV_PIX_FMT_YUV420P10LE)
                                : AV_PIX_FMT_YUV420P;
     // HDR goes through 16-bit R'G'B' so tone mapping starts from the full
     // precision, then down to 8 bits after it.
-    const bool toneMap = !signal && transfer != Sdr && format != RGBA;
+    const bool toneMap = !signal && transfer != Sdr && format != RGBA && format != RGBA64;
     const bool deepOut = toneMap || signal;
     // One scaler per thread, reused while the sizes and formats stay
     // (making one builds its filter tables, about a millisecond, per frame).
@@ -1378,7 +1424,7 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     cached.reset(sws);
     if (!sws)
         return {};
-    if (format != RGBA) {
+    if (format != RGBA && format != RGBA64) {
         const int *coefficients = sws_getCoefficients(colorspace == 601 ? SWS_CS_ITU601 : colorspace == 2020 ? SWS_CS_BT2020 : SWS_CS_ITU709);
         sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }

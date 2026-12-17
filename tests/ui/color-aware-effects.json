@@ -20,5 +20,9 @@
  {"check": "timeline.sequenceSettings.outputToneMapMethod === 'hue' && timeline.sequenceSettings.toneMapMethod === 'neutral'", "note": "output curve is independent of input"},
  {"eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmColorSetup').activated(2)"},
  {"check": "!timeline.sequenceSettings.toneMappedOutput && exportDialog.sequenceDefaults().colorSpace === 'rec2100hlg'", "note": "Direct HLG restores HDR export"},
+ {"eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmWorkingColorSpace').activated(3)"},
+ {"check": "timeline.sequenceSettings.workingColorSpace === 'acescct' && exportDialog.sequenceDefaults().colorSpace === 'rec709'", "note": "ACEScct works internally with SDR delivery"},
+ {"eval": "Ui.ensurePanel('colorManagement').setSeq('inverseGraphics', true); Ui.ensurePanel('colorManagement').saveColorPreset('ACES graphics')"},
+ {"check": "prefs.colorSetupPresets[0].values.inverseGraphics && prefs.colorSetupPresets[0].values.workingColorSpace === 'acescct'", "note": "presets preserve ACEScct and SDR graphic compensation"},
  {"quit": 0}
 ]

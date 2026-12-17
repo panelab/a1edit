@@ -38,6 +38,7 @@ struct ToneMap {
     // toward their own brightness instead of cutting channels at zero.
     float highlightSat = 1;
     bool gamutCompress = false;
+    bool inverseGraphics = false;
     bool operator==(const ToneMap &) const = default;
 };
 void toSdr(float rgb[3], int transfer, const ToneMap &map = {});
@@ -69,7 +70,7 @@ int toneMapMethod(const QString &name);
 // hardware decoders' layout, with the value in the high bits. The planes are
 // shared with libav, so passing a frame around never copies it.
 struct VideoFrame {
-    enum Format { RGBA, YUV420P, NV12, YUV420P16, P010 };
+    enum Format { RGBA, YUV420P, NV12, YUV420P16, P010, RGBA64 };
     enum Transfer { Sdr = 0, Pq = 1, Hlg = 2 }; // 3 and up: camera log (colorpipe::LogTransfer)
     Format format = YUV420P;
     int width = 0;
@@ -78,7 +79,7 @@ struct VideoFrame {
     bool fullRange = false;
     int bits = 8;          // significant bits per sample
     int transfer = Sdr;    // HDR frames are tone-mapped to Rec. 709 when drawn
-    bool deep() const { return format == YUV420P16 || format == P010; }
+    bool deep() const { return format == RGBA64 || format == YUV420P16 || format == P010; }
     // What a 16-bit texture's normalized sample is multiplied by to read as
     // a fraction of the source's own code range.
     float sampleScale() const;

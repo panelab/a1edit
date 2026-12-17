@@ -86,7 +86,7 @@ Item {
     }
     function setProject(key, value) { const v = {}; v[key] = value; project.setSettings(v) }
     // Color setup presets live in Preferences, shared by every project.
-    readonly property var colorKeys: ["workingColorSpace", "toneMappedOutput", "outputToneMapMethod", "autoToneMap", "outputGamutCompression", "toneMapMethod", "graphicsWhite", "awareEffects"]
+    readonly property var colorKeys: ["workingColorSpace", "toneMappedOutput", "inverseGraphics", "outputToneMapMethod", "autoToneMap", "outputGamutCompression", "toneMapMethod", "graphicsWhite", "awareEffects"]
     readonly property var colorPresets: prefs.colorSetupPresets || []
     function saveColorPreset(name) {
         const values = {}
@@ -100,6 +100,7 @@ Item {
         const next = Object.assign({}, timeline.sequenceSettings)
         // Presets saved before separate output controls used direct output.
         next.toneMappedOutput = false
+        next.inverseGraphics = false
         next.outputToneMapMethod = "inherit"
         next.outputGamutCompression = false
         for (const k of colorKeys)
@@ -108,7 +109,7 @@ Item {
         timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
     }
     readonly property bool sourceIsHdr: hdr !== "" && override !== 99
-    readonly property string workingName: working === "rec2100pq" ? "Rec. 2100 PQ" : working === "rec2100hlg" ? "Rec. 2100 HLG" : "Rec. 709"
+    readonly property string workingName: working === "acescct" ? "ACEScct" : working === "rec2100pq" ? "Rec. 2100 PQ" : working === "rec2100hlg" ? "Rec. 2100 HLG" : "Rec. 709"
 
     component Heading: Rectangle {
         id: head
@@ -350,6 +351,17 @@ Item {
                     }
                 }
                 Row2 {
+                    label: qsTr("Working Color Space:")
+                    PComboBox {
+                        objectName: "cmWorkingColorSpace"
+                        width: parent.width
+                        readonly property var values: Ui.directSpaces.concat(["acescct"])
+                        model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG", "ACEScct"]
+                        currentIndex: values.indexOf(panel.working)
+                        onActivated: (i) => panel.setSeq("workingColorSpace", values[i])
+                    }
+                }
+                Row2 {
                     label: qsTr("Output Color Space:")
                     // The output follows the Color Setup here: shown, not a
                     // second control that silently changed the working space.
@@ -451,9 +463,17 @@ Item {
                         Layout.leftMargin: 28
                         objectName: "cmOutputGamutCompression"
                         text: qsTr("Output Gamut Compression")
-                        enabled: panel.working.startsWith("rec2100")
+                        enabled: panel.working !== "rec709"
                         checked: panel.seq.outputGamutCompression === true
                         onToggled: panel.setSeq("outputGamutCompression", checked)
+                    }
+                    PCheckBox {
+                        Layout.leftMargin: 28
+                        objectName: "cmInverseGraphics"
+                        text: qsTr("Apply Inverse Tone Mapping and Gamut Compression")
+                        enabled: panel.seq.toneMappedOutput === true
+                        checked: panel.seq.inverseGraphics === true
+                        onToggled: panel.setSeq("inverseGraphics", checked)
                     }
                 }
                 // Which effects follow Color Space Aware Effects, and how far.
