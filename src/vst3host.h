@@ -23,6 +23,7 @@ struct Plugin {
     int audioIn = 2;
     int audioOut = 2;
     int latencySamples = 0;
+    bool useFirstClass = false; // a bundle with no moduleinfo.json
 };
 
 struct Failure {

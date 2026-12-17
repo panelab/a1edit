@@ -578,15 +578,15 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
 - [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
 - [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog
-- [~] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position (gaps 639)
+- [x] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks (gaps 639) — the Routing matrix assigns each source channel to an output channel on adaptive and 5.1 tracks
 - [x] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641) — Audio Channels: a preset per source channel count applies on import (#105)
-- [~] 454. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order (gaps 642)
-- [ ] 455. Trim merged clips with gaps (component clip rules) (gaps 650)
-- [ ] 456. **Multi-clip link** edited in the Source Monitor (gaps 651)
+- [x] 454. Map sequence channels to audio hardware output channels (gaps 642) — Preferences > Audio Hardware maps sequence channels 1 to 8 to any device channel; playback carries up to 8 channels to the device instead of folding to stereo
+- [x] 455. Trim merged clips with gaps (component clip rules) (gaps 650) — an outer edge trims through the gap before an inset component; an inset edge trims relative to itself
+- [x] 456. **Multi-clip link** edited in the Source Monitor (gaps 651) — Open in Source lists each linked component in the Source menu; Apply In and Out to Linked Clips trims the whole link in one undo step
 
 ### Plug-ins, scripting and round trips
 
-- [ ] 457. **VST3** audio plug-ins (gaps 851)
+- [x] 457. **VST3** audio plug-ins (gaps 851) — stereo or mono VST3 effects process audio in place (32-bit float, 1024-sample blocks), with their reported latency; plug-in editors and parameters are not hosted yet
 - [x] 458. Audio plug-in manager entry for VST3 folders (gaps 852)
 - [ ] 459. UXP extensions panel framework for scripted panels (gaps 854)
 - [~] 460. Scripting API for automation (Premiere's UXP API) — partly: every command is scriptable over the MCP server (stdio, local socket, localhost HTTP); no UXP-compatible API (gaps 855)
