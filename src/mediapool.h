@@ -135,6 +135,19 @@ public:
     Q_INVOKABLE bool addMarker(const QString &path, qint64 us);
     Q_INVOKABLE bool removeMarker(const QString &path, qint64 us);
     Q_INVOKABLE bool clearMarkers(const QString &path);
+    // The markers follow the project's read/write state, as master clip
+    // markers do in Premiere: while the project is read-only (opened so,
+    // locked by another editor, or its Project Read-Only lock) they can't be
+    // added, removed or cleared. Opening a project still reads them.
+    Q_PROPERTY(bool markersReadOnly READ markersReadOnly WRITE setMarkersReadOnly NOTIFY markersReadOnlyChanged)
+    bool markersReadOnly() const { return m_markersReadOnly; }
+    void setMarkersReadOnly(bool on)
+    {
+        if (on == m_markersReadOnly)
+            return;
+        m_markersReadOnly = on;
+        emit markersReadOnlyChanged();
+    }
     // Bumped on any marker change, for bindings.
     Q_PROPERTY(int markersRevision READ markersRevision NOTIFY markersChanged)
     int markersRevision() const { return m_markersRevision; }
@@ -305,6 +318,7 @@ signals:
     void grown(const QString &path, qint64 durationUs);
     void sourceSettingsChanged(); // pictures need decoding again
     void markersChanged();
+    void markersReadOnlyChanged();
     void findFacesProgress();
     void facesFound(const QStringList &paths, int searched);
     // A PSD with layers was imported: the Import Layered File dialog asks
@@ -354,6 +368,7 @@ private:
     QHash<QString, QString> m_inputLuts;
     QHash<QString, QVariantList> m_markers;
     int m_markersRevision = 0;
+    bool m_markersReadOnly = false;
     QHash<QString, int> m_audioFormats;
     QHash<QString, QVariantList> m_channelMaps;
     QHash<QString, QPair<double, bool>> m_masterSpeeds;

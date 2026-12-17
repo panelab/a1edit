@@ -1,0 +1,15 @@
+[
+ { "eval": "Ui.transitionClipboard = { a: mediaPool.paths().find(p => p.endsWith('/a.mp4')) }; true" },
+ { "eval": "win.revealSource(Ui.transitionClipboard.a)" },
+ { "check": "Ui.selectedMedia === Ui.transitionClipboard.a && Ui.activePanel === 'project'", "note": "media in this project is picked out here" },
+ { "eval": "Ui.selectedMedia = ''; project.newProjectTab(0)" },
+ { "wait": 300 },
+ { "check": "project.activeProjectTab === 1 && !mediaPool.paths().includes(Ui.transitionClipboard.a)", "note": "a second project without a.mp4" },
+ { "eval": "win.revealSource(Ui.transitionClipboard.a)" },
+ { "wait": 300 },
+ { "check": "project.activeProjectTab === 0 && Ui.selectedMedia === Ui.transitionClipboard.a && Ui.activePanel === 'project'", "note": "Reveal in Project goes to the open project that has it" },
+ { "eval": "Ui.selectedMedia = ''; win.revealSource('/nowhere/missing.mov')" },
+ { "check": "Ui.selectedMedia === '' && project.activeProjectTab === 0", "note": "a file no open project has: nothing moves" },
+ { "eval": "timeline.selectIds([timeline.clipAt(0, 30)]); Ui.run('clip.revealInProject')" },
+ { "check": "Ui.selectedMedia !== ''", "note": "the command reveals the picked clip's media" }
+]
