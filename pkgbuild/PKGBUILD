@@ -5,7 +5,7 @@ pkgdesc='Non-linear video editor with dockable panels, with GPU decode and compo
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-svg' 'qt6-wayland' 'ffmpeg' 'xdg-desktop-portal' 'shared-mime-info')
-makedepends=('gcc' 'make' 'pkgconf' 'qt6-shadertools')
+makedepends=('gcc' 'make' 'pkgconf' 'qt6-shadertools' 'vulkan-headers')
 source=()
 sha256sums=()
 

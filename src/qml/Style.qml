@@ -200,6 +200,8 @@ QtObject {
     readonly property color rendered: "#3fbf5f"
     readonly property color renderHeavy: "#d9443b"
     readonly property color renderRealtime: "#e6d24a"
+    // Untouched source in the preview codec: copied, not encoded.
+    readonly property color renderSmart: "#4aa3e6"
     // Duplicate-frame stripes, one shared palette.
     readonly property var duplicateColors: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"]
     // The application's font (the system's interface font: SF Pro on macOS),

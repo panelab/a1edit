@@ -537,18 +537,18 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Several projects and Productions
 
-- [ ] 420. Several projects open at once, each closed with no memory cost (gaps 794)
-- [ ] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967)
-- [ ] 422. Drag items between open projects (gaps 968)
-- [ ] 423. Close one project while others stay open (gaps 969)
+- [x] 420. Several projects open at once, each closed with no memory cost (gaps 794) — File > Open in New Project Tab; closing a tab frees that project (#104)
+- [x] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967) — a tab bar in the Project panel once two projects are open (#104)
+- [x] 422. Drag items between open projects (gaps 968) — Project panel items dropped on another project's tab are copied there (sequences bring what they nest and use; media already there is reused), and that tab comes forward
+- [x] 423. Close one project while others stay open (gaps 969) — closing a tab asks to save, discard or cancel; the other tabs stay (#104)
 - [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
 - [~] 425. Production settings shared by every project (renderer, scratch disks, color) — partly: the media cache is shared by every project; renderer, scratch disks and color settings are still per project (gaps 784)
-- [ ] 426. Production scratch disk paths relative to the Production folder (gaps 785)
+- [x] 426. Production scratch disk paths relative to the Production folder (gaps 785) — in a Production, each scratch disk offers Same as Production, and a folder picked inside the Production is stored relative to it (production:<folder>), so the Production can move
 - [~] 427. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project (gaps 786)
-- [ ] 428. Markers on a source clip follow the read/write state of its owning project (gaps 788)
+- [x] 428. Markers on a source clip follow the read/write state of its owning project (gaps 788) — while a project is read-only (opened so, locked by another editor, or Project Read-Only) its source clip markers can't be added, removed or cleared; M says why
 - [~] 429. Move clips and sequences between projects by dragging onto a project name — partly: drag a bin onto a project name (or use its menu) to move it with its clips and sequences; single clips don't drag (gaps 789)
 - [~] 430. Copy clips across projects with references kept — partly: Import from another project brings the same file in (no copy); clip markers and labels don't come along (gaps 790)
-- [ ] 431. Find the source clip of a sequence clip in another project (Reveal in Project across projects) (gaps 791)
+- [x] 431. Find the source clip of a sequence clip in another project (Reveal in Project across projects) (gaps 791) — Reveal in Project finds the media in another open project tab (which comes forward) or the production project that has it (the Production panel opens on it, the file highlighted)
 - [~] 432. Read-only projects still allow Source Monitor edits into another project, playback and export — partly: read-only keeps playback, Source Monitor and export working; one project opens at a time, so there's no editing into another open project (gaps 802)
 
 ### Wide-gamut and HDR color
@@ -569,17 +569,17 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [~] 443. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)* (gaps 456)
 - [~] 444. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted) — *(A1Edit: Properties' Video tab: a card per mask (on any effect or unassigned) with Tracker (back, both ways, forward), Feather, Opacity, Expansion, Blend Mode and Inverted, foldable, delete; no Sharpness control (A1Edit masks have no separate sharpness))* (gaps 469)
 - [x] 445. Path keyframes on vector masks shown and edited (gaps 472)
-- [ ] 446. **Perspective** tracking for vector masks (signs and screens seen at an angle) (gaps 500)
+- [x] 446. **Perspective** tracking for vector masks (signs and screens seen at an angle) (gaps 500) — Perspective (4-Corner) tracking method, uncertain frames marked (#106)
 - [~] 447. HSL and luminance masks usable in Edit and Color modes — *(A1Edit: Color mode only; Edit mode effects take vector and object masks)* (gaps 509)
 
 ### Audio channels and merged clips
 
 - [~] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release (gaps 629)
-- [ ] 449. Request Layout dialog: pick the input type (gaps 636)
-- [ ] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637)
-- [ ] 451. Save a custom channel layout as a preset (gaps 638)
+- [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
+- [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
+- [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog
 - [~] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position (gaps 639)
-- [ ] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641)
+- [x] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641) — Audio Channels: a preset per source channel count applies on import (#105)
 - [~] 454. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order (gaps 642)
 - [ ] 455. Trim merged clips with gaps (component clip rules) (gaps 650)
 - [ ] 456. **Multi-clip link** edited in the Source Monitor (gaps 651)
@@ -599,7 +599,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 ### Export and formats
 
 - [~] 466. Smart rendering for AVC-Intra and XDCAM HD — a new MXF OP1a · AVC-Intra 100 preset smart renders: untouched AVC-Intra 100 stretches are copied byte for byte (every frame is a key frame). Not done: XDCAM HD (long-GOP MPEG-2 can only be cut at GOP edges) and P2 card output (gaps 881)
-- [ ] 467. Render bar state for segments that will smart render (gaps 883)
+- [x] 467. Render bar state for segments that will smart render (gaps 883) — blue on the render bar where a ProRes or DNxHR preview (and an export in that codec) copies untouched source; worked out off the interface thread
 - [~] 468. **Adobe SRT** transmit device: stream the Program or Source Monitor over SRT — Program or Source Monitor sent over SRT (H.264 + AAC in MPEG-TS through ffmpeg libsrt), Preferences > Playback; Linux and macOS (named pipes), not yet Windows (gaps 884)
 - [~] 469. **Preset Manager**: import and export .epr preset files — presets import and export as files (with their group); Adobe .epr files are not read (gaps 913)
 - [~] 470. XDCAM and P2 card structures read as clips with spanned files joined — importing a card folder (or its CONTENTS / XDROOT / BPAV / PRIVATE folder) brings in its clips, not the files, whether folder import is on or not (cards.h). P2 joins a clip's OP-Atom video and per-channel audio, and spans the camera tied together with the XML Connection on the same card, into one MOV by stream copy on a worker (the media cache's Card Clips folder, reused while it's newer than the card). XDCAM HD and EX clips import as they are. Not done: spans that continue on another card, and XDCAM EX spanned clip folders (gaps 943)
