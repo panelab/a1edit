@@ -33032,6 +33032,52 @@ private slots:
         QVERIFY(sawEffectReason);
     }
 
+    // Perspective tracking follows four corners through a skew, and marks a
+    // frame where the sign is hidden as uncertain (#106).
+    void perspectiveTrackingFollowsSkewedQuad()
+    {
+        QVERIFY(masktrack::validMethod(masktrack::kPerspective));
+        auto renderQuadFrame = [](double dx, double dy, double skewX, bool occlude) {
+            QImage img(240, 240, QImage::Format_RGB32);
+            img.fill(Qt::black);
+            QPainter p(&img);
+            // High-contrast corner markers on a textured sign quad.
+            const QVector<QPointF> pts = {
+                {60 + dx, 60 + dy}, {160 + dx + skewX, 60 + dy},
+                {160 + dx + skewX * 1.4, 150 + dy}, {60 + dx, 150 + dy}
+            };
+            p.setBrush(QColor(180, 180, 180));
+            p.setPen(QPen(Qt::white, 3));
+            p.drawPolygon(pts);
+            p.setBrush(Qt::NoBrush);
+            for (int i = 0; i < 4; ++i) {
+                p.fillRect(QRectF(pts[i].x() - 6, pts[i].y() - 6, 12, 12), i % 2 ? Qt::white : Qt::darkGray);
+                p.drawRect(QRectF(pts[i].x() - 10, pts[i].y() - 10, 20, 20));
+            }
+            if (occlude)
+                p.fillRect(img.rect(), Qt::black);
+            p.end();
+            return img;
+        };
+        const QImage f0 = renderQuadFrame(0, 0, 0, false);
+        const QVector<QPointF> startCorners = {
+            {60.0 / 240.0, 60.0 / 240.0}, {160.0 / 240.0, 60.0 / 240.0},
+            {160.0 / 240.0, 150.0 / 240.0}, {60.0 / 240.0, 150.0 / 240.0}
+        };
+        const QImage f1 = renderQuadFrame(4, 3, 6, false);
+        const QImage f2 = renderQuadFrame(0, 0, 0, true);
+        const QVector<QImage> seq = {f1, f2};
+        const auto res = masktrack::trackPerspective(f0, startCorners, [&](int i) { return seq[i]; }, 2);
+        QCOMPARE(res.size(), 2);
+        QVERIFY(!res[0].uncertain);
+        // Right corners should have moved right more than left corners (perspective skew!).
+        const double leftShift = (res[0].corners[0].x() - startCorners[0].x()) * 240.0;
+        const double rightShift = (res[0].corners[2].x() - startCorners[2].x()) * 240.0;
+        QVERIFY(rightShift > leftShift + 2.0);
+        // Total black occlusion frame flagged uncertain.
+        QVERIFY(res[1].uncertain);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
