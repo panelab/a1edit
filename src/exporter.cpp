@@ -3705,6 +3705,10 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     const double outputSeconds = settings.effects && settings.tuneSeconds > 0
                                      ? std::clamp(settings.tuneSeconds, sourceSeconds * 0.9, sourceSeconds * 1.1)
                                      : sourceSeconds;
+    // A short one-pass SVT-AV1 export can end before the default two-second
+    // GOP gives rate control a chance to correct its initial overshoot.
+    if (presetId == "av1" && modeOf(settings) == "vbr1" && settings.keyframeDistance <= 0 && outputSeconds <= 2.0)
+        settings.keyframeDistance = qMax(1, qRound(outputRate));
     const double tempo = sourceSeconds / outputSeconds;
     const qint64 renderFrames = qMax<qint64>(interlaced ? 2 : 1, std::llround(outputSeconds * renderRate) / (interlaced ? 2 : 1) * (interlaced ? 2 : 1));
     const bool alpha = settings.alpha || settings.alphaOnly;
