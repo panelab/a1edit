@@ -1054,11 +1054,13 @@ int main(int argc, char *argv[])
     auto syncSequence = [&] {
         const SequenceSet scene = timeline.scene();
         // The monitors compile a transition shader's pipelines ahead of
-        // playback only once a sequence has a transition it draws.
+        // playback only once a sequence has a transition it draws (#111).
         int families = 0;
         auto note = [&](qint64 length, const QString &type, const QVariantMap &settings) {
+            if (length <= 0)
+                return;
             const QString drawn = transitions::drawnType(type, settings);
-            if (length > 0 && transitions::twoSided(drawn))
+            if (transitions::twoSided(drawn))
                 if (const transitions::Info *info = transitions::find(drawn))
                     families |= 1 << transitions::shaderFamily(info->kind);
         };
@@ -1066,6 +1068,8 @@ int main(int argc, char *argv[])
             for (const Clip &clip : it->clips) {
                 note(clip.transIn, clip.transInType, clip.transInSettings);
                 note(clip.transOut, clip.transOutType, clip.transOutSettings);
+                if (families == 7)
+                    break;
             }
         GpuRenderer::setTransitionFamilies(families);
         program.setScene(scene);
