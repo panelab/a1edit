@@ -21,6 +21,7 @@ struct SequenceSettings {
     bool autoToneMap = true;
     bool outputGamutCompression = false; // HDR composite to SDR display or export
     QString toneMapMethod = "neutral";
+    bool inverseGraphics = false;
     bool toneMappedOutput = false; // Wide gamut working space, Rec. 709 delivery.
     QString outputToneMapMethod = "inherit"; // Older projects follow media tone mapping.
     QString outputColorSpace() const { return toneMappedOutput ? QStringLiteral("rec709") : workingColorSpace; }

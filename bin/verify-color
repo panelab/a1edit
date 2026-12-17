@@ -43,7 +43,7 @@ def run(name, args, home, script=None):
     return ok
 
 record()
-run("qt", [build/"a1edit_tests", "wideGamutOutput", "outputGamutCompression", "sequenceClipColorSettings",
+run("qt", [build/"a1edit_tests", "wideColorPipeline", "pngSixteenBitInput", "wideGamutOutput", "outputGamutCompression", "sequenceClipColorSettings",
            "hdrSignalMath", "hdrSoftwareRenderer", "lumetriWheelHdrRange", "hdrTimelineExport"], report)
 for name, source, sound, duration in [("a", "testsrc2", "sine=f=330", "6"), ("b", "mandelbrot", "anoisesrc=a=0.3", "4")]:
     if not run("fixture-" + name, ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source+"=s=1920x1080:r=30",

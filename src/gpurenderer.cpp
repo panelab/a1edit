@@ -6,6 +6,7 @@
 #include <QOpenGLContext>
 #endif
 #include "gpuinfo.h"
+#include "hdrsoft.h"
 
 #include <QElapsedTimer>
 
@@ -648,13 +649,14 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     int mode = kModeRgba;
     bool flip = false;
     bool premultiplied = false;
+    bool lifted = false;
     QMatrix4x4 yuv;
     QRhiTexture *t0 = nullptr, *t1 = nullptr, *t2 = nullptr;
     float transfer = 0, sampleScale = 1;
     bool turned = false;
 
     const bool planesMissing = layer.kind == Layer::Frame && layer.frame
-        && ((layer.frame->deep() && !m_deepTextures) || (!m_rgTextures && layer.frame->format != VideoFrame::RGBA)
+        && ((layer.frame->format == VideoFrame::RGBA64 || (layer.frame->deep() && !m_deepTextures)) || (!m_rgTextures && layer.frame->format != VideoFrame::RGBA)
             || layer.frame->width > m_maxTextureSize || layer.frame->height > m_maxTextureSize);
     if (planesMissing) {
         // No 16-bit textures here (OpenGL ES 2, say), no R8/RG8 ones for
@@ -676,10 +678,15 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             stored.rotation = 0;
             if (turned)
                 stored.display = frame.display.transposed();
-            QImage image = stored.toImage({}, map);
-            if (image.format() != QImage::Format_RGBA8888 && image.format() != QImage::Format_RGBA8888_Premultiplied)
-                image = std::move(image).convertToFormat(QImage::Format_RGBA8888);
-            texture = keepUpload(updates, key, image, QRhiTexture::RGBA8, layer.frame);
+            if (frame.format == VideoFrame::RGBA64 && m_halfFloatTargets) {
+                const QImage deep = stored.toSignal({}).convertToFormat(QImage::Format_RGBA16FPx4);
+                texture = keepUpload(updates, key, deep, QRhiTexture::RGBA16F, layer.frame);
+            } else {
+                QImage image = stored.toImage({}, map);
+                if (image.format() != QImage::Format_RGBA8888 && image.format() != QImage::Format_RGBA8888_Premultiplied)
+                    image = std::move(image).convertToFormat(QImage::Format_RGBA8888);
+                texture = keepUpload(updates, key, image, QRhiTexture::RGBA8, layer.frame);
+            }
         }
         if (!texture) {
             updates->release();
@@ -749,10 +756,14 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // Titles, stills and captions are the same QImage frame after frame:
         // kept on the GPU by its cache key, and ARGB32 premultiplied goes up
         // as BGRA8 with no swizzled copy.
-        const UploadKey key{1, quint64(layer.image.cacheKey()), 0};
+        lifted = m_working && m_outputMap.inverseGraphics;
+        const QImage picture = lifted ? hdrsoft::sdrToWorking(layer.image, m_working, true, m_outputMap) : layer.image;
+        const UploadKey key{1, quint64(picture.cacheKey()), 0};
         Texture *texture = keptUpload(key);
         if (!texture) {
-            if (layer.image.format() == QImage::Format_ARGB32_Premultiplied && QSysInfo::ByteOrder == QSysInfo::LittleEndian
+            if (picture.depth() > 32 && m_halfFloatTargets)
+                texture = keepUpload(updates, key, picture.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied), QRhiTexture::RGBA16F);
+            else if (layer.image.format() == QImage::Format_ARGB32_Premultiplied && QSysInfo::ByteOrder == QSysInfo::LittleEndian
                 && m_rhi->isTextureFormatSupported(QRhiTexture::BGRA8))
                 texture = keepUpload(updates, key, layer.image, QRhiTexture::BGRA8);
             else
@@ -832,7 +843,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     // A picture made in SDR is lifted into an HDR sequence's working space;
     // decoded frames are converted by their transfer, nests already are.
     const bool sdrSource = layer.kind == Layer::Image || (layer.kind == Layer::Frame && mode == kModeRgba);
-    put(u.wipe, float(m_working), sdrSource ? 1 : 0, 0, premultiplied ? 1 : 0);
+    put(u.wipe, float(m_working), sdrSource && !lifted ? 1 : 0, 0, premultiplied ? 1 : 0);
     const SourceParams &sp = layer.source;
     put(u.fx1, sp.mosaicX, sp.mosaicY, (sp.flipH ? 1 : 0) + (sp.flipV ? 2 : 0), sp.sharpen);
     put(u.fx2, sp.key ? 1 : 0, sp.keyTolerance, sp.keySoftness, sp.keySpill);
@@ -1086,8 +1097,10 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
         Uniforms u = baseUniforms(projection, model);
         if (layer.kind == Layer::Solid) {
             put(u.misc, kModeSolid, 0, float(layer.opacity), 0);
-            put(u.solid, layer.solid.redF(), layer.solid.greenF(), layer.solid.blueF(), layer.solid.alphaF());
-            put(u.wipe, float(m_working), 0, 0, 0);
+            const bool lift = m_working && m_outputMap.inverseGraphics;
+            const QColor solid = lift ? hdrsoft::colorToWorking(layer.solid, m_working, m_outputMap) : layer.solid;
+            put(u.solid, solid.redF(), solid.greenF(), solid.blueF(), solid.alphaF());
+            put(u.wipe, float(m_working), lift ? 1 : 0, 0, 0);
             put(u.fx9, 0, 1, 0, colorpipe::options().hdrWhite);
         } else {
             // Render targets come upside down where framebuffers have y up;

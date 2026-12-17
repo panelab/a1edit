@@ -21437,6 +21437,60 @@ private slots:
         }
     }
 
+    void wideColorPipeline()
+    {
+        const auto settings = SequenceSettings::fromMap({{"workingColorSpace", "acescct"}, {"inverseGraphics", true}});
+        QCOMPARE(settings.outputColorSpace(), QString("rec709"));
+        QVERIFY(SequenceSettings::fromJson(settings.toJson()).inverseGraphics);
+        const int aces = hdr::workingTransfer(settings.workingColorSpace);
+        QCOMPARE(aces, int(colorpipe::AcesCct));
+        float light[3] = {500, 203, 12};
+        hdr::encodeHdr(light, aces);
+        hdr::decodeHdr(light, aces);
+        QVERIFY(std::abs(light[0]-500) < .01 && std::abs(light[1]-203) < .01 && std::abs(light[2]-12) < .01);
+        QImage title(2, 2, QImage::Format_RGBA8888);
+        title.fill(Qt::white);
+        hdr::ToneMap map;
+        for (int w : {int(VideoFrame::Pq), int(VideoFrame::Hlg), aces}) {
+            map.inverseGraphics = false;
+            const auto plain = hdrsoft::sdrToWorking(title, w, true, map);
+            map.inverseGraphics = true;
+            const auto restored = hdrsoft::sdrToWorking(title, w, true, map);
+            QVERIFY(restored.pixelColor(0, 0).redF() > plain.pixelColor(0, 0).redF());
+            QVERIFY(hdrsoft::toOutput(restored, w, 0, map).pixelColor(0, 0).red() >= 253);
+            auto lut = std::make_shared<ColorLut>();
+            lut->size = 2;
+            lut->image = QImage(4, 2, QImage::Format_RGBA8888);
+            lut->image.fill(Qt::red);
+            ColorParams grade;
+            grade.lut = lut;
+            QImage graded = plain;
+            hdrsoft::grade(graded, grade, w);
+            const auto patch = hdrsoft::toOutput(graded, w, 0, map).pixelColor(0, 0);
+            QVERIFY2(patch.red() > 230 && patch.green() < 20 && patch.blue() < 20, qPrintable(patch.name()));
+        }
+    }
+
+    void pngSixteenBitInput()
+    {
+        QImage image(512, 8, QImage::Format_RGBA64);
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixelColor(x, y, QColor::fromRgba64(20000+x, 30000+x, 40000+x, 50000+x));
+        const QString path = m_media.filePath("fine-ramp.png");
+        QVERIFY(image.save(path));
+        VideoDecoder decoder(path, false);
+        const auto frame = decoder.frame(0);
+        QVERIFY(frame);
+        QCOMPARE(frame->format, VideoFrame::RGBA64);
+        QCOMPARE(frame->bits, 16);
+        const auto signal = frame->toSignal({});
+        for (int x = 0; x < 512; ++x) {
+            QCOMPARE(signal.pixelColor(x, 0).rgba64().red(), quint16(20000+x));
+            QCOMPARE(signal.pixelColor(x, 0).rgba64().alpha(), quint16(50000+x));
+        }
+    }
+
     void wideGamutOutput()
     {
         TimelineState state = TimelineState::makeDefault();

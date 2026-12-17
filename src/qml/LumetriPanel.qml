@@ -31,7 +31,8 @@ Item {
     readonly property var instances: Ui.stable("lumetri.instances", (target.effects || []).filter(e => e.type === "lumetri"))
     property int instance: 0
     // HDR White and HDR Specular are for HDR sequences (A1 145).
-    readonly property bool hdrSequence: String((timeline.sequenceSettings || {}).workingColorSpace || "").startsWith("rec2100")
+    readonly property string working: (timeline.sequenceSettings || {}).workingColorSpace || "rec709"
+    readonly property bool hdrSequence: working !== "rec709"
     readonly property var effect: instances.length ? instances[Math.min(instance, instances.length - 1)] : null
     function addInstance() {
         if (!targetId)
@@ -468,6 +469,14 @@ Item {
                 width: scroller.width
                 spacing: 0
 
+                Text {
+                    width: parent.width
+                    color: Style.textFaint
+                    font.pixelSize: Style.small
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Working color space: %1").arg(({rec709: "Rec. 709", rec2100pq: "Rec. 2100 PQ",
+                                                               rec2100hlg: "Rec. 2100 HLG", acescct: "ACEScct"})[panel.working])
+                }
                 // ---- Basic Correction ----
                 Section {
                     id: basic

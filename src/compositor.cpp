@@ -1065,7 +1065,8 @@ QImage layerImage(const QString &path)
     // Decoded outside the lock, so other threads' layers don't wait for it.
     QImageReader reader(path);
     reader.setAutoTransform(true);
-    QImage image = reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage image = reader.read();
+    image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
     QMutexLocker lock(&mutex);
     if (cache.size() > 32)
         cache.clear();
@@ -2287,6 +2288,7 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
     if (const TimelineState *root = set.find(set.root)) {
         result.working = hdr::workingTransfer(root->settings.workingColorSpace);
         result.toneMap = toneMapFor(*root);
+        result.toneMap.inverseGraphics = root->settings.inverseGraphics && root->settings.toneMappedOutput;
         if (result.working && !m_options.toneMap)
             result.toneMap.method = hdr::toneMapMethod(root->settings.outputCurve());
         // Only the final conversion, never individual inputs or nested layers.
@@ -5123,7 +5125,7 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
         painter.translate(-layer.anchor);
         const QRectF rect(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height());
         if (layer.kind == Layer::Solid) {
-            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working));
+            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working, frame.toneMap));
             painter.restore();
             continue;
         }
@@ -5132,7 +5134,7 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
         if (layer.kind == Layer::Frame && layer.frame)
             source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
         else if (layer.kind == Layer::Image && !layer.image.isNull())
-            source = hdrsoft::sdrToWorking(layer.image, working, true);
+            source = hdrsoft::sdrToWorking(layer.image, working, true, frame.toneMap);
         else if (layer.kind == Layer::Nested && layer.nested) {
             FrameLayers nested = *layer.nested;
             nested.working = working;
