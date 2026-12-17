@@ -575,9 +575,9 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 ### Audio channels and merged clips
 
 - [x] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live (gaps 629)
-- [ ] 449. Request Layout dialog: pick the input type (gaps 636)
-- [ ] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637)
-- [ ] 451. Save a custom channel layout as a preset (gaps 638)
+- [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
+- [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
+- [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog
 - [~] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position (gaps 639)
 - [x] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641) — Audio Channels: a preset per source channel count applies on import (#105)
 - [~] 454. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order (gaps 642)
