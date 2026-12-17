@@ -28876,6 +28876,25 @@ private slots:
             }
         QVERIFY2(white > 20 && red > 20, qPrintable(QString("%1 %2").arg(white).arg(red)));
 
+        // A letter the color font itself supplies (Segoe UI Emoji and Apple
+        // Color Emoji have Latin letters; on a machine where no text font in
+        // the chain has them, the emoji font sets them) still fills white,
+        // not in the painter's default black.
+        QVERIFY(QFontDatabase::addApplicationFont(QFINDTESTDATA("data/fonts/a1test-color-latin.ttf")) >= 0);
+        text.strings["font"] = "A1Test Color Latin";
+        const QImage own = Compositor::renderGraphic({text}, 0, 0.25, QSize(1920, 1080));
+        white = red = 0;
+        int dark = 0;
+        for (int y = 100; y < 170; ++y)
+            for (int x = 140; x < 340; ++x) {
+                const QColor c = own.pixelColor(x, y);
+                white += c.red() > 200 && c.green() > 200 && c.blue() > 200;
+                red += c.red() > 200 && c.green() < 60 && c.blue() < 60;
+                dark += c.alpha() > 200 && c.red() < 40 && c.green() < 40 && c.blue() < 40;
+            }
+        QVERIFY2(white > 200 && red > 20 && dark < 20, qPrintable(QString("%1 %2 %3").arg(white).arg(red).arg(dark)));
+        text.strings["font"] = "A1Test Color";
+
         // Plain text still takes the plain path; time both.
         QElapsedTimer timer;
         text.params["size"] = Param{80, {}};

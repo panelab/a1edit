@@ -48,6 +48,7 @@
 #include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QRawFont>
+#include <QVarLengthArray>
 #include <QTextLayout>
 #include <QElapsedTimer>
 #include <QScopeGuard>
@@ -1099,17 +1100,26 @@ bool isColorFont(const QRawFont &font)
     return color;
 }
 
+bool hasOutlines(const QRawFont &font)
+{
+    return !font.fontTable("glyf").isEmpty() || !font.fontTable("CFF ").isEmpty() || !font.fontTable("CFF2").isEmpty();
+}
+
 // Text that may draw from a color font: anything outside the Basic
 // Multilingual Plane (most emoji), the BMP's symbol and dingbat blocks,
 // and the emoji presentation selector. Plain text skips the glyph runs.
+bool mayBeColorChar(QChar c)
+{
+    const ushort u = c.unicode();
+    return c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
+           || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299;
+}
+
 bool mayHaveColorGlyphs(const QString &text)
 {
-    for (const QChar c : text) {
-        const ushort u = c.unicode();
-        if (c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
-            || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299)
+    for (const QChar c : text)
+        if (mayBeColorChar(c))
             return true;
-    }
     return false;
 }
 
@@ -1134,16 +1144,37 @@ void addLayerText(QPainterPath &path, double x, double baseline, const QFont &fo
     line.setPosition(QPointF(0, 0));
     layout.endLayout();
     const QPointF origin(x, baseline - line.ascent());
-    for (const QGlyphRun &run : line.glyphRuns()) {
-        const QRawFont raw = run.rawFont();
-        if (isColorFont(raw)) {
-            t_colorGlyphs->append({origin, run});
-            continue;
+    // Decided per character, not per font: Segoe UI Emoji and Apple Color
+    // Emoji carry Latin letters too, and a letter one of them supplies (no
+    // text font in the chain has it) still fills in the layer's color.
+    // Joiners, variation selectors and keycap marks stay with their emoji,
+    // and so does a digit a keycap or emoji selector follows.
+    const int n = text.size();
+    QVarLengthArray<bool, 64> color(n);
+    for (int i = 0; i < n; ++i) {
+        const ushort u = text.at(i).unicode();
+        const ushort next = i + 1 < n ? text.at(i + 1).unicode() : 0;
+        color[i] = mayBeColorChar(text.at(i)) || u == 0x200D || u == 0x20E3 || (u >= 0xFE00 && u <= 0xFE0F)
+                   || next == 0xFE0F || next == 0x20E3;
+    }
+    for (int start = 0; start < n;) {
+        int end = start + 1;
+        while (end < n && color[end] == color[start])
+            ++end;
+        for (const QGlyphRun &run : line.glyphRuns(start, end - start)) {
+            const QRawFont raw = run.rawFont();
+            // Plain letters from a bitmap color font (CBDT, sbix) have no
+            // outline to fill and keep drawing as glyphs.
+            if (isColorFont(raw) && (color[start] || !hasOutlines(raw))) {
+                t_colorGlyphs->append({origin, run});
+                continue;
+            }
+            const QVector<quint32> glyphs = run.glyphIndexes();
+            const QVector<QPointF> positions = run.positions();
+            for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
+                path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
         }
-        const QVector<quint32> glyphs = run.glyphIndexes();
-        const QVector<QPointF> positions = run.positions();
-        for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
-            path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+        start = end;
     }
 }
 
