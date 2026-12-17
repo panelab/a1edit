@@ -8777,6 +8777,24 @@ private slots:
         QVERIFY2(std::abs(buf[2000 * 2] - curve[3].toDouble()) < 1e-3, qPrintable(QString::number(buf[2000 * 2])));
     }
 
+    void distortionAsymmetricDrive()
+    {
+        auto node = audiorack::make("distortion");
+        for (double drive : {30.0, 0.0, 65.0}) {
+            const Effect fx = rackEffect("distortion", {{"type", 2}, {"drive", drive}, {"positive", 25},
+                                                       {"negative", 80}, {"oversample", 0}, {"dcBlock", 0},
+                                                       {"mix", 100}, {"output", 0}});
+            float pair[] = {0.2f, -0.2f};
+            node->process(fx, 0, pair, 1, 48000);
+            for (int i = 0; i < 2; ++i) {
+                const double input = i ? -0.2 : 0.2;
+                const double k = drive / 100 * (i ? 0.8 : 0.25) * 20;
+                const double expected = k == 0 ? input : std::tanh(k * input) / std::tanh(k);
+                QVERIFY(std::abs(pair[i] - expected) < 1e-6);
+            }
+        }
+    }
+
     void removeSilencesCutsTheGaps()
     {
         // 6 s: tone, 2 s of silence, tone, a 0.3 s pause, tone.
