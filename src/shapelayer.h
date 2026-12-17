@@ -46,8 +46,8 @@ QVector<ParamDef> params();
 // 0,0, a point at the top, its corners rounded by the layer's Round Corners.
 QPainterPath regular(const Effect &e, double time, double w, double h, bool star);
 
-// The operators over an outline.
-QPainterPath operators(const QPainterPath &path, const Effect &e, double time);
+// The operators over an outline; `time` in frames at `fps`.
+QPainterPath operators(const QPainterPath &path, const Effect &e, double time, double fps);
 
 // The closed and open pieces an outline is made of, curves kept.
 QVector<QPainterPath> pieces(const QPainterPath &path);

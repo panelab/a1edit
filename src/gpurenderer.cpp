@@ -927,7 +927,11 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     if (!layer.styles.isEmpty())
         target = stylize(cb, target, layer, padFraction);
 
-    if (layer.blur > 0.5) {
+    // Passes placed before the blur (Particles under a Gaussian Blur).
+    const int blurAt = layer.blur > 0.5 ? std::clamp(layer.blurAfter, 0, int(layer.fx.size())) : 0;
+    if (blurAt > 0)
+        target = applyFx(cb, target, layer, 0, blurAt);
+    if (layer.blur > 0.5 && target) {
         // Separable Gaussian: across into a scratch texture, then down back.
         const float radius = float(layer.blur * size.width() / qMax(1.0, (turned ? layer.size.height() : layer.size.width()) + 2 * layer.pad));
         Texture *scratch = acquire(size, targetFormat(), true);
@@ -955,8 +959,8 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             scratch->used = true;
         }
     }
-    if (!layer.fx.isEmpty())
-        target = applyFx(cb, target, layer);
+    if (layer.fx.size() > blurAt)
+        target = applyFx(cb, target, layer, blurAt, int(layer.fx.size()));
     return target;
 }
 

@@ -17700,6 +17700,370 @@ private slots:
                  Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
     }
 
+    // ---- Compositing and motion graphics (audit: features 7, 8, 19-23) ----
+
+    // A 320 x 180, 30 fps sequence with a synthetic clip of `kind` on video
+    // track `track` (another under it when `under` is given).
+    static TimelineState syntheticScene(const QString &kind, int track = 1, const QString &under = "matte")
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 180, 30, 1);
+        if (!under.isEmpty())
+            state.placeSynthetic(under, 0, 0, -1, 60);
+        state.placeSynthetic(kind, 0, track, -1, 60);
+        return state;
+    }
+
+    static int lastClipOn(const TimelineState &state, int track)
+    {
+        for (const Clip &clip : state.clips)
+            if (clip.track == track && clip.video)
+                return clip.id;
+        return -1;
+    }
+
+    // Transparent Video (a null) carrying Snow shows the snow, on the CPU
+    // and the GPU alike; a bare one (or one whose effects make nothing)
+    // still adds no layer. Black Video's Particles show too.
+    void transparentVideoKeepsGenerators()
+    {
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        TimelineState state = syntheticScene("transparent");
+        const int null = lastClipOn(state, 1);
+        QVERIFY(null > 0);
+        const FrameLayers bare = compositor.layers(state, 10, 1.0);
+        const QImage plain = Compositor::flatten(bare, size);
+        // A blur alone makes nothing: still no layer.
+        QVERIFY(state.addEffect(null, "blur"));
+        state.find(null)->effects.last().params["blurriness"] = Param{20, {}};
+        QCOMPARE(compositor.layers(state, 10, 1.0).layers.size(), bare.layers.size());
+        QVERIFY(state.addEffect(null, "particles"));
+        Effect &snow = state.find(null)->effects.last();
+        snow.params["size"] = Param{300, {}};
+        snow.params["birthRate"] = Param{300, {}};
+        const FrameLayers frame = compositor.layers(state, 10, 1.0);
+        QCOMPARE(frame.layers.size(), bare.layers.size() + 1);
+        const QImage cpu = Compositor::flatten(frame, size);
+        auto brighter = [&](const QImage &image) {
+            int n = 0;
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x)
+                    n += QColor(image.pixel(x, y)).value() > QColor(plain.pixel(x, y)).value() + 40;
+            return n;
+        };
+        QVERIFY2(brighter(cpu) > 200, qPrintable(QString::number(brighter(cpu))));
+        if (const QImage gpu = gpuPicture(frame, size); !gpu.isNull()) {
+            QVERIFY2(brighter(gpu) > 200, qPrintable(QString::number(brighter(gpu))));
+            QVERIFY2(meanDifference(cpu, gpu) < 2, qPrintable(QString::number(meanDifference(cpu, gpu))));
+            qInfo("GPU against CPU: %.2f, %d pixels lit on the GPU", meanDifference(cpu, gpu), brighter(gpu));
+        }
+        // Black Video with Particles: the flakes over the black.
+        TimelineState black = syntheticScene("black", 0, {});
+        const int id = lastClipOn(black, 0);
+        QVERIFY(black.addEffect(id, "particles"));
+        black.find(id)->effects.last().params["size"] = Param{300, {}};
+        const QImage over = Compositor::flatten(compositor.layers(black, 10, 1.0), size);
+        int lit = 0;
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 0; x < size.width(); ++x)
+                lit += QColor(over.pixel(x, y)).value() > 60;
+        QVERIFY2(lit > 200, qPrintable(QString::number(lit)));
+
+        // Empty nulls stay cheap: 200 of them stacked cost what none do.
+        TimelineState many = TimelineState::makeDefault(3);
+        many.setFormat(1920, 1080, 30, 1);
+        many.placeSynthetic("matte", 0, 0, -1, 60);
+        for (int i = 0; i < 200; ++i)
+            many.placeSynthetic("transparent", i % 10, 1 + i % 2, -1, 1);
+        QElapsedTimer timer;
+        timer.start();
+        for (int f = 0; f < 10; ++f)
+            compositor.layers(many, f, 1.0);
+        qInfo("200 nulls: %.3f ms a frame's layers", timer.nsecsElapsed() / 1e7);
+    }
+
+    // Vertical titles follow their text animator: a Typewriter shows the
+    // characters it has reached, top first, and none before it starts.
+    void verticalTitlesTakeAnimators()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "AGENT";
+        text.strings["orientation"] = "Vertical";
+        text.params["size"] = Param{60, {}};
+        auto ink = [&](const Effect &e, int *top, int *bottom) {
+            const QImage image = Compositor::renderGraphic({e}, 0, 0.5, QSize(1920, 1080));
+            int n = 0;
+            *top = image.height();
+            *bottom = -1;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 0; x < image.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 64) {
+                        ++n;
+                        *top = std::min(*top, y);
+                        *bottom = std::max(*bottom, y);
+                    }
+            return n;
+        };
+        int top = 0, bottom = 0;
+        const int all = ink(text, &top, &bottom);
+        const int allTop = top, allBottom = bottom;
+        QVERIFY(all > 100);
+        text.params["animOn"] = Param{1, {}};
+        text.params["animOpacity"] = Param{0, {}};
+        // Nothing selected: the column as it was.
+        text.params["animStart"] = Param{100, {}};
+        QVERIFY2(std::abs(ink(text, &top, &bottom) - all) < all / 50, qPrintable(QString::number(ink(text, &top, &bottom))));
+        // Every character selected (hidden): nothing shows.
+        text.params["animStart"] = Param{0, {}};
+        QCOMPARE(ink(text, &top, &bottom), 0);
+        // The last two hidden: the top three show, the bottom stays clear.
+        text.params["animStart"] = Param{60, {}};
+        const int some = ink(text, &top, &bottom);
+        QVERIFY2(some > all / 3 && some < all * 9 / 10, qPrintable(QString("%1 of %2").arg(some).arg(all)));
+        QVERIFY(std::abs(top - allTop) <= 1);
+        QVERIFY2(bottom < allBottom - (allBottom - allTop) / 4, qPrintable(QString("%1 against %2").arg(bottom).arg(allBottom)));
+    }
+
+    // Gaussian Blur keeps its place among the layer passes: before
+    // Particles the flakes stay sharp, after them they blur. Both renderers.
+    void blurKeepsItsPlaceAmongPasses()
+    {
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        auto scene = [&](bool blurFirst) {
+            // A graphic's picture under them (Particles Only shows just the flakes).
+            TimelineState state = TimelineState::makeDefault();
+            state.setFormat(320, 180, 30, 1);
+            const int id = state.placeTitle(0, 0, 60, "Title");
+            state.addEffect(id, "blur");
+            state.find(id)->effects.last().params["blurriness"] = Param{12, {}};
+            state.addEffect(id, "particles");
+            Effect &snow = state.find(id)->effects.last();
+            snow.params["size"] = Param{250, {}};
+            snow.params["composite"] = Param{2, {}};
+            QVector<Effect> &list = state.find(id)->effects;
+            if (!blurFirst)
+                std::swap(list[list.size() - 1], list[list.size() - 2]);
+            return compositor.layers(state, 10, 1.0);
+        };
+        // How sharp a picture is: the summed brightness steps between neighbors.
+        auto edges = [](const QImage &image) {
+            double sum = 0;
+            for (int y = 0; y < image.height(); ++y)
+                for (int x = 1; x < image.width(); ++x)
+                    sum += std::abs(QColor(image.pixel(x, y)).value() - QColor(image.pixel(x - 1, y)).value());
+            return sum;
+        };
+        const FrameLayers first = scene(true), last = scene(false);
+        const QImage sharp = Compositor::flatten(first, size), soft = Compositor::flatten(last, size);
+        QVERIFY2(edges(soft) < edges(sharp) / 3, qPrintable(QString("%1 against %2").arg(edges(soft)).arg(edges(sharp))));
+        QCOMPARE(first.layers.last().blurAfter, 0);
+        QCOMPARE(last.layers.last().blurAfter, 1);
+        const QImage gpuSharp = gpuPicture(first, size), gpuSoft = gpuPicture(last, size);
+        if (!gpuSharp.isNull()) {
+            QVERIFY2(meanDifference(sharp, gpuSharp) < 2, qPrintable(QString::number(meanDifference(sharp, gpuSharp))));
+            QVERIFY2(meanDifference(soft, gpuSoft) < 2, qPrintable(QString::number(meanDifference(soft, gpuSoft))));
+            qInfo("GPU against CPU: %.2f blur first, %.2f blur last", meanDifference(sharp, gpuSharp), meanDifference(soft, gpuSoft));
+        }
+    }
+
+    static Effect penShape(const QString &points, bool open)
+    {
+        Effect e = effects::make("shape");
+        e.strings["shape"] = "Path";
+        e.strings["path"] = points;
+        e.params["pathOpen"] = Param{open ? 1.0 : 0.0, {}};
+        e.params["width"] = Param{400, {}};
+        e.params["height"] = Param{300, {}};
+        e.params["fillOn"] = Param{0, {}};
+        e.params["strokeOn"] = Param{1, {}};
+        e.params["outline"] = Param{6, {}};
+        return e;
+    }
+
+    // Wiggle Paths keeps an open pen path open: no line joins its ends.
+    void wigglePathsKeepsOpenPathsOpen()
+    {
+        Effect v = penShape("-0.5,-0.5;0,0.5;0.5,-0.5", true);
+        v.params["wiggleSize"] = Param{10, {}};
+        // Ink where the V's ends would be joined (across its open top,
+        // 150 px above the middle), away from both arms.
+        auto acrossTop = [](const Effect &e) {
+            const QImage image = Compositor::renderGraphic({e}, 0, 1, QSize(1920, 1080));
+            int n = 0;
+            for (int y = 540 - 170; y < 540 - 130; ++y)
+                for (int x = 960 - 60; x < 960 + 60; ++x)
+                    n += qAlpha(image.pixel(x, y)) > 0;
+            return n;
+        };
+        QCOMPARE(acrossTop(v), 0);
+        // Closed, the same points do join there.
+        Effect closed = v;
+        closed.params["pathOpen"] = Param{0, {}};
+        QVERIFY(acrossTop(closed) > 100);
+        // The outline itself: one open piece ending near the V's last point.
+        const QPainterPath wiggled = shapelayer::operators(QPainterPath(), v, 0, 30);
+        QVERIFY(wiggled.isEmpty());
+        QPainterPath open;
+        open.moveTo(-200, -150);
+        open.lineTo(0, 150);
+        open.lineTo(200, -150);
+        const QPainterPath out = shapelayer::operators(open, v, 0, 30);
+        QCOMPARE(shapelayer::pieces(out).size(), 1);
+        QVERIFY(QLineF(out.elementAt(out.elementCount() - 1), QPointF(200, -150)).length() < 15);
+        QVERIFY(QLineF(out.elementAt(out.elementCount() - 1), out.elementAt(0)).length() > 300);
+        // A closed outline closes still.
+        QPainterPath square;
+        square.addRect(-100, -100, 200, 200);
+        const QPainterPath round = shapelayer::operators(square, v, 0, 30);
+        QVERIFY(QLineF(round.elementAt(round.elementCount() - 1), round.elementAt(0)).length() < 1e-6);
+    }
+
+    // Wiggles/Second is per second: the same moment at 24, 30 or 60 fps
+    // draws the same wiggle.
+    void wiggleSpeedIsInSeconds()
+    {
+        Effect box = effects::make("shape");
+        box.params["width"] = Param{400, {}};
+        box.params["height"] = Param{300, {}};
+        box.params["wiggleSize"] = Param{20, {}};
+        box.params["wiggleSpeed"] = Param{1, {}};
+        const QImage at30 = Compositor::renderGraphic({box}, 15, 0.5, QSize(1920, 1080), 30);
+        QCOMPARE(Compositor::renderGraphic({box}, 30, 0.5, QSize(1920, 1080), 60), at30);
+        QCOMPARE(Compositor::renderGraphic({box}, 12, 0.5, QSize(1920, 1080), 24), at30);
+        QVERIFY(Compositor::renderGraphic({box}, 15, 0.5, QSize(1920, 1080), 60) != at30);
+        QPainterPath square;
+        square.addRect(-100, -100, 200, 200);
+        QCOMPARE(shapelayer::operators(square, box, 48, 48), shapelayer::operators(square, box, 24, 24));
+    }
+
+    // A text animator keeps the underline: each letter carries its piece,
+    // so a Typewriter underlines what it has typed and the finished title
+    // matches the plain one.
+    void typewriterKeepsUnderline()
+    {
+        Effect text = effects::make("text");
+        text.strings["text"] = "UNDER LINE";
+        text.params["size"] = Param{80, {}};
+        auto draw = [](const Effect &e) { return Compositor::renderGraphic({e}, 0, 0.5, QSize(1920, 1080)); };
+        const QImage none = draw(text);
+        text.params["underline"] = Param{1, {}};
+        const QImage plain = draw(text);
+        // The underline's rows: where it differs from the text without one.
+        int lineTop = -1, lineBottom = -1, left = plain.width(), right = -1;
+        for (int y = 0; y < plain.height(); ++y)
+            for (int x = 0; x < plain.width(); ++x)
+                if (qAlpha(plain.pixel(x, y)) > 64 && qAlpha(none.pixel(x, y)) < 64) {
+                    lineTop = lineTop < 0 ? y : lineTop;
+                    lineBottom = y;
+                    left = std::min(left, x);
+                    right = std::max(right, x);
+                }
+        QVERIFY(lineTop >= 0 && right - left > 100);
+        auto underlined = [&](const QImage &image, int from, int to) {
+            int n = 0;
+            for (int y = lineTop; y <= lineBottom; ++y)
+                for (int x = from; x < to; ++x)
+                    n += qAlpha(image.pixel(x, y)) > 64;
+            return n;
+        };
+        const int whole = underlined(plain, left, right + 1);
+        // Finished (nothing left selected): as the plain title.
+        text.params["animOn"] = Param{1, {}};
+        text.params["animOpacity"] = Param{0, {}};
+        text.params["animStart"] = Param{100, {}};
+        const QImage done = draw(text);
+        QVERIFY2(std::abs(underlined(done, left, right + 1) - whole) < whole / 20,
+                 qPrintable(QString("%1 against %2").arg(underlined(done, left, right + 1)).arg(whole)));
+        int differ = 0;
+        for (int y = 0; y < plain.height(); ++y)
+            for (int x = 0; x < plain.width(); ++x)
+                differ += std::abs(qAlpha(plain.pixel(x, y)) - qAlpha(done.pixel(x, y))) > 64;
+        QVERIFY2(differ < 60, qPrintable(QString::number(differ)));
+        // Half typed: the first word underlined, the second not.
+        text.params["animStart"] = Param{50, {}};
+        const QImage half = draw(text);
+        const int third = (right - left) / 3;
+        QVERIFY(underlined(half, left, left + third) > third * (lineBottom - lineTop + 1) / 2);
+        QCOMPARE(underlined(half, right - third, right + 1), 0);
+        // Undone: none at all.
+        text.params["animStart"] = Param{0, {}};
+        QCOMPARE(underlined(draw(text), left, right + 1), 0);
+    }
+
+    // A moving point emitter leaves what it emitted where it was born: a
+    // burst stays put, a continuous stream draws the emitter's trail.
+    void emitterLeavesParticlesWhereBorn()
+    {
+        Effect burst = effects::make("particles");
+        burst.params["type"] = Param{5, {}};
+        burst.params["emitter"] = Param{1, {}};
+        burst.params["birthMode"] = Param{1, {}};
+        burst.params["speed"] = Param{0, {}};
+        burst.params["fadeIn"] = Param{0, {}};
+        burst.params["fadeOut"] = Param{0, {}};
+        burst.params["lifetime"] = Param{1000, {}};
+        burst.params["emitterX"].keys = {Keyframe{0, 400}, Keyframe{60, 1400}};
+        const QSize pixels(1920, 1080);
+        auto centroid = [&](const Effect &e, double frame, int *count, int *spanX) {
+            layerfx::Context context;
+            context.frame = QSizeF(1920, 1080);
+            context.time = frame;
+            context.seconds = frame / 30;
+            context.fps = 30;
+            const QImage image = layerfx::drawParticles(e, context, pixels);
+            double sum = 0;
+            int n = 0, lo = pixels.width(), hi = -1;
+            for (int y = 0; y < pixels.height(); ++y)
+                for (int x = 0; x < pixels.width(); ++x)
+                    if (qAlpha(image.pixel(x, y)) > 128) {
+                        sum += x;
+                        ++n;
+                        lo = std::min(lo, x);
+                        hi = std::max(hi, x);
+                    }
+            *count = n;
+            *spanX = hi - lo;
+            return n ? sum / n : -1.0;
+        };
+        int n0 = 0, n30 = 0, n60 = 0, span = 0;
+        const double at0 = centroid(burst, 0, &n0, &span);
+        const double at30 = centroid(burst, 30, &n30, &span);
+        const double at60 = centroid(burst, 60, &n60, &span);
+        QVERIFY2(n0 > 100, qPrintable(QString::number(n0)));
+        QVERIFY2(std::abs(at0 - 400) < 20, qPrintable(QString::number(at0)));
+        QVERIFY2(std::abs(at30 - at0) < 4 && std::abs(at60 - at0) < 4, qPrintable(QString("%1 %2 %3").arg(at0).arg(at30).arg(at60)));
+        QCOMPARE(n30, n0);
+        // Born all along, they mark the way the emitter went.
+        Effect stream = burst;
+        stream.params["birthMode"] = Param{0, {}};
+        int count = 0;
+        centroid(stream, 60, &count, &span);
+        QVERIFY2(count > 100 && span > 600, qPrintable(QString("%1 pixels over %2").arg(count).arg(span)));
+        // A still emitter draws as it did, and a moving one stays quick.
+        Effect still = stream;
+        still.params["emitterX"].keys.clear();
+        // Keyed but standing: the cost of reading the emitter at each birth.
+        Effect keyed = stream;
+        keyed.params["emitterX"].keys = {Keyframe{0, 400}, Keyframe{60, 400}};
+        layerfx::Context context;
+        context.frame = QSizeF(1920, 1080);
+        context.fps = 30;
+        QElapsedTimer timer;
+        for (Effect *e : {&still, &keyed, &stream}) {
+            e->params["birthRate"] = Param{1000, {}};
+            timer.start();
+            for (int f = 0; f < 20; ++f) {
+                context.time = 30 + f;
+                context.seconds = context.time / 30;
+                layerfx::drawParticles(*e, context, QSize(1920, 1080));
+            }
+            qInfo("particles, %s emitter: %.2f ms a frame", e == &still ? "still" : e == &keyed ? "keyed still" : "moving",
+                  timer.nsecsElapsed() / 2e7);
+        }
+    }
+
     // Projects saved before the emitter and particle shapes existed (A1 82)
     // draw exactly what they drew then: each type, at several moments and
     // settings, against the drawer as it was (tests/particles_reference.cpp).
@@ -27641,7 +28005,7 @@ private slots:
         QPainterPath square;
         square.addRect(-50, -50, 100, 100);
         // At the defaults nothing changes.
-        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0, 30), square);
         // Trim Paths: half the outline, and wrapping round with an offset.
         const QPainterPath half = shapelayer::trim(square, 0, 0.5, 0);
         QVERIFY2(std::abs(half.length() - 200) < 4, qPrintable(QString::number(half.length())));
@@ -27650,24 +28014,24 @@ private slots:
         QVERIFY(shapelayer::trim(square, 0.3, 0.3, 0).isEmpty());
         Effect e = effects::make("shape");
         e.params["trimEnd"].value = 25;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).length() - 100) < 4);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).length() - 100) < 4);
         // Offset Paths grows and shrinks the outline.
         e = effects::make("shape");
         e.params["offsetPath"].value = 10;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).boundingRect().width() - 120) < 1.5);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).boundingRect().width() - 120) < 1.5);
         e.params["offsetPath"].value = -10;
-        QVERIFY(std::abs(shapelayer::operators(square, e, 0).boundingRect().width() - 80) < 1.5);
+        QVERIFY(std::abs(shapelayer::operators(square, e, 0, 30).boundingRect().width() - 80) < 1.5);
         // Wiggle Paths moves the outline, differently over time, the same each time asked.
         e = effects::make("shape");
         e.params["wiggleSize"].value = 8;
-        const QPainterPath w0 = shapelayer::operators(square, e, 0);
-        QVERIFY(w0 != square && w0 == shapelayer::operators(square, e, 0));
-        QVERIFY(shapelayer::operators(square, e, 10) != w0);
+        const QPainterPath w0 = shapelayer::operators(square, e, 0, 30);
+        QVERIFY(w0 != square && w0 == shapelayer::operators(square, e, 0, 30));
+        QVERIFY(shapelayer::operators(square, e, 10, 30) != w0);
         // Repeater: three copies 150 apart, centered on the layer.
         e = effects::make("shape");
         e.params["repeatCopies"].value = 3;
         e.params["repeatX"].value = 150;
-        const QRectF copies = shapelayer::operators(square, e, 0).boundingRect();
+        const QRectF copies = shapelayer::operators(square, e, 0, 30).boundingRect();
         QVERIFY(std::abs(copies.width() - 400) < 1 && std::abs(copies.center().x()) < 1);
         // Merge Paths. Area of a path, sampled on a 1-unit grid.
         auto area = [](const QPainterPath &p) {
@@ -27683,16 +28047,16 @@ private slots:
         e = effects::make("shape");
         e.params["repeatCopies"].value = 2;
         e.params["repeatX"].value = 50;
-        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 2);
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0, 30)).size(), 2);
         const int expected[] = {0, 15000, 5000, 5000, 10000};
         for (int mode = 1; mode <= 4; ++mode) {
             e.params["mergeMode"].value = mode;
-            const int got = area(shapelayer::operators(square, e, 0));
+            const int got = area(shapelayer::operators(square, e, 0, 30));
             QVERIFY2(std::abs(got - expected[mode]) < 150, qPrintable(QStringLiteral("mode %1: %2").arg(mode).arg(got)));
         }
         // Merged, the copies are one outline.
         e.params["mergeMode"].value = 1;
-        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0)).size(), 1);
+        QCOMPARE(shapelayer::pieces(shapelayer::operators(square, e, 0, 30)).size(), 1);
         // With a second shape: a 40 x 40 rectangle punched out of the middle,
         // an ellipse intersected, and curves surviving the split into pieces.
         e = effects::make("shape");
@@ -27700,24 +28064,24 @@ private slots:
         e.params["mergeShape"].value = 1;
         e.params["mergeWidth"].value = 40;
         e.params["mergeHeight"].value = 40;
-        QPainterPath punched = shapelayer::operators(square, e, 0);
+        QPainterPath punched = shapelayer::operators(square, e, 0, 30);
         QVERIFY(!punched.contains(QPointF(0, 0)) && punched.contains(QPointF(-40, -40)));
         QVERIFY(std::abs(area(punched) - 8400) < 150);
         e.params["mergeX"].value = 50; // the rectangle moved onto the right edge
-        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - 9200) < 150);
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0, 30)) - 9200) < 150);
         e.params["mergeX"].value = 0;
         e.params["mergeMode"].value = 3;
         e.params["mergeShape"].value = 2;
         e.params["mergeWidth"].value = 100;
         e.params["mergeHeight"].value = 100;
-        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0)) - int(M_PI * 2500)) < 150);
+        QVERIFY(std::abs(area(shapelayer::operators(square, e, 0, 30)) - int(M_PI * 2500)) < 150);
         QPainterPath ring;
         ring.addEllipse(QPointF(), 30, 30);
         ring.addEllipse(QPointF(100, 0), 30, 30);
         QCOMPARE(shapelayer::pieces(ring).size(), 2);
         QVERIFY(std::abs(area(shapelayer::pieces(ring)[1]) - int(M_PI * 900)) < 60);
         // Off at the default.
-        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0), square);
+        QCOMPARE(shapelayer::operators(square, effects::make("shape"), 0, 30), square);
         if (qEnvironmentVariableIsSet("A1EDIT_BENCH")) {
             // The worst case: 100 overlapping rounded-star copies, each mode.
             Effect b = effects::make("shape");
@@ -27737,13 +28101,13 @@ private slots:
                     QElapsedTimer timer;
                     timer.start();
                     for (int i = 0; i < 5; ++i)
-                        shapelayer::operators(starPath, b, 100 + i + copies);
+                        shapelayer::operators(starPath, b, 100 + i + copies, 30);
                     const double fresh = timer.nsecsElapsed() / 5e6;
                     b.params["wiggleSize"].value = 0;
-                    shapelayer::operators(starPath, b, 0);
+                    shapelayer::operators(starPath, b, 0, 30);
                     timer.start();
                     for (int i = 0; i < 5; ++i)
-                        shapelayer::operators(starPath, b, 0);
+                        shapelayer::operators(starPath, b, 0, 30);
                     qInfo("merge paths, %d star copies, mode %d: %.2f ms, again %.2f ms", copies, mode, fresh,
                           timer.nsecsElapsed() / 5e6);
                 }
@@ -27762,9 +28126,9 @@ private slots:
             many.params["repeatRotation"].value = 7;
             many.params["wiggleSize"].value = 4;
             const QPainterPath star = shapelayer::regular(many, 0, 300, 300, true);
-            const QPainterPath copies = shapelayer::operators(star, many, 3);
+            const QPainterPath copies = shapelayer::operators(star, many, 3, 30);
             many.params["mergeMode"].value = 1;
-            const QPainterPath merged = shapelayer::operators(star, many, 3);
+            const QPainterPath merged = shapelayer::operators(star, many, 3, 30);
             QCOMPARE(shapelayer::pieces(merged).size() < shapelayer::pieces(copies).size(), true);
             const QRectF box = copies.boundingRect().adjusted(-4, -4, 4, 4);
             const auto raster = [&](QPainterPath p) {
