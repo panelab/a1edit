@@ -105,6 +105,9 @@ struct Context {
     bool background = true; // analyses run in the background (monitors), or now (export)
     // The layer as built so far (its picture, for Puppet's mesh), or null.
     const Layer *layer = nullptr;
+    // Set by an effect that can't show yet, for the monitors' banner
+    // (Remove Background analyzing, or its AI model not downloaded).
+    QString *notice = nullptr;
 };
 
 bool handles(const QString &type);

@@ -67,6 +67,10 @@ public:
         // colorSpace's HDR signal, because the sequence is HDR (A1 HDR
         // timelines). Set by the export itself.
         bool hdrFrames = false;
+        // Not saved either: export even though an effect isn't ready and
+        // would leave its clip as it is (Remove Background without its
+        // model or subject; see preflight()). Asked each time.
+        bool ignoreEffectProblems = false;
         QString masteringDisplay = "p3"; // p3 or rec2020 primaries
         int masteringPeak = 1000; // nits
         int maxCll = 1000;
@@ -246,6 +250,10 @@ public:
     // What the dialog shows under the settings: size, rate, codec, estimate.
     Q_INVOKABLE QString summary(const QString &presetId, const QVariantMap &settings, double seconds) const;
     Q_INVOKABLE void cancel() { m_cancel = true; }
+    // What would make this export's picture wrong before it starts: one
+    // line per effect that isn't ready (bgremove::exportProblems). run()
+    // refuses such an export unless "ignoreEffectProblems" is set.
+    Q_INVOKABLE QStringList preflight(bool useInOut, const QVariantMap &settings = {}) const;
     Q_INVOKABLE QVariantMap defaultSettings() const { return Settings().toMap(); }
     // The output frame at sequence frame `frame` as these settings make it
     // (size, scaling, crop, overlays, LUT, limiter), rendered off the

@@ -4,10 +4,12 @@
 #include "aiseg.h"
 #include "compositor.h"
 #include "mediainfo.h"
+#include "parenting.h"
 #include "parallel.h"
 #include "timeline.h"
 #include "timelinestate.h"
 #include "videodecoder.h"
+#include "behaviors.h"
 
 #include <QScopeGuard>
 #include <QSemaphore>
@@ -21,6 +23,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QProcess>
+#include <QSaveFile>
 #include <QThreadPool>
 #include <QPointer>
 #include <QSet>
@@ -62,7 +65,20 @@ QString folderFor(const QString &signature)
 }
 QString cutFile(const QString &folder, qint64 frame) { return folder + QString("/m%1.png").arg(frame, 7, 10, QChar('0')); }
 QString guideFile(const QString &folder, qint64 frame) { return folder + QString("/g%1.jpg").arg(frame, 7, 10, QChar('0')); }
+QString detailFile(const QString &folder, qint64 frame) { return folder + QString("/d%1.png").arg(frame, 7, 10, QChar('0')); }
 QString doneFile(const QString &folder) { return folder + "/done"; }
+
+// The methods whose cut is made at the working size get edge detail at
+// full size (matte::detail); the AI models cut at the guide's size.
+bool detailed(int method) { return method == Strokes || method == CleanPlate; }
+
+// Written whole or not at all: a render reading it meanwhile never sees
+// half a file, and a full disk is an error rather than a missing frame.
+bool saveWhole(const QImage &image, const QString &file, const char *format, int quality = -1)
+{
+    QSaveFile out(file);
+    return !image.isNull() && out.open(QIODevice::WriteOnly) && image.save(&out, format, quality) && out.commit();
+}
 
 // What has been analyzed: the range a finished analysis covered.
 bool covered(const QString &folder, qint64 first, qint64 last)
@@ -86,8 +102,9 @@ struct State {
     QCache<QString, QImage> guides{24};
     QCache<QString, QImage> finished{12};
     QHash<QString, QColor> backdrops;
-    QSet<QString> failed;
+    QHash<QString, QString> failed; // signature to why
 };
+std::atomic<int> g_renderFailures{0};
 State &state()
 {
     static State s;
@@ -160,6 +177,7 @@ void queue(const Request &request)
                 gate.release();
         });
         int step = 0;
+        QString error;
         const bool ok = analyze(request, [signature, stop, &step](double value) {
             {
                 QMutexLocker lock(&state().mutex);
@@ -169,7 +187,7 @@ void queue(const Request &request)
             if (++step % 24 == 0)
                 notify(false);
             return !stop->load();
-        });
+        }, &error);
         {
             QMutexLocker lock(&state().mutex);
             state().running.remove(signature);
@@ -177,7 +195,7 @@ void queue(const Request &request)
             // Failed on its own (a model that won't run, media that won't
             // decode): not queued again on every redraw, until flushed.
             if (!ok && !stop->load())
-                state().failed.insert(signature);
+                state().failed.insert(signature, error.isEmpty() ? tr("The cut-out couldn't be made.") : error);
         }
         notify(true);
     });
@@ -282,14 +300,28 @@ QString modelFor(int method)
     }
 }
 
+QString missing(const Request &r)
+{
+    const QString model = modelFor(r.method);
+    if (!model.isEmpty() && !(aimodels::installed(model) && onnx::available()))
+        return QStringLiteral("model");
+    if (r.method == Strokes || r.method == ClickedObject) {
+        // An Exclude stroke says what isn't the subject, never what is.
+        bool include = false;
+        for (const matte::KeyStrokes &key : r.keys)
+            for (const matte::Stroke &stroke : key.strokes)
+                include |= stroke.include && !stroke.points.isEmpty();
+        if (!include)
+            return QStringLiteral("subject");
+    }
+    if (r.method == CleanPlate && r.plateTime < 0)
+        return QStringLiteral("plate");
+    return {};
+}
+
 bool ready(const Request &r)
 {
-    if ((r.method == Strokes || r.method == ClickedObject) && r.keys.isEmpty())
-        return false;
-    if (r.method == CleanPlate && r.plateTime < 0)
-        return false;
-    const QString model = modelFor(r.method);
-    return model.isEmpty() || (aimodels::installed(model) && onnx::available());
+    return missing(r).isEmpty();
 }
 
 int inputTrack(const Effect &effect, double time)
@@ -302,8 +334,11 @@ int inputTrack(const Effect &effect, double time)
 QString Request::signature() const
 {
     // What the cuts depend on. The range is left out: a longer clip reuses
-    // the frames already cut.
-    QByteArray text = "matte1|" + path.toUtf8() + '|' + stamp + '|' + QByteArray::number(method);
+    // the frames already cut. Frame numbers mean source times only at one
+    // rate, so the rate is in it (a sequence at another rate cuts again);
+    // the version changes when the analysis makes different files.
+    QByteArray text = "matte2|" + path.toUtf8() + '|' + stamp + '|' + QByteArray::number(method) + '|'
+                      + QByteArray::number(still ? 0 : std::llround(usPerFrame * 1000));
     if (method == Strokes || method == ClickedObject)
         text += '|' + matte::strokesToJson(keys).toUtf8();
     else if (method == CleanPlate)
@@ -464,10 +499,15 @@ bool analyzeWithModel(const Request &request, const std::function<QImage(qint64)
 }
 
 
-bool analyze(const Request &request, const std::function<bool(double)> &progress)
+bool analyze(const Request &request, const std::function<bool(double)> &progress, QString *error)
 {
-    if (request.path.isEmpty())
+    auto fail = [&](const QString &why) {
+        if (error)
+            *error = why;
         return false;
+    };
+    if (request.path.isEmpty())
+        return fail(tr("The clip has no media."));
     const QString signature = request.signature();
     const QString folder = folderFor(signature);
     const std::shared_ptr<std::mutex> lock = lockFor(signature);
@@ -477,56 +517,62 @@ bool analyze(const Request &request, const std::function<bool(double)> &progress
     QDir().mkpath(folder);
     VideoDecoder decoder(request.path, false);
     if (!decoder.isOpen())
-        return false;
+        return fail(tr("The clip's media can't be opened."));
     const qint64 first = request.first, last = request.last;
     const double total = double(last - first + 1);
     auto report = [&](double value) { return !progress || progress(std::clamp(value, 0.0, 1.0)); };
+    const QString unsaved = tr("The cut-outs couldn't be saved (is the disk full?).");
+    const bool withDetail = detailed(request.method);
+    // Progress: the pictures, the cuts, then the edge detail.
+    const double cutsEnd = withDetail ? 0.85 : 1.0;
 
     // The pictures first, in decode order, so the cuts can run both ways
     // without seeking.
-    auto decode = [&](qint64 frame) {
+    auto decode = [&](qint64 frame, int size) {
         const qint64 us = request.still ? 0 : qint64(std::llround(double(frame) * request.usPerFrame));
-        return decoder.frameAt(us, QSize(kGuideSize, kGuideSize)).convertToFormat(QImage::Format_RGB32);
+        return decoder.frameAt(us, QSize(size, size)).convertToFormat(QImage::Format_RGB32);
     };
     for (qint64 n = first; n <= last; ++n) {
         const QString file = guideFile(folder, n);
         if (!QFileInfo::exists(file)) {
-            const QImage picture = decode(n);
+            const QImage picture = decode(n, kGuideSize);
             if (picture.isNull())
-                return false;
-            picture.save(file, "JPG", 92);
+                return fail(tr("The clip's media can't be decoded."));
+            if (!saveWhole(picture, file, "JPG", 92))
+                return fail(unsaved);
         }
         if (!report(0.35 * double(n - first + 1) / total))
             return false;
     }
     auto picture = [&](qint64 n) { return matte::working(QImage(guideFile(folder, n))); };
+    bool saved = true;
     auto save = [&](qint64 n, const QImage &cut) {
-        if (!cut.isNull())
-            cut.save(cutFile(folder, n), "PNG");
+        saved &= saveWhole(cut, cutFile(folder, n), "PNG");
         QMutexLocker lock(&state().mutex);
         state().cuts.remove(signature + ':' + QString::number(n));
     };
+    auto cutsReport = [&](double value) { return saved && report(0.35 + (cutsEnd - 0.35) * (value - 0.35) / 0.65); };
 
     if (!modelFor(request.method).isEmpty()) {
         // The models see the guide pictures (twice the cut's size) and cut
         // at that size, for the finer edges they find.
         const auto guidePicture = [&](qint64 n) { return QImage(guideFile(folder, n)).convertToFormat(QImage::Format_RGB32); };
         const auto done = [&](qint64 n) { return QFileInfo::exists(cutFile(folder, n)); };
-        if (!analyzeWithModel(request, guidePicture, done, save, report))
-            return false;
+        if (!analyzeWithModel(request, guidePicture, done, save, cutsReport))
+            return fail(saved ? tr("The AI model couldn't cut this clip.") : unsaved);
     } else if (request.method == CleanPlate) {
         // Clean plate: each frame on its own against the plate.
         QImage plate;
         if (request.plateTime >= 0) {
             const qint64 n = std::llround(request.plateTime);
-            plate = (n >= first && n <= last) ? picture(n) : matte::working(decode(n));
+            plate = (n >= first && n <= last) ? picture(n) : matte::working(decode(n, kGuideSize));
         }
         if (plate.isNull())
-            return false;
+            return fail(tr("The clean plate frame can't be decoded."));
         for (qint64 n = first; n <= last; ++n) {
             save(n, matte::difference(picture(n), plate, request.threshold, request.softness));
-            if (!report(0.35 + 0.65 * double(n - first + 1) / total))
-                return false;
+            if (!cutsReport(0.35 + 0.65 * double(n - first + 1) / total))
+                return saved ? false : fail(unsaved);
         }
     } else {
         // The strokes by frame. A still takes them all on its one frame.
@@ -546,28 +592,105 @@ bool analyze(const Request &request, const std::function<bool(double)> &progress
             if (!anchorCut.isNull())
                 anchor = it.key();
         }
-        if (anchor >= 0) {
-            save(anchor, anchorCut);
-            double done = 1;
-            for (int direction : {1, -1}) {
-                QImage previous = anchorCut, previousPicture = picture(anchor);
-                matte::Models models = anchorModels;
-                for (qint64 n = anchor + direction; n >= first && n <= last; n += direction) {
-                    const QImage current = picture(n);
-                    const QImage cut = matte::cutNext(current, previousPicture, previous, models, byFrame.value(n));
-                    save(n, cut);
-                    previous = cut;
-                    previousPicture = current;
-                    if (!report(0.35 + 0.65 * ++done / total))
-                        return false;
-                }
+        // Nothing cut (only Exclude strokes): not done, or every frame
+        // would show the clip as it is while saying it was cut.
+        if (anchor < 0)
+            return fail(tr("Nothing to cut: paint over the subject with Select Subject."));
+        save(anchor, anchorCut);
+        double done = 1;
+        for (int direction : {1, -1}) {
+            QImage previous = anchorCut, previousPicture = picture(anchor);
+            matte::Models models = anchorModels;
+            for (qint64 n = anchor + direction; n >= first && n <= last; n += direction) {
+                const QImage current = picture(n);
+                const QImage cut = matte::cutNext(current, previousPicture, previous, models, byFrame.value(n));
+                save(n, cut);
+                previous = cut;
+                previousPicture = current;
+                if (!cutsReport(0.35 + 0.65 * ++done / total))
+                    return saved ? false : fail(unsaved);
             }
         }
     }
-    QFile done(doneFile(folder));
-    if (done.open(QIODevice::WriteOnly))
-        done.write(QByteArray::number(first) + ' ' + QByteArray::number(last));
+    if (!saved)
+        return fail(unsaved);
+
+    if (withDetail) {
+        // Edge detail at full size, frame by frame in decode order (the
+        // cut is five times smaller than HD: three-pixel strands vanish).
+        QImage plate;
+        if (request.method == CleanPlate) {
+            plate = decode(std::llround(request.plateTime), matte::kDetailSize);
+            if (plate.isNull())
+                return fail(tr("The clean plate frame can't be decoded."));
+        }
+        for (qint64 n = first; n <= last; ++n) {
+            const QString file = detailFile(folder, n);
+            if (!QFileInfo::exists(file)) {
+                const QImage full = decode(n, matte::kDetailSize);
+                const QImage cut(cutFile(folder, n));
+                if (full.isNull() || cut.isNull())
+                    return fail(tr("The clip's media can't be decoded."));
+                const QImage edges = plate.isNull()
+                                         ? matte::detail(full, cut, matte::fitModels(QImage(guideFile(folder, n)), cut))
+                                         : matte::detail(full, cut, {}, plate, request.threshold, request.softness);
+                if (!saveWhole(edges, file, "PNG"))
+                    return fail(unsaved);
+            }
+            if (!report(cutsEnd + (1 - cutsEnd) * double(n - first + 1) / total))
+                return false;
+        }
+    }
+    // Every frame's files there, then the range marked done in one write.
+    for (qint64 n = first; n <= last; ++n)
+        if (!QFileInfo::exists(cutFile(folder, n)) || !QFileInfo::exists(guideFile(folder, n))
+            || (withDetail && !QFileInfo::exists(detailFile(folder, n))))
+            return fail(unsaved);
+    QSaveFile done(doneFile(folder));
+    if (!done.open(QIODevice::WriteOnly) || done.write(QByteArray::number(first) + ' ' + QByteArray::number(last)) < 0 || !done.commit())
+        return fail(unsaved);
     return true;
+}
+
+QString failure(const Request &request)
+{
+    QMutexLocker lock(&state().mutex);
+    return state().failed.value(request.signature());
+}
+
+namespace {
+
+// Takes back a finished analysis' done mark, so the next one makes the
+// frames that went missing (it keeps the files that are there).
+void invalidate(const Request &request)
+{
+    const QString signature = request.signature();
+    const std::shared_ptr<std::mutex> lock = lockFor(signature);
+    std::lock_guard<std::mutex> guard(*lock);
+    QFile::remove(doneFile(folderFor(signature)));
+    QMutexLocker stateLock(&state().mutex);
+    state().failed.remove(signature);
+}
+
+// The frame's edge detail (matte::detail), or a null image when the
+// analysis isn't finished; the one-pixel "no change" picture when it is.
+QImage detailFor(const Request &request, qint64 frame, bool run)
+{
+    const QString folder = folderFor(request.signature());
+    frame = request.still ? 0 : std::clamp(frame, request.first, request.last);
+    QImage edges(detailFile(folder, frame));
+    if (edges.isNull() && covered(folder, request.first, request.last)) {
+        invalidate(request);
+        if (!run) {
+            queue(request);
+            return {};
+        }
+        analyze(request);
+        edges = QImage(detailFile(folder, frame));
+    }
+    return edges;
+}
+
 }
 
 bool cutFor(const Request &request, qint64 frame, bool run, QImage *cut, QImage *guide)
@@ -606,8 +729,11 @@ bool cutFor(const Request &request, qint64 frame, bool run, QImage *cut, QImage 
     };
     if (load())
         return true;
+    // A finished analysis has every frame: one missing or unreadable (a
+    // cache cleaned up, a file damaged) is made again, never shown as the
+    // clip without its cut.
     if (covered(folder, request.first, request.last))
-        return false; // analyzed, and nothing cut here
+        invalidate(request);
     if (!run) {
         queue(request);
         return false;
@@ -637,6 +763,63 @@ void onChanged(std::function<void(bool)> callback)
 {
     QMutexLocker lock(&state().mutex);
     state().changed = std::move(callback);
+}
+
+int renderFailures()
+{
+    return g_renderFailures.load();
+}
+
+namespace {
+
+void collectProblems(const SequenceSet &scene, int sequence, double from, double to, int depth, QStringList *out)
+{
+    const TimelineState *st = scene.find(sequence);
+    if (!st || depth > 8)
+        return;
+    for (const Clip &clip : st->clips) {
+        if (!clip.enabled || clip.start >= to || clip.end() <= from || !st->tracks.value(clip.track).video)
+            continue;
+        if (clip.kind == "sequence") {
+            // A nested sequence's frames, at its own rate, from the clip's source range.
+            const TimelineState *inner = scene.find(clip.sequenceId);
+            if (inner) {
+                const double a = clip.sourceAt(std::max<double>(from, clip.start)), b = clip.sourceAt(std::min<double>(to, clip.end()) - 1);
+                const double ratio = inner->fps() / std::max(1e-6, st->fps());
+                collectProblems(scene, clip.sequenceId, std::floor(std::min(a, b) * ratio), std::ceil(std::max(a, b) * ratio) + 1,
+                                depth + 1, out);
+            }
+            continue;
+        }
+        if (clip.kind != "media" || clip.path.isEmpty())
+            continue;
+        for (const Effect &e : clip.effects) {
+            if (e.type != "bgRemove" || !e.enabled)
+                continue;
+            const Request r = request(e, clip, st->fps());
+            const QString name = clip.name.isEmpty() ? QFileInfo(clip.path).fileName() : clip.name;
+            const QString need = missing(r);
+            if (need == "model")
+                out->append(tr("“%1”: Remove Background needs its AI model (%2), which isn't downloaded here. Download it in Effect Controls.")
+                                .arg(name, aimodels::find(modelFor(r.method)) ? aimodels::find(modelFor(r.method))->name : modelFor(r.method)));
+            else if (need == "subject")
+                out->append(tr("“%1”: Remove Background has no subject selected. Click the subject with Select Subject.").arg(name));
+            else if (need == "plate")
+                out->append(tr("“%1”: Remove Background has no clean plate frame set.").arg(name));
+            else if (const QString why = failure(r); !why.isEmpty())
+                out->append(tr("“%1”: Remove Background failed: %2").arg(name, why));
+        }
+    }
+}
+
+}
+
+QStringList exportProblems(const SequenceSet &scene, qint64 from, qint64 to)
+{
+    QStringList out;
+    collectProblems(scene, scene.root, double(from), double(to), 0, &out);
+    out.removeDuplicates();
+    return out;
 }
 
 void flush()
@@ -743,8 +926,9 @@ bool bake(const Request &request, const Effect &effect, double framePixels, cons
         return fail(QCoreApplication::translate("Effects", "The clip has no media."));
     auto report = [&](double v) { return !progress || progress(std::clamp(v, 0.0, 1.0)); };
     // The analysis first (its own progress is the first fifth).
-    if (!analyze(request, [&](double v) { return report(v * 0.2); }))
-        return fail(QCoreApplication::translate("Effects", "The matte couldn't be analyzed (pick the subject first)."));
+    QString why;
+    if (!analyze(request, [&](double v) { return report(v * 0.2); }, &why))
+        return fail(why.isEmpty() ? QCoreApplication::translate("Effects", "Baking was stopped.") : why);
     const QString file = bakedFile(request, effect, framePixels);
     if (QFileInfo::exists(file))
         return report(1), true;
@@ -774,15 +958,20 @@ bool bake(const Request &request, const Effect &effect, double framePixels, cons
         const qint64 us = request.still ? 0 : qint64(std::llround(double(n) * request.usPerFrame));
         QImage picture = decoder.frameAt(us).convertToFormat(QImage::Format_RGBA8888);
         const QImage matteImage = finishedMatte(request, effect, double(n), n, framePixels, true);
+        if (matteImage.isNull()) {
+            ffmpeg.kill();
+            ffmpeg.waitForFinished(5'000);
+            QFile::remove(partial);
+            return fail(QCoreApplication::translate("Effects", "The matte for frame %1 couldn't be made.").arg(n));
+        }
         if (picture.isNull())
             picture = QImage(w, h, QImage::Format_RGBA8888), picture.fill(Qt::black);
         if (picture.size() != QSize(w, h))
             picture = picture.copy(0, 0, w, h);
-        // The matte (guide size) up to the picture's, as its straight alpha;
-        // a frame with no cut is clear.
-        const QImage alpha = matteImage.isNull() ? QImage()
-                                                 : matteImage.convertToFormat(QImage::Format_Grayscale8)
-                                                       .scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        // The matte up to the picture's size, as its straight alpha.
+        QImage alpha = matteImage.convertToFormat(QImage::Format_Grayscale8);
+        if (alpha.size() != QSize(w, h))
+            alpha = alpha.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         for (int y = 0; y < h; ++y) {
             uchar *row = picture.scanLine(y);
             const uchar *a = alpha.isNull() ? nullptr : alpha.constScanLine(y);
@@ -856,8 +1045,13 @@ QImage finishedMatte(const Request &request, const Effect &effect, double time, 
         }
     }
     QImage cut, guide;
-    if (!cutFor(request, frame, run, &cut, &guide))
+    if (!cutFor(request, frame, run, &cut, &guide)) {
+        // Asked for now (export) and still not there: the exporter fails
+        // rather than write the clip without its cut-out.
+        if (run)
+            ++g_renderFailures;
         return {};
+    }
     // Temporal smoothing: the cuts of up to three frames each side, the
     // nearer ones counting more.
     const int span = int(std::lround(smoothing / 100 * 3));
@@ -878,8 +1072,17 @@ QImage finishedMatte(const Request &request, const Effect &effect, double time, 
         up = matte::guided(guide, up, 1 + int(std::lround(refine / 100 * 7)), 1e-4 + 2e-3 * (1 - refine / 100));
     // The controls are in sequence pixels; the matte is the guide's size.
     const double toGuide = guide.height() / std::max(1.0, framePixels);
-    const QImage out = matte::adjust(up, shift * toGuide, choke, feather * toGuide);
+    QImage out = matte::adjust(up, shift * toGuide, choke, feather * toGuide);
     const QColor back = matte::backdrop(guide, out);
+    // Fine strands and the gaps between them, judged at full size.
+    if (refine > 0 && detailed(request.method)) {
+        const QImage edges = detailFor(request, frame, run);
+        if (edges.isNull() && run) {
+            ++g_renderFailures;
+            return {};
+        }
+        out = matte::withDetail(out, edges);
+    }
     QMutexLocker lock(&state().mutex);
     state().finished.insert(key, new QImage(out));
     state().backdrops.insert(key, back);
@@ -893,13 +1096,22 @@ void add(QVector<layerfx::Pass> &passes, const Effect &e, const layerfx::Context
     if (!c.clip || c.clip->kind != "media" || c.clip->path.isEmpty())
         return;
     const Request r = request(e, *c.clip, c.fps);
-    if (!ready(r))
-        return; // nothing picked yet (or no model): the clip shows as it is
+    const QString need = missing(r);
+    if (!need.isEmpty()) {
+        // Nothing picked yet, or no model: the clip shows as it is, and
+        // the monitors say why when it's the model.
+        if (need == "model" && c.notice)
+            *c.notice = tr("Remove Background: download the AI model in Effect Controls");
+        return;
+    }
     const double t = c.time;
     QColor backdrop;
     const QImage matteImage = finishedMatte(r, e, t, std::llround(t), c.frame.height(), !c.background, &backdrop);
-    if (matteImage.isNull())
+    if (matteImage.isNull()) {
+        if (c.notice && c.background)
+            *c.notice = failure(r).isEmpty() ? tr("Remove Background: analyzing in background") : tr("Remove Background: %1").arg(failure(r));
         return;
+    }
     const int view = int(e.param("view", t));
     const int background = int(e.param("background", t));
     layerfx::Pass pass;
@@ -983,41 +1195,60 @@ int MatteTool::effectIndex(int id) const
 namespace {
 
 // Where the clip's picture sits in the sequence frame at `frame`: a
-// function from sequence-frame fractions to the picture's own fractions
-// (through Motion's position, scale and turn), or an empty one.
+// function from sequence-frame fractions to the picture's own fractions,
+// or an empty one. The layer is placed as the render places it: Motion,
+// Transform, behaviors and flips, then its parents' move, turn and scale.
 std::function<bool(QPointF, QPointF *)> clipMapping(Timeline *timeline, int id, qint64 frame, double *heightRatio)
 {
     const Clip *clip = timeline ? timeline->state().find(id) : nullptr;
     if (!clip || frame < clip->start || frame >= clip->end())
         return {};
-    // The clip alone, only Motion and Opacity on, to find its picture.
+    // The clip alone with what moves its picture (no other effect: a pass
+    // or an analysis would run here for nothing).
     SequenceSet set = timeline->scene();
     TimelineState &st = set.sequences[set.root];
     st.clips.removeIf([id](const Clip &c) { return c.id != id; });
-    if (Clip *copy = st.find(id))
-        copy->effects.removeIf([](const Effect &e) { return e.type != "motion" && e.type != "opacity"; });
-    Compositor compositor(RenderOptions{false});
-    const double scale = 480.0 / std::max(1, std::max(st.width, st.height));
-    const FrameLayers layers = compositor.layers(set, frame, scale);
+    st.style.effects.clear();
+    if (Clip *copy = st.find(id)) {
+        copy->effects.removeIf([](const Effect &e) {
+            return e.type != "motion" && e.type != "opacity" && e.type != "transform" && e.type != "flipH" && e.type != "flipV"
+                   && !behaviors::handles(e.type);
+        });
+        if (Effect *op = copy->effect("opacity"))
+            for (int slot = 1; slot <= effects::kMaxMasks; ++slot)
+                op->params[effects::maskKey(slot, QLatin1String("Shape"))] = Param{0, {}};
+    }
+    // Its place only: no frame decoded on a click.
+    RenderOptions options{false};
+    options.layoutOnly = true;
+    Compositor compositor(options);
+    const FrameLayers layers = compositor.layers(set, frame, 1.0);
     const Layer *found = nullptr;
     for (const Layer &l : layers.layers)
         if (l.kind == Layer::Frame || l.kind == Layer::Image || l.kind == Layer::Nested)
             found = &l;
     if (!found || found->size.isEmpty())
         return {};
-    const Layer layer = *found;
+    Layer layer = *found;
+    // Its parents were left out above; they move it here as in the render.
+    parenting::apply(parenting::delta(timeline->state(), *clip, double(frame)), &layer);
     const double w = layers.width, h = layers.height;
+    const bool flipX = layer.source.flipH, flipY = layer.source.flipV;
     if (heightRatio)
         *heightRatio = h / layer.size.height();
-    return [layer, w, h](QPointF at, QPointF *out) {
-        // Back through Motion's turn about the anchor into the layer's frame.
+    return [layer, w, h, flipX, flipY](QPointF at, QPointF *out) {
+        // Back through the turn about the anchor into the layer's frame.
         const QPointF q(at.x() * w, at.y() * h);
         const double turn = -layer.rotation * M_PI / 180, cs = std::cos(turn), sn = std::sin(turn);
         const QPointF d = q - layer.center - layer.anchor;
         const QPointF local(cs * d.x() - sn * d.y() + layer.anchor.x(), sn * d.x() + cs * d.y() + layer.anchor.y());
-        const double u = local.x() / layer.size.width() + 0.5, v = local.y() / layer.size.height() + 0.5;
+        double u = local.x() / layer.size.width() + 0.5, v = local.y() / layer.size.height() + 0.5;
         if (u < -0.05 || v < -0.05 || u > 1.05 || v > 1.05)
             return false;
+        if (flipX)
+            u = 1 - u;
+        if (flipY)
+            v = 1 - v;
         *out = QPointF(std::clamp(u, 0.0, 1.0), std::clamp(v, 0.0, 1.0));
         return true;
     };
@@ -1316,6 +1547,41 @@ bool MatteTool::bakeClip(int id)
         }, Qt::QueuedConnection);
     });
     return true;
+}
+
+QVariantMap MatteTool::status(int id) const
+{
+    const int index = effectIndex(id);
+    if (!m_timeline || index < 0)
+        return {};
+    const Clip *clip = m_timeline->state().find(id);
+    const Request r = request(clip->effects[index], *clip, m_timeline->state().fps());
+    const QString need = missing(r);
+    QString kind = need, text;
+    if (need == "model") {
+        text = tr("Download the model to use this method");
+    } else if (need == "subject") {
+        // Exclude strokes alone pick nothing: say what's missing.
+        text = r.keys.isEmpty() ? tr("Click the subject in the Program Monitor")
+                                : tr("No subject yet: Exclude only marks backdrop. Click the subject with Select Subject");
+    } else if (need == "plate") {
+        text = tr("Go to a frame without the subject and set it");
+    } else if (const QString why = failure(r); !why.isEmpty()) {
+        kind = "failed";
+        text = why;
+    } else {
+        bool active;
+        {
+            QMutexLocker lock(&state().mutex);
+            active = state().running.contains(r.signature());
+        }
+        kind = active ? "analyzing" : "ready";
+        text = active ? tr("Analyzing in background (%1%)").arg(std::lround(progress() * 100))
+             : r.method == CleanPlate ? tr("Clean plate set")
+             : modelFor(r.method).isEmpty() || r.method == ClickedObject ? tr("Subject selected")
+             : tr("Cut out by AI, analyzed in the background");
+    }
+    return {{"state", kind}, {"text", text}};
 }
 
 bool MatteTool::analyzeClip(int id)
