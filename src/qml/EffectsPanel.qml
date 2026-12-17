@@ -441,10 +441,26 @@ Item {
                 id: effectSearch
                 Layout.fillWidth: true
                 placeholderText: qsTr("Search effects and presets")
-                onTextChanged: panel.filter = text.toLowerCase()
+                // Coalesce rapid typing while keeping clear/Enter/Down instant (#119).
+                Timer {
+                    id: effectSearchDelay
+                    interval: 45
+                    onTriggered: panel.filter = effectSearch.text.toLowerCase()
+                }
+                function flushSearch() {
+                    effectSearchDelay.stop()
+                    panel.filter = text.toLowerCase()
+                }
+                onTextChanged: {
+                    if (text === "")
+                        flushSearch()
+                    else
+                        effectSearchDelay.restart()
+                }
                 // A keyboard path: Down into the results, Enter applies the
                 // top hit, Escape clears the search.
                 Keys.onDownPressed: {
+                    flushSearch()
                     const first = panel.rows.findIndex(r => !r.folder)
                     if (first >= 0) {
                         effectsList.currentIndex = first
@@ -452,6 +468,7 @@ Item {
                     }
                 }
                 Keys.onReturnPressed: {
+                    flushSearch()
                     const top = panel.rows.find(r => !r.folder)
                     if (top)
                         panel.apply(top)
