@@ -42,6 +42,7 @@
 class QOffscreenSurface;
 
 #include <QDir>
+#include <QSet>
 #include <algorithm>
 #include <cstring>
 #include <QFile>
@@ -2650,6 +2651,76 @@ QStringList Exporter::gpuH264Arguments(int qp, int gop)
 
 bool Exporter::lastRunFellBack() { return fellBackFlag(); }
 
+namespace {
+
+// Effect files (a graphic's image layer, a particle sprite, a reverb's
+// impulse) set but gone from disk: the render falls back without them (no
+// image, dots, a dry signal), so the export says so first, like a matte that
+// isn't ready. One line per missing file, for the clips in [from, to), their
+// tracks' and submixes' inserts, and nested sequences' clips.
+void collectMissingFiles(const SequenceSet &scene, int sequence, double from, double to, int depth, QSet<QString> *seen,
+                         QStringList *out)
+{
+    const TimelineState *st = scene.find(sequence);
+    if (!st || depth > 8)
+        return;
+    auto check = [&](const QVector<Effect> &list, const QString &owner) {
+        for (const Effect &e : list) {
+            if (!e.enabled)
+                continue;
+            const EffectDef *def = effects::find(e.type);
+            if (!def)
+                continue;
+            for (const StringDef &sd : def->strings) {
+                if (sd.kind != QLatin1String("file"))
+                    continue;
+                const QString file = e.strings.value(sd.key).toString();
+                if (file.isEmpty() || seen->contains(owner + QLatin1Char('\n') + file) || QFileInfo::exists(file))
+                    continue;
+                seen->insert(owner + QLatin1Char('\n') + file);
+                out->append(Exporter::tr("“%1”: %2's file %3 is missing. Relink it in Effect Controls.")
+                                .arg(owner, def->name, QDir::toNativeSeparators(file)));
+            }
+        }
+    };
+    QSet<int> busy;
+    for (const Clip &stored : st->clips) {
+        if (!stored.enabled || stored.start >= to || stored.end() <= from)
+            continue;
+        busy.insert(stored.track);
+        if (stored.kind == "sequence") {
+            if (const TimelineState *inner = scene.find(stored.sequenceId)) {
+                const double a = stored.sourceAt(std::max<double>(from, stored.start)),
+                             b = stored.sourceAt(std::min<double>(to, stored.end()) - 1);
+                const double ratio = inner->fps() / std::max(1e-6, st->fps());
+                collectMissingFiles(scene, stored.sequenceId, std::floor(std::min(a, b) * ratio),
+                                    std::ceil(std::max(a, b) * ratio) + 1, depth + 1, seen, out);
+            }
+        }
+        Clip scratch;
+        const Clip &clip = st->withMasterEffects(stored, scratch);
+        check(clip.effects, clip.name.isEmpty() ? QFileInfo(clip.path).fileName() : clip.name);
+    }
+    for (int i = 0; i < st->tracks.size(); ++i)
+        if (busy.contains(i) && !st->tracks[i].effects.isEmpty())
+            check(st->tracks[i].effects, st->tracks[i].name.isEmpty() ? Exporter::tr("Track %1").arg(i + 1) : st->tracks[i].name);
+    for (int i = 0; i < st->submixes.size(); ++i)
+        if (!busy.isEmpty())
+            check(st->submixes[i].effects,
+                  st->submixes[i].name.isEmpty() ? Exporter::tr("Submix %1").arg(i + 1) : st->submixes[i].name);
+}
+
+}
+
+QStringList Exporter::effectProblems(const SequenceSet &scene, qint64 from, qint64 to)
+{
+    QStringList out = bgremove::exportProblems(scene, from, to);
+    QSet<QString> seen;
+    collectMissingFiles(scene, scene.root, double(from), double(to), 0, &seen, &out);
+    return out;
+}
+
+
 bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const QString &presetId,
                    const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                    const RenderOptions &options, QString *rendererName, const Settings &settings)
@@ -2666,7 +2737,7 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
     // An effect that isn't ready leaves its clip as it is: a cut-out
     // exported as the full picture with solid alpha. Refused unless asked.
     if (!settings.ignoreEffectProblems) {
-        if (const QStringList problems = bgremove::exportProblems(scene, from, to); !problems.isEmpty()) {
+        if (const QStringList problems = effectProblems(scene, from, to); !problems.isEmpty()) {
             if (error)
                 *error = tr("Not exported: %1").arg(problems.join(QLatin1Char(' ')));
             return false;
@@ -4444,7 +4515,7 @@ QStringList Exporter::preflight(bool useInOut, const QVariantMap &settings) cons
     const TimelineState state = m_scene.find(m_scene.root) ? *m_scene.find(m_scene.root) : TimelineState::makeDefault();
     qint64 from = 0, to = 0;
     range(state, useInOut, settings, &from, &to);
-    return bgremove::exportProblems(m_scene, from, to);
+    return effectProblems(m_scene, from, to);
 }
 
 void Exporter::start(const QString &path, const QString &presetId, bool useInOut, const QVariantMap &settingsMap)

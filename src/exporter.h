@@ -251,9 +251,12 @@ public:
     Q_INVOKABLE QString summary(const QString &presetId, const QVariantMap &settings, double seconds) const;
     Q_INVOKABLE void cancel() { m_cancel = true; }
     // What would make this export's picture wrong before it starts: one
-    // line per effect that isn't ready (bgremove::exportProblems). run()
-    // refuses such an export unless "ignoreEffectProblems" is set.
+    // line per effect that isn't ready (effectProblems). run() refuses such
+    // an export unless "ignoreEffectProblems" is set.
     Q_INVOKABLE QStringList preflight(bool useInOut, const QVariantMap &settings = {}) const;
+    // Effects that would render wrong in [from, to): a matte that isn't ready
+    // (bgremove::exportProblems) or an effect file missing from disk.
+    static QStringList effectProblems(const SequenceSet &scene, qint64 from, qint64 to);
     Q_INVOKABLE QVariantMap defaultSettings() const { return Settings().toMap(); }
     // The output frame at sequence frame `frame` as these settings make it
     // (size, scaling, crop, overlays, LUT, limiter), rendered off the
