@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <vector>
 #include <QHash>
 #include <QMutex>
 #include <QThread>
@@ -424,7 +425,7 @@ QPainterPath trim(const QPainterPath &path, double start, double end, double off
     return out;
 }
 
-QPainterPath operators(const QPainterPath &input, const Effect &e, double time)
+QPainterPath operators(const QPainterPath &input, const Effect &e, double time, double fps)
 {
     QPainterPath path = input;
     // Offset Paths: grown by the outline of a stroke as wide as twice the
@@ -437,25 +438,39 @@ QPainterPath operators(const QPainterPath &input, const Effect &e, double time)
         path = offset > 0 ? path.united(band) : path.subtracted(band);
     }
     // Wiggle Paths: every point of the outline pushed along its normal by a
-    // smooth wave that drifts with time.
+    // smooth wave that drifts with time (Wiggles/Second in seconds, so any
+    // frame rate moves alike). Each piece keeps its own ends: an open pen
+    // path stays open, a closed one closes.
     if (const double size = e.param("wiggleSize", time); size > 1e-3 && !path.isEmpty()) {
         const double detail = std::clamp(e.param("wiggleDetail", time), 1.0, 100.0);
-        const double phase = time / 30.0 * e.param("wiggleSpeed", time) * 2 * M_PI;
-        const Walker walk(path);
-        const int steps = std::clamp(int(walk.length / 3), 24, 3000);
-        QPainterPath wiggled;
-        for (int i = 0; i <= steps; ++i) {
-            const double t = double(i % steps) / steps;
-            const QPointF p = walk.pointAt(t);
-            const double angle = walk.angleAt(t) * M_PI / 180;
-            const QPointF normal(std::sin(angle), std::cos(angle));
-            const QPointF q = p + normal * size * wave(t * detail * 2 * M_PI, phase, 0);
-            if (i == 0)
-                wiggled.moveTo(q);
-            else
-                wiggled.lineTo(q);
+        const double phase = time / (fps > 0 ? fps : 30.0) * e.param("wiggleSpeed", time) * 2 * M_PI;
+        std::vector<Walker> walks;
+        double total = 1e-9;
+        for (const QPainterPath &piece : pieces(path)) {
+            walks.emplace_back(piece);
+            total += walks.back().length;
         }
-        wiggled.closeSubpath();
+        QPainterPath wiggled;
+        double before = 0; // the length of the pieces ahead, so the wave runs on across them
+        for (const Walker &walk : walks) {
+            const int steps = std::clamp(int(walk.length / 3), 24, 3000);
+            const bool closed = walk.closed;
+            for (int i = 0; i <= steps; ++i) {
+                const double t = closed ? double(i % steps) / steps : double(i) / steps;
+                const QPointF p = walk.pointAt(t);
+                const double angle = walk.angleAt(t) * M_PI / 180;
+                const QPointF normal(std::sin(angle), std::cos(angle));
+                const double along = (before + t * walk.length) / total;
+                const QPointF q = p + normal * size * wave(along * detail * 2 * M_PI, phase, 0);
+                if (i == 0)
+                    wiggled.moveTo(q);
+                else
+                    wiggled.lineTo(q);
+            }
+            if (closed)
+                wiggled.closeSubpath();
+            before += walk.length;
+        }
         path = wiggled;
     }
     // Trim Paths.
