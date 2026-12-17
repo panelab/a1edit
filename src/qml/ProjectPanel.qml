@@ -268,6 +268,16 @@ Item {
         return true
     }
 
+    // A key pressed with the pointer over this panel while it doesn't have
+    // the keyboard: I, O and J/K/L go to the clip being hover scrubbed.
+    function hoverKey(id) {
+        if (scrubItem === null || !visible || renamingKey !== "" || editCell !== null)
+            return false
+        if (!["markers.in", "markers.out", "play.shuttleLeft", "play.shuttleStop", "play.shuttleRight"].includes(id))
+            return false
+        return scrubKeyCommand(id)
+    }
+
     // ---- Keyboard ----
     // The panel's own keys (panel.project.*), matched while it has focus.
     readonly property var panelKeys: { keymap.revision; return keymap.prefixMap("panel.project.") }

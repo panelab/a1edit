@@ -45,10 +45,21 @@ struct PlanarFrame {
     bool uncertain = false;   // true when confidence drops (e.g. occlusion)
 };
 
+// How a track went: refused at the start (tracking position, with nothing
+// under the mask to follow: a flat or blank patch), or stopped at the picture where the match
+// fell too low to trust (occluded, out of frame, lost), and how good each
+// accepted match was (normalized cross-correlation, -1 to 1).
+struct Outcome {
+    bool weakSeed = false;
+    int lostAt = -1; // index of the picture it stopped at, or -1
+    QVector<double> confidence;
+};
+
 // Follows `start` (as it sits on `first`) through `pictures`, one result per
-// picture. Stops early when `cancel` turns true or `progress` returns false.
+// picture. Stops early when `cancel` turns true or `progress` returns false,
+// and (when it tracks position) at the first picture it loses the mask in.
 QVector<Mask> track(const QImage &first, const Mask &start, const std::function<QImage(int)> &picture, int count, int method,
-                    const std::function<bool(double)> &progress = {});
+                    const std::function<bool(double)> &progress = {}, Outcome *outcome = nullptr);
 
 // #106: Tracks a 4-corner planar mask via corner NCC + projective homography fit.
 QVector<PlanarFrame> trackPerspective(const QImage &first, const QVector<QPointF> &startCorners,

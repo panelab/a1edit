@@ -234,7 +234,10 @@ Item {
     Component.onCompleted: {
         timeline.setRowsShown(rowsShown)
         timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+        // Where Ui.activatePanel("timeline") puts the keyboard.
+        Ui.timelineViews = Ui.timelineViews.concat([tl])
     }
+    Component.onDestruction: Ui.timelineViews = Ui.timelineViews.filter(v => v !== tl)
     Connections {
         target: timeline
         function onModelReset() { tl.pushViewRange() }
