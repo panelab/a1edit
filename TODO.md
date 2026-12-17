@@ -541,7 +541,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [x] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967) — a tab bar in the Project panel once two projects are open (#104)
 - [x] 422. Drag items between open projects (gaps 968) — Project panel items dropped on another project's tab are copied there (sequences bring what they nest and use; media already there is reused), and that tab comes forward
 - [x] 423. Close one project while others stay open (gaps 969) — closing a tab asks to save, discard or cancel; the other tabs stay (#104)
-- [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
+- [x] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
 - [x] 425. Production settings shared by every project (renderer, scratch disks, color) — Color and Scratch Disks are kept in production.json: a project opening in the Production takes them on, changing them in Project Settings changes them for all (the dialog says so); the renderer and media cache were shared already
 - [x] 426. Production scratch disk paths relative to the Production folder (gaps 785) — in a Production, each scratch disk offers Same as Production, and a folder picked inside the Production is stored relative to it (production:<folder>), so the Production can move
 - [~] 427. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project (gaps 786)
@@ -565,16 +565,16 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Masks
 
-- [ ] 442. Graphics Pen tool can edit mask points too (gaps 438)
+- [x] 442. Graphics Pen tool can edit mask points too (gaps 438)
 - [~] 443. Any number of object and vector masks combined into one — *(A1Edit: up to four vector masks per effect combine with blend modes; object masks still apply on their own effect)* (gaps 456)
 - [~] 444. Mask cards in the Properties panel (Tracker, Sharpness, Feather, Opacity, Expansion, Blend Mode, Inverted) — *(A1Edit: Properties' Video tab: a card per mask (on any effect or unassigned) with Tracker (back, both ways, forward), Feather, Opacity, Expansion, Blend Mode and Inverted, foldable, delete; no Sharpness control (A1Edit masks have no separate sharpness))* (gaps 469)
-- [ ] 445. Path keyframes on vector masks shown and edited (gaps 472)
+- [x] 445. Path keyframes on vector masks shown and edited (gaps 472)
 - [x] 446. **Perspective** tracking for vector masks (signs and screens seen at an angle) (gaps 500) — Perspective (4-Corner) tracking method, uncertain frames marked (#106)
 - [~] 447. HSL and luminance masks usable in Edit and Color modes — *(A1Edit: Color mode only; Edit mode effects take vector and object masks)* (gaps 509)
 
 ### Audio channels and merged clips
 
-- [~] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release (gaps 629)
+- [x] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live (gaps 629)
 - [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
 - [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
 - [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog

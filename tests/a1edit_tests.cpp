@@ -4063,6 +4063,113 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(project.scratchFolder("videoPreviews"), QDir(folder).filePath("A1Edit Video Previews"));
     }
 
+    void productionFoldersOnDisk()
+    {
+        // Production folders are folders on disk: projects in them are the
+        // production's, open there, move between them, and references to a
+        // moved project still resolve.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        const QString folder = production.create(dir.path(), "Show");
+        QVERIFY(production.active());
+        QCOMPARE(production.newFolder("Season 1"), QString("Season 1"));
+        QCOMPARE(production.newFolder("Reels", "Season 1"), QString("Season 1/Reels"));
+        QCOMPARE(production.newFolder("Season 1"), QString("Season 1 2")); // taken: numbered
+        QVERIFY(production.newFolder("../Out").isEmpty());
+        // Removed Projects is the production's own: a top folder of that
+        // name would drop out of the panel.
+        QVERIFY(production.newFolder("Removed Projects").isEmpty());
+        QVERIFY(production.newFolder(".hidden").isEmpty());
+        QCOMPARE(production.newFolder("Deep", "Season 1/Reels"), QString("Season 1/Reels/Deep"));
+        QVERIFY(production.newFolder("Deeper", "Season 1/Reels/Deep").isEmpty()); // three levels at most
+        QVERIFY(QDir(folder).rmdir("Season 1/Reels/Deep"));
+        production.refresh();
+        QVERIFY(QFileInfo(QDir(folder).filePath("Season 1/Reels")).isDir());
+        QCOMPARE(production.folders(), QStringList({"Season 1", "Season 1 2", "Season 1/Reels"}));
+
+        // A folder made in a file browser is listed; the cache isn't.
+        QVERIFY(QDir(folder).mkpath("Season 2"));
+        production.refresh();
+        QVERIFY(production.folders().contains("Season 2"));
+        QVERIFY(!production.folders().contains("Media Cache"));
+
+        const QString ep1 = production.newProject("Ep 01", "Season 1");
+        QCOMPARE(ep1, QDir(folder).filePath("Season 1/Ep 01.a1edit"));
+        auto entry = [&](const QString &path) {
+            for (const QVariant &v : production.projects())
+                if (v.toMap().value("path").toString() == path)
+                    return v.toMap();
+            return QVariantMap();
+        };
+        QCOMPARE(entry(ep1).value("folder").toString(), QString("Season 1"));
+
+        // Opening a project in a folder keeps the production open.
+        QVERIFY(project.open(ep1));
+        QVERIFY(production.active());
+        QCOMPARE(production.folder(), QFileInfo(folder).absoluteFilePath());
+        QCOMPARE(project.productionFolder(), QFileInfo(folder).absoluteFilePath());
+        QVERIFY(QFileInfo::exists(QDir(folder).filePath(".inuse/Season 1%2FEp 01.a1edit.json")));
+        QVERIFY(!production.renameFolder("Season 1", "S1")); // its project is open
+        QVERIFY(production.moveProject(ep1, "Season 2").isEmpty()); // open: refused
+
+        // Back to the first project; a reference to Ep 01's sequence.
+        const QString first = QDir(folder).filePath("Project 01.a1edit");
+        QVERIFY(project.open(first));
+        const int ref = production.referenceSequence(ep1, 1);
+        QVERIFY(ref > 1);
+        QCOMPARE(production.references().value(QString::number(ref)).toMap().value("project").toString(), QString("Season 1/Ep 01.a1edit"));
+
+        // Ep 01 moves to Season 2: the file goes, the reference follows.
+        const QString moved = production.moveProject(ep1, "Season 2");
+        QCOMPARE(moved, QDir(folder).filePath("Season 2/Ep 01.a1edit"));
+        QVERIFY(!QFileInfo::exists(ep1));
+        QCOMPARE(entry(moved).value("folder").toString(), QString("Season 2"));
+        QCOMPARE(production.referenceSequence(moved, 1), ref); // already referenced
+        QVERIFY(!production.renameFolder("Season 1", "Removed Projects"));
+        QVERIFY(production.renameFolder("Season 1", "S1"));
+        QVERIFY(production.folders().contains("S1/Reels"));
+        QVERIFY(!production.removeFolder("Season 2")); // holds a project
+        QVERIFY(production.removeFolder("S1"));        // only empty folders under it
+        QVERIFY(!QFileInfo::exists(QDir(folder).filePath("S1")));
+        // Back to the top.
+        QCOMPARE(production.moveProject(moved, ""), QDir(folder).filePath("Ep 01.a1edit"));
+
+        // Open Production finds the newest project in any folder.
+        const QString late = production.newProject("Late", "Season 2");
+        QFile touch(late);
+        QVERIFY(touch.open(QIODevice::Append));
+        touch.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime);
+        touch.close();
+        production.close();
+        QVERIFY(production.openProduction(folder));
+        QCOMPARE(project.path(), late);
+
+        // Cost of the 5 s listing on a big production: 40 folders, 200
+        // projects, and a footage folder of 3000 files.
+        for (int f = 0; f < 40; ++f) {
+            const QString sub = production.newFolder(QString("Episode %1").arg(f, 2, 10, QChar('0')));
+            for (int p = 0; p < 5; ++p)
+                QVERIFY(!production.newProject(QString("Cut %1").arg(p), sub).isEmpty());
+        }
+        QVERIFY(QDir(folder).mkpath("Footage"));
+        for (int i = 0; i < 3000; ++i) {
+            QFile f(QDir(folder).filePath(QString("Footage/clip%1.mov").arg(i)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+        }
+        production.refresh(); // parse once
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 10; ++i)
+            production.refresh();
+        const double each = t.nsecsElapsed() / 1e6 / 10;
+        qInfo("production refresh: %d projects in %d folders, %.2f ms each", int(production.projects().size()), int(production.folders().size()), each);
+        QVERIFY(production.projects().size() >= 202);
+        QVERIFY2(each < 50, qPrintable(QString::number(each)));
+    }
+
     void productionConvertAndSearch()
     {
         QTemporaryDir dir;
@@ -4210,6 +4317,11 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(!production.removeProject(one)); // open
         QVERIFY(production.removeProject(two));
         QVERIFY(QFileInfo::exists(QDir(folder).filePath("Removed Projects/Episode 2.a1edit")));
+        // Added again, it comes back into the production (it was taken as
+        // already in it, being inside the production's folder).
+        const QString back = production.addProject(QDir(folder).filePath("Removed Projects/Episode 2.a1edit"));
+        QVERIFY(!back.isEmpty() && !back.contains("Removed Projects"));
+        QVERIFY(QFileInfo::exists(back));
         project.newProject();
         QVERIFY(!production.active());
     }
@@ -8901,6 +9013,24 @@ private slots:
         std::vector<float> buf(2048 * 2, 0.5f);
         node->process(e, 0, buf.data(), 2048, 48000);
         QVERIFY2(std::abs(buf[2000 * 2] - curve[3].toDouble()) < 1e-3, qPrintable(QString::number(buf[2000 * 2])));
+    }
+
+    void distortionAsymmetricDrive()
+    {
+        auto node = audiorack::make("distortion");
+        for (double drive : {30.0, 0.0, 65.0}) {
+            const Effect fx = rackEffect("distortion", {{"type", 2}, {"drive", drive}, {"positive", 25},
+                                                       {"negative", 80}, {"oversample", 0}, {"dcBlock", 0},
+                                                       {"mix", 100}, {"output", 0}});
+            float pair[] = {0.2f, -0.2f};
+            node->process(fx, 0, pair, 1, 48000);
+            for (int i = 0; i < 2; ++i) {
+                const double input = i ? -0.2 : 0.2;
+                const double k = drive / 100 * (i ? 0.8 : 0.25) * 20;
+                const double expected = k == 0 ? input : std::tanh(k * input) / std::tanh(k);
+                QVERIFY(std::abs(pair[i] - expected) < 1e-6);
+            }
+        }
     }
 
     void removeSilencesCutsTheGaps()
@@ -32132,6 +32262,102 @@ private slots:
         const qint64 fourUs = best(four);
         qDebug() << "mask coverage 1080p: sharp" << sharpUs << "us, rounded" << roundUs << "us, four blended" << fourUs << "us";
         QVERIFY(roundUs < 50000 && fourUs < 100000);
+    }
+
+    // Mask Path keyframes: the stopwatch keys the path, a point moved
+    // elsewhere keys it there, the path moves between keys, keys come and
+    // go and move in time, and the stopwatch off keeps the shape shown.
+    void maskPathKeyframes()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int id = timeline.addTitle(0, "Masked", 60);
+        int opacity = -1;
+        for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+            if (timeline.state().find(id)->effects[i].type == "opacity")
+                opacity = i;
+        QVERIFY(opacity >= 0);
+        QCOMPARE(timeline.addMask(id, 0, maskshape::Rectangle, opacity), 1);
+        QVERIFY(timeline.maskPathKeys(id, opacity, 1).isEmpty());
+        const auto pointsAt = [&](qint64 frame) {
+            QVector<QPointF> pts, handles;
+            const Clip *c = timeline.state().find(id);
+            effects::maskShapeAt(c->effects[opacity], 1, c->sourceAt(double(frame)), &pts, &handles);
+            return pts;
+        };
+
+        // Stopwatch on at frame 10: the rectangle becomes a 4-point path, keyed.
+        QVERIFY(timeline.setMaskPathAnimated(id, 10, true, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList{QVariant(10.0)});
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param("maskShape", 0), double(maskshape::Polygon));
+        const QVector<QPointF> start = pointsAt(10);
+        QCOMPARE(start.size(), 4);
+
+        // A point moved at frame 40 keys the path there.
+        QVERIFY(timeline.moveMaskPoint(id, 40, 2, 0.9, 0.8, 1000, 1000, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+        const QVector<QPointF> end = pointsAt(40);
+        QVERIFY(end[2] != start[2]);
+        QCOMPARE(end[0], start[0]);
+        // Halfway the point is halfway.
+        const QVector<QPointF> mid = pointsAt(25);
+        QVERIFY(std::abs(mid[2].x() - (start[2].x() + end[2].x()) / 2) < 1e-6);
+        QCOMPARE(pointsAt(55)[2], end[2]); // held after the last key
+
+        // A key added at 25 holds the in-between shape; removed again.
+        QVERIFY(timeline.toggleMaskPathKey(id, 25, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1).size(), 3);
+        QVERIFY(std::abs(pointsAt(25)[2].x() - mid[2].x()) < 1e-6);
+        QVERIFY(timeline.toggleMaskPathKey(id, 25, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+
+        // Moved in time: 40 -> 30, refused onto another key; undo puts it back.
+        QVERIFY(!timeline.moveMaskPathKey(id, 40, 10, opacity, 1));
+        QVERIFY(timeline.moveMaskPathKey(id, 40, 30, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 30.0}));
+        QCOMPARE(pointsAt(30)[2], end[2]);
+        timeline.undo();
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+
+        // Off at frame 25: no keys, the halfway shape stays.
+        QVERIFY(timeline.setMaskPathAnimated(id, 25, false, opacity, 1));
+        QVERIFY(timeline.maskPathKeys(id, opacity, 1).isEmpty());
+        QVERIFY(std::abs(pointsAt(0)[2].x() - mid[2].x()) < 1e-6);
+        QVERIFY(std::abs(pointsAt(59)[2].x() - mid[2].x()) < 1e-6);
+
+        // An ellipse keys as a smooth path of the same circle.
+        QCOMPARE(timeline.addMask(id, 0, maskshape::Ellipse, opacity), 2);
+        QVERIFY(timeline.setMaskPathAnimated(id, 0, true, opacity, 2));
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param(effects::maskKey(2, QLatin1String("Shape")), 0), double(maskshape::Bezier));
+
+        // Cost on a tracked mask (a key on each of 3000 frames): listing the
+        // keys, and adding one.
+        const int longId = timeline.addTitle(100, "Long", 3000);
+        int op2 = -1;
+        for (int i = 0; i < timeline.state().find(longId)->effects.size(); ++i)
+            if (timeline.state().find(longId)->effects[i].type == "opacity")
+                op2 = i;
+        QCOMPARE(timeline.addMask(longId, 100, maskshape::Rectangle, op2), 1);
+        QVERIFY(timeline.setMaskPathAnimated(longId, 100, true, op2, 1));
+        {
+            const Clip *c = timeline.state().find(longId);
+            QVector<QPair<double, QString>> keys;
+            for (int f = 0; f < 3000; ++f)
+                keys.append({c->sourceAt(double(100 + f)), QStringLiteral("-0.4000,-0.4000;0.4000,-0.4000;0.4000,0.4000;-0.4000,0.4000")});
+            TimelineState state = timeline.state();
+            state.find(longId)->effects[op2].strings["maskShapes"] = effects::formatShapeKeys(keys);
+            timeline.reset(state);
+        }
+        QElapsedTimer t;
+        t.start();
+        const QVariantList listed = timeline.maskPathKeys(longId, op2, 1);
+        const double listMs = t.nsecsElapsed() / 1e6;
+        QCOMPARE(listed.size(), 3000);
+        t.restart();
+        QVERIFY(timeline.toggleMaskPathKey(longId, 1600, op2, 1)); // on a key: removes it
+        const double toggleMs = t.nsecsElapsed() / 1e6;
+        qInfo("mask path keys, 3000-key tracked mask: list %.2f ms, delete a key %.2f ms", listMs, toggleMs);
+        QVERIFY2(listMs < 16 && toggleMs < 50, qPrintable(QString("%1 %2").arg(listMs).arg(toggleMs)));
     }
 
     // Assign to Opacity / Blur / another effect moves a mask in one step.

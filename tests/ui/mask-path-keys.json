@@ -1,0 +1,99 @@
+[
+ {
+  "wait": 800
+ },
+ {
+  "eval": "const id = timeline.topVideoClipAt(30); program.seek(10); timeline.selectIds([id]); timeline.setMaskShape(id, 10, 2); const op = timeline.clip(id).effects.find(e => e.type === 'opacity').index; Ui.pickMask(id, op, 1); Ui.showPanel('effectControls'); Ui.transitionClipboard = { id: id, op: op, find: function f(o, n) { if (!o) return null; if (o.objectName === n && o.visible !== false) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null }, all: function g(o, n, out) { out = out || []; if (!o) return out; if (o.objectName === n && o.visible !== false) out.push(o); for (const c of Array.from(o.children || [])) g(c, n, out); return out }, keys: () => timeline.maskPathKeys(Ui.transitionClipboard.id, Ui.transitionClipboard.op, 1) }; true"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "check": "Ui.transitionClipboard.find(effectControlsPanel, 'maskPathStopwatch') !== null && Ui.transitionClipboard.keys().length === 0",
+  "note": "Mask Path has its own stopwatch, off"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(effectControlsPanel, 'maskPathStopwatch').clicked()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[10]' && Ui.transitionClipboard.find(effectControlsPanel, 'maskPathKeyNavigator') !== null",
+  "note": "the stopwatch keys the path at the playhead, the navigator shows"
+ },
+ {
+  "eval": "program.seek(40)"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "timeline.moveMaskPoint(Ui.transitionClipboard.id, 40, 2, 0.9, 0.8, 1000, 1000, Ui.transitionClipboard.op, 1)"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[10,40]' && Ui.transitionClipboard.all(effectControlsPanel, 'maskPathKey').length === 2",
+  "note": "moving a point elsewhere keys the path there; both keys show in the lane"
+ },
+ {
+  "eval": "program.seek(25)"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(effectControlsPanel, 'maskPathAddKey').clicked()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[10,25,40]'",
+  "note": "Add Keyframe keys the in-between path"
+ },
+ {
+  "eval": "Ui.transitionClipboard.find(effectControlsPanel, 'maskPathAddKey').clicked()"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[10,40]'",
+  "note": "on a key it removes it"
+ },
+ {
+  "eval": "const k = Ui.transitionClipboard.all(effectControlsPanel, 'maskPathKey')[1]; const p = k.mapToItem(null, k.width / 2, k.height / 2); Ui.transitionClipboard.from = [p.x, p.y]; Ui.transitionClipboard.step = effectControlsPanel.width > 0 ? 1 : 1; true"
+ },
+ {
+  "press": "Ui.transitionClipboard.from"
+ },
+ {
+  "move": "[Ui.transitionClipboard.from[0] - 4, Ui.transitionClipboard.from[1]]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.from[0] - 8, Ui.transitionClipboard.from[1]]"
+ },
+ {
+  "release": "[Ui.transitionClipboard.from[0] - 8, Ui.transitionClipboard.from[1]]"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.keys().length === 2 && Ui.transitionClipboard.keys()[0] === 10 && Ui.transitionClipboard.keys()[1] < 40 && Ui.transitionClipboard.keys()[1] > 10",
+  "note": "dragging a path key in the lane moves it in time"
+ },
+ {
+  "eval": "timeline.undo()"
+ },
+ {
+  "wait": 150
+ },
+ {
+  "check": "JSON.stringify(Ui.transitionClipboard.keys()) === '[10,40]'",
+  "note": "one undo step"
+ }
+]
