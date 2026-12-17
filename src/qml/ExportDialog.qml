@@ -504,6 +504,80 @@ PDialog {
                 onActivated: (index) => dialog.presetId = index === 0 ? gpuId : base
             }
 
+            // #107: Smart-render range forecast strip (estimate) sharing exporter eligibility logic.
+            ColumnLayout {
+                id: smartForecastBox
+                Layout.fillWidth: true
+                spacing: 4
+                property int pickedIndex: -1
+                readonly property var ranges: dialog.visible ? exporter.smartRenderForecast(dialog.presetId, dialog.rangeMode === "inout", dialog.settings()) : []
+                readonly property real totalFrames: {
+                    if (!ranges.length) return 1
+                    return Math.max(1, ranges[ranges.length - 1].to - ranges[0].from)
+                }
+                onRangesChanged: pickedIndex = ranges.length > 0 ? 0 : -1
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Heading { text: qsTr("Smart Render Forecast (Estimate)") }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        readonly property int eligibleCount: smartForecastBox.ranges.filter(r => r.status === "eligible").length
+                        text: eligibleCount > 0 ? qsTr("%1 copy stretch(es)").arg(eligibleCount) : qsTr("Full encode")
+                        color: eligibleCount > 0 ? Style.ok : Style.textDim
+                        font.pixelSize: Style.small
+                    }
+                }
+                Rectangle {
+                    objectName: "smartRenderStrip"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 16
+                    color: Style.field
+                    border.color: Style.fieldBorder
+                    radius: 2
+                    clip: true
+                    Row {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        Repeater {
+                            model: smartForecastBox.ranges
+                            Rectangle {
+                                required property int index
+                                required property var modelData
+                                width: Math.max(4, (modelData.to - modelData.from) / smartForecastBox.totalFrames * parent.width)
+                                height: parent.height
+                                color: modelData.status === "eligible" ? Style.ok : modelData.status === "unknown" ? Style.textFaint : Style.warning
+                                opacity: smartForecastBox.pickedIndex === index ? 1.0 : 0.78
+                                border.width: smartForecastBox.pickedIndex === index ? 1 : 0
+                                border.color: "white"
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: parent.width >= 38
+                                    text: modelData.status === "eligible" ? qsTr("COPY") : modelData.status === "unknown" ? "?" : qsTr("ENC")
+                                    color: "#111"
+                                    font.pixelSize: 8
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: smartForecastBox.pickedIndex = index
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: smartForecastBox.pickedIndex >= 0 && smartForecastBox.pickedIndex < smartForecastBox.ranges.length
+                    readonly property var sel: smartForecastBox.ranges[smartForecastBox.pickedIndex] || ({})
+                    text: sel.startTimecode ? (sel.startTimecode + " – " + sel.endTimecode + ": " + sel.reason) : ""
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    wrapMode: Text.Wrap
+                }
+            }
+
             Heading { text: qsTr("Queue") }
             Rectangle {
                 Layout.fillWidth: true

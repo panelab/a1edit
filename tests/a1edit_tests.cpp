@@ -32999,6 +32999,39 @@ private slots:
         QVERIFY(textFx.strings.contains("bgColor"));
     }
 
+    // The export forecast says which ranges smart render and why the rest
+    // re-encode (#107).
+    void smartRenderForecastExplainsReencodes()
+    {
+        SequenceSet scene;
+        scene.root = 1;
+        TimelineState st = TimelineState::makeDefault(1, 1);
+        Clip c1;
+        c1.id = 1; c1.kind = "media"; c1.path = "/tmp/prores_dummy.mov";
+        c1.video = true; c1.track = 0; c1.start = 0; c1.duration = 60;
+        c1.effects = {effects::make("motion"), effects::make("opacity")};
+        Clip c2 = c1;
+        c2.id = 2; c2.start = 60; c2.duration = 60;
+        c2.effects.append(effects::make("blur")); // effect forces re-encode
+        st.clips = {c1, c2};
+        scene.sequences.insert(1, st);
+
+        Exporter::Settings s;
+        s.smartRender = true;
+        // H.264 preset -> single full-encode explanation.
+        const QVariantList h264 = Exporter::smartRenderForecastFor(scene, "h264", 0, 120, s);
+        QCOMPARE(h264.size(), 1);
+        QCOMPARE(h264.first().toMap().value("status").toString(), QStringLiteral("encode"));
+        // ProRes preset -> splits at clip boundary and explains applied Blur effect on [60, 120).
+        const QVariantList prores = Exporter::smartRenderForecastFor(scene, "prores", 0, 120, s);
+        QVERIFY(prores.size() >= 1);
+        bool sawEffectReason = false;
+        for (const QVariant &v : prores)
+            if (v.toMap().value("reason").toString().contains("Blur", Qt::CaseInsensitive))
+                sawEffectReason = true;
+        QVERIFY(sawEffectReason);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
