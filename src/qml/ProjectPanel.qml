@@ -1502,6 +1502,27 @@ Item {
 
             Flickable {
                 WheelScroller {}
+                // #85: Cmd/Ctrl+Wheel and trackpad Pinch zoom thumbnails smoothly in Icon & List views.
+                WheelHandler {
+                    acceptedModifiers: Qt.ControlModifier
+                    onWheel: (event) => {
+                        const dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y
+                        if (dy === 0)
+                            return
+                        const factor = dy > 0 ? 1.12 : 1 / 1.12
+                        bin.tileWidth = Math.max(100, Math.min(280, Math.round(bin.tileWidth * factor)))
+                        event.accepted = true
+                    }
+                }
+                PinchHandler {
+                    target: null
+                    property real startTile: 150
+                    onActiveChanged: if (active) startTile = bin.tileWidth
+                    onActiveScaleChanged: {
+                        if (active)
+                            bin.tileWidth = Math.max(100, Math.min(280, Math.round(startTile * activeScale)))
+                    }
+                }
                 id: list
                 objectName: "projectList"
                 visible: !bin.freeformMode
