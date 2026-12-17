@@ -8,8 +8,12 @@ PDialog {
     id: dialog
     title: qsTr("Delete Tracks")
     width: 420
-    readonly property var videoTracks: timeline.tracks.filter(t => t.video).slice().reverse()
-    readonly property var audioTracks: timeline.tracks.filter(t => !t.video)
+    // Read while open: closed, every track edit (a fader step) rebuilt
+    // these lists and the menus made from them.
+    property bool live: false
+    onClosed: live = false
+    readonly property var videoTracks: live ? timeline.tracks.filter(t => t.video).slice().reverse() : []
+    readonly property var audioTracks: live ? timeline.tracks.filter(t => !t.video) : []
     function choices(list) {
         return [qsTr("All Empty Tracks"), qsTr("Target Track")].concat(list.map(t => t.name + (t.label ? "  " + t.label : "")))
     }
@@ -22,6 +26,7 @@ PDialog {
         return [list[index - 2].index]
     }
     function openFor() {
+        live = true
         videoBox.checked = true
         audioBox.checked = false
         submixBox.checked = false
