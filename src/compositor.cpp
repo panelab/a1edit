@@ -825,6 +825,15 @@ void boxBlur(QImage &image, int radius)
     // One detach, then raw rows: scanLine() on a shared image checks each call.
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
+    const int window = radius * 2 + 1;
+    // Rounded mean (it darkened every pass when truncated). A multiply by a
+    // fixed-point reciprocal instead of a divide per byte: the same answer for
+    // every sum up to 255 * window while window <= 8193, checked exhaustively.
+    const bool reciprocal = window <= 8193;
+    const quint64 inverse = ((quint64(1) << 40) + window - 1) / window;
+    auto mean = [&](int sum) {
+        return reciprocal ? quint32((quint64(sum + window / 2) * inverse) >> 40) : quint32((sum + window / 2) / window);
+    };
     auto pass = [&](bool horizontal) {
         const int count = horizontal ? h : w, length = horizontal ? w : h;
         parallelFor(count, qint64(w) * h, [&](int first, int last) {
@@ -837,7 +846,6 @@ void boxBlur(QImage &image, int radius)
                 for (int j = 0; j < length; ++j)
                     line[size_t(j)] = at(j);
                 int sum[4] = {0, 0, 0, 0};
-                const int window = radius * 2 + 1;
                 for (int j = -radius; j <= radius; ++j) {
                     const quint32 p = line[size_t(qBound(0, j, length - 1))];
                     for (int c = 0; c < 4; ++c)
@@ -846,7 +854,7 @@ void boxBlur(QImage &image, int radius)
                 for (int j = 0; j < length; ++j) {
                     quint32 out = 0;
                     for (int c = 0; c < 4; ++c)
-                        out |= quint32((sum[c] + window / 2) / window) << (c * 8); // rounded, not truncated (it darkened every pass)
+                        out |= mean(sum[c]) << (c * 8);
                     at(j) = out;
                     const quint32 add = line[size_t(qBound(0, j + radius + 1, length - 1))],
                                   drop = line[size_t(qBound(0, j - radius, length - 1))];
