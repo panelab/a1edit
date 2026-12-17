@@ -429,7 +429,13 @@ Item {
                         showClipping: panel.clipPrefs.showClipping
                         // On a labeled clip the waveform is a light tint of the label.
                         // Audio Waveforms Use Label Color (the timeline's menu).
-                        color: clipItem.selected && clipItem.audioLook ? "#d4d4d4"
+                        // High-Contrast Audio Waveforms: Premiere's light grey peaks
+                        // (or a paler tint of the label), which read on any clip color.
+                        color: panel.clipPrefs.waveformContrast
+                               ? (clipItem.selected ? "#ffffff"
+                                  : clipItem.shownLabel >= 0 && panel.clipPrefs.waveformLabelColor ? Qt.lighter(clipItem.audioTint, 1.18)
+                                  : "#e2e2e2")
+                             : clipItem.selected && clipItem.audioLook ? "#d4d4d4"
                              : clipItem.shownLabel >= 0 && panel.clipPrefs.waveformLabelColor ? clipItem.audioTint
                              : clipItem.shownLabel >= 0 ? "#bdbdbd"
                              : clipItem.selected ? Style.waveformSelected : Style.waveform
