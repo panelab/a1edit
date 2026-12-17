@@ -32,6 +32,7 @@ Item {
         readonly property var spectrogramSize: has ? prefs.spectrogramSize : 2048
         readonly property var dynamicWaveforms: !has || prefs.timelineDynamicWaveforms
         readonly property var rectified: !has || prefs.timelineRectified
+        readonly property var waveformContrast: has && prefs.timelineWaveformContrast
         readonly property var logWaveforms: !has || prefs.timelineLogWaveforms
         readonly property var showClipping: !has || prefs.timelineShowClipping
         readonly property var waveformLabelColor: !has || prefs.timelineWaveformLabelColor !== false
@@ -3137,6 +3138,7 @@ Item {
         // rather than under the wrench.
         PMenuItem { objectName: "waveformLabelColor"; text: qsTr("Audio Waveforms Use Label Color"); checkable: true; checked: prefs.timelineWaveformLabelColor !== false; onTriggered: prefs.set("timelineWaveformLabelColor", checked) }
         PMenuItem { text: qsTr("Rectified Audio Waveforms"); checkable: true; checked: prefs.timelineRectified; onTriggered: prefs.set("timelineRectified", checked) }
+        PMenuItem { objectName: "waveformContrast"; text: qsTr("High-Contrast Audio Waveforms"); checkable: true; checked: !!prefs.timelineWaveformContrast; onTriggered: prefs.set("timelineWaveformContrast", checked) }
         PMenuItem { text: qsTr("Logarithmic Waveform Scaling"); checkable: true; checked: prefs.timelineLogWaveforms; onTriggered: prefs.set("timelineLogWaveforms", checked) }
         PMenuItem { text: qsTr("Dynamic Waveforms"); checkable: true; checked: prefs.timelineDynamicWaveforms; onTriggered: prefs.set("timelineDynamicWaveforms", checked) }
         PMenuItem { text: qsTr("Show Clipping in Waveforms"); checkable: true; checked: prefs.timelineShowClipping; onTriggered: prefs.set("timelineShowClipping", checked) }
