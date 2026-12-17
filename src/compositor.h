@@ -359,6 +359,9 @@ public:
     // (Format_RGBA64_Premultiplied, A1 147); flatten() tone-maps it to SDR.
     static QImage flattenHdr(const FrameLayers &frame, QSize size);
     static void grade(QImage &image, const ColorParams &color);
+    // grade() at 16 bits a channel, for 16-bit exports: the image becomes
+    // Format_RGBA64_Premultiplied.
+    static void gradeDeep(QImage &image, const ColorParams &color);
 
     void setOptions(const RenderOptions &options) { m_options = options; }
     // Playback pre-roll: video() adopts the decoders `inbox` holds.

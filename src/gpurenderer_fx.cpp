@@ -111,14 +111,8 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
         // A Color Mode Adjustment: its table, and its shape masks one to a
         // channel; the shader mixes them in itself.
         const bool ownMasks = !pass.channels.isEmpty();
-        if (pass.lut && !pass.lut->isNull()) {
-            const UploadKey key{4, quint64(quintptr(pass.lut.get())), 0};
-            Texture *uploaded = keptUpload(key);
-            if (!uploaded)
-                uploaded = keepUpload(updates, key, pass.lut->image, QRhiTexture::RGBA8, pass.lut);
-            if (uploaded)
-                lutTexture = uploaded->texture;
-        }
+        if (pass.lut && !pass.lut->isNull())
+            lutTexture = this->lutTexture(updates, pass.lut);
         if (ownMasks) {
             // Kept while the masks stand still: the channels were merged on
             // the CPU and a frame-sized RGBA8 texture went up every frame.

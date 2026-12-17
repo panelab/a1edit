@@ -83,7 +83,8 @@ public:
     // one per 8 rows.
     static int fxBands(QSize size, int readsPerPixel);
     // Test switches (A1EDIT_GPU_FAIL, a comma list): "half-float" (no
-    // RGBA16F targets), "rg" (no R8/RG8), "size" (a 4096 texture limit),
+    // RGBA16F targets), "float" (no RGBA32F ones for 16-bit exports),
+    // "rg" (no R8/RG8), "size" (a 4096 texture limit),
     // "target" (render targets fail to create), "gl2" (an OpenGL 2
     // context), so the fallbacks have regression tests on CI's software
     // renderers. The same variable reaches hardware decoding (ffmpeg.cpp,
@@ -106,6 +107,11 @@ public:
     // texture the size of the target; workingCopy() hands it out until the
     // next render, null otherwise. One extra full-frame pass.
     void setDeepOutput(bool value) { m_deepOutput = value; }
+    // 16-bit exports in 32-bit floats where the GPU can draw to and blend
+    // them: half floats keep 11 bits, about 1,700 of a 1,920-step ramp.
+    // Asked per render; on with setDeepOutput(true) only.
+    void setDeepFloat(bool value) { m_deepFloat = value; }
+    bool floatTargets();
     void setKeepWorking(bool on) { m_keepWorking = on; }
     QRhiTexture *workingCopy() const { return m_workingCopy; }
     int workingTransfer() const { return m_working; }
@@ -184,6 +190,9 @@ private:
     // into BGRA8) into a pooled texture kept under `key`.
     Texture *keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, const QImage &image,
                         QRhiTexture::Format format = QRhiTexture::RGBA8, std::weak_ptr<const void> owner = {});
+    // A 3D colour table (half floats; 8 bits where the GPU can't sample
+    // those), kept while `lut` lives.
+    QRhiTexture *lutTexture(QRhiResourceUpdateBatch *updates, const std::shared_ptr<const ColorLut> &lut);
     // The same from raw rows (`description` holds them).
     Texture *keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, QSize size, QRhiTexture::Format format,
                         const QRhiTextureUploadDescription &description, qint64 bytes, std::weak_ptr<const void> owner = {});
@@ -276,6 +285,9 @@ private:
     std::array<Texture *, 3> prepareTransition(QRhiCommandBuffer *cb, const Layer &layer, QSize size);
     bool m_deepTextures = false; // R16 and RG16 sample on this backend
     bool m_halfFloatTargets = false; // RGBA16F can be rendered to, not only sampled
+    bool m_floatTargets = false;     // RGBA32F too (not OpenGL ES, whose float blending is optional)
+    bool m_floatProbed = false;
+    bool m_deepFloat = false;
     bool m_rgTextures = true;    // R8 and RG8 exist (not on GL 2.1 without ARB_texture_rg)
     int m_maxTextureSize = 8192; // the device's limit, 8192 at most
     bool m_failed = false;       // this render() couldn't draw something
@@ -292,7 +304,11 @@ private:
     QRhiTexture *m_workingCopy = nullptr;
     // What layers, nests and effects render into: half floats in an HDR
     // sequence, so PQ's steps don't band.
-    QRhiTexture::Format targetFormat() const { return (m_working || m_deepOutput) && m_halfFloatTargets ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
+    QRhiTexture::Format deepFormat() const
+    {
+        return m_deepOutput && m_deepFloat && m_floatTargets ? QRhiTexture::RGBA32F : QRhiTexture::RGBA16F;
+    }
+    QRhiTexture::Format targetFormat() const { return (m_working || m_deepOutput) && m_halfFloatTargets ? deepFormat() : QRhiTexture::RGBA8; }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiRenderPassDescriptor *pass,
                    const FrameLayers &frame, const QRectF &viewport, const QColor &background, bool clearAll,
                    const QVector<Overlay> &overlays, QSize targetSize);

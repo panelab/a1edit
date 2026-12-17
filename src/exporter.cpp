@@ -1685,7 +1685,11 @@ public:
     {
         if (nv12 && (deep || !prepareNv12(size)))
             return false;
-        const QRhiTexture::Format format = deep && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? QRhiTexture::RGBA16F
+        // 32-bit floats up to UHD, where the device draws them: a 4K frame's
+        // targets are 133 MB each, and an 8K one's four times that.
+        const bool full = deep && m_renderer->floatTargets() && qint64(size.width()) * size.height() <= 3840 * 2160;
+        const QRhiTexture::Format format = full ? QRhiTexture::RGBA32F
+                                           : deep && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F) ? QRhiTexture::RGBA16F
                                                                                                          : QRhiTexture::RGBA8;
         if (!m_texture || m_texture->pixelSize() != size || m_texture->format() != format) {
             // Cleared as they go, so a failed create below can't leave
@@ -1721,6 +1725,7 @@ public:
         // that failed) must not be exported with layers missing: false
         // sends this frame to the CPU compositor.
         m_renderer->setDeepOutput(deep);
+        m_renderer->setDeepFloat(format == QRhiTexture::RGBA32F);
         const bool drawn = m_renderer->render(cb, m_target, frame, viewport, clear);
         if (!drawn) {
             m_rhi->endOffscreenFrame();
@@ -1773,10 +1778,20 @@ public:
         cb->resourceUpdate(readback);
         if (m_rhi->endOffscreenFrame() != QRhi::FrameOpSuccess)
             return false;
-        const int bytesPerPixel = format == QRhiTexture::RGBA16F ? 8 : 4;
+        const int bytesPerPixel = format == QRhiTexture::RGBA32F ? 16 : format == QRhiTexture::RGBA16F ? 8 : 4;
         if (result.data.size() < qsizetype(size.width()) * size.height() * bytesPerPixel)
             return false;
-        if (format == QRhiTexture::RGBA16F) {
+        if (format == QRhiTexture::RGBA32F) {
+            // Floats to 16-bit integers.
+            rgba->resize(qsizetype(size.width()) * size.height() * 8);
+            const float *in = reinterpret_cast<const float *>(result.data.constData());
+            quint16 *out = reinterpret_cast<quint16 *>(rgba->data());
+            const qsizetype perRow = qsizetype(size.width()) * 4;
+            parallelFor(size.height(), qint64(size.width()) * size.height(), [&](int from, int to) {
+                for (qsizetype i = from * perRow, n = to * perRow; i < n; ++i)
+                    out[i] = quint16(std::clamp(in[i], 0.0f, 1.0f) * 65535.0f + 0.5f);
+            });
+        } else if (format == QRhiTexture::RGBA16F) {
             // Half floats to 16-bit integers.
             rgba->resize(qsizetype(size.width()) * size.height() * 8);
             const qfloat16 *in = reinterpret_cast<const qfloat16 *>(result.data.constData());
