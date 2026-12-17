@@ -115,7 +115,8 @@ Item {
     }
     // The render bar, as Premiere's: green where a render preview plays,
     // yellow where effects run live, red where frames may drop until the
-    // stretch is rendered (Enter renders In to Out).
+    // stretch is rendered (Enter renders In to Out), blue where a ProRes or
+    // DNxHR preview or export copies untouched source (smart rendering).
     // Keyed on the count: an edit hands over a new list, and a Repeater on
     // the list itself rebuilt every segment (each with its tip and menu) on
     // every edit. Now segments stay and only follow their entry.
@@ -131,7 +132,8 @@ Item {
             anchors.bottom: parent.bottom
             width: Math.max(1, (entry.to - entry.from) * ruler.ppf)
             height: 3
-            color: entry.state === "rendered" ? Style.rendered : entry.state === "heavy" ? Style.renderHeavy : Style.renderRealtime
+            color: entry.state === "rendered" ? Style.rendered : entry.state === "heavy" ? Style.renderHeavy
+                 : entry.state === "smart" ? Style.renderSmart : Style.renderRealtime
             z: 4
             // Over the bar: double-click renders this stretch; right-click
             // for render and delete.
@@ -157,6 +159,7 @@ Item {
                         visible: true
                         text: segment.entry.state === "rendered" ? qsTr("Rendered preview: plays from the render file")
                             : segment.entry.state === "heavy" ? qsTr("Needs rendering for smooth playback; double-click to render")
+                            : segment.entry.state === "smart" ? qsTr("Smart renders: previews and exports in the preview codec copy these frames from the source without re-encoding")
                             : qsTr("Plays in real time; double-click to render anyway")
                     }
                 }
