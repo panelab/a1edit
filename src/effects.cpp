@@ -758,6 +758,41 @@ static QVector<EffectDef> builtinCatalog()
                        {"seed", tr("Random Seed"), 1, 0, 10000, 1, 0, ""},
                        {"blendMode", tr("Blending Mode"), 0, 0, 2, 1, 0, "", {tr("Normal"), tr("Add"), tr("Screen")}, false}},
                       {{"outsideColor", tr("Outside Color"), "#6633ff", "color"}, {"insideColor", tr("Inside Color"), "#ffffff", "color"}}});
+            // Particles: snow, rain, sparks, dust or bokeh. Amounts, sizes,
+            // speeds and lifetimes are percentages of the type's own, so
+            // each type looks right at the defaults; Direction turns it from
+            // its own heading. Drawn on the CPU for both renderers.
+            d.append({"particles", tr("Particles"), "Video Effects/Generate", true, false,
+                      {{"type", tr("Type"), 0, 0, 5, 1, 0, "",
+                        {tr("Snow"), tr("Rain"), tr("Sparks"), tr("Dust"), tr("Bokeh"), tr("Custom")}, false},
+                       {"birthRate", tr("Birth Rate"), 100, 0, 1000, 1, 1, " %"},
+                       {"size", tr("Size"), 100, 0, 1000, 1, 1, " %"},
+                       {"sizeRandom", tr("Size Random"), 50, 0, 100, 0.5, 1, " %"},
+                       {"speed", tr("Speed"), 100, 0, 1000, 1, 1, " %"},
+                       {"direction", tr("Direction"), 0, -36000, 36000, 1, 1, "°"},
+                       {"spread", tr("Spread"), 100, 0, 1000, 1, 1, " %"},
+                       {"gravity", tr("Gravity"), 0, -1000, 1000, 1, 1, ""},
+                       {"wind", tr("Wind"), 0, -1000, 1000, 1, 1, ""},
+                       {"lifetime", tr("Lifetime"), 100, 1, 1000, 1, 1, " %"},
+                       {"opacity", tr("Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                       {"fadeIn", tr("Fade In"), 10, 0, 100, 0.5, 1, " %"},
+                       {"fadeOut", tr("Fade Out"), 25, 0, 100, 0.5, 1, " %"},
+                       {"colorRandom", tr("Color Random"), 0, 0, 100, 0.5, 1, " %"},
+                       {"softness", tr("Softness"), 0, 0, 100, 0.5, 1, " %"},
+                       {"seed", tr("Random Seed"), 0, 0, 10000, 1, 0, "", {}, false},
+                       {"composite", tr("Composite"), 0, 0, 2, 1, 0, "",
+                        {tr("On Original"), tr("Over Black"), tr("Particles Only")}, false}},
+                      {{"color", tr("Color"), "#ffffff", "color"}}});
+            // Glow: the bright parts blurred and laid back over the picture.
+            d.append({"glow", tr("Glow"), "Video Effects/Stylize", true, false,
+                      {{"basedOn", tr("Glow Based On"), 0, 0, 1, 1, 0, "", {tr("Color Channels"), tr("Alpha Channel")}, false},
+                       {"threshold", tr("Glow Threshold"), 60, 0, 100, 0.5, 1, " %"},
+                       {"radius", tr("Glow Radius"), 10, 0, 1000, 0.5, 1, ""},
+                       {"intensity", tr("Glow Intensity"), 1, 0, 10, 0.01, 2, ""},
+                       {"colors", tr("Glow Colors"), 0, 0, 1, 1, 0, "", {tr("Original Colors"), tr("A & B Colors")}, false},
+                       {"composite", tr("Composite Original"), 0, 0, 2, 1, 0, "", {tr("On Top"), tr("Behind"), tr("None")}, false},
+                       {"operation", tr("Glow Operation"), 0, 0, 2, 1, 0, "", {tr("Add"), tr("Screen"), tr("Lighten")}, false}},
+                      {{"colorA", tr("Color A"), "#ffffff", "color"}, {"colorB", tr("Color B"), "#ffaa33", "color"}}});
             d.append({"ramp", tr("Ramp"), "Video Effects/Generate", true, false,
                       {{"startX", tr("Start of Ramp X"), 960, -20000, 20000, 1, 1, ""},
                        {"startY", tr("Start of Ramp Y"), 0, -20000, 20000, 1, 1, ""},
