@@ -212,6 +212,10 @@ Item {
         })
     }
     Component.onCompleted: timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+    Connections {
+        target: timeline
+        function onModelReset() { tl.pushViewRange() }
+    }
     // Clips narrower than this (pixels) get no item: a ClipStrip per half
     // draws them as bars of their colour, one item for all of them.
     readonly property real narrowWidth: 4
