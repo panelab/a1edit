@@ -362,8 +362,9 @@ Item {
                 break
             }
             setView("readOnly", !readOnly)
-            // The lock is part of the project, so it's saved as it's set.
-            if (readOnly && project.path !== "")
+            // Persist both transitions. Otherwise reopening an unlocked
+            // project restores the last saved read-only flag.
+            if (!projectLock.readOnly && project.path !== "")
                 project.saveInBackground()
             break
         default:
