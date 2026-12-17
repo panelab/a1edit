@@ -31,5 +31,9 @@ bool read(const Param &param, int index, Bezier *out);
 // Keyframe assistants.
 // Time-Reverse Keyframes: the keys in [from, to] play backwards.
 bool reverse(Param &param, double from, double to);
+// The keys at `indices` (at least two) play backwards over the span they
+// cover; the others stay. A reversed key landing on one left alone
+// replaces it.
+bool reverse(Param &param, const QVector<int> &indices);
 
 }
