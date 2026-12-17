@@ -26223,6 +26223,23 @@ private slots:
     // What the interface saves under a key with no default comes back in
     // the next session: an audio effect's user presets (and a dozen panel
     // toggles) were written to the file and never read again.
+    void productionCacheIsSessionLocal()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("preferences.json");
+        const QString personal = dir.filePath("personal");
+        const QString shared = dir.filePath("shared");
+        {
+            Settings prefs(file);
+            prefs.set("productionSavedCache", personal);
+            prefs.set("mediaCacheLocation", shared);
+            QCOMPARE(prefs.get("mediaCacheLocation").toString(), shared);
+        }
+        Settings reopened(file);
+        QCOMPARE(reopened.get("mediaCacheLocation").toString(), personal);
+        QVERIFY(reopened.get("productionSavedCache").toString().isEmpty());
+    }
+
     void settingsKeepKeysWithoutDefaults()
     {
         QTemporaryDir dir;
@@ -33970,6 +33987,16 @@ private slots:
         float buf2[4] = {0.25f, -0.25f, 0.5f, -0.5f};
         node->process(fx, 0.0, buf2, 2, 48000);
         QCOMPARE(buf2[0], 0.25f);
+
+        QCOMPARE(vst3::scan({dir.path(), dir.path()}).size(), 1);
+        QCOMPARE(vst3::failures().size(), 1);
+        QVERIFY(vst3::scan({}).isEmpty());
+        QVERIFY(vst3::isMissing(type));
+        QVERIFY(!vst3::makeNode(type));
+        QVERIFY(vst3::failures().isEmpty());
+        QCOMPARE(vst3::scan({dir.path()}).first().type, type);
+        QVERIFY(!vst3::isMissing(type));
+        vst3::scan(vst3::folders({}));
     }
 
     // Project items dropped on another project's tab are copied into it:
