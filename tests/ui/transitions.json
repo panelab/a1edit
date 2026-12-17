@@ -15,7 +15,7 @@
  { "key": "b" },
  { "key": "e" },
  { "wait": 300 },
- { "drag": [  96,  659,  1432,  772 ] },
+ { "drag": [  96,  687,  1432,  772 ], "note": "the Effects filter buttons sit on their own row below the search at this width" },
  { "wait": 300 },
  { "check": "timeline.clip(timeline.clipAt(0, 200)).transInType === 'cubeSpin' && timeline.clip(timeline.clipAt(0, 100)).transOutType === 'cubeSpin'", "note": "Cube Spin dragged from the Effects panel onto the cut replaces the dissolve" },
  { "key": "Esc" },
