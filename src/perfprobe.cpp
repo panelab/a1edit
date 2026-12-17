@@ -7,14 +7,51 @@
 #include <QScreen>
 #include <QTextStream>
 #include <QThread>
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 
 #ifdef Q_OS_UNIX
 #include <ctime>
 #endif
+#if defined(Q_OS_LINUX)
+#include <unistd.h>
+#include <QFile>
+#elif defined(Q_OS_MACOS)
+#include <mach/mach.h>
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 namespace {
+// Resident memory of the whole process in bytes, for checking that opening
+// and closing projects doesn't grow it. 0 where it can't be read.
+qint64 residentBytes()
+{
+#if defined(Q_OS_LINUX)
+    QFile statm(QStringLiteral("/proc/self/statm"));
+    if (!statm.open(QIODevice::ReadOnly))
+        return 0;
+    const QList<QByteArray> fields = statm.readAll().split(' ');
+    return fields.size() > 1 ? fields[1].toLongLong() * sysconf(_SC_PAGESIZE) : 0;
+#elif defined(Q_OS_MACOS)
+    // phys_footprint is what Activity Monitor calls Memory.
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
+        return 0;
+    return qint64(info.phys_footprint);
+#elif defined(Q_OS_WIN)
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+        return 0;
+    return qint64(counters.WorkingSetSize);
+#else
+    return 0;
+#endif
+}
+
 qint64 threadCpuNs()
 {
 #ifdef CLOCK_THREAD_CPUTIME_ID
@@ -69,6 +106,7 @@ PerfProbe::PerfProbe(QQuickWindow *window, Player *program, QObject *parent)
             raise(m_guiFrameMaxNs, spent);
             m_guiFrameSumNs.fetch_add(spent);
             m_guiFrames.fetch_add(1);
+            m_guiFrameHist[std::min<qint64>(kGuiFrameBuckets - 1, spent / 500000)].fetch_add(1, std::memory_order_relaxed);
         }, Qt::DirectConnection);
         const auto readRefresh = [this] {
             if (QScreen *screen = m_window ? m_window->screen() : nullptr; screen && screen->refreshRate() > 1)
@@ -235,6 +273,25 @@ double PerfProbe::renderCpuMs() const
     return at < 0 ? 0.0 : (m_renderCpuNs.load() - at) / 1e6;
 }
 
+// The upper edge of the bucket holding that share of frames: an upper bound,
+// at most 0.5 ms above the true value (100 ms means "100 ms or slower").
+double PerfProbe::guiFramePercentileMs(double fraction) const
+{
+    int total = 0;
+    for (const auto &bucket : m_guiFrameHist)
+        total += bucket.load(std::memory_order_relaxed);
+    if (total == 0)
+        return 0.0;
+    const int want = std::max(1, int(std::ceil(total * fraction)));
+    int seen = 0;
+    for (int i = 0; i < kGuiFrameBuckets; ++i) {
+        seen += m_guiFrameHist[i].load(std::memory_order_relaxed);
+        if (seen >= want)
+            return std::min(100.0, (i + 1) * 0.5);
+    }
+    return 100.0;
+}
+
 void PerfProbe::reset()
 {
     m_guiCpuAtReset = threadCpuNs();
@@ -253,6 +310,8 @@ void PerfProbe::reset()
     m_uiGapMaxNs = m_uiGapSumNs = m_uiDrawMaxNs = 0;
     m_guiFrameMaxNs = m_guiFrameSumNs = 0;
     m_guiFrames = 0;
+    for (auto &bucket : m_guiFrameHist)
+        bucket = 0;
     for (auto &bucket : m_pictureGaps)
         bucket = 0;
     m_pictureGapSumNs = m_pictureGapSqUs = 0;
@@ -280,6 +339,9 @@ QVariantMap PerfProbe::stats() const
     map["uiDrawMaxMs"] = m_uiDrawMaxNs.load() / 1e6;
     map["guiFrameMaxMs"] = m_guiFrameMaxNs.load() / 1e6;
     map["guiFrameAvgMs"] = m_guiFrames.load() ? m_guiFrameSumNs.load() / 1e6 / m_guiFrames.load() : 0.0;
+    map["guiFrameP50Ms"] = guiFramePercentileMs(0.50);
+    map["rssMb"] = residentBytes() / (1024.0 * 1024.0);
+    map["guiFrameP95Ms"] = guiFramePercentileMs(0.95);
     map["refreshHz"] = 1e9 / m_refreshNs.load();
     {
         QVariantList gaps;

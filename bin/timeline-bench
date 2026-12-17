@@ -6,10 +6,13 @@
 # window with A1EDIT_PERF=1 and prints, per action, the JS thread-CPU of
 # each step and the GUI thread's whole CPU per step (scroll, zoom, scrub,
 # track height, Select All, add track, a clip drag, a trim, a rubber-band
-# selection), plus idle and playback CPU.
+# selection), plus idle and playback CPU. GUI frame times come with their
+# p95 (the budget is 16.7 ms), and it also times dragging 50 selected clips
+# and undoing a ripple delete, and checks memory over 10 close/open cycles.
 #   bin/timeline-bench                 the default build
 #   APP=/other/a1edit bin/timeline-bench  another build (to compare)
 #   TRACKS=12 CLIPS=50 bin/timeline-bench  other sizes (per kind, per track)
+#   TRACKS=8 CLIPS=125 bin/timeline-bench  the 2,000-clip sequence from #61
 # Doesn't build. Everything it writes stays in its own work folder
 # (A1EDIT_HOME), never in your settings.
 set -u
@@ -77,7 +80,7 @@ A1EDIT_HOME="$W/home" HOME="$W/home" XDG_STATE_HOME="$W/home/state" XDG_CONFIG_H
     QT_FORCE_STDERR_LOGGING=1 A1EDIT_PERF=1 A1EDIT_SCRIPT="$ROOT/tests/perf/timeline-big.json" \
     "$APP" "$W/big.a1edit" >"$W/out.txt" 2>"$W/err.txt"
 rc=$?
-grep -oE "= (N=|IDLE|DRAG|TRIM|MARQUEE|PLAY|RESULTS).*" "$W/out.txt" | cut -c3- | sed 's/ || /\n/g'
+grep -oE "= (N=|IDLE|DRAG|TRIM|MARQUEE|RIPPLE_UNDO|PLAY|MEMORY|RESULTS).*" "$W/out.txt" | cut -c3- | sed 's/ || /\n/g'
 grep -E "script: (error|FAILED)" "$W/out.txt"
 echo "rc=$rc (full output in $W/out.txt, $W/err.txt)"
 exit $rc
