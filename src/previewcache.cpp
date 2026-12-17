@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QThread>
+#include <QThreadPool>
 #include <algorithm>
 
 PreviewCache *PreviewCache::instance()
@@ -34,9 +35,39 @@ PreviewCache *PreviewCache::instance()
     return cache;
 }
 
+// What a preview renders with: the sequence's preview size and quality.
+static Exporter::Settings previewSettings(const SequenceSettings &look)
+{
+    Exporter::Settings settings;
+    settings.quality = "best";
+    settings.width = look.previewWidth;
+    settings.height = look.previewHeight;
+    settings.maxDepth = look.maxBitDepth;
+    settings.maxQuality = look.maxRenderQuality;
+    settings.captions = "keep";
+    settings.metadata = "none";
+    return settings;
+}
+
+// Sequence Settings > Video Previews in ProRes or DNxHR: the preset, when
+// ffmpeg has it. Only these previews smart render (untouched source in the
+// same codec is copied, not encoded).
+static QString intraPreviewPreset(const SequenceSettings &look)
+{
+    const QString wanted = look.previewFormat == "prores" ? "prores" : look.previewFormat == "dnxhr" ? "dnxhr" : QString();
+    if (wanted.isEmpty())
+        return {};
+    for (const Exporter::Preset &p : Exporter::availablePresets())
+        if (p.id == wanted)
+            return wanted;
+    return {};
+}
+
 PreviewCache::PreviewCache(QObject *parent)
     : QObject(parent)
 {
+    m_smartPool = new QThreadPool(this);
+    m_smartPool->setMaxThreadCount(1);
     m_barTimer = new QTimer(this);
     m_barTimer->setSingleShot(true);
     m_barTimer->setInterval(120);
@@ -59,6 +90,10 @@ static QString g_worked;
 void PreviewCache::shutdown()
 {
     m_cancel = true;
+    if (m_smartPool) {
+        m_smartPool->clear();
+        m_smartPool->waitForDone();
+    }
     if (m_thread) {
         m_thread->wait();
         delete m_thread;
@@ -752,6 +787,7 @@ void PreviewCache::updateBar(bool announce)
             m_barLevels = costs(m_scene, m_barPoints);
             m_barScene = m_scene;
             m_barSceneValid = true;
+            startSmartForecast();
         }
         const QVector<qint64> &points = m_barPoints;
         const QVector<int> &levels = m_barLevels;
@@ -796,10 +832,44 @@ void PreviewCache::updateBar(bool announce)
             }
         }
     }
+    // Stretches a preview render would copy from the source (smart
+    // rendering) show as such, over live or plain media; rendered stays.
+    if (!m_smart.isEmpty() && m_barSceneValid) {
+        QVector<qint64> cuts;
+        cuts.reserve(2 * (pieces.size() + m_smart.size()));
+        for (const Piece &p : std::as_const(pieces))
+            cuts << p.from << p.to;
+        for (const auto &span : std::as_const(m_smart))
+            cuts << span.first << span.second;
+        std::sort(cuts.begin(), cuts.end());
+        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        QVector<Piece> layered;
+        layered.reserve(pieces.size() + m_smart.size());
+        int pi = 0, si = 0;
+        for (int i = 0; i + 1 < cuts.size(); ++i) {
+            const qint64 a = cuts[i], b = cuts[i + 1];
+            while (pi < pieces.size() && pieces[pi].to <= a)
+                ++pi;
+            while (si < m_smart.size() && m_smart[si].second <= a)
+                ++si;
+            const bool inPiece = pi < pieces.size() && pieces[pi].from <= a;
+            const bool smart = si < m_smart.size() && m_smart[si].first <= a;
+            const int kind = inPiece && pieces[pi].kind == 0 ? 0 : smart ? 3 : inPiece ? pieces[pi].kind : -1;
+            if (kind < 0)
+                continue;
+            if (!layered.isEmpty() && layered.last().kind == kind && layered.last().to == a)
+                layered.last().to = b;
+            else
+                layered.append({a, b, kind});
+        }
+        pieces = layered;
+    }
     QVariantList bar;
     bar.reserve(pieces.size());
     for (const Piece &p : std::as_const(pieces))
-        bar.append(QVariantMap{{"from", p.from}, {"to", p.to}, {"state", p.kind == 0 ? QStringLiteral("rendered") : p.kind == 2 ? QStringLiteral("heavy") : QStringLiteral("live")}});
+        bar.append(QVariantMap{{"from", p.from}, {"to", p.to},
+                               {"state", p.kind == 0 ? QStringLiteral("rendered") : p.kind == 2 ? QStringLiteral("heavy")
+                                         : p.kind == 3 ? QStringLiteral("smart") : QStringLiteral("live")}});
     // Most edits leave the bar as it was: a new list each time re-ran every
     // segment's bindings in the ruler.
     if (bar == m_bar)
@@ -807,6 +877,47 @@ void PreviewCache::updateBar(bool announce)
     m_bar = bar;
     if (announce)
         emit changed();
+}
+
+void PreviewCache::startSmartForecast()
+{
+    const quint64 generation = ++m_smartGeneration;
+    const TimelineState *state = m_scene.find(m_scene.root);
+    const QString preset = state ? intraPreviewPreset(state->settings) : QString();
+    m_smartPool->clear(); // only the newest scene's forecast is worth running
+    if (preset.isEmpty()) {
+        m_smart.clear();
+        return;
+    }
+    // Probing the media (one ffprobe per file, then cached) stays off the
+    // interface thread; the bar picks the answer up when it comes.
+    Exporter::Settings settings = previewSettings(state->settings);
+    settings.usePreviews = false;
+    const SequenceSet scene = m_scene;
+    const qint64 duration = state->duration();
+    QPointer<PreviewCache> self(this);
+    m_smartPool->start([self, generation, scene, preset, settings, duration] {
+        QVector<QPair<qint64, qint64>> spans;
+        for (const QVariant &v : Exporter::smartRenderForecastFor(scene, preset, 0, duration, settings)) {
+            const QVariantMap span = v.toMap();
+            if (span.value("status").toString() != QLatin1String("eligible"))
+                continue;
+            const qint64 from = span.value("from").toLongLong(), to = span.value("to").toLongLong();
+            if (!spans.isEmpty() && spans.last().second == from)
+                spans.last().second = to;
+            else
+                spans.append({from, to});
+        }
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, generation, spans] {
+            if (!self || generation != self->m_smartGeneration || spans == self->m_smart)
+                return;
+            self->m_smart = spans;
+            self->m_barDirty = true;
+            self->updateBar(true);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QVariantList PreviewCache::renderBar() const
@@ -965,14 +1076,7 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
     }
     QPointer<PreviewCache> self(this);
     m_thread = QThread::create([self, this, scene, runs, folder, audioFolder, presets, total, look] {
-        Exporter::Settings settings;
-        settings.quality = "best";
-        settings.width = look.previewWidth;
-        settings.height = look.previewHeight;
-        settings.maxDepth = look.maxBitDepth;
-        settings.maxQuality = look.maxRenderQuality;
-        settings.captions = "keep";
-        settings.metadata = "none";
+        const Exporter::Settings settings = previewSettings(look);
         qint64 done = 0;
         int rendered = 0;
         QString error;

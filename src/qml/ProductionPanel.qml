@@ -24,6 +24,24 @@ Item {
         next[path] = true
         expanded = next
     }
+    // Reveal in Project of a clip whose media lives in another project of
+    // the production: that project opened up here, the file picked out.
+    property string revealedMedia: ""
+    function revealMedia(projectPath, mediaPath) {
+        reveal(projectPath)
+        revealedMedia = mediaPath || ""
+    }
+    // Asked for through Ui (Search, Reveal in Project), made or not yet.
+    function takeReveal() {
+        const r = Ui.productionReveal
+        if (r && r.project)
+            revealMedia(r.project, r.media)
+    }
+    Component.onCompleted: takeReveal()
+    Connections {
+        target: Ui
+        function onProductionRevealChanged() { panel.takeReveal() }
+    }
     function openProject(path) {
         Ui.collab.host.guardUnsaved(() => production.openProject(path))
     }
@@ -232,7 +250,8 @@ Item {
                             required property var modelData
                             width: entry.width
                             height: 24
-                            color: mediaMouse.containsMouse ? Style.hover : "transparent"
+                            color: panel.revealedMedia === modelData.path ? Style.selection
+                                 : mediaMouse.containsMouse ? Style.hover : "transparent"
                             MouseArea { id: mediaMouse; anchors.fill: parent; hoverEnabled: true; onDoubleClicked: production.importMedia(entry.modelData.path, modelData.path) }
                             RowLayout {
                                 anchors.fill: parent
