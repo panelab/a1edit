@@ -40,6 +40,7 @@
 #include "interchange.h"
 
 #include <limits>
+#include <QTimer>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QFile>
@@ -277,6 +278,9 @@ public:
     explicit VisibleClipsModel(Timeline *timeline)
         : QAbstractListModel(timeline), m_tl(timeline)
     {
+        m_spreadTimer.setSingleShot(true);
+        m_spreadTimer.setInterval(8);
+        connect(&m_spreadTimer, &QTimer::timeout, this, [this] { spread(); });
         connect(m_tl, &QAbstractItemModel::rowsRemoved, this, [this](const QModelIndex &, int first, int last) {
             const int removed = last - first + 1;
             QVector<int> parked;
@@ -495,8 +499,17 @@ public:
         return row;
     }
 
-    void sync(bool resetAll = false)
+    // `budget` caps the slots switched (in or out of view, or to another
+    // clip) in this call; the rest follow on later frames (spread()).
+    // Until then a clip waiting for its slot is drawn by the clip strips
+    // (it has no item drawn) and one waiting to leave keeps its item, so
+    // the lanes stay whole. A zoom out across the narrow line switched
+    // about 600 slots at once: 50-190 ms in one frame.
+    void sync(bool resetAll = false, int budget = std::numeric_limits<int>::max())
     {
+        m_spreadTimer.stop();
+        int spent = 0;
+        bool deferred = false;
         const QVector<Clip> &clips = m_tl->m_state.clips;
         const int n = int(clips.size());
         const bool unbounded = m_tl->m_view.from <= -1e17 && m_tl->m_view.to >= 1e17;
@@ -558,7 +571,10 @@ public:
             const auto it = wantIdToRow.constFind(id);
             if (it != wantIdToRow.constEnd()) {
                 m_slotToRow[s] = *it;
-                if (!m_slotInView[s]) {
+                if (!m_slotInView[s] && spent >= budget) {
+                    deferred = true; // comes back next time
+                } else if (!m_slotInView[s]) {
+                    ++spent;
                     m_slotInView[s] = true;
                     m_warmSlots.removeOne(s);
                     if (m_slotDirty[s]) {
@@ -570,6 +586,11 @@ public:
                 }
                 wantIdToRow.erase(it);
             } else if (m_slotInView[s]) {
+                if (spent >= budget) {
+                    deferred = true; // leaves next time; drawn till then
+                    continue;
+                }
+                ++spent;
                 m_slotInView[s] = false;
                 m_warmSlots.append(s);
                 flippedInView.append(s);
@@ -583,6 +604,10 @@ public:
                 const int id = clips.at(r).id;
                 if (!wantIdToRow.contains(id))
                     continue;
+                if (spent >= budget && (!m_freeSlots.isEmpty() || !m_warmSlots.isEmpty())) {
+                    deferred = true; // a slot to rebind: next time
+                    continue;
+                }
                 int s = -1;
                 if (!m_freeSlots.isEmpty()) {
                     s = m_freeSlots.takeLast();
@@ -591,6 +616,7 @@ public:
                     m_clipIdToSlot.remove(m_slotToId[s]);
                 }
                 if (s >= 0) {
+                    ++spent;
                     m_slotToRow[s] = r;
                     m_slotToId[s] = id;
                     m_slotInView[s] = true;
@@ -633,7 +659,13 @@ public:
             }
             endInsertRows();
         }
+        if (deferred)
+            m_spreadTimer.start();
     }
+
+    // The view moved (a zoom or scroll step): a budget's worth of slots now,
+    // the rest a frame at a time.
+    void spread() { sync(false, kSpreadBudget); }
 
     void trimPool()
     {
@@ -730,6 +762,9 @@ private:
     QHash<int, int> m_clipIdToSlot;
     QList<int> m_warmSlots;
     QVector<int> m_freeSlots;
+    // About a frame apart, so each batch gets drawn before the next.
+    static constexpr int kSpreadBudget = 48;
+    QTimer m_spreadTimer;
 };
 
 Timeline::Timeline(MediaPool *pool, QObject *parent)
@@ -900,6 +935,18 @@ void Timeline::setPinnedClips(const QVariantList &ids, int trimLink)
         m_visibleModel->sync();
 }
 
+void Timeline::noteDrawn(int id, bool drawn)
+{
+    if (id <= 0)
+        return;
+    const bool changed = drawn ? !m_drawnClips.contains(id) : m_drawnClips.remove(id);
+    if (!changed)
+        return;
+    if (drawn)
+        m_drawnClips.insert(id);
+    emit drawnChanged();
+}
+
 void Timeline::trimVisiblePool()
 {
     if (m_visibleModel)
@@ -932,7 +979,17 @@ void Timeline::setViewRange(double from, double to, double minFrames, double wid
     }
     if (first >= 0)
         emit dataChanged(index(first), index(last), roles);
-    m_visibleModel->sync();
+    if (m_spreadView)
+        m_visibleModel->spread();
+    else
+        m_visibleModel->sync();
+}
+
+void Timeline::setViewRangeSpread(double from, double to, double minFrames, double wideFrames)
+{
+    m_spreadView = true;
+    setViewRange(from, to, minFrames, wideFrames);
+    m_spreadView = false;
 }
 
 void Timeline::setDuplicateMarkers(bool on)

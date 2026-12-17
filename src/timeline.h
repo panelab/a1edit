@@ -134,11 +134,21 @@ public:
     // announces only the clips that came in or went out, so off-screen
     // clips do no work. Until it is set every clip is in view.
     Q_INVOKABLE void setViewRange(double from, double to, double minFrames, double wideFrames = 0);
+    // The same for a zoom or scroll step: the clip items follow a batch a
+    // frame (the clip strips draw the rest meanwhile), so one step never
+    // switches hundreds of them at once.
+    Q_INVOKABLE void setViewRangeSpread(double from, double to, double minFrames, double wideFrames = 0);
     // Visible-row bitstring ("1"/"0" per display row) and pinned clip ids
     // (currently dragged/trimmed/rippled) for the slot-recycled visibleClips model.
     Q_INVOKABLE void setRowsShown(const QString &rowsShown);
     Q_INVOKABLE void setPinnedClips(const QVariantList &ids, int trimLink = 0);
     Q_INVOKABLE void trimVisiblePool();
+    // A clip item says it's drawn (made, placed and shown) or no longer is;
+    // the clip strips draw the clips in view that have none drawn yet (one
+    // being made, or a zoom running ahead of the items), so the lanes never
+    // show a gap where a clip is.
+    Q_INVOKABLE void noteDrawn(int id, bool drawn);
+    bool isDrawn(int id) const { return m_drawnClips.contains(id); }
     QAbstractItemModel *visibleClips() const;
     struct ViewRange {
         double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
@@ -1603,6 +1613,7 @@ public:
     void setEditPrefs(const EditPrefs &prefs) { m_prefs = prefs; }
 
 signals:
+    void drawnChanged();
     void remixFinished(bool ok, int variations);
     void rangeClipboardChanged();
     // Each fires only when its value moved (checkProperties(), after
@@ -1760,6 +1771,8 @@ private:
     VisibleClipsModel *m_visibleModel = nullptr;
     QString m_rowsShown;
     QSet<int> m_pinnedClipIds;
+    QSet<int> m_drawnClips;
+    bool m_spreadView = false;
     int m_pinnedTrimLink = 0;
     bool m_hasAutoDuck = false;
     // Roles that depend on other clips (neighbours, through edits, sync,

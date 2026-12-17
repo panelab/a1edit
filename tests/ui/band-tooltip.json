@@ -2,7 +2,7 @@
  {"wait": 800},
  {"eval": "const a = timeline.tracks.filter(t => !t.video)[0]; timeline.setTrackHeight(a.index, 80); true"},
  {"wait": 400},
- {"eval": "const C = Ui.transitionClipboard = {}; const out = []; (function w(o) { if (!o) return; if (o.lineAt !== undefined && o.label !== undefined && o.visible && o.width > 100) out.push(o); for (const c of Array.from(o.children || [])) w(c) })(win.contentItem); const r = out.find(x => x.parent && x.height > 30) || out[0]; C.r = r; const fx = 0.5; const g = r.mapToItem(null, r.width * fx, (1 - r.lineAt(fx)) * r.height); C.at = [g.x, g.y]; C.near = [g.x + 6, g.y]; true"},
+ {"eval": "const C = Ui.transitionClipboard = {}; const out = []; (function w(o) { if (!o) return; if (o.lineAt !== undefined && o.label !== undefined && o.visible && o.width > 100) out.push(o); for (const c of Array.from(o.children || [])) w(c) })(win.contentItem); out.sort((a, b) => a.mapToItem(null, 0, 0).x - b.mapToItem(null, 0, 0).x); const r = out.find(x => x.parent && x.height > 30) || out[0]; C.r = r; const fx = 0.5; const g = r.mapToItem(null, r.width * fx, (1 - r.lineAt(fx)) * r.height); C.at = [g.x, g.y]; C.near = [g.x + 6, g.y]; true"},
  {"hover": "Ui.transitionClipboard.at"},
  {"hover": "Ui.transitionClipboard.near"},
  {"wait": 700},
