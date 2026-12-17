@@ -32925,6 +32925,26 @@ private slots:
         QCOMPARE(gap.value("end").toLongLong(), 120);
         QCOMPARE(tl.stepGap(10, true, 0).value("start").toLongLong(), 60);
     }
+
+    // Close Gaps on a track pulls its clips together in one step (#68).
+    void closeGapsOnTrack()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        const MediaInfo m1 = fakeMedia("/tmp/close_a.mp4", 4, true, true);
+        const MediaInfo m2 = fakeMedia("/tmp/close_b.mp4", 4, true, true);
+        pool.addProbed(m1, 0);
+        pool.addProbed(m2, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        QVERIFY(!st.place(m1, 0, 2'000'000, 0, 0, 2, false).isEmpty());
+        QVERIFY(!st.place(m2, 0, 2'000'000, 120, 0, 2, false).isEmpty());
+        tl.reset(st);
+
+        QVERIFY(!tl.gapAt(0, 80).isEmpty());
+        QVERIFY(tl.closeGapsOnTrack(0));
+        QVERIFY(tl.gapAt(0, 80).isEmpty());
+        QVERIFY(!tl.closeGapsOnTrack(0)); // nothing left to close
+    }
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
