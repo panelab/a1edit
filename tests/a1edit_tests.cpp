@@ -105,6 +105,7 @@
 #include "curves.h"
 #include "motiontools.h"
 #include "motiontrack.h"
+#include "parenting.h"
 #include "mediapool.h"
 #include "imageseq.h"
 #include "psd.h"
@@ -209,6 +210,18 @@ bool ffmpeg(const QStringList &arguments)
     process.start("ffmpeg", QStringList{"-hide_banner", "-loglevel", "error", "-y"} + arguments);
     return process.waitForFinished(60'000) && process.exitCode() == 0;
 }
+
+// The parent rig the motion tools' parenting tests share (makeParentRig).
+struct ParentRig {
+    Timeline timeline;
+    std::unique_ptr<MotionTools> tools;
+    int parent = 0, child = 0, pm = -1;
+    QPointF pivot(double frame) const
+    {
+        const QVariantMap p = tools->pivot(child, frame);
+        return QPointF(p.value("x").toDouble(), p.value("y").toDouble());
+    }
+};
 
 }
 
@@ -29057,6 +29070,388 @@ private slots:
             }
         }
     }
+
+    // The audit's target, at the 480 pixel width trackers decode at: an
+    // orange disk with a dark plate, a white spot and thin lines, on blue.
+    static QImage trackTarget(double x, double y, bool shown = true)
+    {
+        QImage image(480, 270, QImage::Format_RGB32);
+        image.fill(QColor(0x14, 0x64, 0x93));
+        if (!shown)
+            return image;
+        QPainter p(&image);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0xfc, 0x97, 0x37));
+        p.drawEllipse(QPointF(x, y), 37.5, 37.5);
+        p.setBrush(QColor(0x59, 0x18, 0x22));
+        p.drawRect(QRectF(x - 8.75, y - 8.25, 18, 17.5));
+        p.setBrush(Qt::white);
+        p.drawEllipse(QRectF(x - 5.75, y - 7, 9.5, 9.5));
+        p.setPen(QPen(QColor(0xfc, 0x97, 0x37), 0.75));
+        for (int k = 0; k < 10; ++k)
+            p.drawLine(QPointF(x + 27.5, y - 13.75 + 3 * k), QPointF(x + 56.25, y - 13.75 + 3 * k));
+        return image;
+    }
+
+    // Audit finding 17: the point tracker lands on the target to a fraction
+    // of a pixel, however far the clip runs.
+    void pointTrackerDoesNotDrift()
+    {
+        const QPointF start(100.0 / 480, 135.0 / 270);
+        // A steady 2.8 pixels a frame (off the search's grid): the old
+        // tracker's rounding added up to 2.6 pixels short by frame 59.
+        auto steady = [](int f) { return QPointF(100 + 2.8 * f, 135); };
+        QElapsedTimer clock;
+        clock.start();
+        const QVector<QPointF> track = motiontrack::trackPoint(trackTarget(100, 135), start,
+                                                               [&](int i) { return trackTarget(steady(i + 1).x(), 135); }, 59);
+        const double msPerFrame = clock.nsecsElapsed() / 1e6 / 59;
+        QCOMPARE(track.size(), 59);
+        double worst = 0;
+        for (int i = 0; i < track.size(); ++i)
+            worst = std::max(worst, std::hypot(track[i].x() * 480 - steady(i + 1).x(), track[i].y() * 270 - 135));
+        const double last = track.last().x() * 480 - steady(59).x();
+        qInfo("point tracker: frame 59 off by %.3f px (480 wide), worst %.3f, %.2f ms a frame", last, worst, msPerFrame);
+        QVERIFY2(worst < 0.3, qPrintable(QString::number(worst)));
+    }
+
+    // Audit finding 18: the point tracker keeps up with fast motion, stops
+    // where the target is lost instead of keying a guess, and says when
+    // there's nothing to follow.
+    void pointTrackerKnowsWhenItIsLost()
+    {
+        const QPointF start(100.0 / 480, 135.0 / 270);
+        auto steady = [](int f) { return QPointF(100 + 2.8 * f, 135); };
+        double worst = 0;
+        // Fast, smooth sideways motion (up to 23 pixels a frame): no
+        // sideways jump onto the lines, no vertical wander.
+        auto fast = [](int f) { return QPointF(100 + 137.5 * (1 - std::cos(f / 6.0)), 135); };
+        const QVector<QPointF> quick = motiontrack::trackPoint(trackTarget(100, 135), start,
+                                                               [&](int i) { return trackTarget(fast(i + 1).x(), 135); }, 59);
+        QCOMPARE(quick.size(), 59);
+        worst = 0;
+        for (int i = 0; i < quick.size(); ++i)
+            worst = std::max(worst, std::hypot(quick[i].x() * 480 - fast(i + 1).x(), quick[i].y() * 270 - 135));
+        QVERIFY2(worst < 0.5, qPrintable(QString::number(worst)));
+
+        // Hidden from frame 14 to 22: the track stops at frame 13, on target.
+        const QVector<QPointF> lost = motiontrack::trackPoint(trackTarget(100, 135), start, [&](int i) {
+            const int f = i + 1;
+            return trackTarget(steady(f).x() + (f >= 23 ? 85 : 0), 135, f < 14 || f >= 23);
+        }, 59);
+        QCOMPARE(lost.size(), 13);
+        QVERIFY(std::abs(lost.last().x() * 480 - steady(13).x()) < 0.3);
+
+        // Nothing to follow: a blank picture is turned down, no keys.
+        QImage blank(480, 270, QImage::Format_RGB32);
+        blank.fill(QColor(0x14, 0x64, 0x93));
+        QVERIFY(motiontrack::trackPoint(blank, start, [&](int) { return blank; }, 59).isEmpty());
+    }
+
+    // Audit finding 1: a Track Point or Face Blur still running when I switch
+    // sequences writes into neither: the result is dropped, and says so.
+    void trackingJobsStayOnTheirSequence()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("slide-seq.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=0x5a5a5a:s=160x120:r=10:d=2[bg];color=c=white:s=20x20:r=10:d=2,"
+                        "drawbox=x=6:y=6:w=8:h=8:color=black:t=fill[b];[bg][b]overlay=x=20+30*t:y=50:shortest=1",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path}));
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 120, 10, 1);
+        const int footage = state.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        const int title = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int first = timeline.activeSequence();
+        const int second = timeline.duplicateSequence(first);
+        timeline.openSequence(first);
+        QCOMPARE(timeline.activeSequence(), first);
+        auto keys = [&] {
+            const Clip *clip = timeline.state().find(title);
+            const Effect *motion = clip ? clip->effect("motion") : nullptr;
+            return motion ? motion->params.value("x").keys.size() : 0;
+        };
+        QSignalSpy done(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        timeline.openSequence(second);
+        QVERIFY(done.wait(20000));
+        QVERIFY2(done.first().first().toString().contains("dropped"), qPrintable(done.first().first().toString()));
+        QCOMPARE(keys(), 0);
+        timeline.openSequence(first);
+        QCOMPARE(keys(), 0);
+        // Face Blur shares the job: switched away, nothing lands anywhere.
+        QSignalSpy faces(&tools, &MotionTools::tracked);
+        QVERIFY(tools.faceBlur(footage));
+        timeline.openSequence(second);
+        QVERIFY(faces.wait(20000));
+        QVERIFY2(faces.first().first().toString().contains("dropped"), qPrintable(faces.first().first().toString()));
+        // Staying on the sequence still tracks.
+        timeline.openSequence(first);
+        QSignalSpy again(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        QVERIFY(again.wait(20000));
+        QVERIFY2(keys() >= 15, qPrintable(again.first().first().toString()));
+    }
+
+    // Audit finding 2: Time-Reverse moves the picked keys only.
+    void timeReverseMovesOnlyThePickedKeys()
+    {
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 30, 1);
+        const int id = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        Param &x = state.find(id)->effect("motion")->params["x"];
+        x.setKey(0, 0, 0);
+        x.setKey(9, 90, 0);
+        x.setKey(30, 500, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int motion = motionIndex(timeline.state().find(id));
+        auto pick = [&](int clipId, QList<int> frames) {
+            QVariantList keys;
+            for (const int f : frames)
+                keys.append(QVariantMap{{"clipId", clipId}, {"index", motion}, {"key", "x"}, {"frame", f}});
+            return keys;
+        };
+        auto at = [&](int clipId, double frame) {
+            const Clip *clip = timeline.state().find(clipId);
+            return clip->effect("motion")->param("x", clip->sourceAt(frame));
+        };
+        // 0 and 30 swap; 90 stays on frame 9.
+        QVERIFY(tools.reverseKeys(pick(id, {0, 30})));
+        QCOMPARE(at(id, 0), 500.0);
+        QCOMPARE(at(id, 30), 0.0);
+        QCOMPARE(at(id, 9), 90.0);
+        QCOMPARE(timeline.state().find(id)->effect("motion")->params.value("x").keys.size(), 3);
+        QCOMPARE(timeline.undoText(), QString("Time-Reverse Keyframes"));
+        timeline.undo();
+        QCOMPARE(at(id, 0), 0.0);
+    }
+
+    // Audit finding 9: Time-Reverse works on a clip that plays backwards
+    // (later frames, earlier source times).
+    void timeReverseOnABackwardsClip()
+    {
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 30, 1);
+        const int backwards = state.placeSynthetic("matte", 0, 0, -1, 60).first();
+        state.find(backwards)->reverse = true;
+        Clip *clip = state.find(backwards);
+        Param &x = clip->effect("motion")->params["x"];
+        x.setKey(clip->sourceAt(0), 0, 0);
+        x.setKey(clip->sourceAt(9), 90, 0);
+        x.setKey(clip->sourceAt(30), 500, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        const int motion = motionIndex(timeline.state().find(backwards));
+        QVariantList keys;
+        for (const int f : {0, 9, 30})
+            keys.append(QVariantMap{{"clipId", backwards}, {"index", motion}, {"key", "x"}, {"frame", f}});
+        auto at = [&](double frame) {
+            const Clip *c = timeline.state().find(backwards);
+            return c->effect("motion")->param("x", c->sourceAt(frame));
+        };
+        // All three reverse in their own span.
+        QVERIFY(tools.reverseKeys(keys));
+        QCOMPARE(at(0), 500.0);
+        QCOMPARE(at(21), 90.0);
+        QCOMPARE(at(30), 0.0);
+    }
+
+    // A 32 pixel parent box at the center and a 16 pixel child linked to
+    // it, the parent then moved 20 pixels right: the child is seen at
+    // (52, 24) though its own Position puts it at (32, 24).
+    static void makeParentRig(ParentRig &rig)
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(64, 48, 10, 1);
+        rig.parent = state.placeSynthetic("matte", 0, 0, -1, 20).first();
+        rig.child = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        setScale(state.find(rig.parent), 50);
+        setScale(state.find(rig.child), 25);
+        rig.timeline.reset(state);
+        rig.tools = std::make_unique<MotionTools>(&rig.timeline);
+        QVERIFY(rig.tools->setParent({rig.child}, rig.parent, 0));
+        rig.pm = motionIndex(rig.timeline.state().find(rig.parent));
+        const int parent = rig.parent, pm = rig.pm;
+        QVERIFY(rig.timeline.editWith("move parent", [&](TimelineState &s) { s.find(parent)->effects[pm].params["x"] = Param{20, {}}; }));
+        QCOMPARE(rig.pivot(5), QPointF(52, 24));
+    }
+    static QByteArray pointText(QPointF p) { return QString("%1,%2").arg(p.x()).arg(p.y()).toUtf8(); }
+
+    // Audit finding 14: the Anchor Point tool puts a parented clip's pivot
+    // under the pointer.
+    void anchorPointToolUnderAParent()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        QVERIFY(rig.tools->moveAnchorTo(rig.child, 5, 40, 20));
+        QVERIFY2(std::hypot(rig.pivot(5).x() - 40, rig.pivot(5).y() - 20) < 1e-6, pointText(rig.pivot(5)).constData());
+    }
+
+    // Audit finding 15: Motion Sketch on a parented clip follows the drawn
+    // path once, not with the parent's move added again.
+    void motionSketchUnderAParent()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        QVariantList line;
+        for (int f = 0; f <= 10; ++f)
+            line.append(QVariantMap{{"frame", f}, {"x", 10 + 4 * f}, {"y", 24}});
+        QVERIFY(rig.tools->writeSketch(rig.child, line, 0.5));
+        for (const int f : {0, 5, 10})
+            QVERIFY2(std::hypot(rig.pivot(f).x() - (10 + 4 * f), rig.pivot(f).y() - 24) < 0.5, pointText(rig.pivot(f)).constData());
+    }
+
+    // Audit finding 16: unlinking where the parent has moved and turned
+    // leaves the child where it is seen, in one undo step.
+    void unparentingKeepsTheChildInPlace()
+    {
+        ParentRig rig;
+        makeParentRig(rig);
+        const int parent = rig.parent, pm = rig.pm;
+        QVERIFY(rig.timeline.editWith("turn parent", [&](TimelineState &s) {
+            Param &r = s.find(parent)->effects[pm].params["rotation"];
+            r.setKey(0, 0, 0);
+            r.setKey(10, 90, 0);
+        }));
+        const QPointF seen = rig.pivot(10);
+        const double turned = rig.tools->pivot(rig.child, 10).value("rotation").toDouble();
+        QVERIFY(rig.tools->setParent({rig.child}, 0, 10));
+        QCOMPARE(rig.tools->parentOf(rig.child), 0);
+        QVERIFY2(std::hypot(rig.pivot(10).x() - seen.x(), rig.pivot(10).y() - seen.y()) < 1e-6, pointText(rig.pivot(10)).constData());
+        QCOMPARE(rig.tools->pivot(rig.child, 10).value("rotation").toDouble(), turned);
+        rig.timeline.undo();
+        QCOMPARE(rig.tools->parentOf(rig.child), rig.parent);
+        QCOMPARE(rig.pivot(10), seen);
+    }
+
+    // Audit finding 13: a track attached to a parented clip moves it as far
+    // as the point moves, the parent's own move included, not twice.
+    void attachingToAParentedClip()
+    {
+        TimelineState rig = TimelineState::makeDefault();
+        rig.setFormat(64, 48, 10, 1);
+        const int null = rig.placeSynthetic("matte", 0, 0, -1, 20).first();
+        const int sticker = rig.placeSynthetic("matte", 0, 1, -1, 20).first();
+        QVERIFY(parenting::link(rig, sticker, null, 0));
+        Param &nx = rig.find(null)->effect("motion")->params["x"];
+        nx.setKey(0, 0, 0);
+        nx.setKey(10, 30, 0);
+        QVector<double> frames;
+        QVector<QPointF> points;
+        for (int f = 0; f <= 10; ++f) {
+            frames.append(f);
+            points.append(QPointF(10 + 3 * f, 10));
+        }
+        const QPointF from = parenting::poseOf(rig, *rig.find(sticker), 0).pivot;
+        QVERIFY(motiontrack::attach(rig, sticker, frames, points));
+        for (const int f : {5, 10}) {
+            const QPointF at = parenting::poseOf(rig, *rig.find(sticker), f).pivot;
+            QVERIFY2(std::hypot(at.x() - from.x() - 3 * f, at.y() - from.y()) < 1e-6, pointText(at).constData());
+        }
+    }
+
+    // Audit finding 13: tracking footage that rides on a moving parent
+    // follows the point where it's seen, parent's move and all.
+    void pointTrackerFollowsParentedFootage()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("slide-parent.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=0x5a5a5a:s=160x120:r=10:d=2[bg];color=c=white:s=20x20:r=10:d=2,"
+                        "drawbox=x=6:y=6:w=8:h=8:color=black:t=fill[b];[bg][b]overlay=x=20+30*t:y=50:shortest=1",
+                        "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", path}));
+        Timeline timeline;
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(160, 120, 10, 1);
+        const int footage = state.place(MediaInfo::probe(path), -1, -1, 0, 0, -1, false, true, false).first();
+        const int null = state.placeSynthetic("matte", 0, 1, -1, 20).first();
+        const int title = state.placeSynthetic("matte", 0, 2, -1, 20).first();
+        QVERIFY(parenting::link(state, footage, null, 0));
+        Param &nx = state.find(null)->effect("motion")->params["x"];
+        nx.setKey(0, 0, 0);
+        nx.setKey(10, 20, 0);
+        timeline.reset(state);
+        MotionTools tools(&timeline);
+        QSignalSpy done(&tools, &MotionTools::tracked);
+        QVERIFY(tools.trackPoint(footage, 0, 30, 60, title));
+        QVERIFY(done.wait(20000));
+        const Clip *moved = timeline.state().find(title);
+        const double x = moved->effect("motion")->param("x", moved->sourceAt(10));
+        // 30 pixels of the footage's own and 20 of the parent's.
+        QVERIFY2(std::abs(x - 50) < 2, qPrintable(QString::number(x) + " " + done.first().first().toString()));
+    }
+
+    // Audit findings 5 and 6: Perspective Track keys the Mask Path, in the
+    // mask's own coordinates. A card drifting over black, tracked with a
+    // rectangle on it, or a polygon on it whose box sits elsewhere.
+    void perspectiveTrack(bool polygon)
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A 64 pixel test card drifting right and down over black.
+        const QString moving = m_media.filePath("perspective-card.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=black:s=320x180:r=25:d=2", "-f", "lavfi", "-i", "testsrc=s=64x64:r=25:d=2",
+                        "-filter_complex", "[0][1]overlay=x='40+t*50':y='60+t*10':shortest=1", "-pix_fmt", "yuv420p", moving}));
+        MediaPool pool;
+        pool.load({moving}, {});
+        {
+            Timeline timeline(&pool);
+            const int id = timeline.placeMedia(moving, 0).first().toInt();
+            QVERIFY(id);
+            int index = -1;
+            for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+                if (timeline.state().find(id)->effects[i].type == "opacity")
+                    index = i;
+            QVERIFY(index >= 0);
+            if (!polygon) {
+                QVERIFY(timeline.setParams(id, index, {{"maskShape", 2}, {"maskX", 72.0 / 320 * 100}, {"maskY", 92.0 / 180 * 100},
+                                                       {"maskWidth", 64.0 / 320 * 100}, {"maskHeight", 64.0 / 180 * 100}}, 0));
+            } else {
+                // The box at the frame's center, the points on the card,
+                // and the path already keyed.
+                QVERIFY(timeline.setParams(id, index, {{"maskShape", 3}, {"maskX", 50}, {"maskY", 50}, {"maskWidth", 50}, {"maskHeight", 50}}, 0));
+                QVERIFY(timeline.editWith("points", [&](TimelineState &s) {
+                    s.find(id)->effects[index].strings[effects::maskKey(1, QLatin1String("Points"))] =
+                        maskshape::formatPoints({{(40 - 160) / 160.0, (60 - 90) / 90.0}, {(104 - 160) / 160.0, (60 - 90) / 90.0},
+                                                 {(104 - 160) / 160.0, (124 - 90) / 90.0}, {(40 - 160) / 160.0, (124 - 90) / 90.0}});
+                }));
+                QVERIFY(timeline.setMaskPathAnimated(id, 0, true, index, 1));
+            }
+            QSignalSpy done(&timeline, &Timeline::maskTracked);
+            QVERIFY(timeline.trackMask(id, 0, 1, true, masktrack::kPerspective, index, 1));
+            QVERIFY(done.wait(60000));
+            const Clip *clip = timeline.state().find(id);
+            const Effect &fx = clip->effects[index];
+            const int frames = int(clip->end() - clip->start);
+            QCOMPARE(effects::shapeKeyTimes(fx.strings.value(effects::maskKey(1, QLatin1String("Shapes"))).toString()).size(), frames);
+            QCOMPARE(timeline.undoText(), QString("Perspective Track Mask"));
+            // A second in, the card's center is at (122, 102) of 320 x 180.
+            const double time = clip->sourceAt(double(clip->start) + 25);
+            QVector<QPointF> pts;
+            effects::maskShapeAt(fx, 1, time, &pts, nullptr);
+            QCOMPARE(pts.size(), 4);
+            QPointF center;
+            for (const QPointF &p : pts)
+                center += QPointF(fx.param("maskX", time) / 100 * 320 + p.x() * fx.param("maskWidth", time) / 100 * 320,
+                                  fx.param("maskY", time) / 100 * 180 + p.y() * fx.param("maskHeight", time) / 100 * 180) / 4;
+            QVERIFY2(std::hypot(center.x() - 122, center.y() - 102) < 3,
+                     qPrintable(QString("%1 %2,%3").arg(polygon).arg(center.x()).arg(center.y())));
+            // One History step.
+            timeline.undo();
+            QVERIFY(timeline.undoText() != "Perspective Track Mask");
+        }
+    }
+    // Finding 5: a plain rectangle mask gets its path keyed.
+    void perspectiveTrackKeysARectangle() { perspectiveTrack(false); }
+    // Finding 6: a pre-keyed polygon away from its box's center.
+    void perspectiveTrackKeysAnOffCenterPolygon() { perspectiveTrack(true); }
 
     void pointTrackerFollowsFootage()
     {
