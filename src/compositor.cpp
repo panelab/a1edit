@@ -1164,15 +1164,32 @@ void addLayerText(QPainterPath &path, double x, double baseline, const QFont &fo
         for (const QGlyphRun &run : line.glyphRuns(start, end - start)) {
             const QRawFont raw = run.rawFont();
             // Plain letters from a bitmap color font (CBDT, sbix) have no
-            // outline to fill and keep drawing as glyphs.
-            if (isColorFont(raw) && (color[start] || !hasOutlines(raw))) {
+            // outline to fill and keep drawing as glyphs (in the text color).
+            const bool colorFont = isColorFont(raw);
+            if (colorFont && (color[start] || !hasOutlines(raw))) {
                 t_colorGlyphs->append({origin, run});
                 continue;
             }
             const QVector<quint32> glyphs = run.glyphIndexes();
             const QVector<QPointF> positions = run.positions();
-            for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
-                path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+            if (!colorFont) {
+                for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
+                    path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+                continue;
+            }
+            // Some font engines (Core Text) give no outline for any glyph of
+            // a color font: those letters draw as glyphs too, not vanish.
+            QPainterPath letters;
+            bool outlined = true;
+            for (int i = 0; i < glyphs.size() && i < positions.size() && outlined; ++i) {
+                const QPainterPath glyph = raw.pathForGlyph(glyphs[i]);
+                outlined = !glyph.isEmpty() || raw.boundingRect(glyphs[i]).isEmpty();
+                letters.addPath(glyph.translated(origin + positions[i]));
+            }
+            if (outlined)
+                path.addPath(letters);
+            else
+                t_colorGlyphs->append({origin, run});
         }
         start = end;
     }
@@ -1797,10 +1814,15 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             colorBox = colorBox.united(italic.mapRect(g.run.boundingRect().translated(g.origin)));
         const auto drawColorGlyphs = [&](QPainter &p) {
             const QTransform base = p.transform();
+            const QPen pen = p.pen();
+            // Glyphs without colors of their own (a letter an emoji font
+            // sets, a COLR layer in the foreground color) take the text's.
+            p.setPen(QColor(e.strings.value("color", "#ffffff").toString()));
             p.setTransform(italic * base);
             for (const ColorGlyphs &g : std::as_const(colorGlyphs))
                 p.drawGlyphRun(g.origin, g.run);
             p.setTransform(base);
+            p.setPen(pen);
         };
         QTransform transform;
         transform.scale(scale, scale);
