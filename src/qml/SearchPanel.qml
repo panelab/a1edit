@@ -44,15 +44,49 @@ Rectangle {
             on.push(index)
         markerColorsOn = on
     }
+    property int transcriptGen: 0
+    property var transcriptNames: ({})
+    property var transcriptBefore: []
+    property var transcriptAfter: []
+    function applyResults(out) {
+        const json = JSON.stringify(out)
+        if (json === resultsJson)
+            return
+        const was = list.currentIndex >= 0 && list.currentIndex < results.length ? JSON.stringify(results[list.currentIndex]) : ""
+        resultsJson = json
+        results = out
+        if (was !== "") {
+            const again = out.findIndex(r => JSON.stringify(r) === was)
+            if (again >= 0)
+                list.currentIndex = again
+        }
+    }
+    Connections {
+        target: transcriber
+        function onTranscriptSearchReady(gen, lines) {
+            if (gen !== panel.transcriptGen || !panel.visible)
+                return
+            const hits = []
+            for (const line of lines)
+                hits.push({ kind: "transcript", icon: "soundDialogue", name: line.text,
+                            detail: (panel.transcriptNames[line.path] || "") + "  " + panel.clock(line.start),
+                            path: line.path, start: line.start, end: line.end })
+            panel.applyResults(panel.transcriptBefore.concat(hits).concat(panel.transcriptAfter))
+        }
+    }
     function refresh() {
         if (!visible) {
             stale = true
+            transcriber.cancelSearchTranscripts()
+            transcriptGen = 0
             return
         }
         stale = false
         const q = query.trim().toLowerCase()
         const colors = markerColorsOn
         if (q === "" && colors.length === 0) {
+            transcriber.cancelSearchTranscripts()
+            transcriptGen = 0
             results = []
             resultsJson = ""
             return
@@ -136,45 +170,41 @@ Rectangle {
                     break
             }
         }
+        let asyncTranscripts = false
+        let tPaths = []
+        let tNames = ({})
         if (q !== "" && (everything || text)) {
-            // Transcripts of every audio file in the project, in C++ (a
-            // file with none is looked for once, not on each keystroke).
-            const names = ({})
-            const paths = []
+            // Transcripts of every audio file in the project, searched off the
+            // GUI thread on ioPool() with generation cancellation (#125).
             for (const item of items) {
                 if (item.isBin || item.isSequence || item.isSubclip || item.isSearchBin || item.isTextStyle || !item.hasAudio)
                     continue
-                if (names[item.path] === undefined) {
-                    names[item.path] = item.name
-                    paths.push(item.path)
+                if (tNames[item.path] === undefined) {
+                    tNames[item.path] = item.name
+                    tPaths.push(item.path)
                 }
             }
-            for (const line of transcriber.searchTranscripts(paths, query.trim(), perKind))
-                out.push({ kind: "transcript", icon: "soundDialogue", name: line.text, detail: names[line.path] + "  " + panel.clock(line.start),
-                           path: line.path, start: line.start, end: line.end })
+            asyncTranscripts = tPaths.length > 0
         }
+        const prodHits = []
         if (q !== "" && production.active && (everything || visuals || audio)) {
             // Productions: the other projects' sequences and media.
             for (const hit of production.search(query.trim(), perKind)) {
                 if (hit.kind === "sequence" && audio)
                     continue
-                out.push({ kind: "production", icon: hit.kind === "sequence" ? "sequence" : "film", name: hit.name,
-                           detail: hit.project, projectPath: hit.projectPath, what: hit.kind, id: hit.id, path: hit.path })
+                prodHits.push({ kind: "production", icon: hit.kind === "sequence" ? "sequence" : "film", name: hit.name,
+                                detail: hit.project, projectPath: hit.projectPath, what: hit.kind, id: hit.id, path: hit.path })
             }
         }
-        // The same results after an unrelated edit leave the list alone (a
-        // new array rebuilt every row, scrolled to the top and dropped the
-        // highlight); changed ones keep the highlighted row where it can.
-        const json = JSON.stringify(out)
-        if (json === resultsJson)
-            return
-        const was = list.currentIndex >= 0 && list.currentIndex < results.length ? JSON.stringify(results[list.currentIndex]) : ""
-        resultsJson = json
-        results = out
-        if (was !== "") {
-            const again = out.findIndex(r => JSON.stringify(r) === was)
-            if (again >= 0)
-                list.currentIndex = again
+        applyResults(out.concat(prodHits))
+        if (asyncTranscripts) {
+            transcriptBefore = out
+            transcriptAfter = prodHits
+            transcriptNames = tNames
+            transcriptGen = transcriber.startSearchTranscripts(tPaths, query.trim(), perKind)
+        } else {
+            transcriber.cancelSearchTranscripts()
+            transcriptGen = 0
         }
     }
     property string resultsJson: ""
