@@ -223,6 +223,9 @@ QtObject {
     property string maximizedPanel: ""
     property real pxPerFrame: 4
     property string selectedMedia: ""
+    // What the Production panel should open up and pick out ({project,
+    // media}), set before it's shown: the panel is made on first use.
+    property var productionReveal: null
     property var projectSelection: []
     // Free Draw Bezier: the clip whose mask the Program Monitor is drawing
     // (clicks add points), or 0.

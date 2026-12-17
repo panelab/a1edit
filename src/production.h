@@ -105,6 +105,10 @@ public:
     // id (a sequence's), path (a media file's)}]. A project's media list is
     // read from its file once per change of the file.
     Q_INVOKABLE QVariantList search(const QString &needle, int limit) const;
+    // Reveal in Project across projects: the production project (not the
+    // open one) whose media holds `mediaPath`, "" when none does. Each
+    // project's media list is read once per change of its file, as search's.
+    Q_INVOKABLE QString projectHoldingMedia(const QString &mediaPath) const;
     // File > Convert Project to Production: a production folder in
     // `parentFolder` named `name` holding a copy of the open (saved)
     // project, which then opens from there. Returns the folder.
@@ -176,6 +180,7 @@ private:
         QStringList paths;
     };
     mutable QHash<QString, MediaList> m_mediaLists; // search(): project file -> its media
+    const QStringList &mediaPathsOf(const QString &projectPath) const;
     QHash<QString, QVariantList> m_mediaListed; // mediaListed(): project file -> rows
     QSet<QString> m_mediaReading;
     int m_mediaRevision = 0;

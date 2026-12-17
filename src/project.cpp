@@ -866,6 +866,85 @@ qint64 Project::switchProjectTab(int index, qint64 currentPlayhead)
     return target.playhead;
 }
 
+int Project::copyItemsToTab(const QVariantList &keys, int tab, qint64 playhead)
+{
+    ensureTabSlot();
+    if (tab < 0 || tab >= m_tabs.size() || tab == m_activeTab || keys.isEmpty())
+        return -1;
+    // What was dragged, from this project's document: media files,
+    // subclips and sequences; then the sequences those nest and the media
+    // all of them use, so the copies play in the other project.
+    const Document from = document();
+    Document part;
+    QSet<QString> media;
+    QSet<int> sequences;
+    QList<int> pending;
+    QJsonArray subclips;
+    QHash<int, QJsonObject> subclipById;
+    for (const QJsonValue value : from.organization.value("subclips").toArray())
+        subclipById.insert(value.toObject().value("id").toInt(), value.toObject());
+    const QSet<QString> known(from.media.cbegin(), from.media.cend());
+    for (const QVariant &v : keys) {
+        const QString key = v.toString();
+        if (key.startsWith("sequence://")) {
+            const int id = key.mid(11).toInt();
+            if (!sequences.contains(id)) {
+                sequences.insert(id);
+                pending.append(id);
+            }
+        } else if (key.startsWith("subclip://")) {
+            const QJsonObject sub = subclipById.value(key.mid(10).toInt());
+            if (!sub.isEmpty()) {
+                subclips.append(sub);
+                media.insert(sub.value("path").toString());
+            }
+        } else if (known.contains(key)) {
+            media.insert(key);
+        }
+    }
+    QHash<int, const SequenceEntry *> byId;
+    for (const SequenceEntry &entry : from.sequences)
+        byId.insert(entry.id, &entry);
+    for (int at = 0; at < pending.size(); ++at) {
+        const SequenceEntry *entry = byId.value(pending[at]);
+        if (!entry)
+            continue;
+        for (const Clip &clip : entry->state.clips) {
+            if (clip.kind == QLatin1String("sequence")) {
+                if (!sequences.contains(clip.sequenceId)) {
+                    sequences.insert(clip.sequenceId);
+                    pending.append(clip.sequenceId);
+                }
+            } else if (!clip.path.isEmpty() && known.contains(clip.path)) {
+                media.insert(clip.path);
+            }
+        }
+    }
+    for (const QString &file : from.media)
+        if (media.contains(file))
+            part.media.append(file);
+    for (const SequenceEntry &entry : from.sequences)
+        if (sequences.contains(entry.id))
+            part.sequences.append(entry);
+    part.organization.insert("subclips", subclips);
+    if (part.media.isEmpty() && part.sequences.isEmpty() && subclips.isEmpty())
+        return -1;
+    const QString source = title();
+    switchProjectTab(tab, playhead);
+    // Media this project has already is used as it is, not added again.
+    return importDocument(source, part, 0, false, false, false, nullptr);
+}
+
+int Project::tabHoldingMedia(const QString &mediaPath) const
+{
+    if (mediaPath.isEmpty())
+        return -1;
+    for (int i = 0; i < m_tabs.size(); ++i)
+        if (i != m_activeTab && m_tabs[i].doc.media.contains(mediaPath))
+            return i;
+    return -1;
+}
+
 bool Project::closeProjectTab(int index, bool force)
 {
     ensureTabSlot();

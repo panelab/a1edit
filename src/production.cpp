@@ -725,6 +725,34 @@ QVariant Production::mediaListed(const QString &projectPath)
     return {};
 }
 
+const QStringList &Production::mediaPathsOf(const QString &projectPath) const
+{
+    const QDateTime modified = QFileInfo(projectPath).lastModified();
+    MediaList &list = m_mediaLists[projectPath];
+    if (list.modified != modified) {
+        list.modified = modified;
+        list.paths.clear();
+        for (const QJsonValue mv : readJson(projectPath).value("media").toArray())
+            list.paths.append(mv.toObject().value("path").toString());
+    }
+    return list.paths;
+}
+
+QString Production::projectHoldingMedia(const QString &mediaPath) const
+{
+    if (!active() || mediaPath.isEmpty())
+        return {};
+    for (const QVariant &v : m_projects) {
+        const QVariantMap p = v.toMap();
+        if (p.value("current").toBool())
+            continue;
+        const QString projectPath = p.value("path").toString();
+        if (mediaPathsOf(projectPath).contains(mediaPath))
+            return projectPath;
+    }
+    return {};
+}
+
 QVariantList Production::search(const QString &needle, int limit) const
 {
     QVariantList out;
@@ -745,15 +773,7 @@ QVariantList Production::search(const QString &needle, int limit) const
             if (out.size() >= limit)
                 return out;
         }
-        const QDateTime modified = QFileInfo(projectPath).lastModified();
-        MediaList &list = m_mediaLists[projectPath];
-        if (list.modified != modified) {
-            list.modified = modified;
-            list.paths.clear();
-            for (const QJsonValue mv : readJson(projectPath).value("media").toArray())
-                list.paths.append(mv.toObject().value("path").toString());
-        }
-        for (const QString &path : std::as_const(list.paths)) {
+        for (const QString &path : mediaPathsOf(projectPath)) {
             const QString name = QFileInfo(path).fileName();
             if (!name.contains(q, Qt::CaseInsensitive))
                 continue;
