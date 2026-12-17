@@ -1123,35 +1123,195 @@ QtObject {
     function showPanel(id) {
         // The timeline has its own place below the frames, never a tab:
         // adding it to a frame made an empty "timeline" tab.
-        if (id === "timeline") {
-            activePanel = id
-            if (maximizedPanel !== "" && maximizedPanel !== id)
-                maximizedPanel = ""
-            return
-        }
-        let slot = frameOf(id)
-        if (slot === "") {
-            slot = defaultSlot(id)
+        if (id !== "timeline" && frameOf(id) === "") {
+            // Color has no bottom-left frame: its panels open on the right.
+            const slot = defaultSlot(id) === "D" && workspaceMode === "color" ? "C" : defaultSlot(id)
             const next = copyLayout()
-            next.frames[slot].push(id)
+            next.frames[slot] = (next.frames[slot] || []).concat([id])
             commit(next)
         }
-        setCurrent(slot, id)
-        activePanel = id
-        if (maximizedPanel !== "" && maximizedPanel !== id)
-            maximizedPanel = ""
+        // From a key or the Window menu it takes the keyboard; from code
+        // (a panel revealed as a side effect) only when nothing has it.
+        activatePanel(id, commandRunning ? "take" : "soft")
     }
     // Ctrl+Shift+. and Ctrl+Shift+,: the panels in front of each frame, in
-    // reading order with the timeline after the top row.
+    // reading order with the timeline after the top row. Ones the
+    // workspace hides (the timeline in Color) are skipped; one behind a
+    // maximized panel comes back into view.
     function cyclePanel(step) {
         const extra = Object.keys(layout.frames || {}).filter(k => String(k).startsWith("S")).map(currentOf)
-        const order = [currentOf("A"), currentOf("B"), currentOf("C")].concat(extra, ["timeline", currentOf("D")]).filter(p => p !== "")
+        const order = [currentOf("A"), currentOf("B"), currentOf("C")].concat(extra, ["timeline", currentOf("D")])
+                      .filter(p => p !== "" && panelShown(p, true))
+        if (order.length === 0)
+            return
         const at = order.indexOf(activePanel)
-        const next = order[((at < 0 ? 0 : at + step) % order.length + order.length) % order.length]
-        activePanel = next
-        if (next === "program" || next === "source")
-            activeMonitor = next
+        activatePanel(order[((at < 0 ? 0 : at + step) % order.length + order.length) % order.length])
     }
+
+    // ---- The active panel --------------------------------------------------------
+    // One way in for every path that makes a panel the one the keyboard
+    // talks to (a tab or canvas click, Shift+number, cycling, closing, a
+    // workspace or maximize change): the blue outline, Qt's keyboard focus
+    // and the monitor J/K/L drive move together.
+    property var timelineViews: []   // the TimelinePanels made (docked, maximized)
+    // The slot a split frame hangs off, up to a top-level one.
+    function rootSlot(slot) {
+        const splits = layout.splits || {}
+        for (let guard = 0; guard < 32; ++guard) {
+            const parent = Object.keys(splits).find(k => splits[k] && splits[k].slot === slot)
+            if (parent === undefined)
+                return slot
+            slot = parent
+        }
+        return slot
+    }
+    // On screen now: in front of its frame, the frame not hidden by the
+    // workspace (Color has no timeline or bottom-left frame) nor behind a
+    // maximized panel (unless ignoreMax).
+    function panelShown(id, ignoreMax) {
+        const color = workspaceMode === "color"
+        if (id === "timeline")
+            return !color && (ignoreMax || maximizedPanel === "" || maximizedPanel === "timeline")
+        const slot = frameOf(id)
+        if (slot === "" || currentOf(slot) !== id)
+            return false
+        if (isFloating(slot))
+            return true
+        if (color && rootSlot(slot) === "D")
+            return false
+        if (ignoreMax || maximizedPanel === "")
+            return true
+        return maximizedPanel !== "timeline" && !isFloating(frameOf(maximizedPanel)) && frameOf(maximizedPanel) === slot
+    }
+    // The Item that takes the keyboard for a panel.
+    function focusTarget(id) {
+        if (id === "timeline")
+            return timelineViews.find(v => v.visible) || null
+        return panelItems[id] || null
+    }
+    // The panel an item belongs to, or "".
+    function panelOfItem(item) {
+        const ids = Object.keys(panelItems)
+        for (let it = item; it; it = it.parent) {
+            if (timelineViews.includes(it))
+                return "timeline"
+            for (const id of ids)
+                if (panelItems[id] === it)
+                    return id
+        }
+        return ""
+    }
+    // Makes `id` the active panel: shown in front of its frame (a
+    // maximized other panel restores; the timeline in Color goes back to
+    // Edit), outlined, the keyboard's, and a monitor or the timeline the
+    // one transport keys drive. `focus`: "take" (the default: a click, a
+    // key) moves the keyboard there; "soft" only when no field or other
+    // panel on screen has it; "keep" (or false) leaves it (keyboard
+    // navigation between tabs keeps the tab).
+    function activatePanel(id, focus) {
+        if (!id)
+            return
+        if (id === "timeline" && workspaceMode === "color" && mainWindow && mainWindow.setMode)
+            mainWindow.setMode("edit")
+        if (id !== "timeline") {
+            const slot = frameOf(id)
+            if (slot === "")
+                return
+            setCurrent(slot, id)
+        }
+        if (maximizedPanel !== "" && !panelShown(id))
+            maximizedPanel = ""
+        focusHeld = true
+        activePanel = id
+        focusHeld = false
+        monitorFor(id)
+        if (focus !== false && focus !== "keep")
+            focusPanel(id, focus !== "soft")
+    }
+    property bool focusHeld: false
+    function monitorFor(id) {
+        if (id === "source" || id === "program")
+            activeMonitor = id
+        else if (id === "timeline")
+            activeMonitor = "program"
+    }
+    // Moves Qt's keyboard focus into the panel unless it is already there
+    // or in a popup. Unforced, a text field or another panel on screen
+    // keeps it. A panel just brought to the front joins its frame a
+    // moment later, so one not on screen yet is tried again then.
+    function focusPanel(id, force, retried) {
+        const win = mainWindow
+        const target = focusTarget(id)
+        if (!win || !target)
+            return
+        // A menu item (Close Panel) runs with its menu still open: once it
+        // has closed and handed focus back.
+        if (openMenus > 0) {
+            focusPending = { id: id, force: force }
+            return
+        }
+        if (!target.visible) {
+            if (!retried)
+                Qt.callLater(() => { if (activePanel === id) focusPanel(id, force, true) })
+            return
+        }
+        const focused = win.activeFocusItem
+        for (let it = focused; it; it = it.parent)
+            if (it === target || String(it).startsWith("QQuickOverlay"))
+                return
+        if (!force && focused && focused.visible && (focused.cursorVisible !== undefined || panelOfItem(focused) !== ""))
+            return
+        target.forceActiveFocus()
+    }
+    property var focusPending: null
+    onOpenMenusChanged: {
+        if (openMenus > 0 || !focusPending)
+            return
+        const p = focusPending
+        focusPending = null
+        Qt.callLater(() => { if (activePanel === p.id) focusPanel(p.id, p.force) })
+    }
+    // Clicks, Tab and code that focus something inside a panel make it the
+    // active one, so the outline follows the keyboard (Project's search).
+    function focusMoved() {
+        const item = mainWindow ? mainWindow.activeFocusItem : null
+        const id = item ? panelOfItem(item) : ""
+        if (id !== "" && id !== activePanel) {
+            focusHeld = true
+            activePanel = id
+            focusHeld = false
+            monitorFor(id)
+        }
+    }
+    readonly property Connections focusWatch: Connections {
+        target: ui.mainWindow
+        function onActiveFocusItemChanged() { ui.focusMoved() }
+    }
+    // Code that sets activePanel directly (a clip click, an edit) moves the
+    // keyboard there too when nothing else on screen has it (it sat on a
+    // hidden panel or the window).
+    onActivePanelChanged: {
+        monitorFor(activePanel)
+        if (!focusHeld)
+            focusPanel(activePanel, false)
+    }
+    // After the layout changes (a tab closed, a workspace applied, a
+    // panel maximized or restored), an active panel no longer on screen
+    // gives way to one that is.
+    function reconcileActive() {
+        if (panelShown(activePanel))
+            return
+        const held = frameOf(activePanel)
+        const options = [maximizedPanel, held !== "" ? currentOf(held) : "", "timeline", "program",
+                         currentOf("B"), currentOf("A"), currentOf("C"), currentOf("D")]
+        const next = options.find(p => p && panelShown(p))
+        if (!next)
+            return
+        // The keyboard leaves a panel gone from view, not a field being typed in.
+        activatePanel(next, "soft")
+    }
+    onLayoutChanged: Qt.callLater(reconcileActive)
+    onMaximizedPanelChanged: Qt.callLater(reconcileActive)
     function movePanel(id, slot, index) {
         const from = frameOf(id)
         const next = copyLayout()
@@ -1174,6 +1334,11 @@ QtObject {
         commit(next)
         if (maximizedPanel === id)
             maximizedPanel = ""
+        // The tab now in front of that frame takes over (else
+        // reconcileActive picks one when the layout settles).
+        const front = currentOf(from)
+        if (activePanel === id && front !== "" && panelShown(front))
+            activatePanel(front)
     }
     // Layouts saved while showPanel("timeline") could add a timeline tab
     // to a frame lose it: that tab never had anything to show.
@@ -1345,7 +1510,45 @@ QtObject {
     }
 
     function player() { return activeMonitor === "source" ? source : program }
-    function run(id) { if (registry) registry.run(id) }
+    // Keys that only look and listen (play, step, shuttle, In and Out):
+    // from the keyboard they go to what is under the pointer, as in
+    // Premiere: a hover scrubbed Project clip, the Source or Program
+    // Monitor, or the timeline (Program). Edits stay with the active panel.
+    function hoverTransport(id) {
+        return id.startsWith("play.") || id === "markers.in" || id === "markers.out" || id === "markers.goIn" || id === "markers.goOut"
+    }
+    // A key command is running: panels it shows take the keyboard.
+    property bool commandRunning: false
+    function runKey(id, run) {
+        const was = commandRunning
+        commandRunning = true
+        try { runHovered(id, run) } finally { commandRunning = was }
+    }
+    function runHovered(id, run) {
+        const over = hoveredPanel
+        if (over === "" || over === activePanel || !hoverTransport(id) || !panelShown(over)) {
+            run()
+            return
+        }
+        const item = panelItems[over]
+        if (item && item.hoverKey && item.hoverKey(id))
+            return
+        const monitor = over === "timeline" ? "program" : over === "source" || over === "program" ? over : ""
+        if (monitor === "" || monitor === activeMonitor) {
+            run()
+            return
+        }
+        const was = activeMonitor
+        activeMonitor = monitor
+        try { run() } finally { if (activeMonitor === monitor) activeMonitor = was }
+    }
+    function run(id) {
+        if (!registry)
+            return
+        const was = commandRunning
+        commandRunning = true
+        try { registry.run(id) } finally { commandRunning = was }
+    }
     function commandLabel(id) { return registry ? registry.label(id) : id }
     // A focused control's own keys: Space, Return and Enter press it, and
     // with arrows (tab strips) Left and Right move along. Taken at
