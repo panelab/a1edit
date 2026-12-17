@@ -9752,6 +9752,136 @@ bool Timeline::moveMaskPoint(int id, qint64 frame, int point, double u, double v
     }, QStringLiteral("maskPoint:%1:%2:%3").arg(id).arg(index).arg(mask));
 }
 
+QVariantList Timeline::maskPathKeys(int id, int effect, int mask) const
+{
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0)
+        return {};
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    QVariantList frames;
+    for (const double t : effects::shapeKeyTimes(clip->effects[index].strings.value(effects::maskKey(mask, QLatin1String("Shapes"))).toString()))
+        frames.append(clip->frameAt(t));
+    return frames;
+}
+
+namespace {
+// The mask's path at `time` as points (and handles), an ellipse or
+// rectangle turned into the path it draws; `kind` the shape it becomes.
+QString pathPointsAt(const Effect &fx, int mask, double time, int *kind)
+{
+    const MaskFrame m = maskFrameOf(fx, time, QSizeF(1000, 1000), mask);
+    QVector<QPointF> handles;
+    const QVector<QPointF> pts = editablePoints(m, kind, nullptr, &handles);
+    if (m.shape == maskshape::Ellipse) {
+        // The circle as a smooth pen path, so it keys and draws the same.
+        *kind = maskshape::Bezier;
+        return maskshape::formatPoints(pts, maskshape::smoothHandles(pts));
+    }
+    return handles.size() == 2 * pts.size() ? maskshape::formatPoints(pts, handles) : maskshape::formatPoints(pts);
+}
+}
+
+bool Timeline::setMaskPathAnimated(int id, qint64 frame, bool on, int effect, int mask)
+{
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0)
+        return false;
+    const Effect &fx = clip->effects[index];
+    const QString shapeKey = effects::maskKey(mask, QLatin1String("Shape"));
+    const QString shapesKey = effects::maskKey(mask, QLatin1String("Shapes"));
+    const double time = keyTime(*clip, frame);
+    const bool animated = !fx.strings.value(shapesKey).toString().isEmpty();
+    if (animated == on || fx.param(shapeKey, time) < 1)
+        return false;
+    return edit(on ? tr("Animate Mask Path") : tr("Stop Animating Mask Path"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        if (on) {
+            int kind = int(e.param(shapeKey, time));
+            const QString points = pathPointsAt(e, mask, time, &kind);
+            if (kind != int(e.param(shapeKey, time)))
+                state.setParam(id, index, shapeKey, kind, time);
+            Effect &after = state.find(id)->effects[index];
+            after.strings[effects::maskKey(mask, QLatin1String("Points"))] = points;
+            after.strings[shapesKey] = effects::formatShapeKeys({{time, points}});
+        } else {
+            // Off keeps the path as it is at the playhead.
+            QVector<QPointF> pts, handles;
+            effects::maskShapeAt(e, mask, time, &pts, &handles);
+            e.strings[effects::maskKey(mask, QLatin1String("Points"))] =
+                handles.size() == 2 * pts.size() ? maskshape::formatPoints(pts, handles) : maskshape::formatPoints(pts);
+            e.strings.remove(shapesKey);
+        }
+    });
+}
+
+bool Timeline::toggleMaskPathKey(int id, qint64 frame, int effect, int mask)
+{
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0)
+        return false;
+    const QString shapesKey = effects::maskKey(mask, QLatin1String("Shapes"));
+    const QString text = clip->effects[index].strings.value(shapesKey).toString();
+    if (text.isEmpty())
+        return setMaskPathAnimated(id, frame, true, effect, mask);
+    const double time = keyTime(*clip, frame);
+    QVector<QPair<double, QString>> keys = effects::parseShapeKeys(text);
+    const qsizetype before = keys.size();
+    keys.removeIf([&](const auto &k) { return std::abs(clip->frameAt(k.first) - double(frame)) < 0.5; });
+    if (keys.size() != before) {
+        return edit(tr("Delete Mask Path Keyframe"), [&](TimelineState &state) {
+            Effect &e = state.find(id)->effects[index];
+            if (keys.isEmpty()) {
+                // The last key gone: the path stays as it was shown.
+                QVector<QPointF> pts, handles;
+                effects::maskShapeAt(e, mask, time, &pts, &handles);
+                e.strings[effects::maskKey(mask, QLatin1String("Points"))] =
+                    handles.size() == 2 * pts.size() ? maskshape::formatPoints(pts, handles) : maskshape::formatPoints(pts);
+                e.strings.remove(shapesKey);
+            } else {
+                e.strings[shapesKey] = effects::formatShapeKeys(keys);
+            }
+        });
+    }
+    return edit(tr("Add Mask Path Keyframe"), [&](TimelineState &state) {
+        Effect &e = state.find(id)->effects[index];
+        QVector<QPointF> pts, handles;
+        effects::maskShapeAt(e, mask, time, &pts, &handles);
+        effects::setMaskShape(e, mask, time, handles.size() == 2 * pts.size() ? maskshape::formatPoints(pts, handles) : maskshape::formatPoints(pts));
+    });
+}
+
+bool Timeline::moveMaskPathKey(int id, double fromFrame, double toFrame, int effect, int mask)
+{
+    mask = std::clamp(mask, 1, effects::kMaxMasks);
+    const Clip *clip = m_state.find(id);
+    const int index = clip ? maskEffect(*clip, effect) : -1;
+    if (index < 0)
+        return false;
+    const QString shapesKey = effects::maskKey(mask, QLatin1String("Shapes"));
+    QVector<QPair<double, QString>> keys = effects::parseShapeKeys(clip->effects[index].strings.value(shapesKey).toString());
+    const double target = std::clamp(std::round(toFrame), double(clip->start), double(clip->end() - 1));
+    int moving = -1;
+    for (int i = 0; i < keys.size(); ++i) {
+        const double at = clip->frameAt(keys[i].first);
+        if (std::abs(at - fromFrame) < 0.5)
+            moving = i;
+        else if (std::abs(at - target) < 0.5)
+            return false; // another key is there
+    }
+    if (moving < 0 || std::abs(clip->frameAt(keys[moving].first) - target) < 0.5)
+        return false;
+    keys[moving].first = keyTime(*clip, qint64(target));
+    std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    return edit(tr("Move Mask Path Keyframe"), [&](TimelineState &state) {
+        state.find(id)->effects[index].strings[shapesKey] = effects::formatShapeKeys(keys);
+    });
+}
+
 bool Timeline::insertMaskPoint(int id, qint64 frame, double u, double v, double w, double h, int effect, int mask)
 {
     mask = std::clamp(mask, 1, effects::kMaxMasks);

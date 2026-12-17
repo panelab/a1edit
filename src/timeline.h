@@ -984,6 +984,16 @@ public:
                                    int effect = -1, int mask = 1, int mode = 0);
     // Alt-click a point: a smooth point becomes a corner, a corner smooth.
     Q_INVOKABLE bool convertMaskPoint(int id, qint64 frame, int point, int effect = -1, int mask = 1);
+    // Mask Path keyframes (Premiere's Mask Path stopwatch): the frames of
+    // the path's keys (sequence frames), its stopwatch, a key added or
+    // removed at `frame`, and a key moved in time. With keys on, moving a
+    // point keys the path where the playhead is; between keys the points
+    // move in straight lines. An ellipse or rectangle becomes a path of
+    // points when keyed, as in Premiere. Each is one undo step.
+    Q_INVOKABLE QVariantList maskPathKeys(int id, int effect = -1, int mask = 1) const;
+    Q_INVOKABLE bool setMaskPathAnimated(int id, qint64 frame, bool on, int effect = -1, int mask = 1);
+    Q_INVOKABLE bool toggleMaskPathKey(int id, qint64 frame, int effect = -1, int mask = 1);
+    Q_INVOKABLE bool moveMaskPathKey(int id, double fromFrame, double toFrame, int effect = -1, int mask = 1);
     // `effect` in the mask calls: the effect whose mask (an index; -1 for
     // Opacity's). Lumetri Color has one too. `mask`: which of its masks,
     // 1 to effects::kMaxMasks (Mask (1), (2)...).

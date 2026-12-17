@@ -31670,6 +31670,102 @@ private slots:
         QVERIFY(roundUs < 50000 && fourUs < 100000);
     }
 
+    // Mask Path keyframes: the stopwatch keys the path, a point moved
+    // elsewhere keys it there, the path moves between keys, keys come and
+    // go and move in time, and the stopwatch off keeps the shape shown.
+    void maskPathKeyframes()
+    {
+        Timeline timeline;
+        timeline.setSequenceFormat(1920, 1080, 30, 1);
+        const int id = timeline.addTitle(0, "Masked", 60);
+        int opacity = -1;
+        for (int i = 0; i < timeline.state().find(id)->effects.size(); ++i)
+            if (timeline.state().find(id)->effects[i].type == "opacity")
+                opacity = i;
+        QVERIFY(opacity >= 0);
+        QCOMPARE(timeline.addMask(id, 0, maskshape::Rectangle, opacity), 1);
+        QVERIFY(timeline.maskPathKeys(id, opacity, 1).isEmpty());
+        const auto pointsAt = [&](qint64 frame) {
+            QVector<QPointF> pts, handles;
+            const Clip *c = timeline.state().find(id);
+            effects::maskShapeAt(c->effects[opacity], 1, c->sourceAt(double(frame)), &pts, &handles);
+            return pts;
+        };
+
+        // Stopwatch on at frame 10: the rectangle becomes a 4-point path, keyed.
+        QVERIFY(timeline.setMaskPathAnimated(id, 10, true, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0}));
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param("maskShape", 0), double(maskshape::Polygon));
+        const QVector<QPointF> start = pointsAt(10);
+        QCOMPARE(start.size(), 4);
+
+        // A point moved at frame 40 keys the path there.
+        QVERIFY(timeline.moveMaskPoint(id, 40, 2, 0.9, 0.8, 1000, 1000, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+        const QVector<QPointF> end = pointsAt(40);
+        QVERIFY(end[2] != start[2]);
+        QCOMPARE(end[0], start[0]);
+        // Halfway the point is halfway.
+        const QVector<QPointF> mid = pointsAt(25);
+        QVERIFY(std::abs(mid[2].x() - (start[2].x() + end[2].x()) / 2) < 1e-6);
+        QCOMPARE(pointsAt(55)[2], end[2]); // held after the last key
+
+        // A key added at 25 holds the in-between shape; removed again.
+        QVERIFY(timeline.toggleMaskPathKey(id, 25, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1).size(), 3);
+        QVERIFY(std::abs(pointsAt(25)[2].x() - mid[2].x()) < 1e-6);
+        QVERIFY(timeline.toggleMaskPathKey(id, 25, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+
+        // Moved in time: 40 -> 30, refused onto another key; undo puts it back.
+        QVERIFY(!timeline.moveMaskPathKey(id, 40, 10, opacity, 1));
+        QVERIFY(timeline.moveMaskPathKey(id, 40, 30, opacity, 1));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 30.0}));
+        QCOMPARE(pointsAt(30)[2], end[2]);
+        timeline.undo();
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0, 40.0}));
+
+        // Off at frame 25: no keys, the halfway shape stays.
+        QVERIFY(timeline.setMaskPathAnimated(id, 25, false, opacity, 1));
+        QVERIFY(timeline.maskPathKeys(id, opacity, 1).isEmpty());
+        QVERIFY(std::abs(pointsAt(0)[2].x() - mid[2].x()) < 1e-6);
+        QVERIFY(std::abs(pointsAt(59)[2].x() - mid[2].x()) < 1e-6);
+
+        // An ellipse keys as a smooth path of the same circle.
+        QCOMPARE(timeline.addMask(id, 0, maskshape::Ellipse, opacity), 2);
+        QVERIFY(timeline.setMaskPathAnimated(id, 0, true, opacity, 2));
+        QCOMPARE(timeline.state().find(id)->effects[opacity].param(effects::maskKey(2, QLatin1String("Shape")), 0), double(maskshape::Bezier));
+
+        // Cost on a tracked mask (a key on each of 3000 frames): listing the
+        // keys, and adding one.
+        const int longId = timeline.addTitle(100, "Long", 3000);
+        int op2 = -1;
+        for (int i = 0; i < timeline.state().find(longId)->effects.size(); ++i)
+            if (timeline.state().find(longId)->effects[i].type == "opacity")
+                op2 = i;
+        QCOMPARE(timeline.addMask(longId, 100, maskshape::Rectangle, op2), 1);
+        QVERIFY(timeline.setMaskPathAnimated(longId, 100, true, op2, 1));
+        {
+            const Clip *c = timeline.state().find(longId);
+            QVector<QPair<double, QString>> keys;
+            for (int f = 0; f < 3000; ++f)
+                keys.append({c->sourceAt(double(100 + f)), QStringLiteral("-0.4000,-0.4000;0.4000,-0.4000;0.4000,0.4000;-0.4000,0.4000")});
+            TimelineState state = timeline.state();
+            state.find(longId)->effects[op2].strings["maskShapes"] = effects::formatShapeKeys(keys);
+            timeline.reset(state);
+        }
+        QElapsedTimer t;
+        t.start();
+        const QVariantList listed = timeline.maskPathKeys(longId, op2, 1);
+        const double listMs = t.nsecsElapsed() / 1e6;
+        QCOMPARE(listed.size(), 3000);
+        t.restart();
+        QVERIFY(timeline.toggleMaskPathKey(longId, 1600, op2, 1)); // on a key: removes it
+        const double toggleMs = t.nsecsElapsed() / 1e6;
+        qInfo("mask path keys, 3000-key tracked mask: list %.2f ms, delete a key %.2f ms", listMs, toggleMs);
+        QVERIFY2(listMs < 16 && toggleMs < 50, qPrintable(QString("%1 %2").arg(listMs).arg(toggleMs)));
+    }
+
     // Assign to Opacity / Blur / another effect moves a mask in one step.
     void maskAssign()
     {
