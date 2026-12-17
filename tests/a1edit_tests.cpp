@@ -18483,6 +18483,28 @@ private slots:
         QVERIFY(changed >= 6);
     }
 
+    void mediaMarkersFollowReadOnly()
+    {
+        // A read-only project's source clip markers stay as they are; the
+        // project reading its own file still brings them in.
+        MediaPool pool;
+        QSignalSpy refused(&pool, &MediaPool::markersReadOnlyChanged);
+        QVERIFY(pool.addMarker("/clips/a.mov", 1000000));
+        QVERIFY(pool.addMarker("/clips/a.mov", 2000000));
+        pool.setMarkersReadOnly(true);
+        QCOMPARE(refused.size(), 1);
+        const int revision = pool.markersRevision();
+        QVERIFY(!pool.addMarker("/clips/a.mov", 3000000));
+        QVERIFY(!pool.removeMarker("/clips/a.mov", 1000000));
+        QVERIFY(!pool.clearMarkers("/clips/a.mov"));
+        QCOMPARE(pool.markers("/clips/a.mov").size(), 2);
+        QCOMPARE(pool.markersRevision(), revision);
+        pool.setMarkersReadOnly(false);
+        QVERIFY(pool.removeMarker("/clips/a.mov", 1000000));
+        QVERIFY(pool.addMarker("/clips/a.mov", 3000000));
+        QCOMPARE(pool.markers("/clips/a.mov").size(), 2);
+    }
+
     void mediaMarkersKeep()
     {
         // The Source Monitor's markers live on the media: saved with the
