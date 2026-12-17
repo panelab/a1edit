@@ -69,6 +69,22 @@ Item {
         Ui.showPanel("effectControls")
         return true
     }
+    // The Color panel's mask tools: a click (Object, HSL, Luminance, Pen)
+    // or a drag (Ellipse, Rectangle; `w` and `h` in this item's pixels)
+    // in the picture adds a mask to the panel's Adjustment.
+    function colorMaskAt(x, y, w, h) {
+        const r = view.frameRect
+        const fx = (x - r.x) / r.width, fy = (y - r.y) / r.height
+        if (!Ui.colorPanel || fx < 0 || fy < 0 || fx > 1 || fy > 1)
+            return false
+        const added = Ui.colorPanel.addMask(Ui.tool, fx, fy, w > 4 && h > 4 ? { x: fx, y: fy, w: w / r.width, h: h / r.height } : null)
+        // The Pen's first click is its first point.
+        if (added && Ui.tool === "maskPen" && maskOverlay.drawing) {
+            maskOverlay.drawn = [maskOverlay.toLayer(x, y)]
+            maskOverlay.forceActiveFocus()
+        }
+        return added
+    }
     readonly property string role: isSource ? "source" : "program"
     readonly property real markIn: isSource ? session.sourceIn : timeline.inPoint
     readonly property real markOut: isSource ? session.sourceOut : timeline.outPoint
@@ -288,7 +304,7 @@ Item {
                 visible: monitor.shapeDraw.x >= 0
                 x: monitor.shapeDraw.x; y: monitor.shapeDraw.y
                 width: monitor.shapeDraw.width; height: monitor.shapeDraw.height
-                radius: Ui.tool === "ellipse" ? Math.min(width, height) / 2 : 0
+                radius: Ui.tool === "ellipse" || Ui.tool === "maskEllipse" ? Math.min(width, height) / 2 : 0
                 color: "transparent"
                 border.color: Style.accent
                 border.width: 1
@@ -300,7 +316,7 @@ Item {
                 // middle-button drag, under a hand cursor.
                 readonly property bool panning: pressed && view.zoom > 0 && (Ui.tool === "hand" || pressedButtons & Qt.MiddleButton)
                 cursorShape: panning ? Qt.ClosedHandCursor : Ui.tool === "hand" ? Qt.OpenHandCursor : (Ui.tool === "type" || Ui.tool === "verticalType") && !monitor.isSource ? Qt.IBeamCursor
-                             : (Ui.tool === "rectangle" || Ui.tool === "ellipse" || Ui.tool === "polygon" || Ui.tool === "objectMask") && !monitor.isSource ? Qt.CrossCursor : Qt.ArrowCursor
+                             : (Ui.tool === "rectangle" || Ui.tool === "ellipse" || Ui.tool === "polygon" || Ui.tool === "objectMask" || Ui.tool.startsWith("mask")) && !monitor.isSource ? Qt.CrossCursor : Qt.ArrowCursor
                 property point pressAt
                 property point startPan
                 property real stepCarry: 0
@@ -324,8 +340,12 @@ Item {
                     }
                     if (event.button === Qt.MiddleButton)
                         return
-                    if ((Ui.tool === "rectangle" || Ui.tool === "ellipse" || Ui.tool === "polygon") && !monitor.isSource) {
+                    if ((Ui.tool === "rectangle" || Ui.tool === "ellipse" || Ui.tool === "polygon" || Ui.tool === "maskEllipse" || Ui.tool === "maskRect") && !monitor.isSource) {
                         shapeDraw = Qt.rect(event.x, event.y, 0, 0)
+                        return
+                    }
+                    if (Ui.tool.startsWith("mask") && !monitor.isSource) {
+                        monitor.colorMaskAt(event.x, event.y, 0, 0)
                         return
                     }
                     if (Ui.tool === "objectMask" && !monitor.isSource) {
@@ -392,8 +412,13 @@ Item {
                     }
                     if (shapeDraw.x < 0)
                         return
-                    const r = shapeDraw
+                    // A copy: `r = shapeDraw` would follow the reset below.
+                    const r = Qt.rect(shapeDraw.x, shapeDraw.y, shapeDraw.width, shapeDraw.height)
                     shapeDraw = Qt.rect(-1, -1, 0, 0)
+                    if (Ui.tool.startsWith("mask")) {
+                        monitor.colorMaskAt(r.x, r.y, r.width, r.height)
+                        return
+                    }
                     const shape = Ui.tool === "rectangle" ? "Rectangle" : Ui.tool === "ellipse" ? "Ellipse" : "Polygon"
                     // A click without a drag makes the default size.
                     monitor.placeLayer("shape", { shape: shape }, r.x, r.y, r.width > 4 ? r.width : 0, r.height > 4 ? r.height : 0)
@@ -1288,6 +1313,7 @@ Item {
                 anchors.fill: parent
                 z: 60
                 readonly property int clipId: Ui.maskDrawClip > 0 ? Ui.maskDrawClip
+                                            : Ui.maskClip === timeline.styleClipId && Ui.maskEffect >= 0 ? Ui.maskClip
                                             : timeline.selection.length > 0 ? timeline.objectMaskTarget(program.position) : 0
                 readonly property bool drawing: Ui.maskDrawClip > 0
                 readonly property int effect: Ui.maskClip === clipId ? Ui.maskEffect : -1
@@ -1297,7 +1323,7 @@ Item {
                 property var drawn: []
                 property int dragPoint: -1
                 property point dragAt
-                visible: !monitor.isSource && !program.playing && !Ui.trimMode && clipId > 0 && (drawing || (info.shape > 0 && timeline.selection.indexOf(clipId) >= 0))
+                visible: !monitor.isSource && !program.playing && !Ui.trimMode && clipId > 0 && (drawing || (info.shape > 0 && (timeline.selection.indexOf(clipId) >= 0 || clipId === timeline.styleClipId)))
                 function refresh() {
                     if (monitor.isSource || clipId <= 0) {
                         geo = ({})

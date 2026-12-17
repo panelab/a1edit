@@ -10,6 +10,7 @@
 #include <memory>
 
 struct Clip;
+struct ColorLut;
 struct FrameLayers;
 struct Effect;
 
@@ -40,6 +41,12 @@ struct Pass {
         QVector<QPointF> points;
         QSizeF layerSize;
     } mask;
+    // A Color Mode Adjustment (colorAdjust()): its grade as a table, read
+    // like the layer's own, and up to four shape masks drawn into the red,
+    // green, blue and alpha of one coverage picture, combined in the pass
+    // with its HSL and Luminance masks in order.
+    std::shared_ptr<const ColorLut> lut;
+    QVector<Mask> channels;
 };
 
 // The mask's coverage at `size` pixels, 0..255 (Grayscale8), inverted and
@@ -47,6 +54,18 @@ struct Pass {
 QImage maskCoverage(const Pass::Mask &mask, QSize size);
 // Reads an effect's mask parameters into `mask` (shape 0 when it has none).
 void readMask(const Effect &effect, double time, QSizeF layerSize, Pass::Mask *mask);
+// A pass's shape masks as one picture at `size`: channel k (red, green,
+// blue, alpha) holds channels[k]'s coverage. Format_RGBA8888.
+QImage channelCoverage(const Pass &pass, QSize size);
+
+// The most masks one Adjustment carries, and of those the shapes.
+constexpr int kMaxAdjustMasks = 7, kMaxAdjustShapes = 4;
+// A Color Mode Adjustment as a pass of its own: its grade (a table baked
+// like the layer's), its Detail (Sharpness and Texture) and its masks: its
+// own mask parameters first, then `masks` (its colorMask effects) in order.
+// Nothing is added when it would change nothing.
+void addColorAdjust(QVector<Pass> &passes, const Effect &adjust, const QVector<const Effect *> &masks, double time,
+                    QSizeF layerSize);
 
 // What add() needs to know about the clip at this frame. Points and sizes
 // are in the clip's frame: the picture as fitted into the sequence, before

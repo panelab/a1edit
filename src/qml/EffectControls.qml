@@ -181,13 +181,91 @@ Item {
         return head + ":" + String(Math.round(seconds * rate) % rate).padStart(5, "0")
     }
 
-    // The rows an effect shows. Motion groups Position and Anchor Point
-    // into pairs and Uniform Scale into a checkbox, as Premiere does.
-    function rowsFor(fx) {
+    // Color Mode's rows in Premiere's groups. `fx` may be another block's
+    // (an Adjustment shown under its last mask), so each row names its effect.
+    function colorModeRows(fx) {
         const rows = []
         const byKey = {}
         for (const p of fx.params)
             byKey[p.key] = p
+        const add = (key) => {
+            const p = byKey[key]
+            if (p)
+                rows.push({ kind: key.endsWith("On") ? "check" : "param", param: p, label: p.label, fxIndex: fx.index, fxType: fx.type })
+        }
+        const balance = (suffix, label) => rows.push({ kind: "pair", label: label, params: [byKey["balanceX" + suffix], byKey["balanceY" + suffix]],
+                                                       offset: [0, 0], fxIndex: fx.index, fxType: fx.type })
+        rows.push({ kind: "heading", label: qsTr("Color And Contrast") })
+        for (const k of ["lumOn", "contrast", "pivot", "exposure", "black", "chromaOn", "temperature", "tint", "saturation"])
+            add(k)
+        balance("", qsTr("Balance"))
+        const ranges = [["S", qsTr("Shadows")], ["M", qsTr("Midtones")], ["H", qsTr("Highlights")]]
+        for (const [suffix, name] of ranges) {
+            rows.push({ kind: "heading", label: name })
+            for (const k of ["contrast", "exposure", "temperature", "saturation"])
+                add(k + suffix)
+            balance(suffix, qsTr("%1 Balance").arg(name))
+        }
+        rows.push({ kind: "heading", label: qsTr("Color Shift") })
+        add("shiftOn")
+        add("shiftCount")
+        const count = byKey.shiftCount ? Math.round(byKey.shiftCount.value) : 5
+        for (let i = 1; i <= count; ++i)
+            for (const k of ["shiftHue", "hueShift", "satShift", "lumShift"])
+                add(k + i)
+        rows.push({ kind: "heading", label: qsTr("Detail") })
+        for (const k of ["detailOn", "texture", "sharpness"])
+            add(k)
+        return rows.filter(r => r.kind === "heading" || (r.param !== undefined ? !!r.param : r.params.every(x => !!x)))
+    }
+    // A Color panel mask: Path (with the tracker) and Transform for a shape,
+    // the key's ranges for HSL and Luminance, then how it combines. The
+    // last mask of an Adjustment carries the Adjustment's own rows.
+    function colorMaskRows(fx, all) {
+        const rows = []
+        const byKey = {}
+        for (const p of fx.params)
+            byKey[p.key] = p
+        const add = (key, kind) => { if (byKey[key]) rows.push({ kind: kind || "param", param: byKey[key], label: byKey[key].label }) }
+        const kind = byKey.maskKind ? Math.round(byKey.maskKind.value) : 0
+        if (kind === 0) {
+            if (byKey.maskShape.value >= 1) {
+                rows.push({ kind: "maskPath", param: byKey.maskShape, label: qsTr("Path") })
+                rows.push({ kind: "heading", label: qsTr("Transform") })
+                rows.push({ kind: "pair", label: qsTr("Center"), params: [byKey.maskX, byKey.maskY], offset: [0, 0] })
+                rows.push({ kind: "pair", label: qsTr("Size"), params: [byKey.maskWidth, byKey.maskHeight], offset: [0, 0] })
+                add("maskRotation")
+            }
+            add("maskFeather")
+            add("maskOpacity")
+            add("maskExpansion")
+        } else {
+            for (const k of kind === 1 ? ["hueCenter", "hueRange", "satMin", "satMax", "lumMin", "lumMax", "softness"] : ["lumMin", "lumMax", "softness"])
+                add(k)
+            add("maskOpacity")
+        }
+        add("maskInvert", "check")
+        add("blend", "choice")
+        const siblings = all.filter(e => e.type === "colorMask" && e.adjustment === fx.adjustment)
+        const owner = all.find(e => e.index === fx.adjustment)
+        if (owner && siblings.length > 0 && siblings[siblings.length - 1].index === fx.index)
+            return rows.concat(colorModeRows(owner))
+        return rows
+    }
+
+    // The rows an effect shows. Motion groups Position and Anchor Point
+    // into pairs and Uniform Scale into a checkbox, as Premiere does.
+    function rowsFor(fx, all) {
+        const rows = []
+        const byKey = {}
+        for (const p of fx.params)
+            byKey[p.key] = p
+        // A Color panel Adjustment with masks shows its values after its
+        // masks, under the last one (colorMaskRows).
+        if (fx.type === "colorMode")
+            return (all || []).some(e => e.type === "colorMask" && e.adjustment === fx.index) ? [] : colorModeRows(fx)
+        if (fx.type === "colorMask")
+            return colorMaskRows(fx, all || [])
         if (fx.type === "motion") {
             rows.push({ kind: "pair", label: qsTr("Position"), params: [byKey.x, byKey.y], offset: [timeline.frameWidth / 2, timeline.frameHeight / 2] })
             rows.push({ kind: "param", param: byKey.scale, label: byKey.scale.label })
@@ -1149,6 +1227,7 @@ Item {
     component BlockHeader: Rectangle {
         id: blockHeader
         property string title
+        property int indent: 0
         property bool fxEnabled: true
         property bool canToggle: true
         property bool removable: false
@@ -1189,7 +1268,7 @@ Item {
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         Row {
             anchors.verticalCenter: parent.verticalCenter
-            x: 2
+            x: 2 + blockHeader.indent
             spacing: 0
             IconButton {
                 width: 24
@@ -1303,7 +1382,7 @@ Item {
         property int clipId
         property var fx: ({ params: [], strings: [], index: 0, type: "" })
         readonly property var rows: {
-            const all = fx && fx.params ? controls.rowsFor(fx) : []
+            const all = fx && fx.params ? controls.rowsFor(fx, clipData.effects) : []
             if (!controls.onlyKeyframed)
                 return all
             return all.filter(r => (r.kind === "param" || r.kind === "pair")
@@ -1311,13 +1390,43 @@ Item {
         }
         readonly property bool open: !controls.collapsed[clipId + ":" + fx.index]
         readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
+        // The Color panel's Adjustments sit under a Color Mode Effect >
+        // Clip heading, each mask under its Adjustment.
+        readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
+        readonly property bool firstAdjustment: adjustment && (clipData.effects || []).findIndex(e => e.type === "colorMode" && !!e.instance) === fx.index
         width: parent ? parent.width : 0
-        visible: !controls.onlyKeyframed || rows.length > 0
+        visible: (!controls.onlyKeyframed || rows.length > 0) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
+
+        Repeater {
+            model: block.firstAdjustment ? [qsTr("Color Mode Effect"), qsTr("Clip")] : []
+            Rectangle {
+                id: groupHeading
+                required property string modelData
+                required property int index
+                width: block.width
+                height: 24
+                color: Style.panel
+                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
+                Row {
+                    x: 8 + groupHeading.index * 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: groupHeading.index === 0 ? "fx" : "chevronDown"; size: 13; color: Style.textDim }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: groupHeading.modelData; color: Style.strong; font.pixelSize: Style.body + 1 }
+                }
+            }
+        }
 
         BlockHeader {
             title: block.fx.name || ""
+            indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.selectedEffect !== null && controls.selectedEffect.clipId === block.clipId && controls.selectedEffect.index === block.fx.index
-            onPickedRequested: controls.selectedEffect = { clipId: block.clipId, index: block.fx.index }
+            onPickedRequested: {
+                controls.selectedEffect = { clipId: block.clipId, index: block.fx.index }
+                // A Color panel mask shows in the Program Monitor.
+                if (block.fx.type === "colorMask")
+                    Ui.pickMask(block.clipId, block.fx.index)
+            }
             fxEnabled: block.fx.enabled === true
             removable: !block.fx.intrinsic
             blockKey: String(block.fx.index)
@@ -1325,7 +1434,8 @@ Item {
             effectData: block.fx
             onToggled: timeline.setEffectEnabled(block.clipId, block.fx.index, !block.fx.enabled)
             onReset: timeline.resetEffect(block.clipId, block.fx.index)
-            onRemoved: timeline.removeEffect(block.clipId, block.fx.index)
+            // An Adjustment's masks go with it.
+            onRemoved: block.fx.type === "colorMode" ? timeline.removeColorAdjustment(block.clipId, block.fx.index) : timeline.removeEffect(block.clipId, block.fx.index)
         }
         Column {
             visible: block.open
@@ -1459,13 +1569,16 @@ Item {
                 Column {
                     id: rowColumn
                     required property int index
+                    // A row may belong to another effect (colorModeRows).
+                    readonly property var rowData: block.rows[index] || ({})
+                    readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fx.index
                     width: parent ? parent.width : 0
                     PropertyRow {
                         id: propertyRow
-                        row: block.rows[rowColumn.index] || ({})
+                        row: rowColumn.rowData
                         clipId: block.clipId
-                        effectIndex: block.fx.index
-                        effectType: block.fx.type
+                        effectIndex: rowColumn.fxIndex
+                        effectType: rowColumn.rowData.fxType || block.fx.type
                         locked: block.clipData.locked === true
                     }
                     // Twirled open: the Value and Velocity graphs.
@@ -1496,7 +1609,7 @@ Item {
                         width: parent.width
                         sourceComponent: KeyframeGraph {
                             clipId: block.clipId
-                            effectIndex: block.fx.index
+                            effectIndex: rowColumn.fxIndex
                             paramKeys: propertyRow.params.filter(p => p && p.animated).map(p => p.key)
                             laneLeft: controls.leftWidth
                             laneWidth: controls.laneWidth

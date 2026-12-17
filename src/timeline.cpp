@@ -4635,6 +4635,10 @@ bool propertyShown(const QString &type, const QString &key)
         return key == "opacity" || key == "blend";
     if (type == "volume")
         return key == "level";
+    // Color Mode's quick controls; the rest is the Color panel's.
+    if (type == "colorMode")
+        return QStringList{"lumOn", "contrast", "pivot", "exposure", "black", "chromaOn", "temperature", "tint",
+                           "saturation", "detailOn", "texture", "sharpness"}.contains(key);
     return true;
 }
 
@@ -4815,9 +4819,15 @@ QVariantMap Timeline::layerGeometry(int id, qint64 frame) const
     const Clip *clip = m_state.find(id);
     if (!clip || frame < clip->start || frame >= clip->end())
         return {};
+    // The Sequence Style's layer is the whole frame.
+    if (id == TimelineState::kStyleClip)
+        return QVariantMap{{"cx", m_state.width / 2.0}, {"cy", m_state.height / 2.0}, {"w", m_state.width}, {"h", m_state.height},
+                           {"rotation", 0.0}, {"ax", 0.0}, {"ay", 0.0}};
     SequenceSet set = scene();
     TimelineState &state = set.sequences[set.root];
     state.clips.removeIf([id](const Clip &c) { return c.id != id; });
+    // The Sequence Style would draw over the lone clip.
+    state.style.effects.clear();
     if (Clip *copy = state.find(id))
         if (Effect *op = copy->effect("opacity"))
             op->params["maskShape"] = Param{0, {}};
@@ -4938,18 +4948,19 @@ int Timeline::objectMaskTarget(qint64 frame) const
     return best;
 }
 
-QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
+QVariantMap Timeline::objectOutline(int id, qint64 frame, double fx, double fy)
 {
     const Clip *clip = m_state.find(id);
-    if (!clip || !m_state.tracks.value(clip->track).video || frame < clip->start || frame >= clip->end())
-        return {};
-    const int index = firstEffect(*clip, "opacity");
-    if (index < 0)
+    const bool style = id == TimelineState::kStyleClip;
+    if (!clip || (!style && !m_state.tracks.value(clip->track).video) || frame < clip->start || frame >= clip->end())
         return {};
     // The clip alone, unmasked, at full opacity: what the click landed on.
+    // For the Sequence Style, the whole sequence without it.
     SequenceSet set = scene();
     TimelineState &state = set.sequences[set.root];
-    state.clips.removeIf([id](const Clip &c) { return c.id != id; });
+    state.style.effects.clear();
+    if (!style)
+        state.clips.removeIf([id](const Clip &c) { return c.id != id; });
     if (Clip *copy = state.find(id))
         if (Effect *op = copy->effect("opacity")) {
             op->params["maskShape"] = Param{0, {}};
@@ -4959,9 +4970,16 @@ QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
     const double scale = 480.0 / std::max(1, std::max(state.width, state.height));
     const FrameLayers layers = compositor.layers(set, frame, scale);
     const Layer *layer = nullptr;
-    for (const Layer &l : layers.layers)
-        if (l.kind == Layer::Frame || l.kind == Layer::Image || l.kind == Layer::Nested)
-            layer = &l;
+    Layer whole;
+    if (style) {
+        whole.size = QSizeF(state.width, state.height);
+        whole.center = QPointF(state.width / 2.0, state.height / 2.0);
+        layer = &whole;
+    } else {
+        for (const Layer &l : layers.layers)
+            if (l.kind == Layer::Frame || l.kind == Layer::Image || l.kind == Layer::Nested)
+                layer = &l;
+    }
     if (!layer || layer->size.isEmpty())
         return {};
     const QSize size(std::max(1, layers.width), std::max(1, layers.height));
@@ -5003,13 +5021,27 @@ QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
     QVector<QPointF> relative;
     for (const QPointF &q : points)
         relative.append(QPointF((q.x() - middle.x()) / boxW, (q.y() - middle.y()) / boxH));
-    const QString outline = maskshape::formatPoints(relative);
-    QVariantMap values{{"maskShape", maskshape::Polygon},
+    return QVariantMap{{"maskShape", maskshape::Polygon},
                        {"maskX", std::round((middle.x() / layer->size.width() + 0.5) * 1000) / 10},
                        {"maskY", std::round((middle.y() / layer->size.height() + 0.5) * 1000) / 10},
                        {"maskWidth", std::round(boxW / layer->size.width() * 1000) / 10},
                        {"maskHeight", std::round(boxH / layer->size.height() * 1000) / 10},
-                       {"maskRotation", 0.0}};
+                       {"maskRotation", 0.0},
+                       {"maskPoints", maskshape::formatPoints(relative)}};
+}
+
+QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || id == TimelineState::kStyleClip)
+        return {};
+    const int index = firstEffect(*clip, "opacity");
+    if (index < 0)
+        return {};
+    QVariantMap values = objectOutline(id, frame, fx, fy);
+    if (values.isEmpty())
+        return {};
+    const QString outline = values.take("maskPoints").toString();
     const double time = keyTime(*clip, frame);
     const bool done = edit(tr("Object Mask"), [&](TimelineState &state) {
         for (auto it = values.begin(); it != values.end(); ++it)
@@ -5021,6 +5053,142 @@ QVariantMap Timeline::objectMask(int id, qint64 frame, double fx, double fy)
         return {};
     values.insert("maskPoints", outline);
     return values;
+}
+
+int Timeline::addColorAdjustment(int id)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || !clip->video)
+        return -1;
+    const bool style = id == TimelineState::kStyleClip;
+    // The next free number: Adjust 3 after Adjust 1 and 2, whatever was removed.
+    int number = 1;
+    const QString prefix = style ? tr("Sequence Style %1") : tr("Adjust %1");
+    for (const Effect &e : clip->effects)
+        if (e.type == "colorMode")
+            for (int n = number; n < 100; ++n)
+                if (e.strings.value("instanceName").toString() == prefix.arg(n))
+                    number = n + 1;
+    const int index = int(clip->effects.size());
+    const bool done = edit(style ? tr("Add Sequence Style") : tr("Add Adjustment"), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        if (!target || !state.editable(target->track))
+            return;
+        Effect adjustment = effects::make("colorMode");
+        adjustment.strings["instanceName"] = prefix.arg(number);
+        target->effects.append(adjustment);
+    });
+    return done ? index : -1;
+}
+
+bool Timeline::removeColorAdjustment(int id, int index)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || index < 0 || index >= clip->effects.size() || clip->effects[index].type != "colorMode")
+        return false;
+    QVector<int> gone = effects::adjustmentMasks(clip->effects, index);
+    gone.prepend(index);
+    return edit(tr("Remove Adjustment"), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        if (!target || !state.editable(target->track))
+            return;
+        for (int i = int(gone.size()) - 1; i >= 0; --i)
+            target->effects.removeAt(gone[i]);
+    });
+}
+
+int Timeline::addColorMask(int id, int adjustment, int kind, qint64 frame, double fx, double fy, const QVariantMap &box)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || adjustment < 0 || adjustment >= clip->effects.size() || clip->effects[adjustment].type != "colorMode")
+        return -1;
+    const QVector<int> existing = effects::adjustmentMasks(clip->effects, adjustment);
+    if (existing.size() >= layerfx::kMaxAdjustMasks) {
+        emit message(tr("An Adjustment takes up to %1 masks.").arg(layerfx::kMaxAdjustMasks));
+        return -1;
+    }
+    frame = qBound(clip->start, frame, clip->end() - 1);
+    Effect mask = effects::make("colorMask");
+    QString name;
+    auto set = [&](const char *key, double value) { mask.params[key] = Param{value, {}}; };
+    if (kind == 1 || kind == 2) {
+        name = kind == 1 ? tr("Ellipse Mask") : tr("Rectangle Mask");
+        set("maskShape", kind);
+        if (box.contains("w") && box.value("w").toDouble() > 0.01 && box.value("h").toDouble() > 0.01) {
+            set("maskX", (box.value("x").toDouble() + box.value("w").toDouble() / 2) * 100);
+            set("maskY", (box.value("y").toDouble() + box.value("h").toDouble() / 2) * 100);
+            set("maskWidth", box.value("w").toDouble() * 100);
+            set("maskHeight", box.value("h").toDouble() * 100);
+        } else if (fx >= 0 && fy >= 0) {
+            set("maskX", fx * 100);
+            set("maskY", fy * 100);
+        }
+    } else if (kind == 4) {
+        // Drawn next in the Program Monitor; until then it covers nothing.
+        name = tr("Pen Mask");
+        set("maskShape", 0);
+    } else if (kind == 5) {
+        name = tr("Object Mask");
+        QVariantMap values = objectOutline(id, frame, fx, fy);
+        if (values.isEmpty())
+            return -1;
+        mask.strings["maskPoints"] = values.take("maskPoints").toString();
+        for (auto it = values.begin(); it != values.end(); ++it)
+            mask.params[it.key()] = Param{it.value().toDouble(), {}};
+    } else if (kind == 6 || kind == 7) {
+        name = kind == 6 ? tr("HSL Mask") : tr("Luminance Mask");
+        set("maskKind", kind == 6 ? 1 : 2);
+        set("maskShape", 0);
+        // The color the Adjustment sees there: the picture without this
+        // Adjustment and the ones after it.
+        QColor picked;
+        if (fx >= 0 && fy >= 0 && fx <= 1 && fy <= 1) {
+            SequenceSet sampled = scene();
+            TimelineState &state = sampled.sequences[sampled.root];
+            state.style.effects.clear();
+            if (Clip *copy = state.find(id)) {
+                for (int i = int(copy->effects.size()) - 1; i >= adjustment; --i)
+                    if (copy->effects[i].type == "colorMode" || copy->effects[i].type == "colorMask")
+                        copy->effects.removeAt(i);
+            }
+            Compositor compositor(RenderOptions{false});
+            const QSize size = QSize(state.width, state.height).scaled(480, 480, Qt::KeepAspectRatio);
+            const QImage picture = Compositor::flatten(compositor.layers(sampled, frame, double(size.width()) / std::max(1, state.width)), size);
+            picked = picture.pixelColor(std::clamp(int(fx * size.width()), 0, size.width() - 1),
+                                        std::clamp(int(fy * size.height()), 0, size.height() - 1));
+        }
+        if (kind == 6) {
+            // Skin tones when nothing was picked.
+            const double hue = picked.isValid() && picked.hsvHueF() >= 0 ? picked.hsvHueF() * 360 : 25;
+            const double sat = picked.isValid() ? picked.hsvSaturationF() * 100 : 40;
+            const double lum = picked.isValid() ? (0.2126 * picked.redF() + 0.7152 * picked.greenF() + 0.0722 * picked.blueF()) * 100 : 50;
+            set("hueCenter", std::round(hue));
+            set("hueRange", 40);
+            set("satMin", std::round(std::clamp(sat * 0.4, 0.0, 100.0)));
+            set("satMax", 100);
+            set("lumMin", std::round(std::clamp(lum - 40, 0.0, 100.0)));
+            set("lumMax", std::round(std::clamp(lum + 40, 0.0, 100.0)));
+        } else {
+            // The highlights when nothing was picked.
+            const double lum = picked.isValid() ? (0.2126 * picked.redF() + 0.7152 * picked.greenF() + 0.0722 * picked.blueF()) * 100 : 80;
+            set("lumMin", std::round(std::clamp(lum - 15, 0.0, 100.0)));
+            set("lumMax", std::round(std::clamp(lum + 15, 0.0, 100.0)));
+        }
+    } else {
+        return -1;
+    }
+    int count = 0;
+    for (const Effect &e : clip->effects)
+        count += e.type == "colorMask";
+    mask.strings["instanceName"] = QString("%1 (%2)").arg(name).arg(count + 1, 2, 10, QChar('0'));
+    const int at = existing.isEmpty() ? adjustment + 1 : existing.last() + 1;
+    const bool done = edit(tr("Add %1").arg(name), [&](TimelineState &state) {
+        Clip *target = state.find(id);
+        if (!target || !state.editable(target->track))
+            return;
+        target->effects.insert(at, mask);
+    });
+    return done ? at : -1;
 }
 
 QVariantMap Timeline::matchColor(int id, qint64 frame, const QString &referencePath, bool faces)
@@ -5278,8 +5446,18 @@ bool Timeline::resetEffect(int id, int index)
             return;
         Effect fresh = effects::make(clip->effects[index].type);
         fresh.enabled = clip->effects[index].enabled;
-        if (clip->effects[index].type == "text")
-            fresh.strings["text"] = clip->effects[index].strings.value("text");
+        const Effect &old = clip->effects[index];
+        if (old.type == "text")
+            fresh.strings["text"] = old.strings.value("text");
+        // A renamed instance keeps its name (Adjust 1, a Lumetri's), and a
+        // Color panel mask its kind and path.
+        if (old.strings.contains("instanceName"))
+            fresh.strings["instanceName"] = old.strings.value("instanceName");
+        if (old.type == "colorMask") {
+            for (const char *key : {"maskKind", "maskShape"})
+                fresh.params[key] = Param{old.param(key, 0), {}};
+            fresh.strings["maskPoints"] = old.strings.value("maskPoints");
+        }
         clip->effects[index] = fresh;
     });
 }
@@ -5960,6 +6138,7 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
         return clip->reverse ? double(clip->end() - 1) - offset : clip->start + offset;
     };
     QVariantList effectList;
+    int adjustmentAt = -1; // the Color Mode a colorMask belongs to
     for (int i = 0; i < clip->effects.size(); ++i) {
         const Effect &effect = clip->effects[i];
         const EffectDef *def = effects::find(effect.type);
@@ -5992,9 +6171,17 @@ QVariantMap Timeline::clip(int id, qint64 frame) const
             if (target != -2)
                 pin = {{"target", target}, {"edges", effect.strings.value("pinEdges").toString()}};
         }
-        // A renamed instance (Lumetri's dropdown) shows its own name.
-        const QString shown = effect.strings.value("instanceName").toString();
+        // A renamed instance (Lumetri's dropdown) shows its own name; a
+        // Color panel Adjustment reads "Adjustment (Adjust 1)".
+        QString shown = effect.strings.value("instanceName").toString();
+        if (effect.type == "colorMode") {
+            adjustmentAt = i;
+            if (!shown.isEmpty())
+                shown = tr("Adjustment (%1)").arg(shown);
+        }
         effectList.append(QVariantMap{{"index", i}, {"type", effect.type}, {"name", shown.isEmpty() ? def->name : shown},
+                                      {"adjustment", effect.type == "colorMask" ? adjustmentAt : -1},
+                                      {"instance", effect.strings.value("instanceName").toString()},
                                       {"enabled", effect.enabled}, {"intrinsic", def->intrinsic},
                                       {"params", params}, {"strings", strings}, {"pin", pin},
                                       {"styleId", effect.strings.value("styleId").toInt()},

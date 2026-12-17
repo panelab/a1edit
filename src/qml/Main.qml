@@ -24,9 +24,19 @@ ApplicationWindow {
                                       || prompt.visible || confirm.visible || markerDialog.visible || interpretDialog.visible
                                       || buttonEditor.visible || addGuideDialog.visible
     // The header bar's modes: Import shows the import page over the
-    // workspace, Export opens Export Settings, Edit is the workspace.
+    // workspace, Export opens Export Settings, Edit is the workspace and
+    // Color the Color workspace (Edit goes back to the one I came from).
     property bool importMode: false
+    property string editWorkspace: "editing"
     function setMode(mode) {
+        if (mode === "color" || mode === "edit") {
+            if (mode === "color" && Ui.workspace !== "color") {
+                editWorkspace = Ui.workspace
+                switchWorkspace("color")
+            } else if (mode === "edit" && Ui.workspace === "color") {
+                switchWorkspace(editWorkspace !== "color" ? editWorkspace : "editing")
+            }
+        }
         if (mode === "import") {
             if (exportDialog.opened)
                 exportDialog.close()
@@ -1398,7 +1408,7 @@ ApplicationWindow {
             { id: "help.help", label: qsTr("A1Edit Help"), category: qsTr("Help"), keys: ["F1"], run: () => Qt.openUrlExternally("https://github.com/panelab/a1edit#readme") },
             { id: "help.about", label: qsTr("About A1Edit"), category: qsTr("Help"), keys: [], run: () => aboutDialog.open() },
             { id: "general.escape", label: qsTr("Deselect / Selection Tool"), category: qsTr("Application"), keys: ["Escape"],
-              run: () => { if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; timeline.clearSelection() } } },
+              run: () => { if (Ui.maskDrawClip) Ui.maskDrawClip = 0; else if (Ui.maximizedPanel !== "") Ui.maximizedPanel = ""; else { Ui.tool = "select"; Ui.selectedGap = null; timeline.clearSelection() } } },
             { id: "project.newBin", label: qsTr("New Bin"), category: qsTr("Project"), keys: ["Ctrl+/"], run: () => { if (Ui.activePanel === "effects") { effectsPanel.newCustomBin(); return } Ui.showPanel("project"); Ui.newBinRequested() } },
             { id: "project.listView", label: qsTr("List View"), category: qsTr("Project"), keys: ["Ctrl+PgUp"], run: () => Ui.projectViewRequested(true) },
             { id: "project.iconView", label: qsTr("Icon View"), category: qsTr("Project"), keys: ["Ctrl+PgDown"], run: () => Ui.projectViewRequested(false) },
@@ -2299,9 +2309,10 @@ ApplicationWindow {
             anchors.centerIn: parent
             spacing: 2
             visible: x > appMenuBar.width + 12
-            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : "edit"
+            readonly property string mode: win.importMode ? "import" : exportDialog.opened ? "export" : Ui.workspace === "color" ? "color" : "edit"
             Repeater {
-                model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "export", label: qsTr("Export") }]
+                model: [{ id: "import", label: qsTr("Import") }, { id: "edit", label: qsTr("Edit") }, { id: "color", label: qsTr("Color") },
+                        { id: "export", label: qsTr("Export") }]
                 Rectangle {
                     required property var modelData
                     objectName: "modeTab_" + modelData.id
@@ -2456,7 +2467,7 @@ ApplicationWindow {
     // Frame sizes as fractions of the window, so a workspace fits any screen.
     function currentSizes() {
         const w = Math.max(1, win.width), h = Math.max(1, win.height)
-        return { a: frameA.width / w, c: frameC.visible ? frameC.width / w : 0, d: frameD.width / w, top: topRow.height / h, tools: toolsFrame.width }
+        return { a: frameA.visible ? frameA.width / w : 0, c: frameC.visible ? frameC.width / w : 0, d: frameD.width / w, top: topRow.height / h, tools: toolsFrame.width }
     }
     property bool sizesApplied: false
     function applySizes() {
@@ -2525,7 +2536,7 @@ ApplicationWindow {
                         implicitWidth: 4
                         color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
                     }
-                    DockFrame { id: frameA; slot: "A"; SplitView.preferredWidth: win.width * 0.42; SplitView.minimumWidth: 260; onWidthChanged: if (topRow.resizing) sizeSaver.restart() }
+                    DockFrame { id: frameA; slot: "A"; visible: (Ui.layout.frames.A || []).length > 0 || Ui.dragPanel !== ""; SplitView.preferredWidth: win.width * 0.42; SplitView.minimumWidth: 260; onWidthChanged: if (topRow.resizing) sizeSaver.restart() }
                     DockFrame { id: frameB; slot: "B"; SplitView.fillWidth: true; SplitView.minimumWidth: 320 }
                     DockFrame {
                         id: frameC
@@ -2545,7 +2556,7 @@ ApplicationWindow {
                         implicitWidth: 4
                         color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
                     }
-                    DockFrame { id: frameD; slot: "D"; SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
+                    DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace; SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
                     // Drag its edges to widen it: the buttons wrap into more columns.
                     ToolsPanel {
                         id: toolsFrame; objectName: "toolsPanel"; SplitView.preferredWidth: 40; SplitView.minimumWidth: 40; SplitView.maximumWidth: 260
@@ -2556,8 +2567,10 @@ ApplicationWindow {
                             function onResizingChanged() { if (!bottomRow.resizing) toolsFrame.SplitView.preferredWidth = toolsFrame.fitWidth(toolsFrame.width) }
                         }
                     }
-                    TimelinePanels { id: timelineFrame; SplitView.fillWidth: true; SplitView.minimumWidth: 500 }
-                    AudioMeters { SplitView.preferredWidth: 48; SplitView.minimumWidth: 48; SplitView.maximumWidth: 48 }
+                    TimelinePanels { id: timelineFrame; visible: !win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
+                    // The Color workspace grades here instead of cutting.
+                    ColorPanel { id: colorPanel; objectName: "colorPanel"; visible: win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
+                    AudioMeters { visible: !win.colorWorkspace; SplitView.preferredWidth: 48; SplitView.minimumWidth: 48; SplitView.maximumWidth: 48 }
                 }
             }
 
@@ -2596,6 +2609,7 @@ ApplicationWindow {
         }
     }
     readonly property Item timelinePanel: timelineFrame.timelineView
+    readonly property bool colorWorkspace: Ui.workspace === "color"
 
     // Premiere's status bar: what the current tool does.
     readonly property var toolHints: ({

@@ -528,14 +528,57 @@ int TimelineState::indexOf(int id) const
 
 Clip *TimelineState::find(int id)
 {
+    if (id == kStyleClip)
+        return &style;
     const int index = indexOf(id);
     return index < 0 ? nullptr : &clips[index];
 }
 
 const Clip *TimelineState::find(int id) const
 {
+    if (id == kStyleClip)
+        return &style;
     const int index = indexOf(id);
     return index < 0 ? nullptr : &clips[index];
+}
+
+Clip TimelineState::makeStyleClip()
+{
+    Clip clip;
+    clip.id = kStyleClip;
+    clip.kind = "adjustment";
+    clip.name = QStringLiteral("Sequence Style");
+    clip.track = kStyleTrack;
+    clip.start = 0;
+    // Long enough for any sequence (about 1,100 hours at 60 fps); keyframes
+    // sit on sequence frames since it starts at 0 with In at 0.
+    clip.duration = qint64(1) << 28;
+    return clip;
+}
+
+bool TimelineState::hasStyle() const
+{
+    for (const Effect &e : style.effects)
+        if (e.enabled)
+            return true;
+    return false;
+}
+
+TimelineState TimelineState::styled() const
+{
+    TimelineState out = *this;
+    if (!hasStyle())
+        return out;
+    Track top;
+    top.video = true;
+    top.name = QStringLiteral("Sequence Style");
+    out.tracks.append(top);
+    Clip clip = style;
+    clip.track = int(out.tracks.size()) - 1;
+    clip.duration = std::max<qint64>(1, duration());
+    out.clips.append(clip);
+    out.style.effects.clear();
+    return out;
 }
 
 QList<int> TimelineState::withLinked(const QList<int> &ids) const
@@ -2366,6 +2409,12 @@ QJsonObject TimelineState::toJson() const
                             }
                             return map;
                         }()},
+                       {"sequenceStyle", [this] {
+                            QJsonArray list;
+                            for (const Effect &e : style.effects)
+                                list.append(effectToJson(e));
+                            return list;
+                        }()},
                        {"nextId", nextId},
                        {"nextLink", nextLink},
                        {"in", double(inPoint)},
@@ -2422,6 +2471,11 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
         }
         if (!list.isEmpty())
             state.masterEffects.insert(it.key(), list);
+    }
+    for (const QJsonValue value : json.value("sequenceStyle").toArray()) {
+        const Effect e = effectFromJson(value.toObject());
+        if (const EffectDef *def = effects::find(e.type); def && def->video && !def->intrinsic && !def->layer)
+            state.style.effects.append(e);
     }
     std::sort(state.captions.begin(), state.captions.end(), [](const Caption &a, const Caption &b) { return a.start < b.start; });
     state.nextId = json.value("nextId").toInt(1);
