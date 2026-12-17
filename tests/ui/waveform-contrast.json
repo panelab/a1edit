@@ -1,0 +1,21 @@
+[
+ {"wait": 800},
+ {"eval": "const p = mediaPool.paths().find(x => mediaPool.get(x).hasAudio && mediaPool.get(x).hasVideo); timeline.selectAll(); timeline.deleteSelection(false); const ids = timeline.placeMedia(p, 0, 0, false); timeline.setTrackHeights(0, 0); timeline.setTrackHeights(1, 60); timeline.clearSelection(); Ui.transitionClipboard = { path: p, ids: ids, inside: (o, r) => { for (let q = o ? o.parent : null; q; q = q.parent) if (q === r) return true; return false }, find: (pred) => { let hit = null; (function f(o) { if (!o || hit) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(win.contentItem); return hit } }"},
+ {"wait": 400},
+ {"eval": "const t = Ui.transitionClipboard; t.audio = t.find(o => o.clipId !== undefined && o.splitChannels !== undefined && !o.isVideo && t.ids.indexOf(o.clipId) >= 0); t.video = t.find(o => o.clipId !== undefined && o.splitChannels !== undefined && o.isVideo && t.ids.indexOf(o.clipId) >= 0)"},
+ {"eval": "const t = Ui.transitionClipboard; t.wave = t.find(o => o.rectified !== undefined && o.logarithmic !== undefined && t.inside(o, t.audio)); t.before = t.wave ? t.wave.color.hslLightness : -1"},
+ {"check": "Ui.transitionClipboard.wave !== null && !prefs.timelineWaveformContrast", "note": "the audio clip draws a waveform, with High-Contrast Audio Waveforms off by default"},
+ {"eval": "prefs.set('timelineWaveformContrast', true)"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.wave.color.hslLightness > Ui.transitionClipboard.before + 0.05", "note": "turning it on draws the waveform lighter, so the peaks stand out on the clip"},
+ {"eval": "prefs.set('timelineWaveformLabelColor', false)"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.wave.color.toString() === '#e2e2e2'", "note": "without label colors, the peaks are Premiere's light grey"},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.audio.clipId])"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.wave.color.toString() === '#ffffff'", "note": "a selected clip's peaks are white"},
+ {"eval": "timeline.clearSelection(); prefs.set('timelineWaveformContrast', false); prefs.set('timelineWaveformLabelColor', true)"},
+ {"wait": 200},
+ {"check": "Math.abs(Ui.transitionClipboard.wave.color.hslLightness - Ui.transitionClipboard.before) < 0.01", "note": "turning it off restores the normal waveform color"},
+ {"quit": 0}
+]

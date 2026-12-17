@@ -299,6 +299,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineProxyBadges", false},
         {"timelineSequenceLabel", false},
         {"timelineRectified", true},
+        {"timelineWaveformContrast", false},
         {"browserFavorites", QVariantList{}},
         {"audioChannelMapPresets", QVariantList{}},
         {"audioChannelMapAuto", QVariantMap{}},
