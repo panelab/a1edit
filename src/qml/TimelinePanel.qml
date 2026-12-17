@@ -1724,11 +1724,15 @@ Item {
                                 // Right-click in a gap between clips picks it and
                                 // offers Ripple Delete alone, as Premiere does.
                                 const gap = tl.rowUnder(event.y) >= 0 ? timeline.gapAt(tl.menuTrack, tl.menuFrame) : ({})
-                                if (gap.end !== undefined && gap.start < tl.menuFrame) {
+                                if (gap.end !== undefined && tl.menuFrame >= gap.start && tl.menuFrame < gap.end) {
                                     timeline.clearSelection()
-                                    Ui.selectedGap = { track: tl.menuTrack, row: tl.rowAt(event.y), start: gap.start, end: gap.end }
+                                    const picked = { track: tl.menuTrack, row: tl.rowAt(event.y), start: gap.start, end: gap.end }
+                                    Ui.selectedGap = picked
+                                    gapMenu.targetGap = picked
                                     gapMenu.popup()
                                 } else {
+                                    laneMenu.targetTrack = tl.menuTrack
+                                    laneMenu.targetFrame = tl.menuFrame
                                     laneMenu.popup()
                                 }
                                 return
@@ -1970,12 +1974,15 @@ Item {
                     // for Delete or the right-click Ripple Delete.
                     Rectangle {
                         readonly property var gap: Ui.selectedGap
-                        visible: gap !== null && gap.row < tl.tracks.length
+                        parent: gap ? (gap.row < tl.videoRows ? videoFront.inner : audioFront.inner) : lanes
+                        visible: gap !== null && gap.row >= 0 && gap.row < tl.tracks.length
                         x: gap ? gap.start * tl.ppf : 0
                         y: gap ? tl.rowY(gap.row) + 1 : 0
-                        width: gap ? (gap.end - gap.start) * tl.ppf : 0
+                        width: gap ? Math.max(2, (gap.end - gap.start) * tl.ppf) : 0
                         height: gap ? tl.heightOf(gap.row) - 2 : 0
                         color: Style.gapPicked
+                        border.width: 1
+                        border.color: Qt.alpha(Style.accent, 0.75)
                         radius: 2
                         z: 20
                     }
@@ -2856,30 +2863,34 @@ Item {
 
     PMenu {
         id: gapMenu
+        property var targetGap: null
         PMenuItem {
             objectName: "gapRippleDelete"
             text: qsTr("Ripple Delete")
             onTriggered: {
-                const gap = Ui.selectedGap
+                const gap = gapMenu.targetGap || Ui.selectedGap
+                gapMenu.targetGap = null
+                Ui.selectedGap = null
                 if (gap)
                     timeline.rippleDeleteGap(gap.track, gap.start)
-                Ui.selectedGap = null
             }
         }
     }
     PMenu {
         id: laneMenu
+        property int targetTrack: -1
+        property real targetFrame: 0
         PMenuItem {
             text: qsTr("Ripple Delete")
-            onTriggered: timeline.rippleDeleteGap(tl.menuTrack, tl.menuFrame)
+            onTriggered: timeline.rippleDeleteGap(laneMenu.targetTrack >= 0 ? laneMenu.targetTrack : tl.menuTrack, laneMenu.targetTrack >= 0 ? laneMenu.targetFrame : tl.menuFrame)
         }
         PMenuItem {
             text: qsTr("Paste")
             // hasClipboard() has no change signal: re-read it each time the menu opens.
             enabled: { laneMenu.opened; return timeline.hasClipboard() }
-            onTriggered: timeline.paste(tl.menuFrame, false, prefs.timelinePasteToTargets !== false)
+            onTriggered: timeline.paste(laneMenu.targetTrack >= 0 ? laneMenu.targetFrame : tl.menuFrame, false, prefs.timelinePasteToTargets !== false)
         }
-        PMenuItem { text: qsTr("Add Marker"); onTriggered: timeline.addMarker(tl.menuFrame) }
+        PMenuItem { text: qsTr("Add Marker"); onTriggered: timeline.addMarker(laneMenu.targetTrack >= 0 ? laneMenu.targetFrame : tl.menuFrame) }
         PMenuSeparator {}
         PMenuItem { command: "sequence.addVideoTrack" }
         PMenuItem { command: "sequence.addAudioTrack" }
