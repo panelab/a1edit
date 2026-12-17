@@ -140,7 +140,7 @@ Item {
     Connections {
         target: timeline
         function onChanged() { mixer.edited = true; if (!refreshTimer.running) refreshTimer.start() }
-        function onTracksChanged() { mixer.edited = true; mixer.refresh() }
+        function onTracksChanged() { mixer.edited = true; if (mixer.visible) mixer.refresh(); else mixer.stale = true }
     }
     Connections {
         target: program
