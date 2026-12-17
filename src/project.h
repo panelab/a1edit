@@ -156,8 +156,20 @@ public:
     // capturedAudio, videoPreviews, audioPreviews, autoSave or templates;
     // the setting is "project" (a folder beside the project), "documents",
     // "cache" (the media cache) or a folder path. Before the first save,
-    // "project" falls back to the media cache.
+    // "project" falls back to the media cache. In a Production, also
+    // "production" (beside the Production's projects) and
+    // "production:<folder>" for a folder inside the Production, kept
+    // relative so the Production can move.
     Q_INVOKABLE QString scratchFolder(const QString &kind) const;
+    // The Production folder this project sits in, "" when it isn't in one.
+    Q_PROPERTY(QString productionFolder READ productionFolder NOTIFY pathChanged)
+    QString productionFolder() const;
+    // A folder picked for a scratch disk, as the setting stores it: inside
+    // the Production, relative to it; anywhere else, as it is.
+    Q_INVOKABLE QString scratchChoiceFor(const QString &folder) const;
+    // A stored custom choice as a folder (a Production-relative one made
+    // absolute again), for showing and measuring it.
+    Q_INVOKABLE QString resolveScratchChoice(const QString &choice) const;
     // #82: Paste clipboard image (saved to Pasted/ PNG and imported) or local file URLs.
     Q_INVOKABLE QVariantMap pasteClipboard(int binId = 0);
     // Free space on the disk holding `folder`, in bytes (-1 unknown).
@@ -315,6 +327,7 @@ private:
     void ensureTabSlot();
     void snapshotActiveTab(qint64 currentPlayhead);
     QVector<ProjectTab> m_tabs;
+    mutable QString m_productionFor, m_productionFolder; // productionFolder(), per project path
     int m_activeTab = 0;
     QVariantMap m_settings = defaultSettings();
 };
