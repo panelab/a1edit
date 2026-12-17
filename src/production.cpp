@@ -17,8 +17,38 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSet>
+#include <QTimeZone>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 
 namespace {
+
+// Poll only size and modification time. Keep timestamps in UTC throughout
+// the listing, avoiding a round trip through local time for every project.
+struct FileStamp {
+    qint64 size = -1;
+    QDateTime modified;
+};
+
+FileStamp fileStamp(const QString &path)
+{
+#ifdef Q_OS_UNIX
+    struct stat st;
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return {};
+#ifdef Q_OS_MACOS
+    const auto &time = st.st_mtimespec;
+#else
+    const auto &time = st.st_mtim;
+#endif
+    const qint64 ms = qint64(time.tv_sec) * 1000 + time.tv_nsec / 1000000;
+    return {st.st_size, QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::UTC)};
+#else
+    const QFileInfo file(path);
+    return {file.size(), file.lastModified().toUTC()};
+#endif
+}
 
 QJsonObject readJson(const QString &path)
 {
@@ -35,6 +65,12 @@ bool writeJson(const QString &path, const QJsonObject &json)
         return false;
     file.write(QJsonDocument(json).toJson(QJsonDocument::Indented));
     return file.commit();
+}
+
+QString inUseName(QString relative)
+{
+    // Encode the folder too, so projects of the same name have distinct notes.
+    return relative.replace('/', '%') + ".json";
 }
 
 QString manifestPath(const QString &folder) { return QDir(folder).filePath("production.json"); }
@@ -126,13 +162,13 @@ QString Production::rootOf(const QString &folder)
 
 const Production::DirectoryEntries &Production::entries(const QString &path)
 {
-    const QDateTime modified = QFileInfo(path).lastModified();
+    const QDateTime modified = fileStamp(path).modified;
     auto &entry = m_entries[path];
     if (modified.isValid() && modified == entry.modified)
         return entry;
     const QDir dir(path);
     // Two edits can share a millisecond before watcher events arrive.
-    entry.modified = modified.msecsTo(QDateTime::currentDateTime()) > 10 ? modified : QDateTime();
+    entry.modified = modified.msecsTo(QDateTime::currentDateTimeUtc()) > 10 ? modified : QDateTime();
     entry.folders = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::IgnoreCase);
     entry.projects = dir.entryList({"*.a1edit"}, QDir::Files, QDir::Name);
     return entry;
@@ -177,11 +213,7 @@ QString Production::relativeProject(const QString &projectPath) const
 
 QString Production::inUsePath(const QString &projectPath) const
 {
-    // A project in a folder: "Season 1%Ep 01.a1edit.json", so two projects
-    // of the same name in different folders don't share a note.
-    QString key = relativeProject(projectPath);
-    key.replace('/', '%');
-    return QDir(m_folder).filePath(".inuse/" + key + ".json");
+    return QDir(m_folder).filePath(".inuse/" + inUseName(relativeProject(projectPath)));
 }
 
 QString Production::resolveProject(const QString &relative) const
@@ -425,18 +457,21 @@ void Production::refresh()
     const auto noteNames = notes.entryList({"*.json"}, QDir::Files);
     const QSet<QString> locks(noteNames.cbegin(), noteNames.cend());
     for (const QString &folder : QStringList{QString()} + folders) {
-        const QDir dir(folder.isEmpty() ? m_folder : QDir(m_folder).filePath(folder));
-        for (const QString &name : entries(dir.absolutePath()).projects) {
-            const QFileInfo file(dir, name);
-            const QString path = file.absoluteFilePath();
+        const QString dir = folder.isEmpty() ? m_folder : QDir(m_folder).filePath(folder);
+        const QString prefix = folder.isEmpty() ? QString() : folder + '/';
+        for (const QString &name : entries(dir).projects) {
+            const QString path = dir + '/' + name;
+            const FileStamp stamp = fileStamp(path);
+            if (!stamp.modified.isValid())
+                continue;
             // Each project is read and parsed again only when it changed on
             // disk: this runs every 5 s, and a production's projects can be
             // megabytes each.
             Summary &summary = m_summaries[path];
-            const qint64 modified = file.lastModified().toMSecsSinceEpoch();
-            if (summary.size != file.size() || summary.modified != modified) {
+            const qint64 modified = stamp.modified.toMSecsSinceEpoch();
+            if (summary.size != stamp.size || summary.modified != modified) {
                 const QJsonObject json = readJson(path);
-                summary = Summary{file.size(), modified, {}, {}, int(json.value("media").toArray().size())};
+                summary = Summary{stamp.size, modified, {}, {}, int(json.value("media").toArray().size())};
                 const QJsonObject refs = json.value("production").toObject().value("references").toObject();
                 for (const QJsonValue v : json.value("sequences").toArray()) {
                     const QJsonObject o = v.toObject();
@@ -447,22 +482,24 @@ void Production::refresh()
                     summary.bins.append(QVariantMap{{"id", v.toObject().value("id").toInt()}, {"name", v.toObject().value("name").toString()}});
             }
             const QVariantList &sequences = summary.sequences, &bins = summary.bins;
-            const QString note = QFileInfo(inUsePath(path)).fileName();
-            const QJsonObject use = locks.contains(note) ? readJson(notes.filePath(note)) : QJsonObject();
             QString inUseBy;
-            if (!use.isEmpty() && path != current) {
-                // A note left by a window that's gone (it crashed) on this
-                // machine says nothing.
-                const bool here = use.value("host").toString() == QSysInfo::machineHostName();
-                if (!here || QFileInfo::exists(QString("/proc/%1").arg(use.value("pid").toInt())) || !QFileInfo::exists("/proc"))
-                    inUseBy = use.value("author").toString();
+            if (path != current && !locks.isEmpty()) {
+                const QString note = inUseName(prefix + name);
+                if (locks.contains(note)) {
+                    const QJsonObject use = readJson(notes.filePath(note));
+                    // A note left by a window that's gone (it crashed) on this
+                    // machine says nothing.
+                    const bool here = use.value("host").toString() == QSysInfo::machineHostName();
+                    if (!here || QFileInfo::exists(QString("/proc/%1").arg(use.value("pid").toInt())) || !QFileInfo::exists("/proc"))
+                        inUseBy = use.value("author").toString();
+                }
             }
-            list.append(QVariantMap{{"name", file.completeBaseName()},
+            list.append(QVariantMap{{"name", QFileInfo(name).completeBaseName()},
                                     {"path", path},
                                     {"folder", folder},
                                     {"current", path == current},
                                     {"inUseBy", inUseBy},
-                                    {"modified", file.lastModified()},
+                                    {"modified", stamp.modified},
                                     {"sequences", sequences},
                                     {"bins", bins},
                                     {"media", summary.media}});
