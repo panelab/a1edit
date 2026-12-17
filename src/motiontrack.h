@@ -7,6 +7,8 @@
 
 #include <functional>
 
+#include "masktracker.h"
+
 struct Clip;
 struct Layer;
 struct TimelineState;
@@ -26,8 +28,11 @@ using Picture = std::function<QImage(int)>;
 using Progress = std::function<bool(double)>;
 
 // Where the patch around `start` (fractions of the picture, as it sits on
-// `first`) is in each of `count` next pictures. Shorter when stopped.
-QVector<QPointF> trackPoint(const QImage &first, QPointF start, const Picture &picture, int count, const Progress &progress = {});
+// `first`) is in each of `count` next pictures. Shorter when stopped, or
+// when the point is lost; empty when there's nothing there to follow
+// (`outcome` says which).
+QVector<QPointF> trackPoint(const QImage &first, QPointF start, const Picture &picture, int count, const Progress &progress = {},
+                            masktrack::Outcome *outcome = nullptr);
 
 // One face followed through `count` pictures: the box for each, in
 // fractions, padded to cover hair and chin. It starts on the largest face

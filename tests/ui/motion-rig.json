@@ -93,7 +93,8 @@
   "note": "Track Point waits for a click in the Program Monitor"
  },
  {
-  "click": "(() => { const a = Ui.transitionClipboard.F(programPanel, 'motionMonitorArea'); const p = a.mapToItem(null, a.width * 0.4, a.height * 0.4); return [p.x, p.y] })()"
+  "click": "(() => { const a = Ui.transitionClipboard.F(programPanel, 'motionMonitorArea'); const p = a.mapToItem(null, a.width * 0.5, a.height * 0.4); return [p.x, p.y] })()",
+  "note": "on the yellow and blue bars' edge: the tracker turns down a flat spot (40% across is plain yellow)"
  },
  {
   "wait": 6000
