@@ -1310,8 +1310,10 @@ ApplicationWindow {
             { id: "sequence.addSubmix", label: qsTr("Add Submix Track"), category: qsTr("Sequence"), keys: [], run: () => { timeline.addSubmix(); Ui.showPanel("mixer") } },
             { id: "sequence.trimMode", label: qsTr("Trim Mode"), category: qsTr("Sequence"), keys: ["Shift+T"],
               run: () => { Ui.trimMode = !Ui.trimMode; if (Ui.trimMode) { Ui.showPanel("program"); const p = timeline.editPointAt(program.position); if (p.frame !== undefined) program.seek(p.frame) } } },
-            { id: "trim.backward", label: qsTr("Trim Backward"), category: qsTr("Sequence"), keys: ["Ctrl+Left"], run: () => win.nudgeObject(-1, 0) || Ui.trimNudge(-1) },
-            { id: "trim.forward", label: qsTr("Trim Forward"), category: qsTr("Sequence"), keys: ["Ctrl+Right"], run: () => win.nudgeObject(1, 0) || Ui.trimNudge(1) },
+            { id: "trim.backward", label: qsTr("Trim Backward"), category: qsTr("Sequence"), keys: ["Ctrl+Left"],
+              run: () => { if (!win.nudgeObject(-1, 0) && !Ui.trimNudge(-1) && Qt.platform.os === "osx") Ui.player().seek(0) } },
+            { id: "trim.forward", label: qsTr("Trim Forward"), category: qsTr("Sequence"), keys: ["Ctrl+Right"],
+              run: () => { if (!win.nudgeObject(1, 0) && !Ui.trimNudge(1) && Qt.platform.os === "osx") Ui.player().seek(Ui.player().duration) } },
             { id: "trim.backwardMany", label: qsTr("Trim Backward Many"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+Left"], run: () => win.nudgeObject(-5, 0) || Ui.trimNudge(-Ui.largeTrimFrames()) },
             { id: "trim.forwardMany", label: qsTr("Trim Forward Many"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+Right"], run: () => win.nudgeObject(5, 0) || Ui.trimNudge(Ui.largeTrimFrames()) },
             // Premiere's Select Nearest Edit Point as ...: the edit nearest
