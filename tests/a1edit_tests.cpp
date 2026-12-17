@@ -27709,10 +27709,10 @@ private slots:
         // Gone and can't be written again: the export fails.
         QVERIFY(QFile::remove(cutName));
         bgremove::flush();
-        QFile::setPermissions(cache.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
-        const auto restore = qScopeGuard([&] {
-            QFile::setPermissions(cache.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        });
+        // A folder where the cut goes: no file can be written over it, on
+        // any system (a read-only folder is still writable on Windows).
+        QVERIFY(QDir().mkdir(cutName));
+        const auto restore = qScopeGuard([&] { QDir().rmdir(cutName); });
         QString error;
         const QString out = m_media.filePath("missing-out.mov");
         QFile::remove(out);
