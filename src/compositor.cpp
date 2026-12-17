@@ -916,6 +916,12 @@ QFont graphicsFont(const QString &family)
     if (!fontInstalled(font.family()))
         if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
             families.append(stand);
+    // Letters the chosen font lacks come from the system's text font, not
+    // the first emoji font: Segoe UI Emoji (Windows) and Apple Color Emoji
+    // have Latin glyphs too and would otherwise take them.
+    if (const QString system = QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+        !system.isEmpty() && !families.contains(system))
+        families.append(system);
     const QStringList emojiChain = {o.emojiFont, QStringLiteral("Noto Color Emoji"), QStringLiteral("Twemoji Mozilla"),
                                     QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji")};
     for (const QString &ef : emojiChain)
