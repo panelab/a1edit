@@ -43,6 +43,9 @@ Item {
     Keys.onSpacePressed: (event) => { if (enabled) clicked(); event.accepted = true }
     Keys.onReturnPressed: (event) => { if (enabled) clicked(); event.accepted = true }
     Keys.onEnterPressed: (event) => { if (enabled) clicked(); event.accepted = true }
+    // Focused, its keys come before the app's shortcuts (Space plays,
+    // Enter renders).
+    Keys.onShortcutOverride: (event) => event.accepted = enabled && Ui.isActivationKey(event, false)
 
     // A labelled button: 10 px each side, the glyph 5 px from its label.
     implicitWidth: text ? label.implicitWidth + (icon ? iconSize + 5 : 0) + 20 : (chip ? 28 : 26)

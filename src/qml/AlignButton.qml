@@ -36,6 +36,6 @@ IconButton {
                 horizontal ? ctx.fillRect(start, offset + 1, length, 3) : ctx.fillRect(offset + 1, start, 3, length)
             }
         }
-        Connections { target: alignButton; function onEnabledChanged() { parent.requestPaint() } }
+        Connections { target: alignButton; function onEnabledChanged() { glyph.requestPaint() } }
     }
 }

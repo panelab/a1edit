@@ -1550,6 +1550,18 @@ QtObject {
         try { registry.run(id) } finally { commandRunning = was }
     }
     function commandLabel(id) { return registry ? registry.label(id) : id }
+    // A focused control's own keys: Space, Return and Enter press it, and
+    // with arrows (tab strips) Left and Right move along. Taken at
+    // ShortcutOverride so the app's shortcuts on those keys wait.
+    function isActivationKey(event, arrows) {
+        // Plain keys only (Enter on the keypad too): Shift+Space and the
+        // like stay the app's.
+        if (event.modifiers & ~Qt.KeypadModifier)
+            return false
+        const k = event.key
+        return k === Qt.Key_Space || k === Qt.Key_Return || k === Qt.Key_Enter
+            || (arrows && (k === Qt.Key_Left || k === Qt.Key_Right))
+    }
     function commandEnabled(id) { return registry ? registry.enabled(id) : true }
     // A toggle command's state for its menu tick, or undefined for a plain one.
     function commandChecked(id) { const c = registry ? registry.byId[id] : null; return c && c.checked ? c.checked() : undefined }
