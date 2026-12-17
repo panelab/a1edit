@@ -2006,7 +2006,9 @@ bool TimelineState::setAnimated(int id, int index, const QString &key, bool anim
     if (animated == param.animated())
         return false;
     if (animated) {
-        param.keys = {{keyTime, param.value, 0}};
+        // A switch (Bypass) holds each key's state until the next.
+        const bool toggle = def->min == 0 && def->max == 1 && def->step == 1 && def->choices.isEmpty();
+        param.keys = {{keyTime, param.value, toggle ? 1 : 0}};
     } else {
         param.value = param.at(keyTime);
         param.keys.clear();

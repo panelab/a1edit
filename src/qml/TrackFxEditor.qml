@@ -133,13 +133,13 @@ Window {
     property var reduction: [0, 0, 0, 0]
 
     title: !fx ? qsTr("Track Fx Editor")
-             : clipId ? qsTr("Clip Fx Editor - %1: %2").arg(fx.name).arg(clipName)
+             : clipId ? qsTr("Clip Fx Editor - %1: %2, %3, Effect %4").arg(fx.name).arg(trackName).arg(clipName).arg(effectIndex + 1)
              : qsTr("Track Fx Editor - %1: %2, Slot %3").arg(fx.name).arg(trackName).arg(slot + 1)
     flags: Qt.Tool
     color: Style.panel
-    readonly property int defaultWidth: type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 780 : type === "graphicEq30" ? 980
+    readonly property int defaultWidth: type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "graphicEq30" ? 980
          : type === "graphicEq20" ? 760 : eqType ? 600 : meterType ? 520 : 460
-    readonly property int defaultHeight: type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 540 : eqType ? 480
+    readonly property int defaultHeight: type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 640 : type === "compressor" ? 760 : eqType ? 480
           : type === "loudnessRadar" ? 600 : meterType ? 520 : Math.min(560, 120 + (fx ? fx.params.length : 0) * 30)
     width: defaultWidth
     height: defaultHeight
@@ -242,6 +242,7 @@ Window {
             const list = c.effects || []
             fx = list.find(e => e.index === effectIndex) || null
             clipName = c.name || ""
+            clipLayout = c.layout || 2
         } else {
             const list = timeline.trackEffects(track, program.position)
             fx = list[slot] || null
@@ -254,6 +255,41 @@ Window {
         return p ? p.value : 0
     }
     function param(key) { return fx ? fx.params.find(p => p.key === key) : null }
+    // An effect's text (Dynamics Processing's curve, the Channel Map).
+    // With `label` it is an undo step of its own; without, quick edits in
+    // a row (a drag) merge into one.
+    function setText(key, v, label) {
+        if (label) {
+            const values = {}
+            values[key] = v
+            if (clipId)
+                timeline.setParams(clipId, effectIndex, values, program.position, label)
+            else
+                timeline.setTrackEffectParams(track, slot, values, label)
+        } else if (clipId) {
+            timeline.setString(clipId, effectIndex, key, v)
+        } else {
+            timeline.setTrackEffectString(track, slot, key, v)
+        }
+    }
+    // The footer, as Premiere's: which channels go in and come out, by
+    // the Channel Map ("In: 1 | Out: 1" for a mono clip as it is).
+    readonly property string ioText: {
+        const s = fx ? (fx.strings || []).find(s => s.key === "channelMap") : null
+        const halves = (s ? s.value : "0,1;0,1").split(";")
+        const read = (half, fallback) => {
+            const parts = (half || "").split(",").map(v => parseInt(v))
+            return [0, 1].map(i => isNaN(parts[i]) ? fallback[i] : parts[i])
+        }
+        const inputs = read(halves[0], [0, 1]), outputs = read(halves[1], [0, 1])
+        const identity = inputs[0] === 0 && inputs[1] === 1 && outputs[0] === 0 && outputs[1] === 1
+        const layout = clipId && clipLayout > 0 ? clipLayout : 2
+        if (identity && layout === 1)
+            return qsTr("In: 1 | Out: 1")
+        const names = (list) => list.map(v => v < 0 ? "-" : String(v + 1)).join(", ")
+        return qsTr("In: %1 | Out: %2").arg(names(inputs)).arg(names(outputs))
+    }
+    property int clipLayout: 2
     // Sets a multiband band's value (key without the band number, band 1-4);
     // with Link Band Controls on, every band moves by the same amount.
     function setBand(key, band, v) {
@@ -572,13 +608,15 @@ Window {
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             sourceComponent: editor.type === "denoise" ? denoisePanel : editor.type === "multiband" ? multibandPanel
+                           : editor.type === "compressor" ? dpPanel
                            : editor.eqType ? eqPanel : editor.meterType ? loudnessPanel
                            : editor.dynamicsType ? dynamicsPanel : genericPanel
         }
         Text {
+            objectName: "fxInOut"
             Layout.margins: 8
-            text: qsTr("In: L, R | Out: L, R")
-            color: Style.textFaint
+            text: editor.ioText
+            color: Style.textDim
             font.pixelSize: Style.small
         }
     }
@@ -1100,6 +1138,7 @@ Window {
     }
 
     Component { id: eqPanel; EqEditorPanel { host: editor } }
+    Component { id: dpPanel; DynamicsProcessingPanel { host: editor } }
     Component { id: loudnessPanel; LoudnessPanel { host: editor } }
 
     // ---- Dynamics: transfer curve with a live dot, gain reduction history, controls ----

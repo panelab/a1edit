@@ -57,6 +57,22 @@ private:
 };
 
 namespace audiorack {
+// An effect's Channel Map ("inL,inR;outL,outR", 0 left, 1 right, -1 none):
+// which input channel feeds each of the effect's two channels, and which
+// output channel each of them goes to.
+struct ChannelMap {
+    int in[2] = {0, 1};
+    int out[2] = {0, 1};
+    bool identity = true;
+};
+ChannelMap channelMap(const Effect &e);
+ChannelMap parseChannelMap(const QString &text);
+// Bypass on at `time` (keyframable, held between keys).
+bool bypassed(const Effect &e, double time);
+// Dynamics Processing's drawn curve, "in,out;in,out;..." in dB, into
+// `curve` (sorted by input, prepared); false (and an empty curve) if the
+// text has fewer than two points.
+bool parseCurve(const QString &text, bool spline, dsp::TransferCurve &curve);
 // The audio track (1 = A1) an effect's Sidechain choice names, 0 for none.
 int sidechainOf(const Effect &e);
 // For an effect synced to tempo, the length in seconds of its Sync note

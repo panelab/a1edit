@@ -875,7 +875,8 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(def->name, QString("Test Gain"));
         QCOMPARE(def->category, QString("Audio Effects/Plugins/LADSPA/A1Edit Tests"));
         QVERIFY(!def->video);
-        QCOMPARE(def->params.size(), 1);
+        QCOMPARE(def->params.size(), 2); // Gain, then the Bypass every audio effect gets
+        QCOMPARE(def->params[1].key, QString("bypass"));
         QCOMPARE(def->params[0].label, QString("Gain"));
         QCOMPARE(def->params[0].defaultValue, 1.0);
         QCOMPARE(def->params[0].max, 4.0);
@@ -3235,6 +3236,197 @@ private slots:
             if (round == 0)
                 QCOMPARE(*std::max_element(wild.begin(), wild.end()), 0.0f);
         }
+    }
+
+    void dynamicsTransferCurveMeasuresRight()
+    {
+        auto near = [](double value, double wanted, double tolerance) { return std::abs(value - wanted) <= tolerance; };
+        auto curved = [](const QString &curve, const QVariantMap &values = {}) {
+            Effect e = rackEffect("compressor", values);
+            e.strings["curve"] = curve;
+            return e;
+        };
+        // 2:1 above -40 dB: a sine peaking at -6 dB comes out at
+        // -40 + 34 / 2 = -23 dB, 17 dB down. The detector reads a sine's peak.
+        const QString compress = "-100,-100;-40,-40;0,-20";
+        QCOMPARE(audiorack::transferDb(curved(compress), -6), -23.0);
+        QCOMPARE(audiorack::transferDb(curved(compress), -60), -60.0);
+        const double loud = toneThrough({curved(compress)}, 1000, 0.5);
+        QVERIFY2(near(loud, -17, 0.5), qPrintable(QString::number(loud)));
+        // Under the point the segment is 1:1: nothing changes.
+        const double quiet = toneThrough({curved(compress)}, 1000, 0.001);
+        QVERIFY2(near(quiet, 0, 0.3), qPrintable(QString::number(quiet)));
+        // The drawn curve takes over from Threshold and Ratio.
+        const double ignored = toneThrough({curved(compress, {{"threshold", -60}, {"ratio", 20}})}, 1000, 0.5);
+        QVERIFY2(near(ignored, -17, 0.5), qPrintable(QString::number(ignored)));
+        // Make-Up Gain lifts the result.
+        const double madeUp = toneThrough({curved(compress, {{"makeup", 6}})}, 1000, 0.5);
+        QVERIFY2(near(madeUp, -11, 0.5), qPrintable(QString::number(madeUp)));
+        QCOMPARE(audiorack::transferDb(curved(compress, {{"makeup", 6}}), -6), -17.0);
+
+        // An expander segment: -60..-30 in maps to -80..-30 out (1:1.67),
+        // so -45 dB in comes out at -55, 10 dB down.
+        const QString expand = "-100,-100;-60,-80;-30,-30;0,0";
+        QVERIFY(near(audiorack::transferDb(curved(expand), -45), -55, 1e-9));
+        const double expanded = toneThrough({curved(expand)}, 1000, std::pow(10, -45 / 20.0));
+        QVERIFY2(near(expanded, -10, 0.6), qPrintable(QString::number(expanded)));
+        // Above -30 it is 1:1 again.
+        QVERIFY(near(toneThrough({curved(expand)}, 1000, 0.5), 0, 0.3));
+
+        // Spline Curves: still through every point, smooth between them
+        // and never past its neighbours.
+        Effect spline = curved(compress, {{"spline", 1}});
+        QVERIFY(near(audiorack::transferDb(spline, -40), -40, 1e-9));
+        QVERIFY(near(audiorack::transferDb(spline, 0), -20, 1e-9));
+        const double bend = audiorack::transferDb(spline, -30);
+        QVERIFY2(bend > -35 && bend < -30 && std::abs(bend - audiorack::transferDb(curved(compress), -30)) > 0.1, qPrintable(QString::number(bend)));
+        for (double in = -100; in < 0; in += 1)
+            QVERIFY(audiorack::transferDb(spline, in + 1) >= audiorack::transferDb(spline, in));
+
+        // Unreadable or one-point text leaves Threshold and Ratio in charge.
+        dsp::TransferCurve parsed;
+        QVERIFY(!audiorack::parseCurve("-20,-20", false, parsed));
+        QVERIFY(!audiorack::parseCurve("nonsense", false, parsed));
+        QVERIFY(audiorack::parseCurve("0,-20; -100,-100 ;-40,-40", false, parsed)); // any order
+        QCOMPARE(parsed.in.front(), -100.0);
+        QCOMPARE(audiorack::transferDb(curved("x", {{"threshold", -20}, {"ratio", 4}, {"knee", 0}}), 0), -15.0);
+
+        // Bypass: the sound goes through untouched.
+        const double bypassed = toneThrough({curved(compress, {{"bypass", 1}})}, 1000, 0.5);
+        QVERIFY2(near(bypassed, 0, 0.05), qPrintable(QString::number(bypassed)));
+    }
+
+    void audioBypassKeyframesAndLatency()
+    {
+        // Bypass keyed on hold: off until 10, on from 10.
+        Effect amp = rackEffect("channelVolume", {{"left", 6}, {"right", 6}});
+        Param &bypass = amp.params["bypass"];
+        bypass.keys = {{0, 0, 1}, {10, 1, 1}};
+        QVERIFY(!audiorack::bypassed(amp, 9.9));
+        QVERIFY(audiorack::bypassed(amp, 10));
+        QVERIFY(audiorack::bypassed(amp, 30));
+        auto runAt = [&](double time) {
+            AudioFx fx;
+            std::vector<float> buffer = sine(1000, 0.1, 4096);
+            for (int at = 0; at < 4096; at += 512)
+                fx.process({amp}, time, buffer.data() + size_t(at) * 2, 512, 48000, 1.0 / 48000);
+            return amplitudeAt(buffer, 2048, 4096, 1000, 48000);
+        };
+        QVERIFY2(std::abs(runAt(0) - 0.1 * std::pow(10, 6 / 20.0)) < 0.01, qPrintable(QString::number(runAt(0))));
+        QVERIFY2(std::abs(runAt(20) - 0.1) < 0.002, qPrintable(QString::number(runAt(20))));
+        // Within one block: the gain stops where the key turns Bypass on
+        // (64-sample slices, so within 64 samples of it).
+        {
+            Effect stepped = rackEffect("channelVolume", {{"left", 6}, {"right", 6}});
+            stepped.params["bypass"].keys = {{0, 0, 1}, {1000, 1, 1}};
+            AudioFx fx;
+            std::vector<float> dc(size_t(2048) * 2, 0.1f);
+            fx.process({stepped}, 0, dc.data(), 2048, 48000, 1.0); // a key unit per sample
+            QVERIFY(dc[size_t(900) * 2] > 0.15f);
+            QVERIFY(std::abs(dc[size_t(1100) * 2] - 0.1f) < 1e-6f);
+        }
+        // An effect with latency, bypassed, still delays the sound by it,
+        // so picture sync holds.
+        Effect look = rackEffect("compressor", {{"lookahead", 5}, {"bypass", 1}});
+        const int latency = audiorack::latency(look, 0, 48000);
+        QCOMPARE(latency, 240);
+        std::vector<float> click(size_t(4096) * 2, 0.0f);
+        click[size_t(1000) * 2] = click[size_t(1000) * 2 + 1] = 1.0f;
+        const std::vector<float> out = runThrough({look}, click, 512);
+        QCOMPARE(out[size_t(1000 + latency) * 2], 1.0f);
+        QCOMPARE(out[size_t(1000) * 2], 0.0f);
+    }
+
+    void parametricEqPremiereOptions()
+    {
+        // Ultra-Quiet glides the filters every sample: the settled sound is
+        // the same, a moving band gets there without 32-sample steps.
+        const QVariantMap bell{{"gain3", 9}, {"frequency3", 1000}, {"q3", 2}};
+        QVariantMap quiet = bell;
+        quiet["ultraQuiet"] = 1;
+        const double plain = toneThrough({rackEffect("parametricEq", bell)}, 1000);
+        const double smooth = toneThrough({rackEffect("parametricEq", quiet)}, 1000);
+        QVERIFY2(std::abs(plain - 9) < 0.3 && std::abs(smooth - plain) < 0.05, qPrintable(QString("%1 %2").arg(plain).arg(smooth)));
+        // Constant Width and Range are how the editor shows the bands; the sound stays.
+        QVariantMap shown = bell;
+        shown["constantWidth"] = 1;
+        shown["range"] = 1;
+        QVERIFY(std::abs(toneThrough({rackEffect("parametricEq", shown)}, 1000) - plain) < 0.05);
+    }
+
+    void audioChannelMapRoutes()
+    {
+        QVERIFY(audiorack::parseChannelMap("0,1;0,1").identity);
+        QVERIFY(audiorack::parseChannelMap("").identity);
+        const audiorack::ChannelMap swap = audiorack::parseChannelMap("1,0;0,1");
+        QVERIFY(!swap.identity);
+        QCOMPARE(swap.in[0], 1);
+        QCOMPARE(audiorack::parseChannelMap("0,-1;0,-1").in[1], -1);
+        QCOMPARE(audiorack::parseChannelMap("5,0;0,1").in[0], 1); // clamped
+        QVERIFY(effects::make("channelVolume").strings.value("channelMap").toString() == "0,1;0,1");
+        QVERIFY(!effects::make("volume").strings.contains("channelMap")); // fixed effects keep none
+
+        // A tone in the left channel only.
+        const int frames = 4096;
+        std::vector<float> left(size_t(frames) * 2, 0.0f);
+        for (int i = 0; i < frames; ++i)
+            left[size_t(i) * 2] = float(0.1 * std::sin(2 * M_PI * 1000 * i / 48000));
+        auto rightOf = [&](const std::vector<float> &b) {
+            std::vector<float> r(b.size());
+            for (int i = 0; i < frames; ++i)
+                r[size_t(i) * 2] = b[size_t(i) * 2 + 1];
+            return amplitudeAt(r, 1024, frames, 1000, 48000);
+        };
+        Effect amp = rackEffect("channelVolume");
+        // Inputs swapped: the effect's left takes the clip's right (silent),
+        // its right the clip's left, and they come out where they went in.
+        amp.strings["channelMap"] = "1,0;0,1";
+        std::vector<float> out = runThrough({amp}, left);
+        QVERIFY(amplitudeAt(out, 1024, frames, 1000, 48000) < 1e-4);
+        QVERIFY(std::abs(rightOf(out) - 0.1) < 0.002);
+        // Only the left through the effect (+6 dB); the right, which no
+        // effect channel feeds, keeps its dry sound.
+        std::vector<float> both = sine(1000, 0.1, frames);
+        amp.params["left"] = Param{6, {}};
+        amp.strings["channelMap"] = "0,-1;0,-1";
+        out = runThrough({amp}, both);
+        QVERIFY(std::abs(amplitudeAt(out, 1024, frames, 1000, 48000) - 0.1 * std::pow(10, 6 / 20.0)) < 0.01);
+        QVERIFY(std::abs(rightOf(out) - 0.1) < 0.002);
+        // Both effect channels into the left output: they add.
+        amp.params["left"] = Param{0, {}};
+        amp.strings["channelMap"] = "0,1;0,0";
+        out = runThrough({amp}, both);
+        QVERIFY(std::abs(amplitudeAt(out, 1024, frames, 1000, 48000) - 0.2) < 0.004);
+        QVERIFY(std::abs(rightOf(out) - 0.1) < 0.002); // the right keeps its dry sound
+
+        // The curve and the map save, load and undo with the clip.
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        MediaPool pool;
+        pool.load({m_tone}, {});
+        Timeline timeline(&pool);
+        int clip = -1;
+        for (const QVariant &id : timeline.placeMedia(m_tone, 0))
+            if (!timeline.state().tracks[timeline.state().find(id.toInt())->track].video)
+                clip = id.toInt();
+        QVERIFY(clip >= 0);
+        QVERIFY(timeline.addEffect({clip}, "compressor"));
+        const int index = timeline.state().find(clip)->effects.size() - 1;
+        QVERIFY(timeline.setString(clip, index, "curve", "-100,-100;-40,-40;0,-20"));
+        QVERIFY(timeline.setString(clip, index, "channelMap", "1,0;0,1"));
+        QVERIFY(timeline.setAnimated(clip, index, "bypass", true, 0));
+        const Effect &stored = timeline.state().find(clip)->effects[index];
+        QCOMPARE(stored.params.value("bypass").keys.first().interpolation, 1); // a switch holds
+        const TimelineState loaded = TimelineState::fromJson(QJsonDocument::fromJson(QJsonDocument(timeline.state().toJson()).toJson()).object());
+        const Effect &back = loaded.find(clip)->effects[index];
+        QCOMPARE(back.strings.value("curve").toString(), QString("-100,-100;-40,-40;0,-20"));
+        QCOMPARE(back.strings.value("channelMap").toString(), QString("1,0;0,1"));
+        QVERIFY(back.params.value("bypass").animated());
+        timeline.undo(); // the bypass keys
+        timeline.undo(); // the map
+        QCOMPARE(timeline.state().find(clip)->effects[index].strings.value("channelMap").toString(), QString("0,1;0,1"));
+        timeline.undo();
+        QVERIFY(timeline.state().find(clip)->effects[index].strings.value("curve").toString().isEmpty());
     }
 
     void dynamicsMeasureRight()

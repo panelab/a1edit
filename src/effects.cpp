@@ -333,6 +333,24 @@ static QStringList noteChoices()
 }
 static QVector<EffectDef> builtinCatalog();
 
+// Every audio effect (not Volume, Channel Volume or Panner) gets Premiere's
+// Bypass, a switch I can keyframe, and a Channel Map: which of the clip's
+// channels feed the effect's two inputs and where its two outputs go, as
+// text "inL,inR;outL,outR" (0 left, 1 right, -1 none). See AudioFx.
+static void addAudioRouting(EffectDef &def)
+{
+    if (def.video || def.intrinsic || def.layer)
+        return;
+    if (!std::any_of(def.params.begin(), def.params.end(), [](const ParamDef &p) { return p.key == "bypass"; }))
+        def.params.append({"bypass", tr("Bypass"), 0, 0, 1, 1, 0, "", {}, true});
+    else
+        for (ParamDef &p : def.params)
+            if (p.key == "bypass")
+                p.animatable = true;
+    if (!std::any_of(def.strings.begin(), def.strings.end(), [](const StringDef &s) { return s.key == "channelMap"; }))
+        def.strings.append({"channelMap", tr("Channel Map"), "0,1;0,1", "hidden"});
+}
+
 const QVector<EffectDef> &catalog()
 {
     return mutableCatalog();
@@ -348,6 +366,7 @@ int addPlugins(const QVector<EffectDef> &defs)
         if (std::any_of(list.cbegin(), list.cend(), [&](const EffectDef &d) { return d.type == def.type; }))
             continue;
         list.append(def);
+        addAudioRouting(list.last());
         ++added;
     }
     return added;
@@ -359,8 +378,10 @@ static QVector<EffectDef> &mutableCatalog()
         QVector<EffectDef> all = builtinCatalog();
         all.reserve(all.size() + 4096);
         for (const EffectDef &def : ladspa::scan(ladspa::folders({})))
-            if (all.size() < all.capacity())
+            if (all.size() < all.capacity()) {
                 all.append(def);
+                addAudioRouting(all.last());
+            }
         return all;
     }();
     return list;
@@ -1326,7 +1347,14 @@ static QVector<EffectDef> builtinCatalog()
                    {"lpFrequency", tr("LP Frequency"), 15000, 10, 20000, 1, 0, " Hz"},
                    {"lpSlope", tr("LP Slope"), 1, 0, 5, 1, 0, "", {tr("6 dB/Octave"), tr("12 dB/Octave"), tr("18 dB/Octave"), tr("24 dB/Octave"), tr("36 dB/Octave"), tr("48 dB/Octave")}, false},
                    // Solo a band: hear only the part of the sound it works on.
-                   {"listen", tr("Listen"), 0, 0, 9, 1, 0, "", {tr("Off"), tr("HP"), tr("Low Shelf"), tr("Band 1"), tr("Band 2"), tr("Band 3"), tr("Band 4"), tr("Band 5"), tr("High Shelf"), tr("LP")}, false}}, {}});
+                   {"listen", tr("Listen"), 0, 0, 9, 1, 0, "", {tr("Off"), tr("HP"), tr("Low Shelf"), tr("Band 1"), tr("Band 2"), tr("Band 3"), tr("Band 4"), tr("Band 5"), tr("High Shelf"), tr("LP")}, false},
+                   // Premiere's footer: Constant Q or Width (the editor holds
+                   // a band's width in Hz as its frequency moves), Ultra-Quiet
+                   // (filters glide every sample, no zipper on moves) and the
+                   // graph's Range.
+                   {"constantWidth", tr("Constant"), 0, 0, 1, 1, 0, "", {tr("Q"), tr("Width")}, false},
+                   {"ultraQuiet", tr("Ultra-Quiet"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"range", tr("Range"), 0, 0, 1, 1, 0, "", {tr("30 dB"), tr("96 dB")}, false}}, {}});
         d.append({"loudnessContour", tr("Loudness Contour"), "Audio Effects/Filter and EQ", false, false,
                   {{"level", tr("Listening Level Below Reference"), 20, 0, 40, 0.5, 1, " dB"},
                    {"amount", tr("Amount"), 100, 0, 100, 0.5, 0, " %"},
@@ -1594,7 +1622,16 @@ static QVector<EffectDef> builtinCatalog()
                    {"sidechainHp", tr("Sidechain High Pass"), 0, 0, 500, 1, 0, " Hz"},
                    {"lookahead", tr("Lookahead"), 0, 0, 20, 0.5, 1, " ms", {}, false},
                    {"mix", tr("Mix"), 100, 0, 100, 0.5, 0, " %"},
-                   {"sidechain", tr("Sidechain"), 0, 0, 16, 1, 0, "", sidechainChoices(), false}}, {}});
+                   {"sidechain", tr("Sidechain"), 0, 0, 16, 1, 0, "", sidechainChoices(), false},
+                   // The Clip Fx Editor's Dynamics and Settings tabs: a drawn
+                   // transfer curve (the "curve" text, see audiorack) takes
+                   // over Threshold, Ratio and Knee.
+                   {"spline", tr("Spline Curves"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"inputGain", tr("Input Gain"), 0, -30, 30, 0.1, 1, " dB"},
+                   {"detAttack", tr("Detector Attack"), 0, 0, 500, 0.1, 1, " ms"},
+                   {"detRelease", tr("Detector Release"), 10, 1, 5000, 1, 0, " ms"},
+                   {"sidechainLp", tr("Sidechain Low Pass"), 0, 0, 20000, 10, 0, " Hz"}},
+                  {{"curve", tr("Transfer Curve"), "", "hidden"}}});
         d.append({"autoDuck", tr("Auto Duck"), "Audio Effects/Amplitude and Compression", false, false,
                   {{"sidechain", tr("Duck Under"), 1, 0, 16, 1, 0, "", sidechainChoices(), false},
                    {"amount", tr("Duck Amount"), -12, -60, 0, 0.5, 1, " dB"},
@@ -2101,6 +2138,8 @@ static QVector<EffectDef> builtinCatalog()
                 {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false}};
             def.strings.append({"maskPoints", tr("Mask Points"), "", "hidden"});
         }
+        for (EffectDef &def : d)
+            addAudioRouting(def);
         return d;
     }();
     return list;
