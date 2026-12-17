@@ -15810,6 +15810,52 @@ private slots:
         }
     }
 
+    void deepSdrVideoMatchesFlatten()
+    {
+        // 16-bit exports of an SDR sequence composite video in 16 bits
+        // (flattenHdr, VideoFrame::toSignal); the picture must be the one
+        // the 8-bit path draws, for 8- and 10-bit sources.
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QSize size(320, 180);
+        const QList<std::pair<QString, QStringList>> sources{
+            {"sdr8.mkv", {"-pix_fmt", "yuv420p", "-c:v", "ffv1"}},
+            {"sdr10.mkv", {"-pix_fmt", "yuv420p10le", "-c:v", "ffv1"}},
+        };
+        for (const auto &[name, codec] : sources) {
+            const QString path = m_media.filePath(name);
+            QVERIFY(ffmpeg(QStringList{"-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=0.1"} + codec + QStringList{path}));
+            VideoDecoder decoder(path, false);
+            const auto frame = decoder.frame(0);
+            QVERIFY2(frame, qPrintable(name));
+            FrameLayers layers;
+            layers.width = size.width();
+            layers.height = size.height();
+            Layer video;
+            video.kind = Layer::Frame;
+            video.frame = frame;
+            video.size = QSizeF(size);
+            video.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+            layers.layers.append(video);
+            const QImage flat = Compositor::flatten(layers, size).convertToFormat(QImage::Format_RGBA8888);
+            const QImage deep = Compositor::flattenHdr(layers, size).convertToFormat(QImage::Format_RGBA8888);
+            QCOMPARE(deep.size(), flat.size());
+            double error = 0;
+            for (int y = 0; y < size.height(); ++y) {
+                const uchar *a = flat.constScanLine(y), *b = deep.constScanLine(y);
+                for (int x = 0; x < size.width() * 4; ++x)
+                    error += std::abs(a[x] - b[x]);
+            }
+            error /= double(size.width()) * size.height() * 4;
+            const QPoint mid(size.width() / 3, size.height() / 2);
+            const QRgba64 signal = frame->toSignal(size).pixelColor(mid).rgba64();
+            QVERIFY2(error < 2, qPrintable(QString("%1: mean error %2; at %3,%4 flatten %5 flattenHdr %6 toSignal %7 %8 %9 %10 (format %11)")
+                                               .arg(name).arg(error).arg(mid.x()).arg(mid.y())
+                                               .arg(flat.pixelColor(mid).name(QColor::HexArgb), deep.pixelColor(mid).name(QColor::HexArgb))
+                                               .arg(signal.red()).arg(signal.green()).arg(signal.blue()).arg(signal.alpha()).arg(int(frame->format))));
+        }
+    }
+
     void hdrSignalMath()
     {
         // A1 HDR timelines: SDR white lands on HDR Graphics White (203 nits:
