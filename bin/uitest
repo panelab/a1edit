@@ -31,12 +31,21 @@ if command -v xvfb-run >/dev/null 2>&1; then
     wrap() { xvfb-run -a -s "-screen 0 1920x1200x24" "$@"; }
 fi
 
+# Scripts save projects and preferences. Give each the original timeline
+# and an empty profile, while sharing the generated media.
+cp "$WORK/ui.a1edit" "$WORK/original.a1edit"
 status=0
 for script in "$ROOT"/tests/ui/*.json; do
     echo "== $(basename "$script")"
-    if ! A1EDIT_HOME="$WORK" HOME="$WORK" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/config" QT_QPA_PLATFORM=$PLATFORM QT_FORCE_STDERR_LOGGING=1 \
-         A1EDIT_SCRIPT="$script" wrap timeout 120 "$ROOT/build/a1edit" "$WORK/ui.a1edit" 2>>"${UITEST_LOG:-/dev/null}" | grep -E "pass|FAIL|error|script:"; then
+    profile="$(mktemp -d "$WORK/profile.XXXXXX")"
+    cp "$WORK/original.a1edit" "$WORK/ui.a1edit"
+    # A grep match for "FAIL" must never hide the editor's exit status.
+    if ! A1EDIT_HOME="$profile" HOME="$profile" XDG_STATE_HOME="$profile/state" XDG_CONFIG_HOME="$profile/config" QT_QPA_PLATFORM=$PLATFORM QT_FORCE_STDERR_LOGGING=1 \
+         A1EDIT_SCRIPT="$script" wrap timeout 120 "$ROOT/build/a1edit" "$WORK/ui.a1edit" >"$profile/result" 2>>"${UITEST_LOG:-/dev/null}"; then
         status=1
     fi
+    grep -E "pass|FAIL|error|script:" "$profile/result" || status=1
+    grep -qx 'script: ok' "$profile/result" || status=1
+    rm -rf "$profile"
 done
 exit $status
