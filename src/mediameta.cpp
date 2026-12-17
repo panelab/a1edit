@@ -564,8 +564,10 @@ MediaMetaService::~MediaMetaService()
 {
     // Its own jobs stop (the extraction's ffmpeg is killed), then a short wait.
     mediameta::g_stopping = true;
-    processPool()->waitForDone(3000);
-    ioPool()->waitForDone(3000);
+    processPool()->clear();
+    ioPool()->clear();
+    processPool()->waitForDone(250);
+    ioPool()->waitForDone(250);
 }
 
 void MediaMetaService::bump()
