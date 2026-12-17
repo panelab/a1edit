@@ -399,6 +399,11 @@ private:
     void importWalked(const QString &path, const FolderWalk &walk, int bin, bool asSequence);
     void startProbes(const QStringList &paths);
     QVector<Item> m_items;
+    QVariantMap itemMap(int row) const;
+    mutable QVariantList m_itemsCache;
+    mutable int m_itemsCacheRev = -1;
+    mutable int m_itemsCacheOfflineRev = -1;
+    mutable int m_itemsCacheCount = -1;
     mutable QHash<QString, int> m_rowCache; // path -> row of every item, verified on use (rowOf)
     mutable bool m_rowsIndexed = true;      // m_rowCache holds every row
     bool m_findingFaces = false;

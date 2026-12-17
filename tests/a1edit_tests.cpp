@@ -33295,6 +33295,47 @@ private slots:
         QVERIFY(fastNs * 5 < oldNs);
     }
 
+    // The Project panel's item list is built once per change, not per read.
+    void mediaPoolItemsCachedUntilChanged()
+    {
+        MediaPool pool;
+        QVector<MediaInfo> batch;
+        batch.reserve(500);
+        for (int i = 0; i < 500; ++i) {
+            MediaInfo info;
+            info.path = QString("/tmp/clip_%1.mp4").arg(i);
+            info.name = QString("clip_%1.mp4").arg(i);
+            info.valid = true;
+            info.hasVideo = true;
+            info.width = 1920;
+            info.height = 1080;
+            info.fpsNum = 30;
+            info.fpsDen = 1;
+            info.durationUs = 10'000'000;
+            batch.append(info);
+        }
+        QStringList paths;
+        paths.reserve(500);
+        for (const MediaInfo &mi : batch)
+            paths.append(mi.path);
+        pool.load(paths, {}, &batch);
+        QElapsedTimer tCold;
+        tCold.start();
+        const QVariantList first = pool.items();
+        const qint64 coldUs = tCold.nsecsElapsed() / 1000;
+        QCOMPARE(first.size(), 500);
+        QElapsedTimer tHit;
+        tHit.start();
+        int sz = 0;
+        for (int i = 0; i < 1000; ++i)
+            sz += pool.items().size();
+        const double hitUs = tHit.nsecsElapsed() / 1e3 / 1000.0;
+        QCOMPARE(sz, 500000);
+        qInfo("BENCH mediaPoolItems (500 items): cold=%lld us, cache-hit=%.3f us (%.0fx faster)",
+              static_cast<long long>(coldUs), hitUs, double(coldUs) / std::max(0.001, hitUs));
+        QVERIFY(hitUs < 5.0);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
