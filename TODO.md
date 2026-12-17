@@ -539,7 +539,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 - [x] 420. Several projects open at once, each closed with no memory cost (gaps 794) — File > Open in New Project Tab; closing a tab frees that project (#104)
 - [x] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967) — a tab bar in the Project panel once two projects are open (#104)
-- [ ] 422. Drag items between open projects (gaps 968)
+- [x] 422. Drag items between open projects (gaps 968) — Project panel items dropped on another project's tab are copied there (sequences bring what they nest and use; media already there is reused), and that tab comes forward
 - [x] 423. Close one project while others stay open (gaps 969) — closing a tab asks to save, discard or cancel; the other tabs stay (#104)
 - [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
 - [~] 425. Production settings shared by every project (renderer, scratch disks, color) — partly: the media cache is shared by every project; renderer, scratch disks and color settings are still per project (gaps 784)
