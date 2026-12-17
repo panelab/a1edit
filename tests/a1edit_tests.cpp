@@ -31694,7 +31694,7 @@ private slots:
 
         // Stopwatch on at frame 10: the rectangle becomes a 4-point path, keyed.
         QVERIFY(timeline.setMaskPathAnimated(id, 10, true, opacity, 1));
-        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList({10.0}));
+        QCOMPARE(timeline.maskPathKeys(id, opacity, 1), QVariantList{QVariant(10.0)});
         QCOMPARE(timeline.state().find(id)->effects[opacity].param("maskShape", 0), double(maskshape::Polygon));
         const QVector<QPointF> start = pointsAt(10);
         QCOMPARE(start.size(), 4);
