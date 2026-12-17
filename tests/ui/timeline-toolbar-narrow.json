@@ -1,0 +1,8 @@
+[
+ {"wait": 1000},
+ {"eval": "Ui.transitionClipboard = { find: function f(o, p) { if (!o) return null; if (p(o)) return o; for (const c of Array.from(o.children || [])) { const r = f(c, p); if (r) return r } return null } }; true"},
+ {"eval": "Ui.transitionClipboard.prevW = timelinePanel.width; timelinePanel.width = 500; true"},
+ {"wait": 150},
+ {"check": "(() => { const fit = Ui.transitionClipboard.find(timelinePanel, o => o && o.objectName === 'timelineZoomFit'); const zin = Ui.transitionClipboard.find(timelinePanel, o => o && o.objectName === 'timelineZoomIn'); const ok = !!fit && !!zin && fit.visible && zin.visible && (fit.mapToItem(timelinePanel, fit.width, 0).x <= timelinePanel.width + 1) && (zin.mapToItem(timelinePanel, zin.width, 0).x <= timelinePanel.width + 1); timelinePanel.width = Ui.transitionClipboard.prevW; return ok })()", "note": "#113: Timeline Fit & Zoom In stay visible inside 500 px width"},
+ {"quit": 0}
+]
