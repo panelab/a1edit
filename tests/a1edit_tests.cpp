@@ -22358,6 +22358,100 @@ private slots:
         }
     }
 
+    void renderBarShowsSmartRenderStretches()
+    {
+        // ProRes previews: an untouched ProRes clip shows blue on the render
+        // bar (a render or export copies it), the same clip with an effect
+        // stays yellow; H.264 previews show no smart stretch at all.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-bar.mov");
+        if (!ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=3", "-c:v", "prores_ks", "-profile:v", "3",
+                     "-pix_fmt", "yuv422p10le", source}))
+            QSKIP("this ffmpeg can't write ProRes");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 320;
+        state.height = 240;
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.settings.previewFormat = "prores";
+        state.settings.previewWidth = 320;
+        state.settings.previewHeight = 240;
+        state.place(info, -1, -1, 0, 0, 3, false);
+        for (int id : state.place(info, -1, -1, 30, 0, 3, false))
+            if (state.find(id)->video)
+                state.find(id)->effects.append(effects::make("bw"));
+        PreviewCache *cache = PreviewCache::instance();
+        const auto stateAt = [&](qint64 frame) {
+            for (const QVariant &v : cache->renderBar()) {
+                const QVariantMap m = v.toMap();
+                if (m["from"].toLongLong() <= frame && frame < m["to"].toLongLong())
+                    return m["state"].toString();
+            }
+            return QString();
+        };
+        QElapsedTimer timer;
+        timer.start();
+        cache->setScene(single(state));
+        const qint64 setMs = timer.elapsed();
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString("smart"), 20'000);
+        qInfo() << "smart render bar: setScene" << setMs << "ms on the interface thread, forecast shown after" << timer.elapsed() << "ms";
+        QCOMPARE(stateAt(29), QString("smart"));
+        QCOMPARE(stateAt(35), QString("live"));
+
+        state.settings.previewFormat = "";
+        cache->setScene(single(state));
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString(), 5'000);
+        QCOMPARE(stateAt(35), QString("live"));
+
+        // 2,000 clips (#61's size), every other one with an effect: the bar
+        // rebuild on the interface thread, H.264 previews against ProRes
+        // with the smart stretches layered in.
+        TimelineState big = TimelineState::makeDefault();
+        big.width = 320;
+        big.height = 240;
+        big.fpsNum = 10;
+        big.fpsDen = 1;
+        big.settings.previewWidth = 320;
+        big.settings.previewHeight = 240;
+        for (int i = 0; i < 2000; ++i)
+            for (int id : big.place(info, -1, -1, qint64(i) * 30, 0, 3, false))
+                if (i % 2 && big.find(id)->video)
+                    big.find(id)->effects.append(effects::make("bw"));
+        // One edit at a time (the opacity of the 1,002nd clip): the
+        // bar's intervals and costs are rebuilt and, with ProRes previews, a
+        // forecast is handed to the worker.
+        QCOMPARE(big.clips.size(), 2000);
+        const int edited = big.clips[1001].id;
+        const auto edits = [&]() {
+            double worst = 0;
+            for (int i = 0; i < 20; ++i) {
+                Clip *clip = big.find(edited);
+                for (Effect &fx : clip->effects)
+                    if (fx.type == "opacity")
+                        fx.params["opacity"].value = 50 + i;
+                QElapsedTimer t;
+                t.start();
+                cache->setScene(single(big));
+                cache->renderBar();
+                worst = std::max(worst, t.nsecsElapsed() / 1e6);
+            }
+            return worst;
+        };
+        big.settings.previewFormat = "";
+        cache->setScene(single(big));
+        QVERIFY(!cache->renderBar().isEmpty());
+        const double h264Ms = edits();
+        big.settings.previewFormat = "prores";
+        cache->setScene(single(big));
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString("smart"), 60'000);
+        const double proresMs = edits();
+        qInfo() << "render bar at 2000 clips, worst setScene + bar:" << h264Ms << "ms (H.264 previews)," << proresMs << "ms (ProRes, smart)";
+        QVERIFY2(proresMs < 16, qPrintable(QString::number(proresMs)));
+        cache->setScene(single(state));
+    }
+
     void smartRenderCopiesUntouchedAvcIntra()
     {
         // AVC-Intra 100 in MXF OP1a: every frame a key frame, so untouched
