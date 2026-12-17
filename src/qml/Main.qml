@@ -2198,6 +2198,40 @@ ApplicationWindow {
     // its arrows, Enter and Escape, as a native one does: one shared gate,
     // so each Shortcut depends on a single property rather than four.
     readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    // Home and Import cover the editor: only project, file and app keys
+    // work there, so Delete or Space can't edit or play a hidden sequence.
+    readonly property bool overlayShown: showHome || importMode
+    readonly property bool editorShortcutsLive: shortcutsLive && !overlayShown
+    // Leaving Home or Import gives the keyboard back to what had it before
+    // (the covered layout was disabled, which took focus from it), or to
+    // the active panel if that went. Nothing had it (as at launch): nothing.
+    property Item focusBeforeOverlay: null
+    property bool overlayEntered: false
+    onOverlayShownChanged: {
+        if (overlayShown) {
+            if (!overlayEntered)
+                focusBeforeOverlay = activeFocusItem && activeFocusItem.parent && activeFocusItem !== contentItem ? activeFocusItem : null
+            overlayEntered = true
+            return
+        }
+        Qt.callLater(() => {
+            if (win.overlayShown || !win.overlayEntered)
+                return
+            win.overlayEntered = false
+            const back = win.focusBeforeOverlay
+            win.focusBeforeOverlay = null
+            // Only when nothing has it now: the window's root, or its content.
+            const now = win.activeFocusItem
+            if (!back || (now && now.parent && now !== win.contentItem))
+                return
+            const panel = back.visible ? back : Ui.activePanel === "timeline" ? win.timelinePanel : Ui.panelItems[Ui.activePanel]
+            if (panel && panel.visible)
+                panel.forceActiveFocus()
+        })
+    }
+    function worksOnOverlay(id) {
+        return /^(file\.(newProject|open|openInNewTab|newProjectTab|openReadOnly|closeProject|closeAll|save|saveAs|saveCopy|saveAll|import|importFolder|importSequence|export|quit)|help\..*|edit\.(preferences|keyboard)|window\.fullScreen)$/.test(id)
+    }
     // While a text input has keyboard focus, editing/timeline shortcuts
     // (Ctrl+A, Ctrl+C/X/V/Z, Delete, Backspace, Space, J/K/L/M/I/O, etc.)
     // belong exclusively to the text field (#78).
@@ -2220,9 +2254,10 @@ ApplicationWindow {
             // neither. Only those three keys read penDrawing.
             readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
             readonly property bool keepInText: win.worksInText(modelData.id, modelData.sequence)
+            readonly property bool onOverlay: win.worksOnOverlay(modelData.id)
             sequence: modelData.sequence
             context: Qt.ApplicationShortcut
-            enabled: win.shortcutsLive && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
+            enabled: (onOverlay ? win.shortcutsLive : win.editorShortcutsLive) && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2278,6 +2313,9 @@ ApplicationWindow {
     }
     function runShortcut(id, sequence) {
         if (win.textInputFocused && !win.worksInText(id, sequence))
+            return
+        // Mouse shortcuts come here without a Shortcut's gate.
+        if (win.overlayShown && !win.worksOnOverlay(id))
             return
         lastShortcut = id
         // Recording line by line: Return keeps the line and stops, Escape
@@ -3939,6 +3977,8 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 4
                 visible: !maxFrame.visible && Ui.maximizedPanel !== "timeline"
+                // Covered by Home or Import: out of the Tab order.
+                enabled: !win.overlayShown
                 orientation: Qt.Vertical
                 handle: Rectangle {
                     implicitHeight: 4
@@ -4067,10 +4107,13 @@ ApplicationWindow {
                 slot: "max"
                 showSlot: Ui.maximizedPanel !== "" && Ui.maximizedPanel !== "timeline" && !Ui.isFloating(Ui.frameOf(Ui.maximizedPanel)) ? Ui.frameOf(Ui.maximizedPanel) : ""
                 visible: showSlot !== ""
+                enabled: !win.overlayShown
             }
             Loader {
+                id: maxTimelineLoader
                 anchors.fill: parent
                 anchors.margins: 4
+                enabled: !win.overlayShown
                 active: Ui.maximizedPanel === "timeline"
                 sourceComponent: maxTimeline
             }
@@ -4084,6 +4127,7 @@ ApplicationWindow {
                 onFinished: win.importMode = false
             }
             HomeScreen {
+                objectName: "homeScreen"
                 anchors.fill: parent
                 visible: win.showHome
                 onNewProject: { commands.run("file.newProject"); win.showHome = false }
