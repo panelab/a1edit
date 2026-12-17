@@ -34,6 +34,15 @@ Item {
     // Multichannel lets Adaptive tracks route to its channels.
     readonly property string mixType: (timeline.sequenceSettings || {}).audioMix || "stereo"
     readonly property int mixChannels: mixType === "5.1" ? 6 : mixType === "multichannel" ? Math.max(2, (timeline.sequenceSettings || {}).audioChannels || 2) : 2
+    // The Mix's channel names (Sequence Settings > Channel Layout): L R C
+    // LFE Ls Rs for 5.1, W Y Z X for Ambisonics, a custom layout's own.
+    // A stereo Mix's outputs stay numbered, as before.
+    readonly property var mixNames: {
+        const names = mixChannels > 2 ? Array.from((timeline.sequenceSettings || {}).channelNames || []) : []
+        for (let i = names.length; i < mixChannels; ++i)
+            names.push(String(i + 1))
+        return names
+    }
     property var clipsHere: ({})  // track index -> clip map (clip mixer)
     // Hidden, the mixer only notes it's behind and catches up when shown.
     property bool stale: false
@@ -1256,8 +1265,7 @@ Item {
                     compact: true
                     // Direct Output Assignment: the mapping itself as the
                     // label (each source channel's output), the matrix on click.
-                    readonly property var shortNames: mixer.mixChannels === 6 ? ["L", "R", "C", "LFE", "Ls", "Rs"]
-                                                      : Array.from({ length: mixer.mixChannels }, (_, i) => String(i + 1))
+                    readonly property var shortNames: mixer.mixNames
                     readonly property var routes: {
                         const list = (strip.trackInfo.routes || []).slice()
                         for (let i = list.length; i < mixer.mixChannels; ++i)
@@ -1558,9 +1566,9 @@ Item {
         }
         readonly property var outputNames: {
             const names = [qsTr("Off")]
-            const surround = [qsTr("L"), qsTr("R"), qsTr("C"), qsTr("LFE"), qsTr("Ls"), qsTr("Rs")]
+            // Numbered channels read "Channel n"; named ones show their name.
             for (let i = 0; i < mixer.mixChannels; ++i)
-                names.push(mixer.mixChannels === 6 ? surround[i] : qsTr("Channel %1").arg(i + 1))
+                names.push(mixer.mixNames[i] === String(i + 1) ? qsTr("Channel %1").arg(i + 1) : qsTr("%1 (%2)").arg(mixer.mixNames[i]).arg(i + 1))
             return names
         }
         anchors.centerIn: Overlay.overlay
