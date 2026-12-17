@@ -541,7 +541,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [ ] 421. **Several projects open at once**, each with its own Project panel tab (gaps 967)
 - [ ] 422. Drag items between open projects (gaps 968)
 - [ ] 423. Close one project while others stay open (gaps 969)
-- [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
+- [x] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
 - [x] 425. Production settings shared by every project (renderer, scratch disks, color) — Color and Scratch Disks are kept in production.json: a project opening in the Production takes them on, changing them in Project Settings changes them for all (the dialog says so); the renderer and media cache were shared already
 - [x] 426. Production scratch disk paths relative to the Production folder (gaps 785) — in a Production, each scratch disk offers Same as Production, and a folder picked inside the Production is stored relative to it (production:<folder>), so the Production can move
 - [~] 427. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project (gaps 786)

@@ -29,6 +29,9 @@ class Production : public QObject {
     Q_PROPERTY(QString cacheFolder READ cacheFolder NOTIFY changed)
     // [{name, path, current, inUseBy, modified, sequences: [{id, name, referenced}], media, bins: [{id, name}]}]
     Q_PROPERTY(QVariantList projects READ projects NOTIFY changed)
+    // The production's folders on disk, relative to it ("Season 1",
+    // "Season 1/Reels"): each project row says which one it's in.
+    Q_PROPERTY(QStringList folders READ folders NOTIFY changed)
     // Sequences of the open project that reference another project's:
     // {"<local id>": {project, id, name}}.
     Q_PROPERTY(QVariantMap references READ references NOTIFY changed)
@@ -55,7 +58,19 @@ public:
     Q_INVOKABLE bool openProduction(const QString &path);
     Q_INVOKABLE void close();
     // A new empty project in the production; returns its path.
-    Q_INVOKABLE QString newProject(const QString &name);
+    Q_INVOKABLE QString newProject(const QString &name, const QString &folder = QString());
+    // Production folders are real folders inside the production folder, so
+    // the production reads the same in a file browser and on every machine.
+    // `parent` and `folder` are relative to the production.
+    Q_INVOKABLE QString newFolder(const QString &name, const QString &parent = QString());
+    // Not while the open project is inside it (its path would change).
+    Q_INVOKABLE bool renameFolder(const QString &folder, const QString &name);
+    // Only an empty folder (no projects, no other files) goes.
+    Q_INVOKABLE bool removeFolder(const QString &folder);
+    // A closed project into `folder` ("" is the production's top). Written
+    // again, so its media paths relative to the project stay right.
+    Q_INVOKABLE QString moveProject(const QString &path, const QString &folder);
+    QStringList folders() const { return m_folders; }
     // Add a project from elsewhere: a copy of it comes into the production
     // folder (media stays where it is). Returns the new path.
     Q_INVOKABLE QString addProject(const QString &path);
@@ -96,6 +111,9 @@ public:
     Q_INVOKABLE QString convertProject(const QString &parentFolder, const QString &name);
 
     static bool isProduction(const QString &folder);
+    // The production `folder` belongs to: itself, or the nearest of its
+    // parents (a few levels up) holding production.json. Empty when none.
+    static QString rootOf(const QString &folder);
     // Production Settings: the Color and Scratch Disks settings every
     // project of the Production shares (kept in production.json). A project
     // opening here takes them on; changing them in Project Settings changes
@@ -120,6 +138,15 @@ private:
     void storeSharedSettings();
     void clearInUse();
     QJsonObject manifest() const;
+    // The production's folders (relative, sorted), three levels deep;
+    // hidden ones, the media cache and Removed Projects aren't listed.
+    QStringList scanFolders() const;
+    QString inUsePath(const QString &projectPath) const;
+    QString relativeProject(const QString &projectPath) const;
+    // A reference's project: its relative path, or a project of that file
+    // name elsewhere in the production when it was moved between folders.
+    QString resolveProject(const QString &relative) const;
+    bool folderHoldsOpenProject(const QString &folder) const;
 
     Project *m_project;
     Timeline *m_timeline;
@@ -128,7 +155,8 @@ private:
     QString m_folder;
     QString m_author;
     QVariantList m_projects;
-    QJsonObject m_references; // local id -> {project (file name), id, name}
+    QStringList m_folders;
+    QJsonObject m_references; // local id -> {project (path relative to the production), id, name}
     QString m_inUseFile;
     QFileSystemWatcher m_watcher;
     QTimer m_poll;
