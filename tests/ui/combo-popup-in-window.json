@@ -1,0 +1,10 @@
+[
+ {"wait": 1000},
+ {"eval": "Ui.transitionClipboard = { find: function f(o, p) { if (!o) return null; if (p(o)) return o; for (const c of Array.from(o.children || [])) { const r = f(c, p); if (r) return r } return null } }; true"},
+ {"eval": "const box = Ui.transitionClipboard.find(programPanel, o => o && o.popup && o.popup.popupType !== undefined && o.count > 0); Ui.transitionClipboard.box = box; if (box) box.popup.open(); true"},
+ {"wait": 200},
+ {"check": "(() => { const b = Ui.transitionClipboard.box; return !!b && b.popup.opened && b.popup.popupType === 0 })()", "note": "#91: PComboBox popup opens cleanly as Popup.Item (0) inside the window"},
+ {"key": "Escape"},
+ {"wait": 200},
+ {"quit": 0}
+]
