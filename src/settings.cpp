@@ -197,6 +197,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"audioOutputChannels", 2},
         {"audioMapLeft", 0},
         {"audioMapRight", 1},
+        {"audioMap3", 2}, {"audioMap4", 3}, {"audioMap5", 4}, {"audioMap6", 5}, {"audioMap7", 6}, {"audioMap8", 7},
         {"audioMixerHidden", QStringList()}, // Show/Hide Tracks: hidden track names
         {"audioMeterInputs", false},
         // Audio Track Mixer > Switch to Touch after Write.

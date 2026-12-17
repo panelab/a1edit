@@ -32,7 +32,7 @@ PDialog {
     property var originalSize: [0, 0]
     function blank() {
         return { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1, dropFrame: true, videoTracks: 3,
-                 settings: { editingMode: "Custom", pixelAspect: 1, fieldOrder: "progressive", workingColorSpace: "rec709", autoToneMap: true, toneMapMethod: "neutral", audioRate: 48000,
+                 settings: { editingMode: "Custom", pixelAspect: 1, fieldOrder: "progressive", workingColorSpace: "rec709", autoToneMap: true, toneMappedOutput: false, inverseGraphics: false, outputToneMapMethod: "inherit", outputGamutCompression: false, toneMapMethod: "neutral", audioRate: 48000,
                              previewFormat: "auto", previewWidth: 0, previewHeight: 0, maxBitDepth: false, maxRenderQuality: false, compositeLinear: false,
                              audioMix: "stereo", audioChannels: 2, vrProjection: "none", vrLayout: "mono", vrHorizontal: 360, vrVertical: 180, graphicsWhite: 0, awareEffects: "project" },
                  audioTracks: [{ name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }, { name: "", kind: "", pan: 0 }],
@@ -46,7 +46,13 @@ PDialog {
             set("settings", s)
         })
     }
-    function setS(key, value) { const s = Object.assign({}, form.settings); s[key] = value; set("settings", s) }
+    function setS(key, value) {
+        const s = Object.assign({}, form.settings)
+        s[key] = value
+        if (key === "workingColorSpace" && value === "rec709") s.toneMappedOutput = false
+        if (key === "workingColorSpace" && value === "acescct") s.toneMappedOutput = true
+        set("settings", s)
+    }
     function setTrack(index, key, value) {
         const list = form.audioTracks.map(t => Object.assign({}, t))
         list[index][key] = value
@@ -96,7 +102,7 @@ PDialog {
         f.fpsNum = p.fpsNum
         f.fpsDen = p.fpsDen
         const s = Object.assign({}, f.settings)
-        for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "audioRate", "previewFormat", "previewWidth",
+        for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "toneMappedOutput", "inverseGraphics", "outputToneMapMethod", "outputGamutCompression", "audioRate", "previewFormat", "previewWidth",
                            "previewHeight", "maxBitDepth", "maxRenderQuality", "compositeLinear", "audioMix", "audioChannels", "panLaw", "vrProjection", "vrLayout", "graphicsWhite", "awareEffects",
                            "vrHorizontal", "vrVertical", "channelLayout", "channelLabels"])
             if (p[key] !== undefined)
@@ -367,8 +373,8 @@ PDialog {
                     PComboBox {
                         Layout.preferredWidth: 280
                         boxed: true
-                        readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
-                        model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG"]
+                        readonly property var values: Ui.directSpaces.concat(["acescct"])
+                        model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG", "ACEScct"]
                         currentIndex: Math.max(0, values.indexOf(dialog.form.settings.workingColorSpace))
                         onActivated: (index) => dialog.setS("workingColorSpace", values[index])
                     }
@@ -391,6 +397,14 @@ PDialog {
                             currentIndex: Math.max(0, values.indexOf(dialog.form.settings.toneMapMethod || "neutral"))
                             onActivated: (index) => dialog.setS("toneMapMethod", values[index])
                         }
+                    }
+                    Label { text: "" }
+                    PCheckBox {
+                        objectName: "outputGamutCompression"
+                        text: qsTr("Output Gamut Compression")
+                        enabled: dialog.form.settings.workingColorSpace !== "rec709"
+                        checked: dialog.form.settings.outputGamutCompression === true
+                        onToggled: dialog.setS("outputGamutCompression", checked)
                     }
                     Label { text: ""; visible: dialog.settingsMode }
                     PCheckBox {
@@ -702,10 +716,27 @@ PDialog {
                     objectName: "seqColorSetup"
                     Layout.preferredWidth: 280
                     boxed: true
-                    readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
-                    model: [qsTr("Direct Rec. 709 (SDR)"), qsTr("Direct Rec. 2100 PQ (HDR)"), qsTr("Direct Rec. 2100 HLG (HDR)")]
-                    currentIndex: Math.max(0, values.indexOf(dialog.form.settings.workingColorSpace))
-                    onActivated: (index) => dialog.setS("workingColorSpace", values[index])
+                    model: Ui.colorSetups
+                    currentIndex: dialog.form.settings.toneMappedOutput ? 3 : Ui.directSpaces.indexOf(dialog.form.settings.workingColorSpace)
+                    onActivated: (index) => dialog.set("settings", Ui.colorSetup(dialog.form.settings, index))
+                }
+                Label { text: qsTr("Output Tone Mapping:") }
+                PComboBox {
+                    objectName: "seqOutputToneMap"
+                    Layout.preferredWidth: 280
+                    boxed: true
+                    enabled: dialog.form.settings.workingColorSpace !== "rec709"
+                    model: Ui.outputCurveNames
+                    currentIndex: Math.max(0, Ui.outputCurves.indexOf(dialog.form.settings.outputToneMapMethod))
+                    onActivated: (index) => dialog.setS("outputToneMapMethod", Ui.outputCurves[index])
+                }
+                Label { text: "" }
+                PCheckBox {
+                    objectName: "seqInverseGraphics"
+                    text: qsTr("Inverse Tone Mapping for SDR Graphics")
+                    enabled: dialog.form.settings.toneMappedOutput === true
+                    checked: dialog.form.settings.inverseGraphics === true
+                    onToggled: dialog.setS("inverseGraphics", checked)
                 }
                 Label { text: qsTr("Graphics White:") }
                 PComboBox {

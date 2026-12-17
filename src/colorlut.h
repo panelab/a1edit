@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 
 #include <QImage>
 #include <QPointF>
@@ -80,7 +82,20 @@ float inputToLinear(float decoded, int transfer);
 // path both read it with trilinear filtering.
 struct ColorLut {
     int size = 0;
-    QImage image; // (size * size) x size, Format_RGBA8888
+    // (size * size) x size, Format_RGBA64: 16 bits a channel, so a 16-bit
+    // export keeps its steps through a grade (8 bits left about 300 of a
+    // 1,920-step ramp on the GPU). Read as fast as 8 bits on the CPU (half
+    // floats took four times as long); the GPU gets half floats.
+    QImage image;
+    static QImage make(int size) { return QImage(size * size, size, QImage::Format_RGBA64); }
+    // One lattice point, clamped to 0..1, into a row of make()'s image.
+    static void put(quint16 *px, float r, float g, float b)
+    {
+        px[0] = quint16(std::lround(std::clamp(r, 0.0f, 1.0f) * 65535.0f));
+        px[1] = quint16(std::lround(std::clamp(g, 0.0f, 1.0f) * 65535.0f));
+        px[2] = quint16(std::lround(std::clamp(b, 0.0f, 1.0f) * 65535.0f));
+        px[3] = 65535;
+    }
     // A number no other table ever gets, for cache keys (an address can be
     // reused once a table is freed, and a stale bake would come back).
     quint64 serial = nextSerial();

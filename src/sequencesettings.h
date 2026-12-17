@@ -19,7 +19,18 @@ struct SequenceSettings {
     // Auto Tone Map Media: HDR clips fit into SDR (by toneMapMethod: clip,
     // neutral or filmic); off, they're cut at white.
     bool autoToneMap = true;
+    bool outputGamutCompression = false; // HDR composite to SDR display or export
     QString toneMapMethod = "neutral";
+    bool inverseGraphics = false;
+    bool toneMappedOutput = false; // Wide gamut working space, Rec. 709 delivery.
+    QString outputToneMapMethod = "inherit"; // Older projects follow media tone mapping.
+    QString outputColorSpace() const { return toneMappedOutput ? QStringLiteral("rec709") : workingColorSpace; }
+    QString outputCurve() const
+    {
+        if (outputToneMapMethod != "inherit")
+            return outputToneMapMethod;
+        return autoToneMap ? toneMapMethod : QStringLiteral("clip");
+    }
     // Graphics White Override: the nits SDR white (titles, graphics) stands
     // for in this sequence's HDR output; 0 is the project's HDR Graphics White.
     int graphicsWhite = 0;

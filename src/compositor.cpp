@@ -1077,7 +1077,8 @@ QImage layerImage(const QString &path)
     // Decoded outside the lock, so other threads' layers don't wait for it.
     QImageReader reader(path);
     reader.setAutoTransform(true);
-    QImage image = reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage image = reader.read();
+    image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
     QMutexLocker lock(&mutex);
     if (cache.size() > 32)
         cache.clear();
@@ -2370,6 +2371,12 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
     if (const TimelineState *root = set.find(set.root)) {
         result.working = hdr::workingTransfer(root->settings.workingColorSpace);
         result.toneMap = toneMapFor(*root);
+        result.toneMap.inverseGraphics = root->settings.inverseGraphics && root->settings.toneMappedOutput;
+        if (result.working && !m_options.toneMap)
+            result.toneMap.method = hdr::toneMapMethod(root->settings.outputCurve());
+        // Only the final conversion, never individual inputs or nested layers.
+        if (result.working && root->settings.outputGamutCompression)
+            result.toneMap.gamutCompress = true;
     }
     // Captions go over everything, previews included.
     auto addCaption = [&](FrameLayers &into) {
@@ -3972,7 +3979,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 const double gainEnd = gainAt(end);
                 const double slope = (gainEnd - gainStart) / (end - i);
                 for (int c = 0; c < srcCh; ++c) {
-                    const int o = adaptive ? (c < track.routes.size() ? track.routes[c] : (c < outCh ? c : -1)) : (c < outCh ? c : -1);
+                    const int o = c < track.routes.size() ? track.routes[c] : c;
                     if (o < 0 || o >= outCh)
                         continue;
                     for (int j = i; j < end; ++j)
@@ -5133,6 +5140,43 @@ void Compositor::grade(QImage &image, const ColorParams &color)
     });
 }
 
+void Compositor::gradeDeep(QImage &image, const ColorParams &color)
+{
+    if (image.format() != QImage::Format_RGBA64_Premultiplied)
+        image = std::move(image).convertToFormat(QImage::Format_RGBA64_Premultiplied);
+    if (neutralGrade(color))
+        return;
+    uchar *bits = image.bits();
+    const qsizetype stride = image.bytesPerLine();
+    const int width = image.width(), height = image.height();
+    const float aspect = float(width) / std::max(1, height);
+    parallelFor(height, qint64(width) * height, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            quint16 *p = reinterpret_cast<quint16 *>(bits + y * stride);
+            for (int x = 0; x < width; ++x, p += 4) {
+                const float a = p[3] / 65535.0f;
+                if (a <= 0)
+                    continue;
+                const float un = 1.0f / (65535.0f * a);
+                float r = p[0] * un, g = p[1] * un, b = p[2] * un;
+                gradePixel(r, g, b, color);
+                if (color.lut)
+                    color.lut->apply(r, g, b);
+                const float u = (x + 0.5f) / width, v = (y + 0.5f) / height;
+                const float k = vignetteFactor(u, v, color, aspect);
+                r = std::clamp(r * k, 0.0f, 1.0f);
+                g = std::clamp(g * k, 0.0f, 1.0f);
+                b = std::clamp(b * k, 0.0f, 1.0f);
+                styleVignette(u, v, color, aspect, r, g, b);
+                const float scale = a * 65535.0f;
+                p[0] = quint16(std::lround(r * scale));
+                p[1] = quint16(std::lround(g * scale));
+                p[2] = quint16(std::lround(b * scale));
+            }
+        }
+    });
+}
+
 // QPainter has the separable modes; the rest draw Normal in the software
 // renderer and exactly on the GPU.
 static const QHash<int, QPainter::CompositionMode> &blendModes()
@@ -5202,7 +5246,12 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
     const double sy = double(size.height()) / qMax(1, frame.height);
     for (const Layer &layer : frame.layers) {
         const QPainter::CompositionMode mode = blendModes().value(layer.blend, QPainter::CompositionMode_SourceOver);
-        if (!hdrNative(layer)) {
+        // A graded SDR layer stays 16 bits too (gradeDeep below): through
+        // flatten() a Lumetri grade left a 16-bit export with 8.
+        const bool deepSdr = !working &&
+            ((layer.kind == Layer::Frame && layer.frame && layer.frame->transfer == VideoFrame::Sdr)
+             || layer.kind == Layer::Image || layer.kind == Layer::Solid);
+        if (!hdrNative(layer) || (!working && !deepSdr)) {
             FrameLayers alone = frame;
             alone.layers = {layer};
             alone.layers.front().blend = 0;
@@ -5211,7 +5260,8 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
             alone.before.reset();
             painter.save();
             painter.setCompositionMode(layer.kind == Layer::Transition ? QPainter::CompositionMode_SourceOver : mode);
-            painter.drawImage(0, 0, hdrsoft::sdrToWorking(flatten(alone, size), working));
+            const QImage flat = flatten(alone, size);
+            painter.drawImage(0, 0, working ? hdrsoft::sdrToWorking(flat, working, false, frame.toneMap) : flat);
             painter.restore();
             continue;
         }
@@ -5226,16 +5276,19 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
         painter.translate(-layer.anchor);
         const QRectF rect(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height());
         if (layer.kind == Layer::Solid) {
-            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working));
+            painter.fillRect(rect, working ? hdrsoft::colorToWorking(layer.solid, working, frame.toneMap) : layer.solid);
             painter.restore();
             continue;
         }
         const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
         QImage source;
         if (layer.kind == Layer::Frame && layer.frame)
-            source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
+            source = !working ? layer.frame->toSignal(pixels)
+                     : frame.toneMap.inverseGraphics && layer.frame->transfer == VideoFrame::Sdr
+                         ? hdrsoft::sdrToWorking(layer.frame->toSignal(pixels), working, false, frame.toneMap)
+                         : hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
         else if (layer.kind == Layer::Image && !layer.image.isNull())
-            source = hdrsoft::sdrToWorking(layer.image, working, true);
+            source = working ? hdrsoft::sdrToWorking(layer.image, working, true, frame.toneMap) : layer.image;
         else if (layer.kind == Layer::Nested && layer.nested) {
             FrameLayers nested = *layer.nested;
             nested.working = working;
@@ -5245,8 +5298,10 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
             painter.restore();
             continue;
         }
-        if (layer.color.active)
+        if (layer.color.active && working)
             hdrsoft::grade(source, layer.color, working);
+        else if (layer.color.active)
+            gradeDeep(source, layer.color);
         if (!layer.crop.isNull())
             painter.setClipRect(rect.adjusted(rect.width() * layer.crop.left(), rect.height() * layer.crop.top(),
                                               -rect.width() * layer.crop.right(), -rect.height() * layer.crop.bottom()),

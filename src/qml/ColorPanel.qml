@@ -1642,6 +1642,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 preventStealing: true
+                MoveCursor {}
                 cursorShape: dial.secondKey ? Qt.SizeAllCursor : Qt.SizeVerCursor
                 property point start
                 property real startValue

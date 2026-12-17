@@ -27,6 +27,10 @@ public:
     qint64 sourceIn() const;
     qint64 sourceOut() const;
 
+    Q_PROPERTY(QVariantList linkedSources READ linkedSources NOTIFY sourceChanged)
+    QVariantList linkedSources() const;
+    Q_INVOKABLE bool openLinkedSource(int id);
+    Q_INVOKABLE bool trimLinkedSource();
     Q_INVOKABLE void loadSource(const QString &path);
     // A part of a file in the Source monitor (a Search panel result): In
     // and Out set to it (microseconds of the file) and the playhead at In.
@@ -74,6 +78,7 @@ private:
     // or a nested sequence opened in the Source monitor with its own marks.
     QVariantMap sourceItem() const;
     void setSourceMarks(qint64 inUs, qint64 outUs);
+    int m_sourceSequence = -1, m_sourceClip = -1, m_sourceLink = 0;
     QString m_sourcePath;
     QHash<QString, QPair<qint64, qint64>> m_sequenceMarks;
     bool m_useMediaTimecode = true;

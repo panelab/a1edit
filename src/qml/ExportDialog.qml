@@ -149,7 +149,7 @@ PDialog {
         const seq = timeline.sequenceSettings || {}
         const s = exporter.defaultSettings()
         if (seq.fieldOrder) s.fieldOrder = seq.fieldOrder
-        if (seq.workingColorSpace && seq.workingColorSpace !== "rec709") s.colorSpace = seq.workingColorSpace
+        if (seq.outputColorSpace) s.colorSpace = seq.outputColorSpace
         // HDR graphics white: the sequence's override, else the project's.
         const white = seq.graphicsWhite > 0 ? seq.graphicsWhite : (project.settings.hdrGraphicsWhite || 0)
         if (white > 0) s.hdrWhite = white

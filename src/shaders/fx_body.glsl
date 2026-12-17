@@ -313,6 +313,8 @@ vec3 toSdr(vec3 e, int transfer)
         if (mn < 0.0 && y > 0.0)
             c = y + (c - y) * (0.92 * y / (y - mn));
     }
+    if (int(fx12.x + 0.5) == 3)
+        c -= min(0.0, min(c.r, min(c.g, c.b)));
     c = max(c, vec3(0.0)) * fx12.y;
     if (fx12.z != 0.0)
         c = 0.18 * pow(c / 0.18, vec3(1.0 + fx12.z));
@@ -337,14 +339,13 @@ vec3 toSdr(vec3 e, int transfer)
             vec3 mapped = knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u);
             c = mix(c, mapped, step(knee, c));
         } else {
-            float y = luma(c);
+            float y = dot(c, vec3(.2126, .7152, .0722));
+            float scale = 1.0 / max(1.0, max(c.r, max(c.g, c.b)));
             if (y > knee) {
                 float u = (y - knee) / (1.0 - knee);
-                c *= (knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u)) / y;
+                scale = min(scale, (knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u)) / y);
             }
-            float y2 = luma(c), m = max(c.r, max(c.g, c.b));
-            if (m > 1.0 && y2 < 1.0)
-                c = y2 + (c - y2) * ((1.0 - y2) / (m - y2));
+            c *= scale;
         }
     }
     if (fx13.x < 1.0 && method != 0) {
@@ -371,6 +372,11 @@ float sceneToHlg(float l)
 }
 vec3 encodeHdr(vec3 nits, int t)
 {
+    if (t == 8) {
+        vec3 x = vec3(dot(nits, vec3(.974903,.019578,.005519)), dot(nits, vec3(.002170,.995587,.002243)),
+                      dot(nits, vec3(.004781,.024553,.970666))) / max(fx9.w, 50.0);
+        return mix(10.54023774*x + .072905534, (log2(max(x, vec3(1e-8))) + 9.72)/17.52, greaterThan(x, vec3(.0078125)));
+    }
     if (t == 1)
         return vec3(nitsToPq(nits.r), nitsToPq(nits.g), nitsToPq(nits.b));
     vec3 d = max(nits, vec3(0.0)) / 1000.0;
@@ -380,6 +386,11 @@ vec3 encodeHdr(vec3 nits, int t)
 }
 vec3 decodeHdr(vec3 e, int t)
 {
+    if (t == 8) {
+        vec3 x = mix((e-.072905534)/10.54023774, exp2(e*17.52-9.72), greaterThan(e, vec3(.15525114)));
+        return max(fx9.w, 50.0) * vec3(dot(x, vec3(1.025816,-.020030,-.005786)), dot(x, vec3(-.002225,1.004534,-.002309)),
+                                      dot(x, vec3(-.004997,-.025311,1.030308)));
+    }
     if (t == 1)
         return vec3(pqToNits(e.r), pqToNits(e.g), pqToNits(e.b));
     vec3 l = vec3(hlgToScene(e.r), hlgToScene(e.g), hlgToScene(e.b));
@@ -426,12 +437,31 @@ vec3 fromLinearLight(vec3 l, int w)
 vec3 grade(vec3 c)
 {
     int w = int(wipe.x + 0.5);
-    if (w == 0 || fx13.w <= 0.0)
-        return gradeSdr(c);
+    if (w == 0 || fx13.w <= 0.0) {
+        vec3 outRgb = gradeSdr(c);
+        if (tintWhite.a > 1.5)
+            outRgb = fx9.z > 0.5 ? applyLutTetra(outRgb, tintWhite.a) : applyLut(outRgb, tintWhite.a);
+        return outRgb;
+    }
     vec3 l = decodeHdr(clamp(c, 0.0, 1.0), w) / fx13.w;
-    vec3 base = min(l, vec3(1.0));
+    vec3 base = clamp(l, 0.0, 1.0);
     vec3 above = max(l - vec3(1.0), vec3(0.0));
+    if (w == 8)
+        base = vec3(dot(base, vec3(.974903,.019578,.005519)), dot(base, vec3(.002170,.995587,.002243)),
+                    dot(base, vec3(.004781,.024553,.970666)));
     vec3 graded = pow(gradeSdr(pow(base, vec3(1.0 / 2.4))), vec3(2.4));
+    if (w == 8)
+        graded = clamp(vec3(dot(graded, vec3(1.025816,-.020030,-.005786)), dot(graded, vec3(-.002225,1.004534,-.002309)),
+                            dot(graded, vec3(-.004997,-.025311,1.030308))), 0.0, 1.0);
+    if (tintWhite.a > 1.5) {
+        vec3 before = clamp(vec3(dot(graded, vec3(1.6605,-.5876,-.0728)), dot(graded, vec3(-.1246,1.1329,-.0083)),
+                                 dot(graded, vec3(-.0182,-.1006,1.1187))), 0.0, 1.0);
+        vec3 code = pow(before, vec3(1.0/2.4));
+        vec3 look = fx9.z > 0.5 ? applyLutTetra(code, tintWhite.a) : applyLut(code, tintWhite.a);
+        vec3 delta = pow(look, vec3(2.4)) - before;
+        graded = clamp(graded + vec3(dot(delta, vec3(.6274,.3293,.0433)), dot(delta, vec3(.0691,.9195,.0114)),
+                                      dot(delta, vec3(.0164,.0880,.8956))), 0.0, 1.0);
+    }
     float gain = exp2(c1.x) * exp2(blur.w / 100.0);
     vec3 v = graded + above * gain;
     // HDR Peak (blur.z, nits): the highlights roll off into that ceiling
@@ -455,7 +485,9 @@ vec4 sampleRaw(int mode, vec2 uv)
         vec3 rgb = (yuv * vec4(s, 1.0)).rgb;
         int transfer = int(fx9.x + 0.5);
         rgb = clamp(rgb, 0.0, 1.0);
-        if (transfer >= 3) {
+        if (transfer == 8 && working > 0) {
+            if (working != 8) rgb = encodeHdr(decodeHdr(rgb, 8), working);
+        } else if (transfer >= 3) {
             // One camera-log conversion for both cases (see rolled()).
             rgb = logToSdr(rgb, transfer);
             if (working > 0)
@@ -577,7 +609,7 @@ void main()
 #if FX_FAMILY == 1
     if (mode == 3) {
         int w = int(wipe.x + 0.5);
-        vec3 rgb = w > 0 ? sdrToWorking(solid.rgb, w) : solid.rgb;
+        vec3 rgb = w > 0 && wipe.y < 0.5 ? sdrToWorking(solid.rgb, w) : solid.rgb;
         if (fx8.w > 0.5)
             rgb = toLinearLight(rgb, w);
         fragColor = vec4(rgb * solid.a, solid.a) * misc.z;
@@ -647,6 +679,10 @@ void main()
             // HDR transfer.
             int w = int(wipe.x + 0.5), to = int(wipe.z + 0.5) - 1;
             vec3 e = clamp(c.rgb / c.a, 0.0, 1.0);
+            if (w == 8 && to == 0) {
+                e = encodeHdr(decodeHdr(e, w), 1);
+                w = 1;
+            }
             e = to == 0 ? toSdr(e, w) : encodeHdr(decodeHdr(e, w), to);
             c.rgb = e * c.a;
         }
@@ -783,8 +819,6 @@ void main()
     if (misc.w > 0.5) {
         vec3 ungraded = color.rgb;
         color.rgb = grade(color.rgb);
-        if (tintWhite.a > 1.5)
-            color.rgb = fx9.z > 0.5 ? applyLutTetra(color.rgb, tintWhite.a) : applyLut(color.rgb, tintWhite.a);
         if (fx3.z != 0.0) {
             // Roundness (fx13.z): the frame's oval at 0, a circle at 1, a
             // rounded rectangle toward -1 (compositor.cpp's twin).

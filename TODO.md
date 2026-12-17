@@ -553,15 +553,15 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Wide-gamut and HDR color
 
-- [ ] 433. **Wide Gamut (Tone Mapped)** color setup (gaps 411)
-- [ ] 434. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct (gaps 412)
-- [~] 435. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)* (gaps 413)
-- [ ] 436. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences (gaps 417)
-- [ ] 437. **Output Gamut Compression** (gaps 418)
-- [ ] 438. Look LUTs applied in a color-space-aware way (gaps 425)
-- [ ] 439. Lumetri working in the sequence working space (Color Studio space note) (gaps 426)
-- [~] 440. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first (gaps 961)
-- [~] 441. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet (gaps 939)
+- [x] 433. **Wide Gamut (Tone Mapped)** — Rec. 2100 PQ working space and Rec. 709 default delivery (gaps 411)
+- [x] 434. Working Color Space choice — Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG and ACEScct with SDR delivery (gaps 412)
+- [x] 435. **Output Tone Mapping** — separate output curve with media inheritance and export override (gaps 413)
+- [x] 436. Inverse tone mapping for SDR graphics in tone-mapped sequences, with output gamut compression (gaps 417)
+- [x] 437. **Output Gamut Compression** for HDR sequences on SDR monitors and exports (gaps 418)
+- [x] 438. Display Look LUTs — apply the Rec. 709 look delta in the wide-gamut grade and preserve highlights (gaps 425)
+- [x] 439. Lumetri uses sequence primaries and displays the working color space (gaps 426)
+- [x] 440. Lumetri HDR White, HDR Specular and HDR Range — HDR controls and highlight grading verified by hdrTimelineExport and lumetriWheelHdrRange (gaps 961)
+- [x] 441. 16-bit RGB and RGBA PNG decode — RGBA64 frames retain all 512 adjacent levels in the ramp test (gaps 939)
 
 ### Masks
 
@@ -578,15 +578,15 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [x] 449. Request Layout dialog: pick the input type (gaps 636) — Sequence Settings > Audio > Channel Layout…: Mono, Stereo, 5.1, Quad, 7.1, first-order Ambisonics (AmbiX) or Custom
 - [x] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637) — custom layouts name each channel (up to 12 characters) and add or remove channels (1 to 32); the mixer's routing shows the names
 - [x] 451. Save a custom channel layout as a preset (gaps 638) — layouts save as named presets and load back in the Channel Layout dialog
-- [~] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks — partly: an adaptive track's Routing matrix (each source channel to an output channel); multichannel tracks route by position (gaps 639)
+- [x] 452. **Track Output Assignment** matrix for adaptive and multichannel tracks (gaps 639) — the Routing matrix assigns each source channel to an output channel on adaptive and 5.1 tracks
 - [x] 453. Map source audio channels automatically on import (preset per channel layout) (gaps 641) — Audio Channels: a preset per source channel count applies on import (#105)
-- [~] 454. Map sequence channels to audio hardware output channels — partly: Preferences > Audio Hardware maps the sequence's left and right to any device channel; 5.1 and multichannel mixes go out in order (gaps 642)
-- [ ] 455. Trim merged clips with gaps (component clip rules) (gaps 650)
-- [ ] 456. **Multi-clip link** edited in the Source Monitor (gaps 651)
+- [x] 454. Map sequence channels to audio hardware output channels (gaps 642) — Preferences > Audio Hardware maps sequence channels 1 to 8 to any device channel; playback carries up to 8 channels to the device instead of folding to stereo
+- [x] 455. Trim merged clips with gaps (component clip rules) (gaps 650) — an outer edge trims through the gap before an inset component; an inset edge trims relative to itself
+- [x] 456. **Multi-clip link** edited in the Source Monitor (gaps 651) — Open in Source lists each linked component in the Source menu; Apply In and Out to Linked Clips trims the whole link in one undo step
 
 ### Plug-ins, scripting and round trips
 
-- [ ] 457. **VST3** audio plug-ins (gaps 851)
+- [x] 457. **VST3** audio plug-ins (gaps 851) — stereo or mono VST3 effects process audio in place (32-bit float, 1024-sample blocks), with their reported latency; plug-in editors and parameters are not hosted yet
 - [x] 458. Audio plug-in manager entry for VST3 folders (gaps 852)
 - [ ] 459. UXP extensions panel framework for scripted panels (gaps 854)
 - [~] 460. Scripting API for automation (Premiere's UXP API) — partly: every command is scriptable over the MCP server (stdio, local socket, localhost HTTP); no UXP-compatible API (gaps 855)

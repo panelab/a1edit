@@ -19,7 +19,9 @@ QJsonObject SequenceSettings::toJson() const
     // Written directly (through a QVariantMap it was two whole conversions
     // per sequence on every save, autosave and snapshot compare).
     return QJsonObject{{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
-            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"inverseGraphics", inverseGraphics}, {"toneMappedOutput", toneMappedOutput}, {"outputToneMapMethod", outputToneMapMethod},
+            {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
             {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
@@ -45,8 +47,10 @@ SequenceSettings SequenceSettings::fromJson(const QJsonObject &json)
 
 QVariantMap SequenceSettings::toMap() const
 {
-    return {{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
-            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap}, {"toneMapMethod", toneMapMethod},
+    return {{"outputColorSpace", outputColorSpace()}, {"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
+            {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"inverseGraphics", inverseGraphics}, {"toneMappedOutput", toneMappedOutput}, {"outputToneMapMethod", outputToneMapMethod},
+            {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
             {"previewFormat", previewFormat},   {"previewWidth", previewWidth}, {"previewHeight", previewHeight},
@@ -95,10 +99,17 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
     if (map.contains("pixelAspect") && map.value("pixelAspect").toDouble() > 0.1)
         s.pixelAspect = std::clamp(map.value("pixelAspect").toDouble(), 0.25, 4.0);
     text("fieldOrder", s.fieldOrder, {"progressive", "upper", "lower"});
-    text("workingColorSpace", s.workingColorSpace, {"rec709", "rec2100pq", "rec2100hlg"});
+    text("workingColorSpace", s.workingColorSpace, {"rec709", "rec2100pq", "rec2100hlg", "acescct"});
+    if (map.contains("outputGamutCompression"))
+        s.outputGamutCompression = map.value("outputGamutCompression").toBool();
     if (map.contains("autoToneMap"))
         s.autoToneMap = map.value("autoToneMap").toBool();
-    text("toneMapMethod", s.toneMapMethod, {"clip", "neutral", "filmic"});
+    const QStringList curves{"clip", "neutral", "filmic", "hue", "channel"};
+    text("toneMapMethod", s.toneMapMethod, curves);
+    text("outputToneMapMethod", s.outputToneMapMethod, curves + QStringList{"inherit"});
+    s.inverseGraphics = map.value("inverseGraphics", s.inverseGraphics).toBool();
+    s.toneMappedOutput = s.workingColorSpace == "acescct"
+                         || (s.workingColorSpace != "rec709" && map.value("toneMappedOutput", s.toneMappedOutput).toBool());
     if (map.contains("graphicsWhite"))
         s.graphicsWhite = map.value("graphicsWhite").toInt() <= 0 ? 0 : qBound(80, map.value("graphicsWhite").toInt(), 1000);
     text("awareEffects", s.awareEffects, {"project", "on", "off"});

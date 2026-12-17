@@ -166,7 +166,7 @@ jobs:
         if: matrix.name == 'Linux x86_64'
         run: |
           if grep -rnwE '(QSize|QImage|QString|bool|auto|float|double|int|Fft|Spectra>)[&*]? +small|[.>]small\b|\bsmall *[;,=(.)\[{]' src tests --include='*.cpp' --include='*.h' --include='*.mm' \
-              | grep -v -e third_party -e 'src/ofx/' | grep -vE ':[0-9]+: *(//|\*)'; then
+              | grep -v -e third_party -e 'src/ofx/' -e 'src/pluginterfaces/' | grep -vE ':[0-9]+:[[:space:]]*(//|\*)'; then
             echo "::error::rename the variables above; windows.h defines small as char"; exit 1
           fi
 
