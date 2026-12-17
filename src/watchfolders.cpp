@@ -312,9 +312,70 @@ void WatchFolders::folderChanged(const QString &folder)
 void WatchFolders::rescanChanged()
 {
     const QSet<QString> folders = std::exchange(m_changedFolders, {});
-    for (const QString &folder : folders)
+    for (const QString &folder : folders) {
         if (const Folder *f = find(folder); f && f->enabled)
-            scan(*f, false);
+            startAsyncScan(folder);
+    }
+}
+
+void WatchFolders::startAsyncScan(const QString &folder)
+{
+    // Move directory enumeration off the GUI thread and coalesce per folder (#124).
+    if (m_scanningFolders.contains(folder)) {
+        m_rescanAgain.insert(folder);
+        return;
+    }
+    m_scanningFolders.insert(folder);
+    QPointer<WatchFolders> self(this);
+    ioPool()->start([self, folder] {
+        lowerThisThreadPriority();
+        QVector<ScannedFile> files;
+        if (!shuttingDown()) {
+            const QFileInfoList entries = QDir(folder).entryInfoList(QDir::Files);
+            files.reserve(entries.size());
+            for (const QFileInfo &info : entries)
+                files.append({info.absoluteFilePath(), info.fileName(), info.size(), info.lastModified()});
+        }
+        QMetaObject::invokeMethod(qApp, [self, folder, files = std::move(files)] {
+            if (self)
+                self->applyScanResults(folder, files);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void WatchFolders::applyScanResults(const QString &folder, const QVector<ScannedFile> &files)
+{
+    m_scanningFolders.remove(folder);
+    const bool again = m_rescanAgain.remove(folder);
+    const Folder *f = find(folder);
+    if (!f || !f->enabled)
+        return;
+
+    int found = 0;
+    const QList<QString> queuedList = m_queued.values();
+    const QSet<QString> queuedSources(queuedList.begin(), queuedList.end());
+    const QSet<QString> ledger = m_ledger.value(folder);
+    for (const ScannedFile &entry : files) {
+        const QString &path = entry.path;
+        if (!isMedia(path) || m_waiting.contains(path) || queuedSources.contains(path))
+            continue;
+        const QString key = entry.fileName + "|" + QString::number(entry.size) + "|" + QString::number(entry.modified.toMSecsSinceEpoch());
+        if (ledger.contains(key) || ledger.contains("skip:" + key))
+            continue;
+        Seen seen;
+        seen.size = entry.size;
+        seen.modified = entry.modified;
+        seen.folder = folder;
+        m_waiting.insert(path, seen);
+        ++found;
+    }
+    if (found) {
+        if (!m_settle.isActive())
+            m_settle.start();
+        emit activityChanged();
+    }
+    if (again)
+        startAsyncScan(folder);
 }
 
 int WatchFolders::scan(const Folder &folder, bool queueOld)
