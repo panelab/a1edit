@@ -82,7 +82,7 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
 }
 
 bool Timeline::setKeyHandles(int id, int index, const QString &key, double frame, double inSpeed, double inInfluence,
-                             double outSpeed, double outInfluence)
+                             double outSpeed, double outInfluence, int interpolation)
 {
     const Clip *clip = m_state.find(id);
     if (!findParam(clip, index, key))
@@ -100,7 +100,10 @@ bool Timeline::setKeyHandles(int id, int index, const QString &key, double frame
         Clip *target = state.find(id);
         if (!target || !state.editable(target->track))
             return;
-        target->effects[index].params[key].setHandles(time, in, inInfluence, out, outInfluence);
+        Param &p = target->effects[index].params[key];
+        if (interpolation >= 0)
+            p.setInterpolation(time, interpolation);
+        p.setHandles(time, in, inInfluence, out, outInfluence);
     }, QString("handles:%1:%2:%3:%4").arg(id).arg(index).arg(key).arg(frame));
 }
 
