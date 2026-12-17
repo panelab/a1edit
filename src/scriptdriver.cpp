@@ -17,11 +17,30 @@
 #include <QTextStream>
 #include <QWheelEvent>
 #include <QTimer>
+#include <QMutex>
 #include <qpa/qwindowsysteminterface.h>
+
+// Warnings logged while a script runs, for {"warnings": ...} steps.
+namespace {
+QtMessageHandler g_nextHandler = nullptr;
+QStringList g_warnings;
+QMutex g_warningsMutex;
+void noteMessage(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    if (type != QtDebugMsg && type != QtInfoMsg) {
+        QMutexLocker lock(&g_warningsMutex);
+        if (g_warnings.size() < 5000)
+            g_warnings.append(message);
+    }
+    if (g_nextHandler)
+        g_nextHandler(type, context, message);
+}
+}
 
 ScriptDriver::ScriptDriver(QQuickWindow *window, QQmlEngine *engine, const QJsonArray &steps, QObject *parent)
     : QObject(parent), m_window(window), m_engine(engine), m_steps(steps)
 {
+    g_nextHandler = qInstallMessageHandler(noteMessage);
 }
 
 void ScriptDriver::start()
@@ -267,6 +286,24 @@ void ScriptDriver::next()
         } else if (step.contains("eval")) {
             out << "  " << code << " = " << result.toString() << "\n";
         }
+    } else if (step.contains("warnings")) {
+        // {"warnings": "Binding loop", "max": 0}: no more than max warnings
+        // containing the text have been logged since the script started.
+        const QString needle = step.value("warnings").toString();
+        QStringList hits;
+        {
+            QMutexLocker lock(&g_warningsMutex);
+            for (const QString &w : std::as_const(g_warnings))
+                if (w.contains(needle))
+                    hits.append(w);
+        }
+        const bool ok = hits.size() <= step.value("max").toInt();
+        out << (ok ? "  pass  " : "  FAIL  ") << "warnings \"" << needle << "\": " << hits.size()
+            << (step.contains("note") ? "  (" + step.value("note").toString() + ")" : QString()) << "\n";
+        for (int i = 0; i < qMin<qsizetype>(hits.size(), 5) && !ok; ++i)
+            out << "        " << hits[i] << "\n";
+        if (!ok)
+            ++m_failures;
     } else if (step.contains("quit")) {
         QTextStream(stdout) << (m_failures ? "script: FAILED\n" : "script: ok\n") << Qt::flush;
         QCoreApplication::exit(m_failures ? 1 : step.value("quit").toInt());

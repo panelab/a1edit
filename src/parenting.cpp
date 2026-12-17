@@ -1,6 +1,7 @@
 #include "parenting.h"
 
 #include "compositor.h"
+#include "effects.h"
 #include "motionblur.h"
 #include "timelinestate.h"
 
@@ -136,6 +137,56 @@ bool wouldCycle(const TimelineState &state, int child, int parent)
     return false;
 }
 
+namespace {
+
+// Moves a Motion property by `add`, or scales it by `times`, keys and all.
+void adjust(Effect &motion, const QString &key, double time, double add, double times)
+{
+    if (!motion.params.contains(key))
+        motion.params[key] = Param{motion.param(key, time), {}};
+    Param &param = motion.params[key];
+    param.value = param.value * times + add;
+    for (Keyframe &k : param.keys) {
+        k.value = k.value * times + add;
+        k.inSpeed *= times;
+        k.outSpeed *= times;
+    }
+}
+
+// Before a link breaks or changes: the child's own Motion takes over what
+// the parent added at `frame`, so it stays where it is seen there (its own
+// animation moved along, not baked).
+void keepSeen(TimelineState &state, Clip *clip, double frame)
+{
+    const Delta up = delta(state, *clip, frame);
+    if (!up.active)
+        return;
+    const Pose seen = poseOf(state, *clip, frame);
+    Effect *motion = clip->effect("motion");
+    if (!motion) {
+        clip->effects.prepend(effects::make("motion"));
+        motion = &clip->effects.first();
+    }
+    const double time = clip->sourceAt(std::clamp(frame, double(clip->start), double(std::max(clip->start, clip->end() - 1))));
+    const QPointF own = up.map.inverted().map(seen.pivot);
+    adjust(*motion, "x", time, seen.pivot.x() - own.x(), 1);
+    adjust(*motion, "y", time, seen.pivot.y() - own.y(), 1);
+    adjust(*motion, "rotation", time, up.rotation, 1);
+    if (motion->param("uniform", time) >= 0.5 && std::abs(up.scaleX - up.scaleY) < 1e-9) {
+        adjust(*motion, "scale", time, 0, up.scaleY);
+    } else {
+        if (motion->param("uniform", time) >= 0.5) {
+            // Uneven: Scale Width takes the width's part.
+            adjust(*motion, "scaleWidth", time, motion->param("scale", time) - motion->param("scaleWidth", time), 1);
+            adjust(*motion, "uniform", time, 0, 0);
+        }
+        adjust(*motion, "scale", time, 0, up.scaleY);
+        adjust(*motion, "scaleWidth", time, 0, up.scaleX);
+    }
+}
+
+}
+
 bool link(TimelineState &state, int child, int parent, double frame)
 {
     Clip *clip = state.find(child);
@@ -143,6 +194,7 @@ bool link(TimelineState &state, int child, int parent, double frame)
         return false;
     if (parent <= 0) {
         const bool had = clip->item.contains(parentKey());
+        keepSeen(state, clip, frame);
         clip->item.remove(parentKey());
         clip->item.remove(restKey());
         return had;
@@ -150,6 +202,9 @@ bool link(TimelineState &state, int child, int parent, double frame)
     const Clip *target = state.find(parent);
     if (!target || !target->video || wouldCycle(state, child, parent))
         return false;
+    // Already linked (to this parent or another): free of it where it
+    // stands, then linked afresh from there.
+    keepSeen(state, clip, frame);
     const Pose rest = poseOf(state, *target, frame);
     clip->item.insert(parentKey(), parent);
     clip->item.insert(restKey(), QVariantMap{{"x", rest.pivot.x()}, {"y", rest.pivot.y()}, {"rotation", rest.rotation},

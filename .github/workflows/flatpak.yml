@@ -57,6 +57,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The image's preinstalled runtimes sit in a lower overlay layer, where
+      # renaming a directory fails (EXDEV): updating the KDE SDK once Flathub
+      # had a newer one than the image stopped every build with "Invalid
+      # cross-device link". A copy in the container's own layer updates.
+      - name: Make the preinstalled runtimes writable
+        run: |
+          cp -a /var/lib/flatpak /var/lib/flatpak.copy
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.copy /var/lib/flatpak
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: A1Edit-${{ matrix.arch }}.flatpak

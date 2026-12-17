@@ -1,0 +1,20 @@
+[
+ {"wait": 1000},
+ {"eval": "Ui.transitionClipboard = { s: () => Ui.layout.sizes || { a: 0.42, c: 0, d: 0.25, top: 0.5 }, ok: () => { const s = Ui.transitionClipboard.s(), h = win.height, w = win.width; return Math.abs(topRow.height - Math.max(240, h * s.top)) < 0.03 * h && Math.abs(frameA.width - Math.max(260, w * s.a)) < 0.03 * w }, show: () => [win.width, win.height, Math.round(topRow.height), Math.round(frameA.width), Math.round(frameD.width)].join(' ') }; Ui.transitionClipboard.show()"},
+ {"check": "Ui.transitionClipboard.ok()", "note": "the workspace's fractions at startup"},
+ {"eval": "win.showNormal(); win.width = 2560; win.height = 1440; true"},
+ {"wait": 800},
+ {"eval": "Ui.transitionClipboard.show()"},
+ {"check": "win.width === 2560 && Ui.transitionClipboard.ok()", "note": "a bigger window keeps the frames' fractions"},
+ {"eval": "win.width = 1280; win.height = 720; true"},
+ {"wait": 800},
+ {"eval": "Ui.transitionClipboard.show()"},
+ {"check": "win.width === 1280 && Ui.transitionClipboard.ok()", "note": "...and so does a smaller one"},
+ {"eval": "const next = Ui.copyLayout(); next.sizes = { a: 0.3, c: 0, d: 0.25, top: 0.62, tools: 40, meters: 48 }; Ui.commit(next); win.applySizes(); true"},
+ {"wait": 500},
+ {"eval": "win.width = 1920; win.height = 1080; true"},
+ {"wait": 800},
+ {"eval": "Ui.transitionClipboard.show()"},
+ {"check": "win.width === 1920 && Ui.transitionClipboard.ok() && Math.abs(topRow.height / win.height - 0.62) < 0.03", "note": "sizes a divider drag saved follow the window too"},
+ {"quit": 0}
+]

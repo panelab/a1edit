@@ -323,33 +323,36 @@ bool MotionTools::removeCurve(const QString &preset)
 
 bool MotionTools::reverseKeys(const QVariantList &keys)
 {
-    // Grouped by property, so each one's picked keys reverse among themselves.
-    QMap<QString, QPair<double, double>> spans;
+    // Grouped by property, so each one's picked keys reverse among
+    // themselves. The keys themselves, not the span they cover: a key
+    // between two picked ones stays where it is, and on reversed footage
+    // (later frames, earlier source times) the span runs backwards anyway.
+    QMap<QString, QVector<double>> frames;
     QMap<QString, QVariantMap> first;
     for (const QVariant &entry : keys) {
         const QVariantMap k = entry.toMap();
         const QString property = QString("%1/%2/%3").arg(k.value("clipId").toInt()).arg(k.value("index").toInt()).arg(k.value("key").toString());
-        const double frame = k.value("frame").toDouble();
-        auto it = spans.find(property);
-        if (it == spans.end()) {
-            spans.insert(property, {frame, frame});
+        frames[property].append(k.value("frame").toDouble());
+        if (!first.contains(property))
             first.insert(property, k);
-        } else {
-            it->first = std::min(it->first, frame);
-            it->second = std::max(it->second, frame);
-        }
     }
-    return m_timeline->editWith(tr("Time-Reverse Keyframes"), [&](TimelineState &state) {
-        for (auto it = spans.begin(); it != spans.end(); ++it) {
+    bool reversed = false;
+    const bool done = m_timeline->editWith(tr("Time-Reverse Keyframes"), [&](TimelineState &state) {
+        for (auto it = frames.begin(); it != frames.end(); ++it) {
             const QVariantMap k = first.value(it.key());
             Clip *clip = state.find(k.value("clipId").toInt());
             const int index = k.value("index").toInt();
             if (!clip || index < 0 || index >= clip->effects.size() || !state.editable(clip->track))
                 continue;
             Param &param = clip->effects[index].params[k.value("key").toString()];
-            curves::reverse(param, clip->sourceAt(it->first), clip->sourceAt(it->second));
+            QVector<int> picked;
+            for (const double frame : *it)
+                if (const int at = keyAt(param, clip->sourceAt(frame)); at >= 0)
+                    picked.append(at);
+            reversed = curves::reverse(param, picked) || reversed;
         }
     });
+    return done && reversed;
 }
 
 bool MotionTools::holdKeys(const QVariantList &keys)
@@ -531,6 +534,13 @@ bool MotionTools::moveAnchorTo(int id, double frame, double x, double y)
         if (clip->effects[i].type == "motion")
             index = i;
     const double time = clip->sourceAt(frame);
+    // The pointer is where the pivot should be seen; a parent carries the
+    // clip there from its own place, which is what's solved for below.
+    if (const parenting::Delta up = parenting::delta(state, *clip, frame); up.active) {
+        const QPointF local = up.map.inverted().map(QPointF(x, y));
+        x = local.x();
+        y = local.y();
+    }
     // The picture sits at center + anchor - R(anchor), R the rotation; the
     // new anchor a' under the pointer q keeps it there when
     // a' = R^-1 (q - that) and the center becomes q - a'.
@@ -598,6 +608,10 @@ bool MotionTools::writeSketch(int id, const QVariantList &path, double smoothing
         if (!motion || !state.editable(c->track))
             return;
         const double from = c->sourceAt(frames.first()), to = c->sourceAt(frames.last());
+        QVector<QPointF> local = points;
+        for (int i = 0; i < points.size(); ++i)
+            if (const parenting::Delta up = parenting::delta(state, *c, double(frames[i])); keep[i] && up.active)
+                local[i] = up.map.inverted().map(points[i]);
         for (const QString &key : {QStringLiteral("x"), QStringLiteral("y")}) {
             Param &param = motion->params[key];
             // The sketch replaces the keys it covers.
@@ -605,10 +619,12 @@ bool MotionTools::writeSketch(int id, const QVariantList &path, double smoothing
             for (int i = 0; i < points.size(); ++i)
                 if (keep[i]) {
                     // The pointer drags the anchor point, which sits at
-                    // the frame's center plus Position plus Anchor.
+                    // the frame's center plus Position plus Anchor, where
+                    // the parent (if any) carries it from on that frame.
                     const double t = c->sourceAt(frames[i]);
-                    const double v = key == "x" ? points[i].x() - state.width / 2.0 - motion->param("anchorX", t)
-                                                : points[i].y() - state.height / 2.0 - motion->param("anchorY", t);
+                    const QPointF p = local[i];
+                    const double v = key == "x" ? p.x() - state.width / 2.0 - motion->param("anchorX", t)
+                                                : p.y() - state.height / 2.0 - motion->param("anchorY", t);
                     param.setKey(t, v, 5);
                 }
         }
@@ -639,7 +655,26 @@ bool MotionTools::runTrack(int id, double frame, int step,
     emit trackingChanged();
     QPointer<MotionTools> self(this);
     const auto cancel = m_trackCancel;
-    QThread *worker = QThread::create([self, cancel, path, usPerFrame, times, frames, work, done] {
+    // What the result belongs to: this project's sequence, and the clip as
+    // it was cut (clip ids are per sequence, so another tab's clip of the
+    // same id isn't this one, and a moved or retimed clip's frames no
+    // longer meet the same pictures). Anything else and it's dropped.
+    struct Origin {
+        quint64 project;
+        int sequence, id;
+        QString path;
+        qint64 start, in;
+        double speed;
+        bool reverse;
+    };
+    const Origin origin{m_timeline->projectSerial(), m_timeline->activeSequence(), id, clip->path, clip->start, clip->in, clip->speed, clip->reverse};
+    const auto stillThere = [self, origin] {
+        const Clip *now = self->m_timeline->state().find(origin.id);
+        return self->m_timeline->projectSerial() == origin.project && self->m_timeline->activeSequence() == origin.sequence && now
+               && now->path == origin.path && now->start == origin.start && now->in == origin.in && now->speed == origin.speed
+               && now->reverse == origin.reverse;
+    };
+    QThread *worker = QThread::create([self, cancel, path, usPerFrame, times, frames, work, done, stillThere] {
         VideoDecoder decoder(path, false);
         const QSize size(480, 480);
         QVariant result;
@@ -664,11 +699,15 @@ bool MotionTools::runTrack(int id, double frame, int step,
             };
             result = work(first, next, int(times.size()) - 1, progress);
         }
-        QMetaObject::invokeMethod(qApp, [self, frames, result, done] {
+        QMetaObject::invokeMethod(qApp, [self, frames, result, done, stillThere] {
             if (!self)
                 return;
             self->m_tracking = false;
             emit self->trackingChanged();
+            if (!stillThere()) {
+                emit self->tracked(tr("The result was dropped: its sequence was closed or switched, or the clip changed, while it ran."));
+                return;
+            }
             done(frames, result);
         }, Qt::QueuedConnection);
     });
@@ -704,23 +743,34 @@ bool MotionTools::trackPoint(int source, double frame, double x, double y, int t
             shown.frame.reset();
             shown.image = QImage();
             shown.nested.reset();
-            const QPointF start = motiontrack::toPicture(shown, QPointF(x, y));
+            // The layer alone has no parent: the click comes back from where
+            // the parent carries the clip first.
+            QPointF click(x, y);
+            if (const parenting::Delta up = parenting::delta(state, *state.find(source), at); up.active)
+                click = up.map.inverted().map(click);
+            const QPointF start = motiontrack::toPicture(shown, click);
             if (start.x() < 0 || start.x() > 1 || start.y() < 0 || start.y() > 1)
                 return QVariant();
             where->shown = shown;
             where->ok = true;
-            QVariantList out{start};
-            for (const QPointF &p : motiontrack::trackPoint(first, start, next, count, progress))
-                out.append(p);
-            return QVariant(out);
+            masktrack::Outcome outcome;
+            QVariantList points{start};
+            for (const QPointF &p : motiontrack::trackPoint(first, start, next, count, progress, &outcome))
+                points.append(p);
+            return QVariant(QVariantMap{{"points", points}, {"weakSeed", outcome.weakSeed}, {"lostAt", outcome.lostAt}});
         },
         [this, source, target, where, at](const QVector<double> &frames, const QVariant &result) {
             if (!where->ok) {
                 emit tracked(tr("Click on the footage, with it and the clip to attach selected."));
                 return;
             }
-            const QVariantList found = result.toList();
+            const QVariantMap outcome = result.toMap();
+            const QVariantList found = outcome.value("points").toList();
             const Clip *clip = m_timeline->state().find(source);
+            if (outcome.value("weakSeed").toBool()) {
+                emit tracked(tr("Nothing to follow there: click a point with some detail (an edge, a corner, a mark)."));
+                return;
+            }
             if (found.size() < 2 || !clip) {
                 emit tracked(tr("The point could not be tracked."));
                 return;
@@ -729,11 +779,23 @@ bool MotionTools::trackPoint(int source, double frame, double x, double y, int t
             QVector<QPointF> points;
             for (int i = 0; i < found.size() && i < frames.size(); ++i) {
                 used.append(frames[i]);
-                points.append(motiontrack::toSequence(m_timeline->state(), *clip, where->shown, at, frames[i], found[i].toPointF()));
+                QPointF p = motiontrack::toSequence(m_timeline->state(), *clip, where->shown, at, frames[i], found[i].toPointF());
+                // Where the clip's parent carries the point on that frame.
+                if (const parenting::Delta up = parenting::delta(m_timeline->state(), *clip, frames[i]); up.active)
+                    p = up.map.map(p);
+                points.append(p);
             }
             bool wrote = false;
             m_timeline->editWith(tr("Track Point"), [&](TimelineState &st) { wrote = motiontrack::attach(st, target, used, points); });
-            emit tracked(wrote ? tr("Tracked %1 frames.").arg(points.size()) : tr("The tracked frames don't overlap the attached clip."));
+            const int lostAt = outcome.value("lostAt").toInt();
+            if (!wrote)
+                emit tracked(tr("The tracked frames don't overlap the attached clip."));
+            else if (lostAt >= 0 && lostAt + 1 < frames.size())
+                emit tracked(tr("Tracked %1 frames, then lost the point at frame %2: click it there to go on.")
+                                 .arg(points.size())
+                                 .arg(qint64(frames[lostAt + 1])));
+            else
+                emit tracked(tr("Tracked %1 frames.").arg(points.size()));
         });
 }
 

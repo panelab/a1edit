@@ -194,6 +194,10 @@ public:
     Q_INVOKABLE bool renderPixelBlur(int id);
     QVector<SequenceEntry> library() const;
     int activeSequence() const { return m_active; }
+    // Bumped whenever a project (or a fresh timeline) is loaded: work begun
+    // on a worker checks it, with the sequence, before writing back, as
+    // sequence and clip ids repeat from one project to the next.
+    quint64 projectSerial() const { return m_projectSerial; }
     QString activeName() const;
     QList<int> openIds() const { return m_open; }
 
@@ -1725,6 +1729,7 @@ private:
     mutable QHash<const QUndoCommand *, quint64> m_historySerials; // historyEntries()
     mutable quint64 m_historySerial = 0;
     QHash<int, quint64> m_sequenceRevisions; // sequenceRevision()
+    quint64 m_projectSerial = 0; // projectSerial()
     mutable QHash<int, int> m_entryIndex;    // entryIndex(): id -> row, checked on use
     struct GapCache {
         QVector<Clip> clips;   // the clips it was made from (shared)
@@ -1950,6 +1955,7 @@ private:
     mutable QVariantList m_tracksCache;
     mutable QVector<Track> m_tracksKey;
     mutable QVector<bool> m_tracksUsed;
+    mutable QVector<Clip> m_tracksClipsKey; // the clips m_tracksUsed was found from
     mutable int m_tracksRate = 0;
     mutable bool m_tracksCacheValid = false;
     mutable bool m_selectionListValid = false;

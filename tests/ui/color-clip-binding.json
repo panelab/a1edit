@@ -1,0 +1,23 @@
+[
+ {"wait": 800},
+ {"eval": "const ids = [0, 100, 200, 300].map(f => timeline.clipAt(0, f)).filter((id, k, a) => id > 0 && a.indexOf(id) === k); Ui.transitionClipboard = { a: ids.find(id => timeline.clip(id).path.endsWith('a.mp4')), b: ids.find(id => timeline.clip(id).path.endsWith('b.mp4')) }; [Ui.transitionClipboard.a, Ui.transitionClipboard.b].join(' ')"},
+ {"check": "Ui.transitionClipboard.a > 0 && Ui.transitionClipboard.b > 0", "note": "a.mp4 and b.mp4 on V1"},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+ {"run": "workspace.color"},
+ {"wait": 600},
+ {"check": "Ui.ensurePanel('colorManagement').visible && Ui.ensurePanel('colorManagement').clipData.path === timeline.clip(Ui.transitionClipboard.a).path", "note": "Color Management shows the selected clip"},
+ {"run": "workspace.editing"},
+ {"wait": 500},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.b]); true"},
+ {"run": "workspace.color"},
+ {"wait": 600},
+ {"check": "Ui.ensurePanel('colorManagement').clipData.path === timeline.clip(Ui.transitionClipboard.b).path", "note": "...and follows the selection"},
+ {"eval": "Ui.transitionClipboard.data = Ui.ensurePanel('colorManagement').clipData; timeline.selectIds([Ui.transitionClipboard.b]); true"},
+ {"wait": 200},
+ {"check": "Ui.ensurePanel('colorManagement').clipData === Ui.transitionClipboard.data", "note": "the same clip again hands on the same data (no re-run of the panel's bindings)"},
+ {"eval": "timeline.selectIds([]); true"},
+ {"wait": 200},
+ {"check": "Ui.ensurePanel('colorManagement').clipId === 0 && Ui.ensurePanel('colorManagement').clipData.path === undefined", "note": "nothing selected: no clip"},
+ {"warnings": "Binding loop", "max": 0, "note": "selection changes update the panel without a binding loop"},
+ {"quit": 0}
+]
