@@ -26242,6 +26242,23 @@ private slots:
     // What the interface saves under a key with no default comes back in
     // the next session: an audio effect's user presets (and a dozen panel
     // toggles) were written to the file and never read again.
+    void productionCacheIsSessionLocal()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("preferences.json");
+        const QString personal = dir.filePath("personal");
+        const QString shared = dir.filePath("shared");
+        {
+            Settings prefs(file);
+            prefs.set("productionSavedCache", personal);
+            prefs.set("mediaCacheLocation", shared);
+            QCOMPARE(prefs.get("mediaCacheLocation").toString(), shared);
+        }
+        Settings reopened(file);
+        QCOMPARE(reopened.get("mediaCacheLocation").toString(), personal);
+        QVERIFY(reopened.get("productionSavedCache").toString().isEmpty());
+    }
+
     void settingsKeepKeysWithoutDefaults()
     {
         QTemporaryDir dir;

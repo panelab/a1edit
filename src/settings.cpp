@@ -687,6 +687,10 @@ void Settings::load()
             qWarning("Preferences couldn't be read (%s); kept as %s", qPrintable(parse.errorString()), qPrintable(kept));
         }
     }
+    // Older sessions could quit while a production's shared cache was active.
+    const QString personalCache = saved.take("productionSavedCache").toString();
+    if (!personalCache.isEmpty())
+        saved.insert("mediaCacheLocation", personalCache);
     for (auto it = base.begin(); it != base.end(); ++it) {
         QVariant value = saved.value(it.key(), it.value());
         // A saved value of the wrong kind (hand edits, old versions) loses.
@@ -730,6 +734,15 @@ void Settings::save()
             if (value(key) != base.value(key))
                 object.insert(key, QJsonValue::fromVariant(value(key)));
     }
+    // Production overrides are window-local. Save the user's normal cache,
+    // including on subsequent saves while the production remains open.
+    const QString personalCache = get("productionSavedCache").toString();
+    if (!personalCache.isEmpty() && (!merged || m_changedKeys.contains("mediaCacheLocation")
+                                     || m_changedKeys.contains("productionSavedCache")))
+        object.insert("mediaCacheLocation", personalCache);
+    const QString legacyCache = object.take("productionSavedCache").toString();
+    if (!legacyCache.isEmpty() && personalCache.isEmpty() && !m_changedKeys.contains("mediaCacheLocation"))
+        object.insert("mediaCacheLocation", legacyCache);
     m_changedKeys.clear();
     QDir().mkpath(QFileInfo(m_file).absolutePath());
     QSaveFile file(m_file);
