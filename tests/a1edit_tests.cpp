@@ -3948,6 +3948,40 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(!error.isEmpty());
     }
 
+    void productionScratchDisksRelative()
+    {
+        // In a Production, scratch disks can be Same as Production or a
+        // folder inside it, kept relative so the Production can move.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(project.save(dir.filePath("Solo.a1edit")));
+        QVERIFY(project.productionFolder().isEmpty()); // not in a production
+        QCOMPARE(project.scratchChoiceFor(dir.filePath("x")), dir.filePath("x"));
+        const QString folder = production.convertProject(dir.path(), "Show");
+        QVERIFY(Production::isProduction(folder));
+        QCOMPARE(project.productionFolder(), QFileInfo(folder).absoluteFilePath());
+
+        QCOMPARE(project.scratchChoiceFor(folder), QString("production"));
+        QCOMPARE(project.scratchChoiceFor(QDir(folder).filePath("Renders/Previews")), QString("production:Renders/Previews"));
+        QCOMPARE(project.scratchChoiceFor(dir.filePath("Elsewhere")), dir.filePath("Elsewhere")); // outside: as it is
+        project.setSettings({{"scratchVideoPreviews", "production:Renders/Previews"}, {"scratchAutoSave", "production"}});
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(folder).filePath("Renders/Previews/A1Edit Video Previews"));
+        QCOMPARE(project.scratchFolder("autoSave"), QDir(folder).filePath("A1Edit Auto-Save"));
+        QCOMPARE(project.resolveScratchChoice("production:Renders/Previews"), QDir(folder).filePath("Renders/Previews"));
+        QVERIFY(project.save(project.path()));
+
+        // The Production moved: the same settings follow it.
+        const QString moved = dir.filePath("Moved Show");
+        QVERIFY(QDir().rename(folder, moved));
+        const QString projectFile = QDir(moved).filePath(QFileInfo(project.path()).fileName());
+        QVERIFY(project.open(projectFile));
+        QCOMPARE(project.productionFolder(), QFileInfo(moved).absoluteFilePath());
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(moved).filePath("Renders/Previews/A1Edit Video Previews"));
+    }
+
     void productionConvertAndSearch()
     {
         QTemporaryDir dir;

@@ -105,7 +105,10 @@ PDialog {
         Layout.fillWidth: true
         spacing: 4
         readonly property string choice: String(dialog.draft[key] || "project")
-        readonly property bool custom: !["project", "documents", "cache"].includes(choice)
+        readonly property bool custom: !["project", "documents", "cache", "production"].includes(choice)
+        // In a Production: Same as Production, and folders inside it kept
+        // relative to it.
+        readonly property bool inProduction: project.productionFolder !== ""
         // Where it resolves to, with the draft's choice.
         readonly property string resolved: {
             if (choice === "project")
@@ -114,23 +117,26 @@ PDialog {
                 return qsTr("Documents/A1Edit")
             if (choice === "cache")
                 return prefs.cacheDirectory
-            return choice
+            return project.resolveScratchChoice(choice)
         }
+        function pick(path) { dialog.set(key, project.scratchChoiceFor(path)) }
         RowLayout {
             spacing: 10
             Label2 { text: scratch.label }
             PComboBox {
                 objectName: "scratch_" + scratch.kind
                 Layout.preferredWidth: 280
-                readonly property var values: scratch.allowCache ? ["project", "documents", "cache", "custom"] : ["project", "documents", "custom"]
-                model: scratch.allowCache ? [qsTr("Same as Project"), qsTr("Documents"), qsTr("Media Cache"), scratch.custom ? scratch.choice : qsTr("Custom…")]
-                                          : [qsTr("Same as Project"), qsTr("Documents"), scratch.custom ? scratch.choice : qsTr("Custom…")]
+                readonly property var values: ["project"].concat(scratch.inProduction ? ["production"] : [], ["documents"],
+                                                                  scratch.allowCache ? ["cache"] : [], ["custom"])
+                model: values.map(v => v === "project" ? qsTr("Same as Project") : v === "production" ? qsTr("Same as Production")
+                                     : v === "documents" ? qsTr("Documents") : v === "cache" ? qsTr("Media Cache")
+                                     : scratch.custom ? scratch.resolved : qsTr("Custom…"))
                 currentIndex: scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice))
                 onActivated: (index) => {
                     if (values[index] === "custom") {
                         // Cancelled, the combo goes back to what the draft says.
                         currentIndex = Qt.binding(() => scratch.custom ? values.length - 1 : Math.max(0, values.indexOf(scratch.choice)))
-                        win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => dialog.set(scratch.key, path))
+                        win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => scratch.pick(path))
                     } else {
                         dialog.set(scratch.key, values[index])
                     }
@@ -138,7 +144,7 @@ PDialog {
             }
             PButton {
                 text: qsTr("Browse…")
-                onClicked: win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => dialog.set(scratch.key, path))
+                onClicked: win.chooseFolder(qsTr("Choose a folder for %1").arg(scratch.label.replace(":", "")), (path) => scratch.pick(path))
             }
         }
         Text {
@@ -149,7 +155,7 @@ PDialog {
             // An unsaved project's "same as project" is a sentence, not a
             // path: the media cache it means is measured instead.
             readonly property double free: dialog.visible && dialog.tab >= 2
-                ? project.freeSpace(scratch.custom ? scratch.choice : scratch.choice === "cache" || (scratch.choice === "project" && project.path === "") ? prefs.cacheDirectory : scratch.resolved) : -1
+                ? project.freeSpace(scratch.choice === "cache" || (scratch.choice === "project" && project.path === "") ? prefs.cacheDirectory : scratch.resolved) : -1
             text: scratch.resolved + (free >= 0 ? "   ·   " + qsTr("%1 GB free").arg((free / 1e9).toFixed(1)) : "")
             color: Style.textDim
             elide: Text.ElideMiddle
