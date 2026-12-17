@@ -185,8 +185,10 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
         if (!QFileInfo(root).isDir())
             continue;
         QDirIterator it(root, {"*.vst3"}, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString bundlePath = QDir::cleanPath(it.next());
+        bool direct = root.endsWith(QStringLiteral(".vst3"), Qt::CaseInsensitive);
+        while (direct || it.hasNext()) {
+            const QString bundlePath = QDir::cleanPath(direct ? root : it.next());
+            direct = false;
             if (seenBundles.contains(bundlePath))
                 continue;
             seenBundles.insert(bundlePath);
@@ -297,9 +299,7 @@ QVector<EffectDef> scan(const QStringList &dirs, QVector<Plugin> *found)
                 if (found)
                     found->append(p);
                 const QString type = QStringLiteral("vst3:") + cid;
-                {
-                    scanned.insert(type, p);
-                }
+                scanned.insert(type, p);
                 EffectDef def;
                 def.type = type;
                 def.name = p.name;
