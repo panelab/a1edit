@@ -100,6 +100,35 @@ ApplicationWindow {
     property string pendingLocate
     // Folders: the portal on Linux (its file chooser accepts a folder
     // through the picker's directory mode), Qt's folder dialog elsewhere.
+    // Clip > Reveal in Project: the clip's media picked out in this
+    // project's panel; when this project doesn't have it, in the other open
+    // project tab that does (it comes forward), else in the production's
+    // project that does (the Production panel opens on it).
+    function revealSource(path) {
+        if (!path)
+            return
+        if (path.startsWith("sequence://") || mediaPool.paths().includes(path)) {
+            Ui.selectedMedia = path
+            Ui.activePanel = "project"
+            return
+        }
+        const tab = project.tabHoldingMedia(path)
+        if (tab >= 0) {
+            const entry = project.openProjects[tab]
+            program.seek(project.switchProjectTab(tab, program.position))
+            Ui.selectedMedia = path
+            Ui.activePanel = "project"
+            Ui.toast(qsTr("Revealed in %1").arg(entry.displayName))
+            return
+        }
+        const owner = production.projectHoldingMedia(path)
+        if (owner !== "") {
+            Ui.productionReveal = { project: owner, media: path }
+            Ui.showPanel("production")
+            return
+        }
+        Ui.toast(qsTr("%1 isn't in any open project").arg(path.split("/").pop()))
+    }
     function openFolder(purpose, heading) {
         pendingPurpose = purpose
         folderDialog.title = heading
@@ -1371,7 +1400,7 @@ ApplicationWindow {
             { id: "clip.openInSource", label: qsTr("Open in Source Monitor"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0,
               run: () => win.openClipInSource(timeline.selection[0]) },
             { id: "clip.revealInProject", label: qsTr("Reveal in Project"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0,
-              run: () => { Ui.selectedMedia = timeline.clip(timeline.selection[0]).path; Ui.activePanel = "project" } },
+              run: () => win.revealSource(timeline.clip(timeline.selection[0]).path) },
             { id: "clip.proxy", label: qsTr("Create Proxies"), category: qsTr("Clip"), keys: [], run: () => proxies.create(timeline.selection.map(id => timeline.clipPath(id))) },
             // Sequence
             { id: "sequence.settings", label: qsTr("Sequence Settings…"), category: qsTr("Sequence"), keys: [], run: () => win.dlg(sequenceLoader).openSettings() },
