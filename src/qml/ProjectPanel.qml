@@ -1033,6 +1033,23 @@ Item {
             setSelection([dragged])
         Ui.run("project.removeItem")
     }
+    // Items dropped on another project's tab: copied into it (media,
+    // subclips, sequences and what they use), and that tab comes forward.
+    function copyToTab(tab) {
+        const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
+        if (dragged === "")
+            return
+        const keys = (selected.includes(dragged) ? selected : [dragged]).filter(k => !k.startsWith("search:"))
+        const entry = project.openProjects[tab]
+        if (!entry || entry.active)
+            return
+        const count = project.copyItemsToTab(keys, tab, program.position)
+        if (count < 0)
+            return
+        program.seek(entry.playhead || 0)
+        Ui.toast(count > 0 ? qsTr("Copied %n item(s) to %1", "", count).arg(entry.displayName)
+                           : qsTr("%1 already has those items").arg(entry.displayName))
+    }
     function dropInto(target) {
         const dragged = Ui.dragMedia ? Ui.dragMedia.path : ""
         if (dragged === "" || !editable())
@@ -1366,7 +1383,7 @@ Item {
                         y: 2
                         width: Math.min(180, tabLabel.implicitWidth + 30)
                         radius: 3
-                        color: modelData.active ? Style.panel : tabMouse.containsMouse ? Style.hover : Style.panelAlt
+                        color: modelData.active ? Style.panel : tabMouse.containsMouse || tabDrop.containsDrag ? Style.hover : Style.panelAlt
                         border.width: modelData.active ? 1 : 0
                         border.color: Style.accent
                         Text {
@@ -1400,6 +1417,24 @@ Item {
                             }
                         }
                         PTip { visible: tabMouse.containsMouse && modelData.path !== ""; text: modelData.path }
+                        // Project items dragged onto another project's tab
+                        // are copied there.
+                        DropArea {
+                            id: tabDrop
+                            objectName: "projectTabDrop" + modelData.index
+                            anchors.fill: parent
+                            keys: ["a1edit/media"]
+                            enabled: !modelData.active
+                            onDropped: bin.copyToTab(modelData.index)
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 3
+                            visible: tabDrop.containsDrag
+                            color: "transparent"
+                            border.color: Style.accent
+                            border.width: 2
+                        }
                     }
                 }
             }

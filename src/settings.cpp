@@ -302,6 +302,7 @@ static QVariantMap buildDefaults(const QString &cache)
         {"timelineWaveformContrast", false},
         {"browserFavorites", QVariantList{}},
         {"audioChannelMapPresets", QVariantList{}},
+        {"channelLayoutPresets", QVariantList{}},
         {"audioChannelMapAuto", QVariantMap{}},
         {"timelineShowClipping", true},
         {"timelineAudioView", "waveform"}, // waveform, spectrogram, multi
