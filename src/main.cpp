@@ -300,6 +300,8 @@ int main(int argc, char *argv[])
         if (!qEnvironmentVariableIsSet(name))
             qputenv(name, ",");
 
+    // Keep fractional scaling crisp on Linux Wayland/X11 and HiDPI monitors (#91, #93).
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QGuiApplication app(argc, argv);
     app.setApplicationName("a1edit");
     app.setApplicationVersion(QStringLiteral(A1EDIT_VERSION));

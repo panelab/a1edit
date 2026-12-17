@@ -64,21 +64,29 @@ ComboBox {
     // through onAccepted, the list stays a click on the chevron away).
     contentItem: editItem ? editItem : labelItem
     readonly property Item labelItem: Text {
+        height: box.height
         leftPadding: 8
         rightPadding: 24
+        topPadding: 0
+        bottomPadding: 0
         text: box.displayText
         font: box.font
         color: box.enabled ? Style.text : Style.textFaint
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+        renderType: Text.NativeRendering
     }
     // The text input is made only for an editable box: most never are.
     readonly property Item editItem: editable ? editComponent.createObject(box) : null
     Component {
         id: editComponent
         TextInput {
+            id: editField
+            height: box.height
             leftPadding: 8
             rightPadding: 24
+            topPadding: 0
+            bottomPadding: 0
             text: box.editText
             font: box.font
             color: box.enabled ? Style.text : Style.textFaint
@@ -87,6 +95,10 @@ ComboBox {
             verticalAlignment: Text.AlignVCenter
             clip: true
             selectByMouse: true
+            persistentSelection: true
+            renderType: Text.NativeRendering
+            ContextMenu.menu: null
+            ContextMenu.onRequested: (position) => Ui.openTextMenu(editField, position)
             validator: box.validator
             inputMethodHints: box.inputMethodHints
             // Typing in the box, Enter commits and Escape leaves it: ahead
@@ -162,6 +174,7 @@ ComboBox {
                 color: option.highlighted ? "white" : Style.strong
                 font.family: box.font.family
                 font.pixelSize: Style.menuFont
+                renderType: Text.NativeRendering
             }
         }
         background: Rectangle {
@@ -183,6 +196,8 @@ ComboBox {
             event.accepted = true
     }
     popup: Popup {
+        popupType: Popup.Item
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onAboutToShow: {
             box.focusBefore = box.activeFocus ? null : box.Window.activeFocusItem
             box.forceActiveFocus()
@@ -203,6 +218,8 @@ ComboBox {
         bottomPadding: Style.menuInsetY
         // Kept inside the window (it flips above the box when there's no
         // room below); a list longer than that scrolls.
+        leftMargin: 6
+        rightMargin: 6
         topMargin: 6
         bottomMargin: 6
         implicitHeight: Math.min((listLoader.item ? listLoader.item.contentHeight + listLoader.item.searchHeight : 0) + topPadding + bottomPadding, 520,
@@ -269,10 +286,12 @@ ComboBox {
                 height: parent.height - listRoot.searchHeight
                 // Same as PMenu: a list that fits never shifts under a swipe.
                 clip: true
+                reuseItems: true
+                cacheBuffer: 400
                 interactive: contentHeight > height + 1
                 onInteractiveChanged: if (!interactive) contentY = originY
                 onContentYChanged: if (!interactive && contentY !== originY) contentY = originY
-                model: box.popup.visible ? box.delegateModel : null
+                model: listLoader.shown ? box.delegateModel : null
                 boundsBehavior: Flickable.StopAtBounds
                 highlightFollowsCurrentItem: false
                 // A long list opens with the current entry in view.
