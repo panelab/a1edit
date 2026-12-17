@@ -23,11 +23,13 @@ MenuItem {
     enabled: command && (!menu || menu.visible) ? Ui.commandEnabled(command) : true
     onTriggered: if (command) Ui.run(command)
     // Right-click a command's row to give it a shortcut: the Keyboard
-    // Shortcuts editor opens on it.
+    // Shortcuts editor opens on it. Ignore release of the opening right-click (#92).
     TapHandler {
         enabled: item.command !== ""
         acceptedButtons: Qt.RightButton
         onTapped: {
+            if (item.menu && item.menu.openedAt && (Date.now() - item.menu.openedAt) < 200)
+                return
             if (item.menu)
                 item.menu.dismiss()
             Ui.bindCommandRequested(item.command)
