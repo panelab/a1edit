@@ -6,6 +6,9 @@ import QtQuick
 // off, on a grey square while on. `flat: false` is a bordered push button.
 Item {
     id: button
+    // The window it shows in, when its owner knows it: no Window watcher per
+    // icon (see Icon.hostWindow).
+    property var hostWindow: undefined
     property string icon
     property string text
     property string tip
@@ -71,6 +74,7 @@ Item {
         y: Math.round((button.height - height) / 2)
         spacing: 5
         Icon {
+            hostWindow: button.hostWindow
             visible: button.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
             name: button.icon
