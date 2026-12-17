@@ -59,14 +59,51 @@ Rectangle {
         height: 24
         color: Style.header
 
+        // The tabs scroll sideways when they don't fit (the wheel turns
+        // them; the list button and the current tab bring the rest in), with
+        // the list and panel menu buttons kept right after them.
+        Flickable {
+            id: tabStrip
+            objectName: "tabStrip"
+            x: 4
+            height: parent.height
+            // Room left of the extras, less the panel menu button; the list
+            // button takes its own room only when the tabs overflow.
+            readonly property real room: extraRow.x - 6 - x - (panel.panelMenu !== null ? 22 : 0)
+            readonly property bool overflows: tabRow.width > room + 0.5
+            width: Math.max(0, Math.min(tabRow.width, room - (overflows ? 20 : 0)))
+            contentWidth: tabRow.width
+            contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            // Dragging a tab reorders it; only the wheel scrolls the strip.
+            interactive: false
+            clip: true
+            WheelScroller {}
+            // Brings a tab wholly into view: the current one when it changes,
+            // a tab is added or the strip narrows.
+            function reveal(index) {
+                const t = tabs.itemAt(index)
+                if (!t)
+                    return
+                if (t.x < contentX)
+                    contentX = t.x
+                else if (t.x + t.width > contentX + width)
+                    contentX = Math.min(t.x + t.width - width, Math.max(0, contentWidth - width))
+                contentX = Math.max(0, Math.min(contentX, Math.max(0, contentWidth - width)))
+            }
+            function revealCurrent() { reveal(panel.current) }
+            onWidthChanged: Qt.callLater(revealCurrent)
+            onContentWidthChanged: Qt.callLater(revealCurrent)
+            Connections { target: panel; function onCurrentChanged() { Qt.callLater(tabStrip.revealCurrent) } }
         Row {
             id: tabRow
-            anchors { left: parent.left; leftMargin: 4; top: parent.top; bottom: parent.bottom }
+            height: tabStrip.height
             spacing: 0
             Repeater {
                 id: tabs
                 model: panel.titles
                 Item {
+                    objectName: "tab" + index
                     width: tabLabel.implicitWidth + 22 + (closeButton.visible ? 20 : 0)
                     height: parent.height
                     Text {
@@ -147,6 +184,50 @@ Rectangle {
                     }
                 }
             }
+        }
+            // Where a dragged tab will land.
+            Rectangle {
+                visible: panel.dragFrom >= 0 && panel.dragTo >= 0
+                readonly property Item at: tabs.itemAt(Math.min(panel.dragTo, tabs.count - 1))
+                x: (at ? (panel.dragTo >= tabs.count ? at.x + at.width : at.x) : 0) - 1
+                width: 2
+                height: parent.height
+                color: Style.accent
+            }
+        }
+        // Fades at a cut edge say more tabs lie that way.
+        Rectangle {
+            visible: tabStrip.overflows && tabStrip.contentX > 0.5
+            x: tabStrip.x
+            width: 14
+            height: parent.height
+            gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: Style.header } GradientStop { position: 1; color: "transparent" } }
+        }
+        Rectangle {
+            visible: tabStrip.overflows && tabStrip.contentX + tabStrip.width < tabStrip.contentWidth - 0.5
+            x: tabStrip.x + tabStrip.width - width
+            width: 14
+            height: parent.height
+            gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "transparent" } GradientStop { position: 1; color: Style.header } }
+        }
+        Row {
+            id: tabTools
+            x: tabStrip.x + tabStrip.width
+            height: parent.height
+            // Every tab, to pick one that's scrolled away.
+            IconButton {
+                objectName: "panelTabOverflow"
+                visible: tabStrip.overflows
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                icon: "chevronsRight"
+                iconSize: 13
+                tip: qsTr("All Tabs")
+                onClicked: {
+                    overflowLoader.active = true
+                    overflowLoader.item.popup(this, 0, height)
+                }
+            }
             IconButton {
                 visible: panel.panelMenu !== null
                 anchors.verticalCenter: parent.verticalCenter
@@ -157,19 +238,40 @@ Rectangle {
                 onClicked: if (panel.panelMenu) panel.panelMenu.popup(this, 0, height)
             }
         }
-        // Where a dragged tab will land.
-        Rectangle {
-            visible: panel.dragFrom >= 0 && panel.dragTo >= 0
-            readonly property Item at: tabs.itemAt(Math.min(panel.dragTo, tabs.count - 1))
-            x: tabRow.x + (at ? (panel.dragTo >= tabs.count ? at.x + at.width : at.x) : 0) - 1
-            width: 2
-            height: parent.height
-            color: Style.accent
-        }
         Row {
             id: extraRow
             anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
             spacing: 2
+        }
+    }
+
+    // The tab list, made on its first opening.
+    readonly property var overflowMenu: overflowLoader.item
+    Loader {
+        id: overflowLoader
+        active: false
+        sourceComponent: PMenu {
+            id: overflowMenu
+            Instantiator {
+                model: panel.titles
+                onObjectAdded: (index, object) => overflowMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => overflowMenu.removeItem(object)
+                delegate: PMenuItem {
+                    required property int index
+                    required property var modelData
+                    text: String(modelData)
+                    checkable: true
+                    bullet: true
+                    checked: index === panel.current
+                    onTriggered: {
+                        // The click toggled the check: it follows the current tab again.
+                        checked = Qt.binding(() => index === panel.current)
+                        panel.current = index
+                        Ui.activePanel = panel.panelId
+                        panel.tabClicked(index)
+                    }
+                }
+            }
         }
     }
 

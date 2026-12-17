@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Window
 
 // A menu drawn as macOS draws its own: an opaque rounded sheet with a
 // hairline rim and a soft shadow, rows inset with a rounded blue highlight,
@@ -30,6 +31,7 @@ Menu {
         if (!measured || !opened || measuring)
             return
         measuring = true
+        measureHeight()
         let checks = false, subs = false, any = false
         for (let i = 0; i < count; ++i) {
             const row = itemAt(i)
@@ -65,7 +67,10 @@ Menu {
             widestRow = row.implicitWidth
         Qt.callLater(measureRows)
     }
-    onOpenedChanged: if (opened) measureRows()
+    // Opens at its top, the search showing: the view kept where it was
+    // when last closed, and the search header is made at the first opening
+    // (above a view still at the first row).
+    onOpenedChanged: if (opened) { rows.contentY = rows.originY; measureRows() }
     property real widestRow: 0
     property bool hasChecks: false
     property bool hasSubmenus: false
@@ -130,7 +135,28 @@ Menu {
     topMargin: 6
     bottomMargin: 6
     readonly property real room: Overlay.overlay ? Overlay.overlay.height - topMargin - bottomMargin : 100000
-    implicitHeight: Math.min(room, (contentItem ? contentItem.implicitHeight : 0) + topPadding + bottomPadding)
+    // The window, for the rows' icons (Icon.hostWindow): read once here from
+    // the overlay, which never leaves it. Icons asking the Window attached
+    // property each watched the window, and every close and opening (the
+    // menu leaves the window and comes back) disconnected and reconnected
+    // three watchers a row: a third of a menu's open and close.
+    readonly property var hostWindow: Overlay.overlay ? Overlay.overlay.Window.window : null
+    // The rows' full extent, summed from the rows themselves before the
+    // menu is placed (a hidden row keeps its place in the list). Following
+    // the list's contentHeight looped: it is an estimate until every row
+    // is laid out, and the rows laid out depend on the height.
+    property real rowsHeight: 0
+    function measureHeight() {
+        let h = 0
+        for (let i = 0; i < count; ++i) {
+            const row = itemAt(i)
+            if (row)
+                h += row.height
+        }
+        rowsHeight = h
+    }
+    onCountChanged: if (visible) Qt.callLater(measureHeight)
+    implicitHeight: Math.min(room, rowsHeight + (searchable ? searchHeight : 0) + topPadding + bottomPadding)
     // Concentric corners: the sheet's radius is the rows' plus the side
     // inset; a little more above and below so the first and last rows'
     // highlight clears the curve, as native menus sit.
@@ -146,7 +172,7 @@ Menu {
     delegate: PMenuItem {}
     contentItem: ListView {
         id: rows
-        implicitHeight: contentHeight
+        implicitHeight: menu.rowsHeight + (menu.searchable ? menu.searchHeight : 0)
         model: menu.contentModel
         // Scrolls only when its rows don't fit by more than rounding: a
         // trackpad swipe over a menu that fits (rows a fraction of a pixel
@@ -192,6 +218,7 @@ Menu {
                         border.color: menuSearch.activeFocus ? (Style.light ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.12)) : "transparent"
                     }
                     Icon {
+                        hostWindow: menu.hostWindow
                         x: 9
                         anchors.verticalCenter: parent.verticalCenter
                         name: "search"
@@ -210,6 +237,7 @@ Menu {
                         radius: 7
                         color: clearMouse.containsMouse ? Style.menuSecondary : Style.menuDisabled
                         Icon {
+                            hostWindow: menu.hostWindow
                             anchors.centerIn: parent
                             name: "close"
                             size: 8
@@ -329,8 +357,8 @@ Menu {
         // Moved onto the view itself (not its scrolling content) so they
         // stay put over the cut edges.
         Component.onCompleted: { upArrow.parent = rows; downArrow.parent = rows }
-        MenuScrollArrow { id: upArrow; up: true; view: rows }
-        MenuScrollArrow { id: downArrow; up: false; view: rows }
+        MenuScrollArrow { id: upArrow; up: true; view: rows; hostWindow: menu.hostWindow }
+        MenuScrollArrow { id: downArrow; up: false; view: rows; hostWindow: menu.hostWindow }
     }
     // While it is open the menu has the keyboard: Escape closes it rather
     // than reaching the app's Escape (deselect), arrows move in it.
@@ -342,6 +370,7 @@ Menu {
         measured = true
         query = ""
         _countOnShow = count
+        measureHeight()
         // Submenus have no search of their own: the top menu's covers them.
         leaves = isSubmenu ? [] : collectLeaves(menu, [], [])
         // Only re-walk if other onAboutToShow handlers add rows/submenus dynamically.
