@@ -56,6 +56,17 @@ PDialog {
         font.pixelSize: Style.body
         renderType: Text.NativeRendering
     }
+    // In a Production, Color and Scratch Disks are the Production's: the
+    // same for every project in it.
+    component ProductionNote: Text {
+        objectName: "productionSettingsNote"
+        visible: production.active
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        text: qsTr("Production settings: these apply to every project in %1.").arg(production.name)
+        color: Style.accent
+        font.pixelSize: Style.small
+    }
     component Hint: Text {
         Layout.fillWidth: true
         color: Style.textDim
@@ -265,6 +276,7 @@ PDialog {
 
                 ColumnLayout { // Color
                     spacing: 14
+                    ProductionNote {}
                     SettingsGroup {
                         title: qsTr("Color Settings")
                         RowLayout {
@@ -309,6 +321,7 @@ PDialog {
 
                 ColumnLayout { // Scratch Disks
                     spacing: 16
+                    ProductionNote {}
                     Hint { text: qsTr("Where this project's files go. “Same as Project” is a folder beside the project file.") }
                     ScratchRow { key: "scratchCapturedAudio"; kind: "capturedAudio"; label: qsTr("Captured Audio:"); allowCache: false }
                     ScratchRow { key: "scratchVideoPreviews"; kind: "videoPreviews"; label: qsTr("Video Previews:") }

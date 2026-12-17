@@ -82,6 +82,7 @@ Production::Production(Project *project, Timeline *timeline, MediaPool *pool, Se
             m_seen.clear();
         });
     connect(m_project, &Project::opened, this, &Production::projectOpened);
+    connect(m_project, &Project::settingsEdited, this, &Production::storeSharedSettings);
     connect(m_project, &Project::pathChanged, this, [this] {
         if (m_project->path().isEmpty())
             projectOpened({});
@@ -235,11 +236,50 @@ void Production::close()
     emit changed();
 }
 
+const QStringList &Production::sharedSettingKeys()
+{
+    static const QStringList keys{"hdrGraphicsWhite", "lutInterpolation", "viewerGamma", "colorManageLogRaw",
+                                  "colorManagementOff", "colorSpaceAwareEffects", "scratchCapturedVideo",
+                                  "scratchCapturedAudio", "scratchVideoPreviews", "scratchAudioPreviews",
+                                  "scratchAutoSave", "scratchTemplates"};
+    return keys;
+}
+
+QVariantMap Production::sharedSettings() const
+{
+    return active() ? manifest().value("settings").toObject().toVariantMap() : QVariantMap();
+}
+
+void Production::storeSharedSettings()
+{
+    if (!active())
+        return;
+    const QVariantMap current = m_project->settings();
+    QJsonObject shared;
+    for (const QString &key : sharedSettingKeys())
+        if (current.contains(key))
+            shared.insert(key, QJsonValue::fromVariant(current.value(key)));
+    QJsonObject json = manifest();
+    if (json.isEmpty() || json.value("settings").toObject() == shared)
+        return;
+    json.insert("settings", shared);
+    m_manifestModified = -2; // written: read it afresh
+    writeJson(manifestPath(m_folder), json);
+}
+
 void Production::projectOpened(const QString &path)
 {
     const QString folder = path.isEmpty() ? QString() : QFileInfo(path).absolutePath();
     if (isProduction(folder)) {
         activate(folder);
+        // The Production's shared settings over the project's own; a
+        // Production made before they were kept takes this project's.
+        const QJsonObject shared = manifest().value("settings").toObject();
+        if (shared.isEmpty()) {
+            storeSharedSettings();
+        } else {
+            m_project->adoptSettings(shared.toVariantMap());
+        }
         markInUse(path);
         updateReferences();
         refresh();
