@@ -70,6 +70,7 @@
 #include "perfprobe.h"
 #include "textviewportsweep.h"
 #include "movecoalescer.h"
+#include "childwindowstacking.h"
 #include "player.h"
 #include "filepicker.h"
 #include "portalfilepicker.h"
@@ -1654,6 +1655,9 @@ int main(int argc, char *argv[])
         new TextViewportSweep(window);
         // A backlog of pointer moves is handled as its last one (movecoalescer.h).
         new MoveCoalescer(window);
+        // No whole-tree walk a frame for native child windows we don't
+        // have (childwindowstacking.h).
+        new ChildWindowStacking(window);
     }
 
     // A1EDIT_PERF=1 measures stalls and frame times (perfprobe.h); scripts
