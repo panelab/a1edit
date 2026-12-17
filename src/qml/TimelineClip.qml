@@ -76,9 +76,10 @@ Item {
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
-    // Read while drawn: every change to any track (a height, a mute) hands
-    // out a new track list, and each clip away from the view re-read it.
-    readonly property var trackInfo: near ? panel.tracks[row] || ({}) : ({})
+    // Read while drawn, from its row's own object (TimelinePanel.trackOfRow):
+    // every change to any track (a height, a mute, a fader step) hands out
+    // a new track list, and each clip re-read it, away from the view too.
+    readonly property var trackInfo: near ? panel.trackOfRow(row) || ({}) : ({})
     readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
     readonly property string cutEdge: panel.cutPreview.edges?.[clipId] || ""
