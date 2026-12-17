@@ -345,8 +345,7 @@ Item {
     property alias guides: guideLayer
 
     function activate() {
-        Ui.activeMonitor = role
-        Ui.activePanel = role
+        Ui.activatePanel(role)
         // A click on the picture or scrubber ends typing in the monitor's
         // timecode (or zoom) field, so J/K/L, I/O and Space work again.
         const focused = monitor.Window.activeFocusItem
