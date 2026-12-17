@@ -39,6 +39,13 @@ PDialog {
                  scaleMotion: false }
     }
     function set(key, value) { const f = Object.assign({}, form); f[key] = value; form = f }
+    function requestLayout() {
+        channelLayoutDialog.openFor(form.settings, (layout) => {
+            const s = Object.assign({}, form.settings, layout)
+            delete s.channelNames
+            set("settings", s)
+        })
+    }
     function setS(key, value) { const s = Object.assign({}, form.settings); s[key] = value; set("settings", s) }
     function setTrack(index, key, value) {
         const list = form.audioTracks.map(t => Object.assign({}, t))
@@ -91,9 +98,14 @@ PDialog {
         const s = Object.assign({}, f.settings)
         for (const key of ["editingMode", "pixelAspect", "fieldOrder", "workingColorSpace", "audioRate", "previewFormat", "previewWidth",
                            "previewHeight", "maxBitDepth", "maxRenderQuality", "compositeLinear", "audioMix", "audioChannels", "panLaw", "vrProjection", "vrLayout", "graphicsWhite", "awareEffects",
-                           "vrHorizontal", "vrVertical"])
+                           "vrHorizontal", "vrVertical", "channelLayout", "channelLabels"])
             if (p[key] !== undefined)
                 s[key] = p[key]
+        // A preset's mix without a layout of its own: none.
+        if (p.audioMix !== undefined && p.channelLayout === undefined) {
+            s.channelLayout = ""
+            s.channelLabels = []
+        }
         f.settings = s
         if (p.videoTracks) f.videoTracks = p.videoTracks
         if (p.audioTracks) f.audioTracks = p.audioTracks
@@ -408,6 +420,22 @@ PDialog {
                         currentIndex: Math.max(0, values.indexOf(dialog.form.settings.panLaw || "balance"))
                         onActivated: (index) => dialog.setS("panLaw", values[index])
                     }
+                    // Request Layout: the Mix's input type and channel names.
+                    Label { text: qsTr("Channels:") }
+                    RowLayout {
+                        spacing: 8
+                        Label {
+                            objectName: "channelLayoutSummary"
+                            text: channelLayoutDialog.namesFor(dialog.form.settings).join(" ")
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 220
+                        }
+                        PButton {
+                            objectName: "requestChannelLayout"
+                            text: qsTr("Channel Layout…")
+                            onClicked: dialog.requestLayout()
+                        }
+                    }
                     Heading { text: qsTr("Video Previews") }
                     Label { text: qsTr("Preview File Format:") }
                     PComboBox {
@@ -541,6 +569,11 @@ PDialog {
                         text: dialog.form.settings.audioChannels
                         validator: IntValidator {}
                         onEditingFinished: dialog.setS("audioChannels", Math.max(1, Math.min(32, parseInt(text) || 2)))
+                    }
+                    PButton {
+                        objectName: "requestChannelLayoutTracks"
+                        text: qsTr("Channel Layout…")
+                        onClicked: dialog.requestLayout()
                     }
                 }
                 Rectangle {
@@ -764,4 +797,6 @@ PDialog {
             }
         }
     ]
+    ChannelLayoutDialog { id: channelLayoutDialog }
+    readonly property alias channelLayout: channelLayoutDialog
 }
