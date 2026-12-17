@@ -1537,7 +1537,7 @@ void MediaPool::setMasterSpeed(const QStringList &paths, double speed, bool reve
 
 bool MediaPool::addMarker(const QString &path, qint64 us)
 {
-    if (path.isEmpty() || us < 0)
+    if (path.isEmpty() || us < 0 || m_markersReadOnly)
         return false;
     QVariantList &list = m_markers[path];
     for (const QVariant &v : std::as_const(list))
@@ -1555,6 +1555,8 @@ bool MediaPool::addMarker(const QString &path, qint64 us)
 
 bool MediaPool::removeMarker(const QString &path, qint64 us)
 {
+    if (m_markersReadOnly)
+        return false;
     auto it = m_markers.find(path);
     if (it == m_markers.end())
         return false;
@@ -1572,7 +1574,7 @@ bool MediaPool::removeMarker(const QString &path, qint64 us)
 
 bool MediaPool::clearMarkers(const QString &path)
 {
-    if (!m_markers.remove(path))
+    if (m_markersReadOnly || !m_markers.remove(path))
         return false;
     ++m_markersRevision;
     emit markersChanged();
