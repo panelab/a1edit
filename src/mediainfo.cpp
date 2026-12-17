@@ -445,6 +445,17 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         }
         if (info.durationUs <= 0 && stream->duration != AV_NOPTS_VALUE)
             info.durationUs = av_rescale_q(stream->duration, stream->time_base, AV_TIME_BASE_Q);
+        // A last frame written a little short (FFmpeg 7.1 and later's MP4s:
+        // four 30 fps frames as 0.133008 s) floored to one frame fewer,
+        // and the clip lost its last picture. Under a frame short of the
+        // stream's own count is that count; with none, a hair short of a
+        // whole frame is the whole frame.
+        if (!info.isStill && info.durationUs > 0 && rate.num > 0 && rate.den > 0 && av_q2d(rate) <= 1000) {
+            const double frame = 1e6 * rate.den / rate.num, frames = info.durationUs / frame;
+            const double whole = stream->nb_frames > 0 ? double(stream->nb_frames) : std::ceil(frames);
+            if (whole > frames && whole - frames < (stream->nb_frames > 0 ? 1.0 : 0.05))
+                info.durationUs = qint64(std::ceil(whole * frame));
+        }
     }
 
     if (audio >= 0) {

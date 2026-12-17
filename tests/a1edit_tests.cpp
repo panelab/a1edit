@@ -27044,6 +27044,32 @@ private slots:
         QVERIFY(at(320, 280).blue() > 140);
     }
 
+    void shortLastFrameKeepsEveryFrame()
+    {
+        // FFmpeg 7.1 and later write an MP4's last frame a little short:
+        // four 30 fps frames last 0.133008 s. Floored, the clip was three
+        // frames and its last picture never showed (a clean-plate matte
+        // on CI cut frame 2's picture for frame 3).
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString path = m_media.filePath("short-last.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=64x64:r=30", "-frames:v", "4", "-c:v", "libx264", "-bf", "0", "-enc_time_base",
+                        "1/15360", "-video_track_timescale", "15360", "-bsf:v",
+                        "setts=pts=N*512:dts=N*512:duration=if(eq(N\\,3)\\,507\\,512)", path}));
+        const MediaInfo info = MediaInfo::probe(path);
+        QVERIFY2(info.durationUs >= 133333, qPrintable(QString::number(info.durationUs)));
+        MediaPool pool;
+        pool.load({path}, {});
+        Timeline timeline(&pool);
+        QCOMPARE(timeline.state().find(timeline.placeMedia(path, 0).first().toInt())->duration, 4);
+        // A file really three and a bit frames long (no frame count to go
+        // by, a third of a frame over) stays three.
+        const QString mkv = m_media.filePath("three-and-a-bit.mkv");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=64x64:r=30", "-frames:v", "3", "-c:v", "ffv1", mkv}));
+        const MediaInfo three = MediaInfo::probe(mkv);
+        QCOMPARE(qint64(three.durationUs * 30 / 1000000), qint64(3));
+    }
+
     void removeBackgroundKeepsThinStrands()
     {
         // Strands three pixels wide are under a pixel at the cut's 384: the
