@@ -152,6 +152,9 @@ public:
     // Changes some settings at once (the dialog's OK); one undo-free edit
     // that marks the project changed.
     Q_INVOKABLE void setSettings(const QVariantMap &values);
+    // Settings that come from elsewhere (a Production's shared settings as
+    // the project opens): taken on without marking the project changed.
+    void adoptSettings(const QVariantMap &values);
     // Scratch Disks: where a kind of file goes. `kind` is capturedVideo,
     // capturedAudio, videoPreviews, audioPreviews, autoSave or templates;
     // the setting is "project" (a folder beside the project), "documents",
@@ -244,6 +247,8 @@ signals:
     // QML shows the Project Load Error dialog when Preferences asks for it.
     void loadProblems(const QString &heading, const QStringList &details, bool offline);
     void settingsChanged();
+    // Project Settings changed by an edit (setSettings), not by opening.
+    void settingsEdited();
     // The automatic search on open ran: how many it linked of how many.
     void autoRelinked(int linked, int offline);
     // relinkFile stopped: `to` has fewer audio channels than `from`, and

@@ -3982,6 +3982,39 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(project.scratchFolder("videoPreviews"), QDir(moved).filePath("Renders/Previews/A1Edit Video Previews"));
     }
 
+    void productionSharesSettings()
+    {
+        // Color and Scratch Disks are the Production's: a project changing
+        // them changes production.json, and another project opening there
+        // takes them on without being marked changed.
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        Production production(&project, &timeline, &pool);
+        QVERIFY(project.save(dir.filePath("First.a1edit")));
+        const QString folder = production.convertProject(dir.path(), "Show");
+        QVERIFY(production.active());
+        QVERIFY(production.isSharedSetting("viewerGamma") && !production.isSharedSetting("titleSafeH"));
+        QCOMPARE(production.sharedSettings().value("viewerGamma").toDouble(), 2.4); // the first project's
+
+        project.setSettings({{"viewerGamma", 2.2}, {"scratchVideoPreviews", "production"}, {"titleSafeH", 15.0}});
+        QCOMPARE(production.sharedSettings().value("viewerGamma").toDouble(), 2.2);
+        QCOMPARE(production.sharedSettings().value("scratchVideoPreviews").toString(), QString("production"));
+        QVERIFY(!production.sharedSettings().contains("titleSafeH")); // General stays the project's
+        QVERIFY(project.save(project.path()));
+
+        // A second project of the production, saved with other settings.
+        const QString second = production.newProject("Second");
+        QVERIFY(!second.isEmpty());
+        QVERIFY(project.open(second));
+        QCOMPARE(project.settings().value("viewerGamma").toDouble(), 2.2);
+        QCOMPARE(project.settings().value("scratchVideoPreviews").toString(), QString("production"));
+        QCOMPARE(project.settings().value("titleSafeH").toDouble(), 20.0);
+        QVERIFY(!project.dirty());
+        QCOMPARE(project.scratchFolder("videoPreviews"), QDir(folder).filePath("A1Edit Video Previews"));
+    }
+
     void productionConvertAndSearch()
     {
         QTemporaryDir dir;
