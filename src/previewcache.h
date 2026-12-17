@@ -61,6 +61,10 @@ public:
     // `mtimes` (optional) remembers each media file's modification time
     // across calls, so checking many previews stats each file once.
     static QByteArray signature(const SequenceSet &scene, qint64 from, qint64 to, QHash<QString, qint64> *mtimes = nullptr);
+    // Indexed batch signing (#123): computes byte-for-byte identical signatures
+    // for many ranges in O(C log C + R (log C + K)) by reusing scene-wide JSON
+    // and binary-searching overlapping clips/captions.
+    static QVector<QByteArray> signatures(const SequenceSet &scene, const QVector<QPair<qint64, qint64>> &ranges, QHash<QString, qint64> *mtimes = nullptr);
     // 2 heavy, 1 live effects, 0 plain media, for one frame of the root.
     static int cost(const SequenceSet &scene, qint64 frame);
     // cost() at each of a sorted list of frames, in one pass.
@@ -85,6 +89,13 @@ private:
         QByteArray signature;
         QString path;
     };
+    // Sorted interval index for O(log N) lookup() preserving original m_valid precedence (#122).
+    struct IndexedSegment {
+        Segment segment;
+        int order = 0;
+        qint64 maxTo = 0;
+    };
+    void rebuildValidIndexLocked();
     explicit PreviewCache(QObject *parent = nullptr);
     void revalidate();
     void sweepMissing(); // preview files gone from disk, looked for on an I/O thread
@@ -104,6 +115,9 @@ private:
     QVector<Segment> m_all;            // every preview on disk (main thread)
     mutable QMutex m_mutex;
     QVector<Segment> m_valid;          // the ones the current scene can use
+    QVector<IndexedSegment> m_validIndex; // sorted by from with prefix maxTo (#122)
+    int m_validFpsNum = 30;
+    int m_validFpsDen = 1;
     int m_validRoot = -1;
     // setScene re-signs the previews a moment after the edits stop (it
     // was a stat and a hash of every clip per preview, on every drag step);
