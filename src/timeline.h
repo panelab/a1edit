@@ -1937,6 +1937,7 @@ private:
     mutable QVariantList m_tracksCache;
     mutable QVector<Track> m_tracksKey;
     mutable QVector<bool> m_tracksUsed;
+    mutable QVector<Clip> m_tracksClipsKey; // the clips m_tracksUsed was found from
     mutable int m_tracksRate = 0;
     mutable bool m_tracksCacheValid = false;
     mutable bool m_selectionListValid = false;

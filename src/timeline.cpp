@@ -3028,11 +3028,18 @@ QVariantList Timeline::tracks() const
     // Which tracks hold a clip, in one pass; with the tracks themselves
     // unchanged (shared data) and the same rate, the list made last time
     // stands. It was a scan of every clip per track on each of ~20 reads.
+    const int rate = m_state.sampleRate();
+    // The same tracks and clips as last time: no scan at all. A track edit
+    // (a fader step) has twenty-odd readers, and each scanned all 2,000
+    // clips again to find which tracks hold one.
+    if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksClipsKey.isSharedWith(m_state.clips)
+        && m_tracksRate == rate)
+        return m_tracksCache;
     QVector<bool> used(m_state.tracks.size(), false);
     for (const Clip &clip : m_state.clips)
         if (clip.track >= 0 && clip.track < used.size())
             used[clip.track] = true;
-    const int rate = m_state.sampleRate();
+    m_tracksClipsKey = m_state.clips;
     if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksUsed == used && m_tracksRate == rate)
         return m_tracksCache;
     QVariantList list;

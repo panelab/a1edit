@@ -32831,6 +32831,31 @@ private slots:
         timeline.undo();
         QCOMPARE(timeline.tracks(), tracks);
     }
+    // tracks() is made once while the tracks and clips are the same (each
+    // of its twenty-odd readers scanned every clip), and again once a clip
+    // lands on another track.
+    void tracksListKeptUntilTracksOrClipsChange()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false).first();
+        Timeline timeline;
+        timeline.reset(state);
+        const QVariantList first = timeline.tracks();
+        QCOMPARE(timeline.tracks().constData(), first.constData());
+        const int before = timeline.state().find(a)->track;
+        QVERIFY(timeline.moveClips({a}, 0, -1) || timeline.moveClips({a}, 0, 1));
+        const int after = timeline.state().find(a)->track;
+        QVERIFY(after != before);
+        const QVariantList moved = timeline.tracks();
+        QVERIFY(moved.constData() != first.constData());
+        for (const QVariant &t : moved) {
+            const QVariantMap m = t.toMap();
+            QCOMPARE(m.value("empty").toBool(), m.value("index").toInt() != after);
+        }
+        QCOMPARE(timeline.tracks().constData(), moved.constData());
+        timeline.undo();
+        QCOMPARE(timeline.tracks(), first);
+    }
     // Neighbour/link/duplicate roles worked out only for the clips an edit
     // can reach match a full recompute (a fresh model of the same state).
     void auditA_derivedRolesAfterPartialRecompute()
