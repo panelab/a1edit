@@ -763,11 +763,21 @@ Item {
     // Sequences render their own frame (a Multi-Camera Source Sequence as
     // the panel menu's Multi-Camera Thumbnails says); media decode theirs.
     property int sequenceRevision: 0
-    Timer { id: sequenceThumbTimer; interval: 600; onTriggered: bin.sequenceRevision++ }
-    Connections { target: timeline; function onStateChanged() { sequenceThumbTimer.restart() } }
+    Timer { id: sequenceThumbTimer; interval: 350; onTriggered: bin.sequenceRevision++ }
+    Connections {
+        target: timeline
+        function onStateChanged() { sequenceThumbTimer.restart() }
+        function onModelReset() { sequenceThumbTimer.restart() }
+        function onSequencesChanged() { sequenceThumbTimer.restart() }
+    }
+    Connections {
+        target: mediaPool
+        function onDataChanged() { sequenceThumbTimer.restart() }
+        function onOfflineChanged() { sequenceThumbTimer.restart() }
+    }
     function thumbSource(item, scrubbed) {
         if (item.isSequence)
-            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + (sequenceRevision, timeline.sequenceRevision(item.sequenceId))
+            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + timeline.sequenceRevision(item.sequenceId) + "-" + sequenceRevision
         // Source clip (master clip) effects on the tile, when the panel
         // menu's Show Source Clip Effects is on and the media has some.
         const path = item.mediaPath || item.path
