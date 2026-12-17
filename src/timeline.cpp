@@ -884,6 +884,18 @@ void Timeline::setPinnedClips(const QVariantList &ids, int trimLink)
         m_visibleModel->sync();
 }
 
+void Timeline::noteDrawn(int id, bool drawn)
+{
+    if (id <= 0)
+        return;
+    const bool changed = drawn ? !m_drawnClips.contains(id) : m_drawnClips.remove(id);
+    if (!changed)
+        return;
+    if (drawn)
+        m_drawnClips.insert(id);
+    emit drawnChanged();
+}
+
 void Timeline::trimVisiblePool()
 {
     if (m_visibleModel)

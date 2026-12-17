@@ -139,6 +139,12 @@ public:
     Q_INVOKABLE void setRowsShown(const QString &rowsShown);
     Q_INVOKABLE void setPinnedClips(const QVariantList &ids, int trimLink = 0);
     Q_INVOKABLE void trimVisiblePool();
+    // A clip item says it's drawn (made, placed and shown) or no longer is;
+    // the clip strips draw the clips in view that have none drawn yet (one
+    // being made, or a zoom running ahead of the items), so the lanes never
+    // show a gap where a clip is.
+    Q_INVOKABLE void noteDrawn(int id, bool drawn);
+    bool isDrawn(int id) const { return m_drawnClips.contains(id); }
     QAbstractItemModel *visibleClips() const;
     struct ViewRange {
         double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
@@ -1599,6 +1605,7 @@ public:
     void setEditPrefs(const EditPrefs &prefs) { m_prefs = prefs; }
 
 signals:
+    void drawnChanged();
     void remixFinished(bool ok, int variations);
     void rangeClipboardChanged();
     // Each fires only when its value moved (checkProperties(), after
@@ -1755,6 +1762,7 @@ private:
     VisibleClipsModel *m_visibleModel = nullptr;
     QString m_rowsShown;
     QSet<int> m_pinnedClipIds;
+    QSet<int> m_drawnClips;
     int m_pinnedTrimLink = 0;
     bool m_hasAutoDuck = false;
     // Roles that depend on other clips (neighbours, through edits, sync,

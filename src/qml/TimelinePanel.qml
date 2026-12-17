@@ -9,6 +9,31 @@ import A1Edit
 Item {
     id: tl
     readonly property real ppf: Ui.pxPerFrame
+    // The scale the clip items are laid out at. A zoom changes ppf only:
+    // the clips' layer is stretched to it on the GPU (one transform for
+    // every clip, instead of each clip and everything in it placed again
+    // at every step: 0.1 ms a clip, 150 ms a step with 1,500 in view), and
+    // they're laid out at the new scale once the zoom rests, when it has
+    // stretched them past 2x either way, or as soon as anything is pressed.
+    property real layoutPpf: 0 // set once at start, not bound to ppf
+    readonly property real clipStretch: layoutPpf > 0 ? ppf / layoutPpf : 1
+    function commitZoomLayout() {
+        if (layoutPpf !== ppf)
+            layoutPpf = ppf
+    }
+    // The view's edges in the clip layer's own (layout) coordinates. Held
+    // while the layer is stretched: every clip reads the 256 px steps of
+    // these, and following the view through a zoom re-ran each one's
+    // visible part (and its waveform's and labels') at every step.
+    property real heldViewLeft: 0
+    property real heldViewRight: 0
+    onViewLeftChanged: if (layoutPpf === ppf) heldViewLeft = viewLeft
+    onViewRightChanged: if (layoutPpf === ppf) heldViewRight = viewRight
+    onLayoutPpfChanged: { heldViewLeft = viewLeft; heldViewRight = viewRight }
+    readonly property real layoutViewLeft: layoutPpf === ppf ? viewLeft : heldViewLeft
+    readonly property real layoutViewRight: layoutPpf === ppf ? viewRight : heldViewRight
+    readonly property real layoutEdgeLeft: Math.floor(layoutViewLeft / 256) * 256
+    readonly property real layoutEdgeRight: Math.floor(layoutViewRight / 256) * 256
     readonly property Item sampleView: sampleLens
     // The preferences the clips read, mirrored once here. prefs is a
     // property map, which QML can't cache: every read from a clip searched
@@ -65,6 +90,8 @@ Item {
         pushViewRange()
         zooming = true
         zoomRest.restart()
+        if (clipStretch > 2 || clipStretch < 0.5)
+            commitZoomLayout()
     }
     // #80: scroll timeline so playhead is centered and focus the Timeline panel.
     function revealPlayhead() {
@@ -80,7 +107,7 @@ Item {
     // A zoom is running (the scale changed in the last 150 ms): clips keep
     // drawings that only stretch (keyframe lines) until it rests.
     property bool zooming: false
-    Timer { id: zoomRest; interval: 150; onTriggered: tl.zooming = false }
+    Timer { id: zoomRest; interval: 150; onTriggered: { tl.commitZoomLayout(); tl.zooming = false } }
     // The track headers' width: drag their right edge; double-click it for
     // the default. Stored in preferences on release.
     property int resizingHeaderWidth: -1
@@ -232,6 +259,7 @@ Item {
         })
     }
     Component.onCompleted: {
+        layoutPpf = ppf
         timeline.setRowsShown(rowsShown)
         timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
     }
@@ -241,7 +269,7 @@ Item {
     }
     // Clips narrower than this (pixels) get no item: a ClipStrip per half
     // draws them as bars of their colour, one item for all of them.
-    readonly property real narrowWidth: 4
+    readonly property real narrowWidth: 12
     // The sequence (the strips' own `timeline` property hides the name).
     readonly property QtObject timelineModel: timeline
     readonly property var stripRows: rowOffsets.map((y, row) => [y, heightOf(row)])
@@ -980,7 +1008,19 @@ Item {
         y: audio ? tl.splitY + tl.dividerHeight : 0
         height: audio ? Math.max(0, lanes.height - y) : tl.splitY
         clip: true
-        Item { id: innerItem; y: -parent.y; width: parent.width; height: lanes.height }
+        readonly property alias clips: clipLayer
+        Item {
+            id: innerItem
+            y: -parent.y; width: parent.width; height: lanes.height
+            // The clip items, laid out at tl.layoutPpf and stretched to the
+            // current zoom while one runs (see layoutPpf).
+            Item {
+                id: clipLayer
+                z: 1
+                width: innerItem.width; height: innerItem.height
+                transform: Scale { xScale: tl.clipStretch }
+            }
+        }
     }
     // The divider between the halves: drag it to give one half more room,
     // double-click to place it again.
@@ -1924,8 +1964,13 @@ Item {
 
                     Instantiator {
                         model: timeline.visibleClips
+                        // Made across frames, never in one: a zoom out or a
+                        // long scroll brings hundreds of clips into view, and
+                        // making them all at once held the window for up to
+                        // a second. The strips draw each one until it's made.
+                        asynchronous: true
                         // Each clip sits in its half, which clips it.
-                        delegate: TimelineClip { panel: tl; parent: !near ? null : isVideo ? videoFront.inner : audioFront.inner }
+                        delegate: TimelineClip { panel: tl; parent: !near ? null : isVideo ? videoFront.clips : audioFront.clips }
                     }
                     Strip { objectName: "videoClipStrip"; video: true; parent: videoFront.inner }
                     Strip { objectName: "audioClipStrip"; video: false; parent: audioFront.inner }
