@@ -12369,7 +12369,11 @@ QString Timeline::videoPluginCrash()
 
 QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 {
-    QStringList all = ladspa::folders(extra);
+    // Keep unavailable custom paths removable (for example, a detached drive).
+    QStringList all = extra;
+    for (const QString &d : ladspa::folders(extra))
+        if (!all.contains(d))
+            all.append(d);
     for (const QString &d : vst3::folders(extra))
         if (!all.contains(d))
             all.append(d);
