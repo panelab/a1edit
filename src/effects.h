@@ -191,6 +191,9 @@ void setMaskShape(Effect &effect, int slot, double time, const QString &points);
 // The keyed shapes as written ("" for none), and back.
 QString formatShapeKeys(const QVector<QPair<double, QString>> &keys);
 QVector<QPair<double, QString>> parseShapeKeys(const QString &text);
+// The key times of a mask's path keys (its "Shapes" text), in order,
+// without parsing their points.
+QVector<double> shapeKeyTimes(const QString &text);
 // True when any of the effect's masks has a shape at `time`.
 bool hasMask(const Effect &effect, double time);
 // The colorMask effects that belong to the Color Mode Adjustment (colorMode)

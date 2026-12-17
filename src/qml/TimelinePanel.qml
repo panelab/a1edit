@@ -304,6 +304,10 @@ Item {
     property var dragIds: []
     property string dragMode: ""
     property real dragFrames: 0
+    // Resolve linked clips and adjacent edges once, before the pointer moves.
+    readonly property var cutPreview: dragMode === "roll" && trimId > 0 ? timeline.rollLimits(trimId, trimHead)
+                                      : dragMode === "slide" && dragIds.length ? timeline.slidePreview(dragIds[0]) : ({})
+    onCutPreviewChanged: syncPinnedClips()
     function syncPinnedClips() {
         const ids = []
         if (dragIds && dragIds.length)
@@ -312,6 +316,8 @@ Item {
             ids.push(trimId)
         for (const k in rippleFollowers)
             if (rippleFollowers[k]) ids.push(Number(k))
+        if (cutPreview.edges)
+            for (const id in cutPreview.edges) ids.push(Number(id))
         timeline.setPinnedClips(ids, trimLink)
     }
     onDragIdsChanged: syncPinnedClips()

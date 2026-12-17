@@ -3234,6 +3234,11 @@ const ShapeIndex::Parsed &shapeKey(ShapeIndex &index, int key)
 
 }
 
+QVector<double> shapeKeyTimes(const QString &text)
+{
+    return text.isEmpty() ? QVector<double>() : indexShapes(text).times;
+}
+
 void maskShapeAt(const Effect &effect, int slot, double time, QVector<QPointF> *points, QVector<QPointF> *handles)
 {
     const QString keysText = effect.strings.value(maskKey(slot, QLatin1String("Shapes"))).toString();
