@@ -1171,6 +1171,8 @@ Item {
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
+        // What a dot reads while the list it stood for is shorter.
+        readonly property var noKey: ({ x: 0, y: 0, frame: 0, time: 0, interpolation: 0 })
         // The key right-clicked, and its menu (one per clip, on first use).
         property var menuKey: null
         Loader {
@@ -1540,13 +1542,18 @@ Item {
                 }
             }
         }
+        // Keyed by count: a slot taken by another clip with as many keys (a
+        // zoom or scroll rebinds hundreds) keeps its dots and moves them; a
+        // new list made every dot again, two icons and a mouse area each:
+        // half the time of a zoom out over keyed clips. None while the band
+        // is hidden.
         Repeater {
-            model: rubber.keys
+            model: rubber.visible ? rubber.keys.length : 0
             Rectangle {
                 id: dot
                 objectName: "bandKey"
-                required property var modelData
                 required property int index
+                readonly property var modelData: rubber.keys[index] || rubber.noKey
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
