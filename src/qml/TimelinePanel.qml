@@ -973,6 +973,9 @@ Item {
             if (program.position === lastFollowed)
                 return
             lastFollowed = program.position
+            // Never hijack the viewport while the user is dragging, trimming or marqueeing.
+            if (tl.dragMode !== "" || tl.marquee.width > 0 || tl.marquee.height > 0)
+                return
             if (prefs.timelineScroll === "none" && program.playing)
                 return
             const x = program.position * tl.ppf
