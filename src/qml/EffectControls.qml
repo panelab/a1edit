@@ -1611,8 +1611,36 @@ Item {
             const picks = controls.marqueePicks
             controls.marqueePicks = []
             const seen = additive ? Ui.selectedKeys : []
-            Ui.selectedKeys = seen.concat(picks.filter(e => !seen.some(k => k.clipId === e.clipId && k.index === e.index
-                                                                       && k.key === e.key && Math.abs(k.frame - e.frame) < 0.5)))
+            if (seen.length === 0) {
+                Ui.selectedKeys = picks
+            } else {
+                // O(N + M log N) indexed deduplication preserving < 0.5 frame tolerance (#126).
+                const byLane = new Map()
+                for (const k of seen) {
+                    const id = k.clipId + ":" + k.index + ":" + k.key
+                    let arr = byLane.get(id)
+                    if (!arr) { arr = []; byLane.set(id, arr) }
+                    arr.push(k.frame)
+                }
+                for (const arr of byLane.values())
+                    arr.sort((a, b) => a - b)
+                const hasNear = (arr, f) => {
+                    let lo = 0, hi = arr.length
+                    while (lo < hi) {
+                        const mid = (lo + hi) >> 1
+                        if (arr[mid] < f) lo = mid + 1; else hi = mid
+                    }
+                    return (lo < arr.length && Math.abs(arr[lo] - f) < 0.5)
+                        || (lo > 0 && Math.abs(arr[lo - 1] - f) < 0.5)
+                }
+                const added = []
+                for (const e of picks) {
+                    const arr = byLane.get(e.clipId + ":" + e.index + ":" + e.key)
+                    if (!arr || !hasNear(arr, e.frame))
+                        added.push(e)
+                }
+                Ui.selectedKeys = seen.concat(added)
+            }
         }
         onCanceled: controls.keyMarquee = Qt.rect(0, 0, 0, 0)
     }
