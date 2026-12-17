@@ -314,7 +314,7 @@ QtObject {
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
-                    D: ["project", "effects", "graphics", "markers", "history", "text"] },
+                    D: ["project", "browser", "effects", "graphics", "markers", "history", "text"] },
           sizes: { a: 0.42, c: 0, d: 0.25, top: 0.5 } },
         { id: "assembly", name: qsTr("Assembly"),
           frames: { A: ["project", "markers"], B: ["source", "effectControls", "mixer"], C: ["program"],

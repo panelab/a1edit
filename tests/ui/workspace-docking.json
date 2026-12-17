@@ -7,6 +7,8 @@
  { "wait": 400 },
  { "check": "Ui.layout.splits && Ui.layout.splits.B && Ui.layout.splits.B.edge === 'right' && (Ui.layout.frames[Ui.layout.splits.B.slot] || []).join() === 'effects' && Ui.frameOf('program') === 'B'", "note": "dropping a tab on a frame's right edge splits it: the panel docks in a new frame on that side" },
  { "check": "(() => { const t = Ui.transitionClipboard.find('dockTab_effects'); const b = Ui.transitionClipboard.find('dockBody_B'); return t && b && t.mapToItem(null, 0, 0).x > b.mapToItem(null, 0, 0).x + b.width - 4 })()", "note": "and the new frame sits to the right of the Program Monitor" },
+ { "eval": "Ui.showPanel('markers')" },
+ { "wait": 200 },
  { "eval": "Ui.transitionClipboard.from = (() => { const t = Ui.transitionClipboard.find('dockTab_markers'); const p = t.mapToItem(null, t.width / 2, t.height / 2); return [Math.round(p.x), Math.round(p.y)] })(); Ui.transitionClipboard.to = (() => { const b = Ui.transitionClipboard.find('dockBody_' + Ui.layout.splits.B.slot); const p = b.mapToItem(null, b.width / 2, b.height / 2); return [Math.round(p.x), Math.round(p.y)] })()" },
  { "drag": "[Ui.transitionClipboard.from[0], Ui.transitionClipboard.from[1], Ui.transitionClipboard.to[0], Ui.transitionClipboard.to[1]]" },
  { "wait": 400 },
