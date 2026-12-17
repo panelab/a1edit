@@ -76,9 +76,10 @@ Item {
     // Typed, so its properties (ppf, viewLeft...) are looked up once, not by name on every zoom step.
     property Item panel // the TimelinePanel; typed as it, the panel and this file load each other in a cycle
 
-    // Read while drawn: every change to any track (a height, a mute) hands
-    // out a new track list, and each clip away from the view re-read it.
-    readonly property var trackInfo: near ? panel.tracks[row] || ({}) : ({})
+    // Read while drawn, from its row's own object (TimelinePanel.trackOfRow):
+    // every change to any track (a height, a mute, a fader step) hands out
+    // a new track list, and each clip re-read it, away from the view too.
+    readonly property var trackInfo: near ? panel.trackOfRow(row) || ({}) : ({})
     readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
     readonly property string cutEdge: panel.cutPreview.edges?.[clipId] || ""
@@ -1521,12 +1522,15 @@ Item {
             }
         }
         Repeater {
-            model: rubber.keys
+            model: rubber.keys.length
             Rectangle {
                 id: dot
                 objectName: "bandKey"
-                required property var modelData
                 required property int index
+                // Keyed by count, read by index: an edit that moves keyed
+                // clips (a ripple shifts hundreds) hands each a new key list,
+                // and keyed on the list it remade every dot of every clip.
+                readonly property var modelData: rubber.keys[index] || ({})
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5

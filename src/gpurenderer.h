@@ -298,7 +298,8 @@ private:
 
     // Layer effects after the source pass (layerfx.h), one pass each with
     // shaders/layerfx.frag; in gpurenderer_fx.cpp.
-    Texture *applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer);
+    // The layer's passes first..last-1 over its picture.
+    Texture *applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer, int first, int last);
     QShader m_fxVertex;
     QShader m_fxFragment;
     QShader m_fxModernFragment; // modernfx.frag, for pass kinds 100 and up (fx_modern.h)

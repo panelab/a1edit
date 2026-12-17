@@ -268,6 +268,16 @@ Item {
         return true
     }
 
+    // A key pressed with the pointer over this panel while it doesn't have
+    // the keyboard: I, O and J/K/L go to the clip being hover scrubbed.
+    function hoverKey(id) {
+        if (scrubItem === null || !visible || renamingKey !== "" || editCell !== null)
+            return false
+        if (!["markers.in", "markers.out", "play.shuttleLeft", "play.shuttleStop", "play.shuttleRight"].includes(id))
+            return false
+        return scrubKeyCommand(id)
+    }
+
     // ---- Keyboard ----
     // The panel's own keys (panel.project.*), matched while it has focus.
     readonly property var panelKeys: { keymap.revision; return keymap.prefixMap("panel.project.") }
@@ -2577,12 +2587,16 @@ Item {
                                 readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
                                 width: modelData.width
                                 height: parent.height
-                                PCheckBox {
-                                    visible: field.modelData.check === true && field.usable
+                                // Made only in a check column: a CheckBox in every cell of
+                                // every row was most of making the rows a search brings in.
+                                Loader {
+                                    active: field.modelData.check === true && field.usable
                                     anchors.verticalCenter: parent.verticalCenter
                                     x: 4
-                                    checked: bin.cellValue(line.item, field.modelData.id) === true
-                                    onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                    sourceComponent: PCheckBox {
+                                        checked: bin.cellValue(line.item, field.modelData.id) === true
+                                        onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                    }
                                 }
                                 MouseArea {
                                     enabled: field.usable && field.modelData.edit === true && !field.editing

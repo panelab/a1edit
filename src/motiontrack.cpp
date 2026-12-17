@@ -5,6 +5,7 @@
 #include "facefind.h"
 #include "masktracker.h"
 #include "motionblur.h"
+#include "parenting.h"
 #include "timelinestate.h"
 
 #include <QTransform>
@@ -13,7 +14,8 @@
 
 namespace motiontrack {
 
-QVector<QPointF> trackPoint(const QImage &first, QPointF start, const Picture &picture, int count, const Progress &progress)
+QVector<QPointF> trackPoint(const QImage &first, QPointF start, const Picture &picture, int count, const Progress &progress,
+                            masktrack::Outcome *outcome)
 {
     if (first.isNull() || count <= 0)
         return {};
@@ -24,7 +26,7 @@ QVector<QPointF> trackPoint(const QImage &first, QPointF start, const Picture &p
     patch.y = start.y();
     patch.width = 0.06;
     patch.height = 0.06 * first.width() / std::max(1, first.height());
-    const QVector<masktrack::Mask> found = masktrack::track(first, patch, picture, count, masktrack::Location, progress);
+    const QVector<masktrack::Mask> found = masktrack::track(first, patch, picture, count, masktrack::Location, progress, outcome);
     QVector<QPointF> out;
     out.reserve(found.size());
     for (const masktrack::Mask &m : found)
@@ -168,6 +170,7 @@ bool attach(TimelineState &state, int target, const QVector<double> &frames, con
     }
     const double atStart = clip->sourceAt(std::clamp(frames.first(), double(clip->start), double(clip->end() - 1)));
     const QPointF from(clip->effects[index].param("x", atStart), clip->effects[index].param("y", atStart));
+    const parenting::Pose seen = parenting::poseOf(state, *clip, frames.first());
     bool wrote = false;
     for (const QString &key : {QStringLiteral("x"), QStringLiteral("y")}) {
         // The track replaces the Position keys it covers.
@@ -175,10 +178,18 @@ bool attach(TimelineState &state, int target, const QVector<double> &frames, con
         const double a = clip->sourceAt(frames.first()), b = clip->sourceAt(frames.last());
         param.keys.removeIf([&](const Keyframe &k) { return k.time >= std::min(a, b) - 0.5 && k.time <= std::max(a, b) + 0.5; });
     }
+    // The points are where things are seen. A parented target is moved
+    // in its parent's space: where it should be seen on each frame, carried
+    // back through where the parent is then.
+    const auto local = [&](double frame, QPointF point) {
+        const parenting::Delta up = parenting::delta(state, *clip, frame);
+        return up.active ? up.map.inverted().map(point) : point;
+    };
+    const QPointF base = local(frames.first(), seen.pivot);
     for (int i = 0; i < frames.size(); ++i) {
         if (frames[i] < clip->start || frames[i] >= clip->end())
             continue;
-        const QPointF moved = points[i] - points.first();
+        const QPointF moved = local(frames[i], seen.pivot + points[i] - points.first()) - base;
         const double time = clip->sourceAt(frames[i]);
         clip->effects[index].params["x"].setKey(time, from.x() + moved.x(), 0);
         clip->effects[index].params["y"].setKey(time, from.y() + moved.y(), 0);

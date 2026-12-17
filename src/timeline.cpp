@@ -328,10 +328,25 @@ public:
                     const bool mayChangeVis = roles.isEmpty() || roles.contains(Timeline::StartRole)
                                            || roles.contains(Timeline::DurationRole) || roles.contains(Timeline::TrackRole)
                                            || roles.contains(Timeline::RowRole);
-                    if (mayChangeVis)
+                    // An edit announces its rows in runs (one a clip, when
+                    // every other clip changed): the view is worked out once
+                    // the edit is applied, not once a run (a pass over every
+                    // clip each time: 500 passes for a paste on 500 clips).
+                    if (mayChangeVis && m_tl->m_applying)
+                        m_syncDeferred = true;
+                    else if (mayChangeVis)
                         sync();
                     notifySourceRange(first, last, roles);
                 });
+    }
+
+    // The sync an edit's runs held back (Timeline::applyState).
+    void flushDeferredSync()
+    {
+        if (!m_syncDeferred)
+            return;
+        m_syncDeferred = false;
+        sync();
     }
 
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_slotToRow.size()); }
@@ -707,6 +722,7 @@ private:
     }
 
     Timeline *m_tl;
+    bool m_syncDeferred = false;
     QVector<int> m_slotToRow;
     QVector<int> m_slotToId;
     QVector<bool> m_slotInView;
@@ -1454,6 +1470,7 @@ void Timeline::switchTo(int id)
 
 void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open)
 {
+    ++m_projectSerial;
     m_sequences = sequences;
     if (m_sequences.isEmpty())
         m_sequences.append({1, tr("Sequence 01"), TimelineState::makeDefault()});
@@ -1824,6 +1841,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     // Only the rows whose neighbour-dependent values changed.
     if (!placementChanged) {
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
     } else {
         QSet<int> only;
         if (!everyDerived) {
@@ -1851,6 +1869,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 m_derived.insert(it.key(), std::move(it.value()));
         }
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
         if (!moved.isEmpty()) {
             static const QList<int> derivedRoles{PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
                                                  ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole};
@@ -3028,11 +3047,18 @@ QVariantList Timeline::tracks() const
     // Which tracks hold a clip, in one pass; with the tracks themselves
     // unchanged (shared data) and the same rate, the list made last time
     // stands. It was a scan of every clip per track on each of ~20 reads.
+    const int rate = m_state.sampleRate();
+    // The same tracks and clips as last time: no scan at all. A track edit
+    // (a fader step) has twenty-odd readers, and each scanned all 2,000
+    // clips again to find which tracks hold one.
+    if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksClipsKey.isSharedWith(m_state.clips)
+        && m_tracksRate == rate)
+        return m_tracksCache;
     QVector<bool> used(m_state.tracks.size(), false);
     for (const Clip &clip : m_state.clips)
         if (clip.track >= 0 && clip.track < used.size())
             used[clip.track] = true;
-    const int rate = m_state.sampleRate();
+    m_tracksClipsKey = m_state.clips;
     if (m_tracksCacheValid && m_tracksKey.isSharedWith(m_state.tracks) && m_tracksUsed == used && m_tracksRate == rate)
         return m_tracksCache;
     QVariantList list;
@@ -10931,14 +10957,24 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
         return trackShape(id, index, mask, frame, back, forward);
     // #106: Perspective (4-corner planar homography) mask tracking.
     if (method == masktrack::kPerspective) {
-        QVector<QPointF> startCorners;
-        QVector<QPointF> handles;
-        effects::maskShapeAt(op, mask, startTime, &startCorners, &handles);
-        if (startCorners.size() != 4) {
-            const double hw = start.width * 0.5, hh = start.height * 0.5;
-            startCorners = {{start.x - hw, start.y - hh}, {start.x + hw, start.y - hh},
-                            {start.x + hw, start.y + hh}, {start.x - hw, start.y + hh}};
+        // The path's points are the mask's own: offsets from its box's
+        // center in box widths and heights, turned with the box. A box
+        // shape (rectangle, ellipse) becomes the polygon of its outline.
+        const int shape = int(op.param(K("Shape"), startTime));
+        QVector<QPointF> startPoints, startHandles;
+        if (shape == maskshape::Polygon || shape == maskshape::Bezier)
+            effects::maskShapeAt(op, mask, startTime, &startPoints, &startHandles);
+        if (startPoints.size() < 3) {
+            startHandles.clear();
+            if (shape == maskshape::Ellipse)
+                for (int k = 0; k < 64; ++k)
+                    startPoints.append(QPointF(0.5 * std::cos(2 * M_PI * k / 64), 0.5 * std::sin(2 * M_PI * k / 64)));
+            else
+                startPoints = maskshape::defaultPoints();
         }
+        if (startHandles.size() != 2 * startPoints.size())
+            startHandles.clear();
+        const int pathShape = shape == maskshape::Bezier && startPoints.size() >= 3 ? maskshape::Bezier : maskshape::Polygon;
         QVector<double> backTimes, forwardTimes;
         for (const qint64 f : back) backTimes.append(keyTime(*clip, f));
         for (const qint64 f : forward) forwardTimes.append(keyTime(*clip, f));
@@ -10952,12 +10988,42 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
         QPointer<Timeline> self(this);
         const auto cancel = m_maskCancel;
         const int sequence = m_active;
+        const quint64 project = m_projectSerial;
         const QString effectType = clip->effects[index].type;
-        backgroundPool()->start([self, cancel, id, index, mask, path, usPerFrame, startTime, startCorners, back, forward, backTimes, forwardTimes, sequence, effectType] {
+        const Effect box = op;
+        backgroundPool()->start([self, cancel, id, index, mask, path, usPerFrame, startTime, startPoints, startHandles, back, forward, backTimes,
+                                 forwardTimes, sequence, project, effectType, box, K, pathShape] {
             VideoDecoder decoder(path, false);
             const QSize size(480, 480);
             const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(startTime * usPerFrame), size) : QImage();
-            QVector<QPair<double, masktrack::PlanarFrame>> found;
+            // The box at a key time, as a map from mask offsets to picture
+            // pixels (the tracker's pictures keep the clip's shape).
+            const QSizeF picture = first.isNull() ? QSizeF(1, 1) : QSizeF(first.size());
+            auto boxAt = [&](double time) {
+                QTransform t;
+                t.translate(box.param(K("X"), time) / 100 * picture.width(), box.param(K("Y"), time) / 100 * picture.height());
+                t.rotate(box.param(K("Rotation"), time));
+                t.scale(box.param(K("Width"), time) / 100 * picture.width(), box.param(K("Height"), time) / 100 * picture.height());
+                return t;
+            };
+            // The corners followed: the points of a four-point path, else the
+            // corners of the path's bounds; every point then goes where the
+            // plane through them takes it.
+            QVector<QPointF> quad = startPoints;
+            if (quad.size() != 4) {
+                const QRectF bounds = QPolygonF(startPoints).boundingRect();
+                quad = {bounds.topLeft(), bounds.topRight(), bounds.bottomRight(), bounds.bottomLeft()};
+            }
+            const QTransform startBox = boxAt(startTime);
+            QPolygonF startQuad;
+            QVector<QPointF> startCorners;
+            for (const QPointF &q : quad) {
+                const QPointF px = startBox.map(q);
+                startQuad.append(px);
+                startCorners.append(QPointF(px.x() / picture.width(), px.y() / picture.height()));
+            }
+            QVector<QPair<double, QString>> found;
+            int uncertain = 0;
             const double total = std::max<double>(1.0, back.size() + forward.size());
             auto run = [&](const QVector<qint64> &frames, const QVector<double> &times, double done) {
                 const auto got = masktrack::trackPerspective(
@@ -10974,41 +11040,61 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
                         }, Qt::QueuedConnection);
                         return !cancel->load();
                     });
-                for (int i = 0; i < got.size(); ++i)
-                    found.append({times[i], got[i]});
+                for (int i = 0; i < got.size(); ++i) {
+                    QPolygonF now;
+                    for (const QPointF &c : got[i].corners)
+                        now.append(QPointF(c.x() * picture.width(), c.y() * picture.height()));
+                    QTransform plane;
+                    bool invertible = false;
+                    const QTransform toMask = boxAt(times[i]).inverted(&invertible);
+                    if (now.size() != 4 || !QTransform::quadToQuad(startQuad, now, plane) || !invertible)
+                        continue;
+                    // Picture pixels at the start, through the plane, to this
+                    // frame's mask offsets.
+                    const QTransform step = startBox * plane * toMask;
+                    QVector<QPointF> pts, handles;
+                    for (const QPointF &p : startPoints)
+                        pts.append(step.map(p));
+                    for (int h = 0; h < startHandles.size(); ++h)
+                        handles.append(step.map(startPoints[h / 2] + startHandles[h]) - pts[h / 2]);
+                    uncertain += got[i].uncertain;
+                    found.append({times[i], handles.isEmpty() ? maskshape::formatPoints(pts) : maskshape::formatPoints(pts, handles)});
+                }
             };
             if (!first.isNull()) {
                 if (!back.isEmpty()) run(back, backTimes, 0);
                 if (!forward.isEmpty() && !cancel->load()) run(forward, forwardTimes, back.size());
             }
-            QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, startCorners, found, sequence, effectType] {
+            const QString startText = startHandles.isEmpty() ? maskshape::formatPoints(startPoints) : maskshape::formatPoints(startPoints, startHandles);
+            QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, startText, found, uncertain, sequence, project, effectType, K,
+                                             pathShape] {
                 if (!self) return;
                 self->m_maskTracking = false;
                 emit self->maskTrackingChanged();
                 const Clip *now = self->m_state.find(id);
-                if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size()
+                if (found.isEmpty() || !now || self->m_active != sequence || self->m_projectSerial != project || index >= now->effects.size()
                     || now->effects[index].type != effectType)
                     return;
-                auto encodePts = [](const QVector<QPointF> &pts) {
-                    QStringList s;
-                    for (const QPointF &p : pts)
-                        s.append(QStringLiteral("%1,%2").arg(p.x(), 0, 'f', 5).arg(p.y(), 0, 'f', 5));
-                    return s.join(';');
-                };
-                int uncertainCount = 0;
+                // Every key in one go, in one History step: the path as it
+                // stands keyed at the start, then each tracked frame's.
                 self->edit(tr("Perspective Track Mask"), [&](TimelineState &state) {
                     Clip *c = state.find(id);
                     if (!c || index >= c->effects.size()) return;
                     Effect &fx = c->effects[index];
-                    fx.params[effects::maskKey(mask, QLatin1StringView("Shape"))].value = 3; // vector polygon mask
-                    effects::setMaskShape(fx, mask, startTime, encodePts(startCorners));
-                    for (const auto &[time, pf] : found) {
-                        if (pf.uncertain) ++uncertainCount;
-                        effects::setMaskShape(fx, mask, time, encodePts(pf.corners));
-                    }
+                    QVector<QPair<double, QString>> keys = effects::parseShapeKeys(fx.strings.value(K("Shapes")).toString());
+                    keys.removeIf([&](const auto &k) {
+                        return std::abs(k.first - startTime) < 1e-6
+                               || std::any_of(found.begin(), found.end(), [&](const auto &f) { return std::abs(f.first - k.first) < 1e-6; });
+                    });
+                    keys.append({startTime, startText});
+                    keys += found;
+                    std::sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+                    fx.strings[K("Points")] = startText;
+                    fx.strings[K("Shapes")] = effects::formatShapeKeys(keys);
+                    state.setParam(id, index, K("Shape"), pathShape, startTime);
                 });
-                if (uncertainCount > 0)
-                    emit self->message(tr("Perspective track finished with %1 uncertain frame(s) — refine corners and resume.").arg(uncertainCount));
+                if (uncertain > 0)
+                    emit self->message(tr("Perspective track finished with %1 uncertain frame(s) — refine corners and resume.").arg(uncertain));
                 emit self->maskTracked(id, int(found.size()));
             }, Qt::QueuedConnection);
         });
@@ -11032,15 +11118,20 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
     const QString effectType = clip->effects[index].type;
     // On the background pool (a new thread per run before), stopped by the
     // cancel token.
-    backgroundPool()->start([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start, sequence, effectType,
-                                       method, K] {
+    const quint64 project = m_projectSerial;
+    backgroundPool()->start([self, cancel, id, index, path, usPerFrame, startTime, back, forward, backTimes, forwardTimes, start, sequence, project,
+                             effectType, method, K] {
         VideoDecoder decoder(path, false);
         const QSize size(480, 480);
         const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(startTime * usPerFrame), size) : QImage();
         // (time, mask) for every frame followed.
         QVector<QPair<double, masktrack::Mask>> found;
+        // Nothing under the mask to follow, or the frame it was lost at.
+        bool weak = false;
+        double lostAt = -1;
         const double total = back.size() + forward.size();
         auto run = [&](const QVector<qint64> &frames, const QVector<double> &times, double done) {
+            masktrack::Outcome outcome;
             const QVector<masktrack::Mask> got = masktrack::track(
                 first, start, [&](int i) { return decoder.frameAt(qint64(times[i] * usPerFrame), size); }, int(times.size()), method,
                 [self, cancel, frames, done, total](double value) {
@@ -11054,9 +11145,12 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
                         }
                     }, Qt::QueuedConnection);
                     return !cancel->load();
-                });
+                }, &outcome);
             for (int i = 0; i < got.size(); ++i)
                 found.append({times[i], got[i]});
+            weak = weak || outcome.weakSeed;
+            if (outcome.lostAt >= 0 && lostAt < 0)
+                lostAt = double(frames[outcome.lostAt]);
         };
         if (!first.isNull()) {
             if (!back.isEmpty())
@@ -11064,7 +11158,7 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
             if (!forward.isEmpty() && !cancel->load())
                 run(forward, forwardTimes, back.size());
         }
-        QMetaObject::invokeMethod(qApp, [self, id, index, startTime, start, found, method, K, sequence, effectType] {
+        QMetaObject::invokeMethod(qApp, [self, id, index, startTime, start, found, method, K, sequence, project, effectType, weak, lostAt] {
             if (!self)
                 return;
             self->m_maskTracking = false;
@@ -11073,9 +11167,14 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
             // per sequence (another tab's clip of the same id isn't this
             // one), and the effects may have been reordered meanwhile.
             const Clip *now = self->m_state.find(id);
-            if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size()
+            if (weak)
+                emit self->message(tr("Nothing under the mask to follow: place it over something with detail."));
+            if (found.isEmpty() || !now || self->m_active != sequence || self->m_projectSerial != project || index >= now->effects.size()
                 || now->effects[index].type != effectType)
                 return;
+            if (lostAt >= 0)
+                emit self->message(tr("The mask was lost at frame %1: tracked up to there. Move it onto the subject there and track on.")
+                                       .arg(qint64(lostAt)));
             const int flags = masktrack::flagsOf(method);
             QStringList keys;
             if (flags & masktrack::TrackPosition)

@@ -95,6 +95,17 @@ Item {
     // Track rows keyed by track: a mute, solo or volume change updates the
     // headers and lanes in place instead of rebuilding every one.
     KeyedListModel { id: trackModel; keyProperty: "index"; values: tl.tracks }
+    // One object per track row, kept like the headers: a clip reads its
+    // track from its row's object, which changes only when that track
+    // does. Read from the whole list, a fader step re-ran the lookup (and
+    // all that follows it) in every clip near the view.
+    Instantiator { id: rowTracks; model: trackModel; QtObject { required property var modelData } }
+    function trackOfRow(row) {
+        if (rowTracks.count <= row)
+            return undefined
+        const o = rowTracks.objectAt(row)
+        return o ? o.modelData : undefined
+    }
     // Marker lines filtered to the cull span (as captionBlockModel does), so zooming
     // or scrolling with 150+ markers only moves the few markers in view.
     KeyedListModel {
@@ -234,7 +245,10 @@ Item {
     Component.onCompleted: {
         timeline.setRowsShown(rowsShown)
         timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+        // Where Ui.activatePanel("timeline") puts the keyboard.
+        Ui.timelineViews = Ui.timelineViews.concat([tl])
     }
+    Component.onDestruction: Ui.timelineViews = Ui.timelineViews.filter(v => v !== tl)
     Connections {
         target: timeline
         function onModelReset() { tl.pushViewRange() }

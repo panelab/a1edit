@@ -1810,7 +1810,7 @@ ApplicationWindow {
               enabled: () => !voiceSession.busy && timeline.selection.filter(id => !timeline.clipIsVideo(id)).length > 1,
               run: () => voiceSession.mergeClips(timeline.selection.filter(id => !timeline.clipIsVideo(id)), project.recordingsFolder()) },
             { id: "window.timeline", label: qsTr("Timeline"), category: qsTr("Window"), keys: ["Shift+3"],
-              run: () => { if (Ui.activePanel === "timeline") timelinePanel.revealPlayhead(); else { Ui.activePanel = "timeline"; timelinePanel.forceActiveFocus() } } },
+              run: () => { if (Ui.activePanel === "timeline" && Ui.panelShown("timeline")) timelinePanel.revealPlayhead(); else Ui.showPanel("timeline") } },
             { id: "window.program", label: qsTr("Program Monitor"), category: qsTr("Window"), keys: ["Shift+4"], run: () => { Ui.showPanel("program"); Ui.activeMonitor = "program" } },
             { id: "window.effectControls", label: qsTr("Effect Controls"), category: qsTr("Window"), keys: ["Shift+5"], run: () => { Ui.showPanel("effectControls"); Ui.focusPanelSearch("effectControls") } },
             { id: "window.audioMixer", label: qsTr("Audio Track Mixer"), category: qsTr("Window"), keys: ["Shift+6"], run: () => { Ui.showPanel("mixer"); Ui.focusPanelSearch("mixer") } },
@@ -2268,7 +2268,7 @@ ApplicationWindow {
         if (voiceOverRecorder.runRecordingKey(sequence))
             return
         const before = Ui.tool
-        commands.runKey(id)
+        Ui.runKey(id, () => commands.runKey(id))
         const single = typeof sequence === "string" && sequence.length > 0 && sequence.indexOf("+") < 0
         if (id.startsWith("tool.") && single && Ui.tool !== before)
             momentaryTool = { previous: before, key: sequence.toUpperCase(), at: Date.now() }
@@ -2591,6 +2591,24 @@ ApplicationWindow {
         }
     }
     TextMetrics { id: glyphMetrics }
+    // The menu bar's menus and submenus build their rows while idle, one
+    // menu a step: building them (7-12 ms a menu) was most of a menu's
+    // first opening.
+    function warmMenus() {
+        const all = []
+        const add = (m) => {
+            all.push(m)
+            for (let i = 0; i < m.count; ++i) {
+                const row = m.itemAt(i)
+                if (row && row.subMenu)
+                    add(row.subMenu)
+            }
+        }
+        for (const m of appMenuBar.menus)
+            add(m)
+        for (const m of all)
+            Ui.whenIdle(() => { if (m.measured === false) m.measured = true })
+    }
     Component.onCompleted: {
         // The GPU failed last time and the interface draws in software now:
         // say so once, and where to try the GPU again.
@@ -2606,6 +2624,7 @@ ApplicationWindow {
         Ui.restoreWorkspaces()
         Qt.callLater(applySizes)
         Ui.whenIdle(warmMenuGlyphs)
+        Ui.whenIdle(warmMenus)
         program.resolution = prefs.playbackResolution
         batteryTimer.check()
         program.loop = prefs.playbackLoop
@@ -2631,7 +2650,23 @@ ApplicationWindow {
 
     // ---- Menu bar -------------------------------------------------------------------
 
-    component AppMenu: PMenu {}
+    // The menu bar's menus (and their submenus) stay below the bar: a long
+    // one moved up over it hid the other titles, so hovering them didn't
+    // switch menus.
+    component AppMenu: PMenu {
+        id: appMenu
+        topMargin: Math.max(6, barRow.height)
+        // Hovering another title opens its menu while this one still fades
+        // out; done fading, this one handed the keyboard to the window.
+        // The open menu takes it back (Escape, arrows and search).
+        onClosed: {
+            if (appMenu.isSubmenu)
+                return
+            const open = appMenuBar.menus.find(m => m !== appMenu && m.opened)
+            if (open)
+                open.forceActiveFocus()
+        }
+    }
     component Cmd: PMenuItem {}
 
     // On macOS the menus are in the system's menu bar, which left this row
@@ -3851,7 +3886,6 @@ ApplicationWindow {
         const w = Math.max(1, win.width), h = Math.max(1, win.height)
         return { a: frameA.visible ? frameA.width / w : 0, c: frameC.visible ? frameC.width / w : 0, d: frameD.width / w, top: topRow.height / h, tools: toolsFrame.width, meters: metersFrame.width }
     }
-    property bool sizesApplied: false
     function applySizes() {
         if (win.width < 100 || win.height < 100)
             return
@@ -3862,10 +3896,17 @@ ApplicationWindow {
         frameD.SplitView.preferredWidth = Math.max(240, win.width * sizes.d)
         toolsFrame.SplitView.preferredWidth = toolsFrame.fitWidth(Math.max(40, Math.min(260, sizes.tools || 40)))
         metersFrame.SplitView.preferredWidth = Math.max(48, Math.min(220, sizes.meters || 48))
-        sizesApplied = true
     }
-    onWidthChanged: if (!sizesApplied) Qt.callLater(applySizes)
-    onHeightChanged: if (!sizesApplied) Qt.callLater(applySizes)
+    // The window resized: the frames keep their fractions of it (a drag
+    // saves new fractions), once per event loop turn. Not mid-drag, nor
+    // before a drag's sizes are saved.
+    function refitSizes() {
+        if (layoutSplit.resizing || topRow.resizing || bottomRow.resizing || sizeSaver.running)
+            return
+        applySizes()
+    }
+    onWidthChanged: Qt.callLater(refitSizes)
+    onHeightChanged: Qt.callLater(refitSizes)
     // Remember the sizes I drag the frames to, per workspace.
     Timer {
         id: sizeSaver
