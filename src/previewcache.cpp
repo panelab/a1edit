@@ -46,6 +46,9 @@ static Exporter::Settings previewSettings(const SequenceSettings &look)
     settings.maxQuality = look.maxRenderQuality;
     settings.captions = "keep";
     settings.metadata = "none";
+    // A preview shows what the monitor shows: an effect not ready yet
+    // (Remove Background without its model) leaves the clip as it is.
+    settings.ignoreEffectProblems = true;
     return settings;
 }
 

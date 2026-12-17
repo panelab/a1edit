@@ -203,6 +203,60 @@ const Clip *onTrack(const TimelineState &state, int track, qint64 frame)
     return state.clipAt(track, frame);
 }
 
+// The fine-detail fixture: an orange disk on blue with ten three-pixel
+// strands nine pixels apart, reaching 75 pixels out of its right side.
+QImage strandScene(int cx, bool subject = true)
+{
+    QImage picture(1920, 1080, QImage::Format_RGB32);
+    picture.fill(QColor("#146493"));
+    if (!subject)
+        return picture;
+    QPainter p(&picture);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#fc9737"));
+    p.drawEllipse(QPointF(cx, 540), 150, 150);
+    p.fillRect(cx - 35, 507, 72, 70, QColor("#591822"));
+    p.setBrush(Qt::white);
+    p.drawEllipse(QRectF(cx - 23, 512, 38, 38));
+    for (int y = 485; y < 605; y += 12)
+        p.fillRect(cx + 110, y - 1, 116, 3, QColor("#fc9737"));
+    return picture;
+}
+struct StrandScore {
+    double line = 0, gap = 0, disk = 0, far = 0;
+};
+// Of the matte at 1920 x 1080: strand centers kept, gaps between them
+// filled, the disk kept, and the backdrop far from it kept (all at
+// alpha 128 or more).
+StrandScore strandScore(const QImage &in, int cx)
+{
+    QImage m = in.convertToFormat(QImage::Format_Grayscale8);
+    if (m.size() != QSize(1920, 1080))
+        m = m.scaled(1920, 1080, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    auto lit = [&](int x, int y) { return m.constScanLine(y)[x] >= 128 ? 1.0 : 0.0; };
+    StrandScore s;
+    double n = 0;
+    for (int y = 485; y < 605; y += 12)
+        for (int x = cx + 160; x < cx + 220; ++x, ++n) {
+            s.line += lit(x, y);
+            s.gap += lit(x, y + 5);
+        }
+    s.line /= n;
+    s.gap /= n;
+    n = 0;
+    for (int y = 400; y < 680; y += 4)
+        for (int x = cx - 140; x < cx + 140; x += 4)
+            if ((x - cx) * (x - cx) + (y - 540) * (y - 540) < 140 * 140)
+                s.disk += lit(x, y), ++n;
+    s.disk /= n;
+    n = 0;
+    for (int y = 0; y < 1080; y += 8)
+        for (int x = cx + 400; x < 1920; x += 8)
+            s.far += lit(x, y), ++n;
+    s.far /= std::max(1.0, n);
+    return s;
+}
+
 bool ffmpeg(const QStringList &arguments)
 {
     QProcess process;
@@ -26768,6 +26822,33 @@ private slots:
         QVERIFY(QColor(refined.pixel(31, 16)).value() < 128); // now off the subject
         QVERIFY(QColor(refined.pixel(20, 16)).value() > 240); // inside stays
         QVERIFY(QColor(refined.pixel(45, 16)).value() < 15);  // outside stays
+        // Worked only near the matte's edges, it gives what filtering every
+        // pixel gives (within rounding), on a frame-sized matte with a
+        // subject, flat stretches and the frame's borders.
+        {
+            QImage picture = matteScene(40), cut;
+            matteScene(40, &cut);
+            picture = picture.scaled(768, 432);
+            cut = cut.scaled(768, 432).convertToFormat(QImage::Format_Grayscale8);
+            for (const int radius : {1, 4, 8}) {
+                const QImage some = matte::guided(picture, cut, radius, 1e-3), all = matte::guided(picture, cut, radius, 1e-3, true);
+                int worst = 0;
+                for (int y = 0; y < all.height(); ++y)
+                    for (int x = 0; x < all.width(); ++x)
+                        worst = std::max(worst, std::abs(int(some.constScanLine(y)[x]) - int(all.constScanLine(y)[x])));
+                QVERIFY2(worst <= 1, qPrintable(QString("radius %1: %2").arg(radius).arg(worst)));
+            }
+            // The matte controls the same way.
+            const QImage soft = matte::guided(picture, cut, 4, 1e-3);
+            for (const auto &[shift, choke, feather] : {std::tuple{0.0, 0.0, 1.0}, std::tuple{3.0, 0.5, 6.0}, std::tuple{-2.0, 0.0, 0.0}}) {
+                const QImage some = matte::adjust(soft, shift, choke, feather), all = matte::adjust(soft, shift, choke, feather, true);
+                int worst = 0;
+                for (int y = 0; y < all.height(); ++y)
+                    for (int x = 0; x < all.width(); ++x)
+                        worst = std::max(worst, std::abs(int(some.constScanLine(y)[x]) - int(all.constScanLine(y)[x])));
+                QVERIFY2(worst <= 1, qPrintable(QString("shift %1 choke %2 feather %3: %4").arg(shift).arg(choke).arg(feather).arg(worst)));
+            }
+        }
         auto area = [](const QImage &m) {
             double sum = 0;
             for (int y = 0; y < m.height(); ++y)
@@ -26956,6 +27037,328 @@ private slots:
         timeline.undo();
         out = render();
         QVERIFY(at(320, 280).blue() > 140);
+    }
+
+    void removeBackgroundKeepsThinStrands()
+    {
+        // Strands three pixels wide are under a pixel at the cut's 384: the
+        // edge detail finds them at full size, and the gaps between them.
+        Compositor::setCacheDirectory(m_media.filePath("mattestrands"));
+        bgremove::flush();
+        const QString still = m_media.filePath("strands.png");
+        QVERIFY(strandScene(400).save(still));
+        MediaPool pool;
+        pool.load({still}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(still, 0).first().toInt();
+        bgremove::MatteTool tool(&timeline);
+        const int index = tool.stroke(id, 0, {QVariantMap{{"x", 400 / 1920.0}, {"y", 0.43}}, QVariantMap{{"x", 400 / 1920.0}, {"y", 0.56}}}, true, 0.025);
+        QVERIFY(index >= 0);
+        timeline.setParam(id, index, "method", bgremove::Strokes, 0);
+        const Effect effect = timeline.state().find(id)->effects[index];
+        const bgremove::Request request = bgremove::request(effect, *timeline.state().find(id), timeline.state().fps());
+        QVERIFY(bgremove::analyze(request));
+        const StrandScore brush = strandScore(bgremove::finishedMatte(request, effect, 0, 0, 1080, true), 400);
+        const QString text = QString("line %1 gap %2 disk %3 far %4").arg(brush.line).arg(brush.gap).arg(brush.disk).arg(brush.far);
+        QVERIFY2(brush.line > 0.9 && brush.gap < 0.1 && brush.disk > 0.99 && brush.far < 0.001, qPrintable(text));
+        // Edge Refine off: the cut as it was made.
+        QVERIFY(timeline.setParam(id, index, "refine", 0, 0));
+        const StrandScore raw = strandScore(bgremove::finishedMatte(request, timeline.state().find(id)->effects[index], 0, 0, 1080, true), 400);
+        QVERIFY2(raw.line < 0.1, qPrintable(QString::number(raw.line)));
+
+        // A clean plate: the gaps between strands, filled at 384, open again.
+        if (m_colors.isEmpty())
+            return;
+        const QString folder = m_media.filePath("strandframes");
+        QVERIFY(QDir().mkpath(folder));
+        for (int f = 0; f < 4; ++f)
+            QVERIFY(strandScene(400 + 12 * f, f > 0).save(QString("%1/f%2.png").arg(folder).arg(f, 2, 10, QChar('0'))));
+        const QString video = m_media.filePath("strands.mp4");
+        QVERIFY(ffmpeg({"-framerate", "30", "-i", folder + "/f%02d.png", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", video}));
+        pool.load({video}, {});
+        Timeline plated(&pool);
+        const int clip = plated.placeMedia(video, 0).first().toInt();
+        bgremove::MatteTool plateTool(&plated);
+        QVERIFY(plateTool.setCleanPlate(clip, 0));
+        const int plateIndex = plateTool.effectIndex(clip);
+        const Effect plateEffect = plated.state().find(clip)->effects[plateIndex];
+        const bgremove::Request plate = bgremove::request(plateEffect, *plated.state().find(clip), plated.state().fps());
+        QVERIFY(bgremove::analyze(plate));
+        for (const int f : {1, 3}) {
+            const StrandScore s = strandScore(bgremove::finishedMatte(plate, plateEffect, f, f, 1080, true), 400 + 12 * f);
+            QVERIFY2(s.line > 0.9 && s.gap < 0.1 && s.disk > 0.99 && s.far < 0.001,
+                     qPrintable(QString("frame %1: line %2 gap %3 disk %4 far %5").arg(f).arg(s.line).arg(s.gap).arg(s.disk).arg(s.far)));
+        }
+    }
+
+    void removeBackgroundNeedsASubject()
+    {
+        // An Exclude stroke alone marks backdrop and picks no subject: not
+        // "selected", nothing to bake, and an export says so.
+        Compositor::setCacheDirectory(m_media.filePath("matteexclude"));
+        bgremove::flush();
+        const QString still = m_media.filePath("exclude-person.png");
+        QVERIFY(matteScene(0).save(still));
+        MediaPool pool;
+        pool.load({still}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(still, 0).first().toInt();
+        bgremove::MatteTool tool(&timeline);
+        const int index = tool.stroke(id, 0, {QVariantMap{{"x", 0.1}, {"y", 0.2}}, QVariantMap{{"x", 0.1}, {"y", 0.4}}}, false, 0.02);
+        QVERIFY(index >= 0);
+        const Clip *clip = timeline.state().find(id);
+        const bgremove::Request request = bgremove::request(clip->effects[index], *clip, timeline.state().fps());
+        QVERIFY(!request.keys.isEmpty());
+        QCOMPARE(bgremove::missing(request), QString("subject"));
+        QVERIFY(!bgremove::ready(request));
+        QCOMPARE(tool.status(id).value("state").toString(), QString("subject"));
+        QVERIFY(tool.status(id).value("text").toString().contains("Exclude"));
+        QVERIFY(!tool.bakeClip(id));
+        QString why;
+        QVERIFY(!bgremove::analyze(request, {}, &why));
+        QVERIFY(!why.isEmpty());
+        const QStringList problems = bgremove::exportProblems(single(timeline.state()), 0, 2);
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains("no subject"), qPrintable(problems.first()));
+        if (!m_colors.isEmpty()) {
+            QString error;
+            const QString out = m_media.filePath("exclude.png");
+            QVERIFY(!Exporter::run(single(timeline.state()), 0, 2, out, "png", [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap({{"alpha", true}})));
+            QVERIFY2(error.contains("no subject"), qPrintable(error));
+        }
+        // With the subject clicked too, it's ready.
+        QVERIFY(tool.stroke(id, 0, {QVariantMap{{"x", 0.5}, {"y", 0.3}}, QVariantMap{{"x", 0.5}, {"y", 0.75}}}, true, 0.02) >= 0);
+        clip = timeline.state().find(id);
+        QVERIFY(bgremove::ready(bgremove::request(clip->effects[index], *clip, timeline.state().fps())));
+        QCOMPARE(tool.status(id).value("state").toString(), QString("ready"));
+        QVERIFY(bgremove::exportProblems(single(timeline.state()), 0, 2).isEmpty());
+    }
+
+    void removeBackgroundMissingModelStopsExport()
+    {
+        // A project from another computer asks for an AI model this one
+        // hasn't downloaded: the export is refused (it would write the
+        // full picture with solid alpha), unless asked to go on anyway.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        Compositor::setCacheDirectory(m_media.filePath("mattemodel"));
+        bgremove::flush();
+        const QString still = m_media.filePath("model-person.png");
+        QVERIFY(matteScene(0).save(still));
+        MediaPool pool;
+        pool.load({still}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(still, 0).first().toInt();
+        QVERIFY(timeline.addEffect({id}, "bgRemove"));
+        bgremove::MatteTool tool(&timeline);
+        const int index = tool.effectIndex(id);
+        QVERIFY(timeline.setParam(id, index, "method", bgremove::PersonVideo, 0));
+        if (aimodels::installed("rvm") && onnx::available())
+            QSKIP("the model is installed here");
+        QCOMPARE(tool.status(id).value("state").toString(), QString("model"));
+        const QStringList problems = bgremove::exportProblems(single(timeline.state()), 0, 2);
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains("AI model"), qPrintable(problems.first()));
+        // Outside the clip's frames: nothing to say.
+        QVERIFY(bgremove::exportProblems(single(timeline.state()), 500, 502).isEmpty());
+        QString error;
+        const QString out = m_media.filePath("nomodel.mov");
+        QFile::remove(out);
+        QVERIFY(!Exporter::run(single(timeline.state()), 0, 2, out, "prores_4444", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap({{"alpha", true}, {"width", 640}, {"height", 360}})));
+        QVERIFY2(error.contains("AI model"), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(out));
+        // Inside a nested sequence too.
+        {
+            SequenceSet set;
+            set.root = 1;
+            set.sequences.insert(0, timeline.state());
+            TimelineState outer = TimelineState::makeDefault();
+            Clip nest;
+            nest.id = 900;
+            nest.kind = "sequence";
+            nest.sequenceId = 0;
+            nest.track = outer.trackOfKind(true, 1);
+            nest.duration = 10;
+            outer.clips.append(nest);
+            set.sequences.insert(1, outer);
+            QCOMPARE(bgremove::exportProblems(set, 0, 2).size(), 1);
+        }
+        // Asked to go on anyway: it exports.
+        QVERIFY2(Exporter::run(single(timeline.state()), 0, 2, out, "prores_4444", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap({{"alpha", true}, {"width", 640}, {"height", 360}, {"ignoreEffectProblems", true}})),
+                 qPrintable(error));
+        // The monitors say why the clip shows uncut.
+        RenderOptions monitor{false};
+        monitor.backgroundJobs = true;
+        Compositor compositor(monitor);
+        const FrameLayers layers = compositor.layers(timeline.state(), 0, 0.5);
+        QCOMPARE(layers.layers.size(), 2); // the picture, then the banner
+        QCOMPARE(layers.layers.last().kind, Layer::Image);
+    }
+
+    void removeBackgroundRemakesMissingFrames()
+    {
+        // A frame's cut gone from a finished analysis (cleaned up, damaged):
+        // made again, never shown as the whole frame; when it can't be, the
+        // export fails instead of writing that frame uncut.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        Compositor::setCacheDirectory(m_media.filePath("mattemissing"));
+        bgremove::flush();
+        const QString folder = m_media.filePath("missingframes");
+        QVERIFY(QDir().mkpath(folder));
+        QImage empty(640, 360, QImage::Format_RGB32);
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x) {
+                const int t = int((x * 7919 + y * 104729) % 23) - 11;
+                empty.setPixel(x, y, qRgb(90 + x / 20 + t, 120 + y / 10 + t, 80 + t));
+            }
+        for (int f = 0; f < 8; ++f)
+            QVERIFY((f < 2 ? empty : matteScene((f - 5) * 10)).save(QString("%1/f%2.png").arg(folder).arg(f, 2, 10, QChar('0'))));
+        const QString video = m_media.filePath("missing.mp4");
+        QVERIFY(ffmpeg({"-framerate", "30", "-i", folder + "/f%02d.png", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", video}));
+        MediaPool pool;
+        pool.load({video}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(video, 0).first().toInt();
+        bgremove::MatteTool tool(&timeline);
+        QVERIFY(tool.setCleanPlate(id, 1));
+        const int index = tool.effectIndex(id);
+        const Effect effect = timeline.state().find(id)->effects[index];
+        const bgremove::Request request = bgremove::request(effect, *timeline.state().find(id), timeline.state().fps());
+        QVERIFY(bgremove::analyze(request));
+        // Every frame's files are there once it's done.
+        const QDir cache(Compositor::cacheDirectoryPath() + "/matte-" + request.signature());
+        for (qint64 n = request.first; n <= request.last; ++n)
+            for (const char *kind : {"m%1.png", "g%1.jpg", "d%1.png"})
+                QVERIFY2(cache.exists(QString(kind).arg(n, 7, 10, QChar('0'))), qPrintable(QString(kind).arg(n)));
+        // Nothing half written left beside them.
+        for (const QString &name : cache.entryList(QDir::Files))
+            QVERIFY2(QRegularExpression("^([mgd]\\d{7}\\.(png|jpg)|done)$").match(name).hasMatch(), qPrintable(name));
+        const QString cutName = cache.filePath(QString("m%1.png").arg(6, 7, 10, QChar('0')));
+        QImage truth;
+        matteScene(10, &truth);
+        const QImage before = bgremove::finishedMatte(request, effect, 6, 6, 360, true);
+        QVERIFY(matteOverlap(before, truth) > 0.85);
+        // Gone: made again.
+        QVERIFY(QFile::remove(cutName));
+        bgremove::flush();
+        const QImage again = bgremove::finishedMatte(request, effect, 6, 6, 360, true);
+        QVERIFY(!again.isNull());
+        QVERIFY(QFileInfo::exists(cutName));
+        QVERIFY2(matteOverlap(again, truth) > 0.85, qPrintable(QString::number(matteOverlap(again, truth))));
+        // Damaged: the same.
+        {
+            QFile damaged(cutName);
+            QVERIFY(damaged.open(QIODevice::WriteOnly));
+            damaged.write("not a picture");
+        }
+        bgremove::flush();
+        QVERIFY(!bgremove::finishedMatte(request, effect, 6, 6, 360, true).isNull());
+        // Gone and can't be written again: the export fails.
+        QVERIFY(QFile::remove(cutName));
+        bgremove::flush();
+        QFile::setPermissions(cache.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+        const auto restore = qScopeGuard([&] {
+            QFile::setPermissions(cache.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        });
+        QString error;
+        const QString out = m_media.filePath("missing-out.mov");
+        QFile::remove(out);
+        QVERIFY(!Exporter::run(single(timeline.state()), 0, 8, out, "prores_4444", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap({{"alpha", true}})));
+        QVERIFY2(error.contains("Remove Background"), qPrintable(error));
+        QVERIFY(!QFileInfo::exists(out));
+    }
+
+    void removeBackgroundCutsFollowTheRate()
+    {
+        // The cuts are kept by source frame number: at another rate the same
+        // number is another moment, so the analysis isn't shared.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        Compositor::setCacheDirectory(m_media.filePath("matterate"));
+        bgremove::flush();
+        const QString folder = m_media.filePath("rateframes");
+        QVERIFY(QDir().mkpath(folder));
+        QImage empty(640, 360, QImage::Format_RGB32);
+        for (int y = 0; y < 360; ++y)
+            for (int x = 0; x < 640; ++x) {
+                const int t = int((x * 7919 + y * 104729) % 23) - 11;
+                empty.setPixel(x, y, qRgb(90 + x / 20 + t, 120 + y / 10 + t, 80 + t));
+            }
+        for (int f = 0; f < 8; ++f)
+            QVERIFY((f < 1 ? empty : matteScene((f - 4) * 20)).save(QString("%1/f%2.png").arg(folder).arg(f, 2, 10, QChar('0'))));
+        const QString video = m_media.filePath("rate.mp4");
+        QVERIFY(ffmpeg({"-framerate", "30", "-i", folder + "/f%02d.png", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", video}));
+        bgremove::Request r30;
+        r30.path = video;
+        r30.stamp = "rate";
+        r30.method = bgremove::CleanPlate;
+        r30.plateTime = 0;
+        r30.usPerFrame = 1e6 / 30;
+        r30.first = 0;
+        r30.last = 7;
+        bgremove::Request r60 = r30;
+        r60.usPerFrame = 1e6 / 60;
+        r60.last = 15;
+        QVERIFY(r30.signature() != r60.signature());
+        // A still is one picture at any rate.
+        bgremove::Request still30 = r30, still60 = r60;
+        still30.still = still60.still = true;
+        QCOMPARE(still30.signature(), still60.signature());
+        QVERIFY(bgremove::analyze(r30));
+        // Frame 6 at 60 fps is frame 3 at 30.
+        QImage at60, at30, truth;
+        QVERIFY(bgremove::cutFor(r60, 6, true, &at60, nullptr));
+        matteScene((3 - 4) * 20, &truth);
+        QVERIFY2(matteOverlap(at60, truth) > 0.85, qPrintable(QString::number(matteOverlap(at60, truth))));
+        QVERIFY(bgremove::cutFor(r30, 6, true, &at30, nullptr));
+        QVERIFY(matteOverlap(at60, at30) < 0.7);
+    }
+
+    void removeBackgroundBrushFollowsTheRender()
+    {
+        // A click on the picture where it's drawn: moved by a parent, by
+        // Transform, flipped.
+        const QString still = m_media.filePath("brush-person.png");
+        QVERIFY(matteScene(0).save(still));
+        MediaPool pool;
+        pool.load({still}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(still, 0).first().toInt();
+        bgremove::MatteTool tool(&timeline);
+        const double w = timeline.state().width, h = timeline.state().height;
+        auto clicked = [&](double x) { return tool.toClip(id, 2, x / w, 0.5).value("x").toDouble(); };
+        QVERIFY(std::abs(clicked(w / 2) - 0.5) < 0.002);
+        // Parented to a null moved 300 pixels right.
+        MotionTools motion(&timeline);
+        const int null = motion.addNull(0);
+        QVERIFY(null > 0);
+        QVERIFY(motion.setParent({id}, null, 0));
+        const Effect *nullMotion = timeline.state().find(null)->effect("motion");
+        QVERIFY(nullMotion);
+        const int nullIndex = int(nullMotion - timeline.state().find(null)->effects.data());
+        QVERIFY(timeline.setParam(null, nullIndex, "x", nullMotion->param("x", 0) + 300, 0));
+        QVERIFY2(std::abs(clicked(w / 2 + 300) - 0.5) < 0.002, qPrintable(QString::number(clicked(w / 2 + 300))));
+        QVERIFY(motion.setParent({id}, 0, 0));
+        QVERIFY(std::abs(clicked(w / 2) - 0.5) < 0.002);
+        // Moved by Transform instead.
+        QVERIFY(timeline.addEffect({id}, "transform"));
+        const int transform = int(timeline.state().find(id)->effects.size()) - 1;
+        QVERIFY(timeline.setParam(id, transform, "x", 300, 0));
+        QVERIFY2(std::abs(clicked(w / 2 + 300) - 0.5) < 0.002, qPrintable(QString::number(clicked(w / 2 + 300))));
+        // Flipped: the left of the picture is drawn on the right.
+        QVERIFY(timeline.addEffect({id}, "flipH"));
+        QVERIFY2(std::abs(clicked(w / 2 + 300 + w / 4) - 0.25) < 0.002, qPrintable(QString::number(clicked(w / 2 + 300 + w / 4))));
+        // A stroke there lands at that place in the picture.
+        const int index = tool.stroke(id, 2, {QVariantMap{{"x", (w / 2 + 300 + w / 4) / w}, {"y", 0.5}}}, true, 0.02);
+        QVERIFY(index >= 0);
+        const QVector<matte::KeyStrokes> keys = matte::strokesFromJson(timeline.state().find(id)->effects[index].strings.value("strokes").toString());
+        QCOMPARE(keys.size(), 1);
+        QVERIFY(std::abs(keys.first().strokes.first().points.first().x() - 0.25) < 0.002);
     }
 
     void removeBackgroundExportsAlpha()

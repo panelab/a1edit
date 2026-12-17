@@ -81,13 +81,37 @@ QImage cutNext(const QImage &picture, const QImage &previousPicture, const QImag
 // picture's own edges and specks are dropped.
 QImage difference(const QImage &picture, const QImage &plate, double threshold, double softness);
 
+// Edge detail at full size: structures thinner than the working size can
+// hold (hair, wires, three-pixel strands) and the gaps between them. Each
+// pixel of `picture` (the frame at up to kDetailSize) within `reach` cut
+// pixels of the cut's edge is judged on its own, by the color models when
+// `plate` is null, else by its difference from the plate (threshold and
+// softness as difference()'s). What it adds must join the cut's subject,
+// and what it takes away the cut's backdrop, so nothing far from the edge
+// changes. Returns 255 where it adds, 0 where it takes away and 128
+// elsewhere: the box round the changes, its place in the picture in its
+// "detail" text ("x,y,width,height"); a 1 x 1 picture when nothing changes.
+constexpr int kDetailSize = 1920;
+QImage detail(const QImage &picture, const QImage &cut, const Models &models, const QImage &plate = {}, double threshold = 0.12,
+              double softness = 0.08, int reach = 15);
+// The cut at the detail's size as detail() sees it (smooth scaling, then
+// 0/255 at half), and `matte` with a detail's changes applied.
+QImage detailBase(const QImage &cut, QSize size);
+QImage withDetail(const QImage &matte, const QImage &detail);
+// Color models fitted from a picture and its cut: the subject's colors and
+// the backdrop's near it.
+Models fitModels(const QImage &picture, const QImage &cut);
+
 // Guided filter edge refine (He, Sun and Tang): the matte follows the
 // guide picture's edges, so hair and soft edges keep their detail.
 // `radius` in matte pixels, `epsilon` the smoothing (about 1e-4 to 1e-1).
-QImage guided(const QImage &guide, const QImage &matte, int radius, double epsilon);
+// Only the matte's edges are worked (the rest comes back as it is, as
+// the filter would give it); `everywhere` works every pixel (the tests).
+QImage guided(const QImage &guide, const QImage &matte, int radius, double epsilon, bool everywhere = false);
 // Matte controls, in matte pixels: shift edge grows (positive) or shrinks
 // the matte; choke 0..1 hardens the soft edge inward; feather blurs it.
-QImage adjust(const QImage &matte, double shift, double choke, double feather);
+// Like guided(), only the edges are worked unless `everywhere`.
+QImage adjust(const QImage &matte, double shift, double choke, double feather, bool everywhere = false);
 // Temporal smoothing: a weighted average of neighboring frames' mattes
 // (any null ones are skipped), so the edge does not flicker.
 QImage blend(const QVector<QImage> &mattes, const QVector<double> &weights);
