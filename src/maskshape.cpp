@@ -253,34 +253,45 @@ void blur(QImage &image, double radius, QRect area)
     // One detach, then raw rows: scanLine() per pixel was most of the time.
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
+    // Keep the horizontal result separate so both passes stream along
+    // rows. Each vertical worker owns adjacent columns and their sums.
+    const int diameter = 2 * r + 1;
+    QByteArray scratch(qsizetype(w) * h, Qt::Uninitialized);
+    auto *temp = reinterpret_cast<uchar *>(scratch.data());
     for (int pass = 0; pass < 3; ++pass) {
         parallelFor(h, qint64(w) * h, [&](int first, int last) {
-            std::vector<int> line(static_cast<size_t>(w));
             for (int y = first; y < last; ++y) {
-                uchar *row = bits + (top + y) * stride + left;
-                for (int x = 0; x < w; ++x)
-                    line[size_t(x)] = row[x];
-                int sum = 0;
-                for (int x = -r; x <= r; ++x)
-                    sum += line[size_t(std::clamp(x, 0, w - 1))];
+                const uchar *row = bits + (top + y) * stride + left;
+                uchar *out = temp + qsizetype(y) * w;
+                int sum = (r + 1) * row[0];
+                for (int x = 1; x <= r; ++x)
+                    sum += row[std::min(x, w - 1)];
                 for (int x = 0; x < w; ++x) {
-                    row[x] = uchar(sum / (2 * r + 1));
-                    sum += line[size_t(std::min(x + r + 1, w - 1))] - line[size_t(std::max(x - r, 0))];
+                    out[x] = uchar(sum / diameter);
+                    sum += row[std::min(x + r + 1, w - 1)] - row[std::max(x - r, 0)];
                 }
             }
         });
-        parallelFor(w, qint64(w) * h, [&](int first, int last) {
-            std::vector<int> line(static_cast<size_t>(h));
-            for (int x = first; x < last; ++x) {
-                uchar *column = bits + top * stride + left + x;
-                for (int y = 0; y < h; ++y)
-                    line[size_t(y)] = column[y * stride];
-                int sum = 0;
-                for (int y = -r; y <= r; ++y)
-                    sum += line[size_t(std::clamp(y, 0, h - 1))];
+        constexpr int tile = 128;
+        parallelFor((w + tile - 1) / tile, qint64(w) * h, [&](int first, int last) {
+            for (int block = first; block < last; ++block) {
+                const int x = block * tile, count = std::min(tile, w - x);
+                int sums[tile];
+                for (int i = 0; i < count; ++i)
+                    sums[i] = (r + 1) * temp[x + i];
+                for (int y = 1; y <= r; ++y) {
+                    const uchar *row = temp + qsizetype(std::min(y, h - 1)) * w + x;
+                    for (int i = 0; i < count; ++i)
+                        sums[i] += row[i];
+                }
                 for (int y = 0; y < h; ++y) {
-                    column[y * stride] = uchar(sum / (2 * r + 1));
-                    sum += line[size_t(std::min(y + r + 1, h - 1))] - line[size_t(std::max(y - r, 0))];
+                    const uchar *enter = temp + qsizetype(std::min(y + r + 1, h - 1)) * w + x;
+                    const uchar *leave = temp + qsizetype(std::max(y - r, 0)) * w + x;
+                    uchar *out = bits + (top + y) * stride + left + x;
+                    for (int i = 0; i < count; ++i) {
+                        out[i] = uchar(sums[i] / diameter);
+                        sums[i] += enter[i] - leave[i];
+                    }
                 }
             }
         });

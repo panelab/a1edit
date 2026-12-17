@@ -1,6 +1,6 @@
 [
  {
-  "eval": "Ui.showPanel('effectControls'); program.seek(30); true"
+  "eval": "Ui.showPanel('project'); Ui.showPanel('effectControls'); program.seek(30); true"
  },
  {
   "wait": 300

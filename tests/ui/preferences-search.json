@@ -3,6 +3,7 @@
  {"eval": "preferencesDialog.open(); true"},
  {"wait": 500},
  {"check": "preferencesDialog.activeFocusItem && preferencesDialog.activeFocusItem.objectName === 'preferencesSearch'", "note": "Preferences opens with the search field focused"},
+ {"check": "preferencesDialog.pageTexts.length === 0", "note": "opening without searching skips the page walk"},
  {"key": "W"}, {"key": "A"}, {"key": "V"}, {"key": "E"},
  {"wait": 300},
  {"check": "preferencesDialog.query.toLowerCase() === 'wave' && preferencesDialog.shownCategories.length >= 1 && preferencesDialog.shownCategories.length < preferencesDialog.categories.length", "note": "typing narrows the categories to the pages that mention it"},
@@ -10,6 +11,8 @@
  {"eval": "preferencesDialog.query = 'zzqqxx'; true"},
  {"wait": 200},
  {"check": "preferencesDialog.shownCategories.length === 0", "note": "nothing matching shows no categories"},
- {"eval": "preferencesDialog.query = ''; preferencesDialog.close(); true"},
+ {"eval": "const field = preferencesDialog.activeFocusItem; Array.from(field.children).find(c => c.objectName === 'clearSearch').clicked(); true"},
+ {"check": "preferencesDialog.query === '' && preferencesDialog.shownCategories.length === preferencesDialog.categories.length && preferencesDialog.activeFocusItem.objectName === 'preferencesSearch'", "note": "clear restores all categories and keeps keyboard focus"},
+ {"eval": "preferencesDialog.close(); true"},
  {"quit": 0}
 ]

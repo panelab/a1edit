@@ -630,6 +630,7 @@ struct TimelineState {
     // Navigation and snapping
     qint64 snap(qint64 frame, qint64 threshold, const QSet<int> &exclude, qint64 playhead, bool *snapped = nullptr) const;
     qint64 nextEdit(qint64 frame) const;
+    qint64 editOnTracks(qint64 frame, bool forward, const QVector<char> &targeted) const;
     // The cut on `track` nearest `frame`, with the clips ending and starting
     // there (the last such in clip order, as a scan finds); false when the
     // track is empty.

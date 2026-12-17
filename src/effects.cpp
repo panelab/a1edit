@@ -375,32 +375,29 @@ void Param::sampleSpan(const double *times, int count, double *outValues, double
 
 void Param::setKey(double time, double v, int interpolation)
 {
-    for (Keyframe &key : keys)
-        if (std::abs(key.time - time) < 0.5) {
+    // Keys are stored in time order. Tracking and recording normally
+    // append, so avoid searching and sorting the whole curve on each sample.
+    qsizetype i = keys.size();
+    if (i && time - keys.constLast().time < 0.5) {
+        const auto first = std::partition_point(keys.cbegin(), keys.cend(),
+            [time](const Keyframe &k) { return time - k.time >= 0.5; });
+        i = first - keys.cbegin();
+        if (first != keys.cend() && std::abs(first->time - time) < 0.5) {
+            Keyframe &key = keys[i];
             key.value = v;
             if (interpolation >= 0)
                 key.interpolation = interpolation;
             return;
         }
-    // A new key takes the interpolation of the key before it, so a run of
-    // eased keys stays eased; a dragged Bezier becomes a plain one.
-    int inherited = 0, spatial = 0;
-    for (const Keyframe &key : keys)
-        if (key.time < time) {
-            inherited = key.interpolation;
-            spatial = key.spatial;
-        }
+    }
+    const int inherited = i ? keys.at(i - 1).interpolation : 0;
     Keyframe key{time, v, interpolation >= 0 ? interpolation : inherited};
-    key.spatial = spatial;
-    keys.append(key);
-    std::sort(keys.begin(), keys.end(), [](const Keyframe &a, const Keyframe &b) { return a.time < b.time; });
-    // A new Bezier key gets handles along the path through its neighbours.
-    if (spatial == 3)
-        for (int i = 0; i < keys.size(); ++i)
-            if (keys[i].time == time) {
-                keys[i].spatialOut = autoSpatialOut(i);
-                keys[i].spatialIn = -keys[i].spatialOut;
-            }
+    key.spatial = i ? keys.at(i - 1).spatial : 0;
+    keys.insert(i, key);
+    if (key.spatial == 3) {
+        keys[i].spatialOut = autoSpatialOut(i);
+        keys[i].spatialIn = -keys[i].spatialOut;
+    }
 }
 
 bool Param::moveKey(double from, double to, double v)
@@ -423,8 +420,9 @@ bool Param::moveKey(double from, double to, double v)
         key.rove = false;
     key.time = to;
     key.value = v;
-    keys.append(key);
-    std::sort(keys.begin(), keys.end(), [](const Keyframe &a, const Keyframe &b) { return a.time < b.time; });
+    const auto at = std::lower_bound(keys.cbegin(), keys.cend(), to,
+        [](const Keyframe &k, double time) { return k.time < time; });
+    keys.insert(at - keys.cbegin(), key);
     return true;
 }
 

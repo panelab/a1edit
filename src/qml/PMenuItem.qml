@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // A menu row. Give it `command` to take label, shortcut and enabled state
 // from the command registry, or plain `text` and onTriggered.
 MenuItem {
-    id: item
+    id: menuEntry
     property string command
     // A dot instead of a check, for the one-of-many rows (the open sequence
     // in a mixer's menu, a radio group).
@@ -25,14 +25,14 @@ MenuItem {
     // Right-click a command's row to give it a shortcut: the Keyboard
     // Shortcuts editor opens on it. Ignore release of the opening right-click (#92).
     TapHandler {
-        enabled: item.command !== ""
+        enabled: menuEntry.command !== ""
         acceptedButtons: Qt.RightButton
         onTapped: {
-            if (item.menu && item.menu.openedAt && (Date.now() - item.menu.openedAt) < 200)
+            if (menuEntry.menu && menuEntry.menu.openedAt && (Date.now() - menuEntry.menu.openedAt) < 200)
                 return
-            if (item.menu)
-                item.menu.dismiss()
-            Ui.bindCommandRequested(item.command)
+            if (menuEntry.menu)
+                menuEntry.menu.dismiss()
+            Ui.bindCommandRequested(menuEntry.command)
         }
     }
     implicitHeight: Style.menuRow
@@ -50,74 +50,81 @@ MenuItem {
     readonly property bool checkColumn: menu && menu.hasChecks !== undefined ? menu.hasChecks : checkable && checked
     readonly property bool arrowColumn: menu && menu.hasSubmenus !== undefined ? menu.hasSubmenus : subMenu !== null
     readonly property real labelX: checkColumn ? 28 : edge
-    // The row layout's own width (its two texts and the gap between them),
-    // added up here: the layout updates its implicit width only when it is
-    // polished, just before a frame, so a closed menu's rows read stale
-    // widths when it opens and the menu measured them again for each one.
-    // Each text rounded up to whole pixels, as the layout sizes them.
-    implicitWidth: Math.ceil(labelText.implicitWidth) + (shortcutText.text !== "" ? rowSpacing + Math.ceil(shortcutText.implicitWidth) : 0)
-                   + (arrowColumn && !shortcut ? 18 : 0) + trail
+    implicitWidth: visuals.implicitWidth + (arrowColumn && !shortcut ? 18 : 0) + trail
     readonly property real rowSpacing: 24
     // The menu measures its rows again while it's open.
-    function remeasure() { if (menu && menu.opened && menu.rowChanged) menu.rowChanged(item) }
+    function remeasure() { if (menu && menu.opened && menu.rowChanged) menu.rowChanged(menuEntry) }
     onImplicitWidthChanged: remeasure()
     onVisibleChanged: remeasure()
     onCheckedChanged: remeasure()
     onIconNameChanged: remeasure()
-    // The font comes from the PMenu (Style.font at Style.body); setting it
-    // again on every row relaid each row's texts at creation.
-    arrow: Icon {
-        // Its glyph sits 4 px inside the icon, so its tip is `trail` from
-        // the highlight's right.
-        x: item.width - width - item.trail + 4
-        anchors.verticalCenter: parent.verticalCenter
-        visible: item.subMenu
-        name: "chevronRight"
-        size: 12
-        color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.menuSecondary
-    }
-    indicator: Icon {
-        x: 9
-        anchors.verticalCenter: parent.verticalCenter
-        visible: item.checkable && item.checked
-        name: item.bullet ? "dot" : "check"
-        size: item.bullet ? 16 : 13
-        color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.strong
-    }
-    Icon {
-        visible: item.iconName !== ""
-        x: item.labelX
-        anchors.verticalCenter: parent.verticalCenter
-        name: item.iconName
-        size: 15
-        color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.text
-    }
-    contentItem: RowLayout {
-        spacing: item.rowSpacing
-        Text {
-            id: labelText
-            Layout.fillWidth: true
-            leftPadding: item.labelX + (item.iconName !== "" ? 22 : 0)
-            text: item.text
-            font: item.font
-            color: !item.enabled ? Style.menuDisabled : item.highlighted ? "white" : Style.strong
-            elide: Text.ElideRight
-            renderType: Text.NativeRendering
-        }
-        // Only rows with a shortcut give it room, so a narrow menu keeps
-        // its labels whole.
-        Text {
-            id: shortcutText
-            visible: text !== ""
-            rightPadding: item.trail + (item.arrowColumn ? 18 : 0)
-            text: item.shortcut
-            font: item.font
-            color: !item.enabled ? Style.menuDisabled : item.highlighted ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
-            renderType: Text.NativeRendering
+    // Search and shortcuts can inspect a closed menu without constructing
+    // its icons and text layouts. PMenu sets measured before the first
+    // opening, then keeps the same visuals for subsequent openings.
+    arrow: null
+    indicator: null
+    contentItem: Loader {
+        id: visuals
+        active: menuEntry.menu ? menuEntry.menu.measured !== false : menuEntry.visible && menuEntry.Window.window !== null
+        sourceComponent: Item {
+            // RowLayout updates its width at polish time, after menu measurement.
+            implicitWidth: Math.ceil(labelText.implicitWidth) + (shortcutText.text !== ""
+                           ? menuEntry.rowSpacing + Math.ceil(shortcutText.implicitWidth) : 0)
+            Icon {
+                // Its glyph sits 4 px inside the icon, so its tip is `trail` from
+                // the highlight's right.
+                x: menuEntry.width - width - menuEntry.trail + 4
+                anchors.verticalCenter: parent.verticalCenter
+                visible: menuEntry.subMenu
+                name: "chevronRight"
+                size: 12
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.menuSecondary
+            }
+            Icon {
+                x: 9
+                anchors.verticalCenter: parent.verticalCenter
+                visible: menuEntry.checkable && menuEntry.checked
+                name: menuEntry.bullet ? "dot" : "check"
+                size: menuEntry.bullet ? 16 : 13
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.strong
+            }
+            Icon {
+                visible: menuEntry.iconName !== ""
+                x: menuEntry.labelX
+                anchors.verticalCenter: parent.verticalCenter
+                name: menuEntry.iconName
+                size: 15
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.text
+            }
+            RowLayout {
+                anchors.fill: parent
+                spacing: menuEntry.rowSpacing
+                Text {
+                    id: labelText
+                    Layout.fillWidth: true
+                    leftPadding: menuEntry.labelX + (menuEntry.iconName !== "" ? 22 : 0)
+                    text: menuEntry.text
+                    font: menuEntry.font
+                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.strong
+                    elide: Text.ElideRight
+                    renderType: Text.NativeRendering
+                }
+                // Only rows with a shortcut give it room, so a narrow menu keeps
+                // its labels whole.
+                Text {
+                    id: shortcutText
+                    visible: text !== ""
+                    rightPadding: menuEntry.trail + (menuEntry.arrowColumn ? 18 : 0)
+                    text: menuEntry.shortcut
+                    font: menuEntry.font
+                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
+                    renderType: Text.NativeRendering
+                }
+            }
         }
     }
     background: Rectangle {
-        color: item.highlighted && item.enabled ? Style.accent : "transparent"
+        color: menuEntry.highlighted && menuEntry.enabled ? Style.accent : "transparent"
         radius: Style.menuRowRadius
     }
 }

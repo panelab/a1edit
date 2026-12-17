@@ -1,0 +1,8 @@
+[
+ { "eval": "const id = timeline.topVideoClipAt(30); const index = timeline.clip(id).effects.find(e => e.type === 'opacity').index; timeline.setAnimated(id, index, 'opacity', true, 0); timeline.setParam(id, index, 'opacity', 20, 60); const b = Ui.transitionClipboard = { id, index }; b.param = c => c.effects[index].params.find(p => p.key === 'opacity'); b.start = Ui.shareClip(id, 0, null); b.mid = Ui.shareClip(id, 30, b.start); true" },
+ { "check": "(() => { const b = Ui.transitionClipboard; return b.param(b.start).keys === b.param(b.mid).keys && b.param(b.start).value !== b.param(b.mid).value && b.param(b.mid).value === b.param(timeline.clip(b.id, 30)).value })()", "note": "scrubbing reuses the key list while evaluating the new value" },
+ { "eval": "const b = Ui.transitionClipboard; timeline.beginGesture(); timeline.setParam(b.id, b.index, 'opacity', 50, 60); timeline.endGesture(); b.edited = Ui.shareClip(b.id, 0, b.mid); true" },
+ { "check": "(() => { const b = Ui.transitionClipboard; return b.param(b.edited).keys !== b.param(b.mid).keys && b.param(b.edited).keys[1].value === 50 && b.param(b.mid).keys[1].value === 20 })()", "note": "an edit updates the lane without mutating the previous snapshot" },
+ { "eval": "timeline.undo(); const b = Ui.transitionClipboard; b.restored = Ui.shareClip(b.id, 60, b.edited); true" },
+ { "check": "(() => { const b = Ui.transitionClipboard; return b.param(b.restored).value === 20 && b.param(b.restored).keys[1].value === 20 })()", "note": "undo restores the correct key and current value" }
+]

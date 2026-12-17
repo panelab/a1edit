@@ -261,7 +261,7 @@ void Player::setScene(const SequenceSet &scene)
     const TimelineState *root = scene.find(scene.root);
     if (!root)
         return;
-    const qint64 oldDuration = m_state.duration();
+    const qint64 oldDuration = m_duration;
     const bool meterWidth = Compositor::mixChannels(root->settings) != Compositor::mixChannels(m_state.settings);
     const bool format = root->fpsNum != m_state.fpsNum || root->fpsDen != m_state.fpsDen
                         || root->width != m_state.width || root->height != m_state.height;
@@ -270,6 +270,10 @@ void Player::setScene(const SequenceSet &scene)
     const bool audioClock = root->sampleRate() != m_state.sampleRate() || root->fpsNum != m_state.fpsNum
                             || root->fpsDen != m_state.fpsDen;
     m_scene = scene;
+    // Compute the bound once, outside the render lock. Marker and track
+    // edits that share the clip array keep the same duration.
+    if (!m_state.clips.isSharedWith(root->clips))
+        m_duration = root->duration();
     m_state = *root;
     {
         std::lock_guard lock(m_mutex);
@@ -336,7 +340,7 @@ void Player::setScene(const SequenceSet &scene)
             m_ahead.clear();
         }
     }
-    if (format || oldDuration != m_state.duration())
+    if (format || oldDuration != m_duration)
         emit durationChanged();
     if (meterWidth) {
         m_trackLevelsStale = true;
@@ -344,8 +348,8 @@ void Player::setScene(const SequenceSet &scene)
     }
     // Running on (or Program Monitor allowPastEnd, #67), the playhead stays where
     // it is instead of being pulled back to the end of the last clip.
-    if (!m_runOn && !m_allowPastEnd && m_position > m_state.duration())
-        seek(m_state.duration());
+    if (!m_runOn && !m_allowPastEnd && m_position > m_duration)
+        seek(m_duration);
     if (m_playing && m_feed && m_audioLive) {
         armLoop();
         if (audioClock)
@@ -408,7 +412,7 @@ bool Player::saveFrameLater(const QString &path)
     // Render, flatten and PNG-encode on a worker; frameSaved(ok, path).
     QPointer<Player> self(this);
     QThreadPool::globalInstance()->start([self, path, options = m_options, scene = m_scene,
-                                          frame = qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)),
+                                          frame = qMin(m_position, qMax<qint64>(0, m_duration - 1)),
                                           size = QSize(m_state.width, m_state.height)] {
         QDir().mkpath(QFileInfo(path).absolutePath());
         Compositor compositor(options);
@@ -425,7 +429,7 @@ bool Player::saveFrame(const QString &path)
 {
     QDir().mkpath(QFileInfo(path).absolutePath());
     Compositor compositor(m_options);
-    const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)), 1.0);
+    const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_duration - 1)), 1.0);
     return Compositor::flatten(layers, QSize(m_state.width, m_state.height)).save(path);
 }
 
@@ -435,7 +439,7 @@ bool Player::copyFrameToClipboard()
     if (!clip)
         return false;
     Compositor compositor(m_options);
-    const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_state.duration() - 1)), 1.0);
+    const FrameLayers layers = compositor.layers(m_scene, qMin(m_position, qMax<qint64>(0, m_duration - 1)), 1.0);
     const QImage img = Compositor::flatten(layers, QSize(m_state.width, m_state.height));
     if (img.isNull())
         return false;
@@ -755,7 +759,7 @@ double Player::previewScale() const
 
 qint64 Player::lastFrame() const
 {
-    return qMax<qint64>(0, m_state.duration() - 1);
+    return qMax<qint64>(0, m_duration - 1);
 }
 
 void Player::requestRender(qint64 frame)
@@ -767,7 +771,7 @@ void Player::requestRender(qint64 frame)
         m_wantScale = previewScale();
         m_wantPending = true;
         m_prefetch = m_playing && m_rate == 1;
-        m_prefetchLimit = m_stopAt >= 0 ? m_stopAt : m_state.duration();
+        m_prefetchLimit = m_stopAt >= 0 ? m_stopAt : m_duration;
     }
     m_wake.notify_all();
 }
@@ -987,14 +991,17 @@ void Player::renderLoop()
     }
 }
 
+qint64 Player::boundedPosition(qint64 frame) const
+{
+    // The Program Monitor and run-on recording allow an hour of empty tail.
+    const qint64 tail = (m_runOn || m_allowPastEnd) ? qMax<qint64>(300, qRound64(m_state.fps() * 3600.0)) : 0;
+    return qBound<qint64>(0, frame, m_duration + tail);
+}
+
 void Player::seek(qint64 frame)
 {
     m_previewFrame = -1;
-    // Running on or Program Monitor (#67), the playhead can go past the sequence end
-    // (capped safely at +1 hour past duration so empty timeline tail stays editable).
-    const qint64 pastLimit = m_state.duration() + qMax<qint64>(300, qRound64(m_state.fps() * 3600.0));
-    frame = (m_runOn || m_allowPastEnd) ? qBound<qint64>(0, frame, pastLimit)
-                                        : qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
+    frame = boundedPosition(frame);
     if (m_playing) {
         m_position = frame;
         startPlayback();
@@ -1042,7 +1049,7 @@ void Player::play()
 {
     // Running on (a take recording) plays an empty sequence too: the Voice
     // tab's first line starts on nothing.
-    if (m_state.duration() <= 0 && !m_runOn)
+    if (m_duration <= 0 && !m_runOn)
         return;
     if (m_playing && m_rate == 1)
         return;
@@ -1058,11 +1065,11 @@ void Player::play()
 
 void Player::playRange(qint64 from, qint64 to)
 {
-    if (to <= from || m_state.duration() <= 0)
+    if (to <= from || m_duration <= 0)
         return;
     m_position = qBound<qint64>(0, from, lastFrame());
     m_loopFrom = m_position;
-    m_stopAt = qMin(to, m_state.duration());
+    m_stopAt = qMin(to, m_duration);
     m_rate = 1;
     startPlayback();
 }
@@ -1158,7 +1165,7 @@ void Player::shuttle(int direction)
         pause();
         return;
     }
-    if (m_state.duration() <= 0)
+    if (m_duration <= 0)
         return;
     if (!m_playing || (direction > 0) != (m_rate > 0))
         m_rate = direction > 0 ? 1 : -1;
@@ -1172,7 +1179,7 @@ void Player::shuttle(int direction)
 
 void Player::playAtSpeed(double speed)
 {
-    if (m_state.duration() <= 0 || !std::isfinite(speed))
+    if (m_duration <= 0 || !std::isfinite(speed))
         return;
     speed = qBound(0.1, speed, 4.0);
     m_stopAt = -1;
@@ -1188,7 +1195,7 @@ void Player::shuttleSlow(int direction)
         pause();
         return;
     }
-    if (m_state.duration() <= 0)
+    if (m_duration <= 0)
         return;
     const double sign = direction > 0 ? 1 : -1;
     const double speed = std::abs(m_rate);
@@ -1323,7 +1330,7 @@ void Player::advance()
     qint64 frame = m_playFrom + qint64(std::floor(elapsed * m_state.fps() * m_rate));
 
     // Running on (a recording) never reaches an end by itself.
-    const qint64 end = m_stopAt >= 0 ? m_stopAt : m_runOn && m_rate > 0 ? std::numeric_limits<qint64>::max() : m_state.duration();
+    const qint64 end = m_stopAt >= 0 ? m_stopAt : m_runOn && m_rate > 0 ? std::numeric_limits<qint64>::max() : m_duration;
     bool finished = false;
     const qint64 loopFrom = m_stopAt >= 0 ? qMin(m_loopFrom, m_stopAt) : 0;
     if (frame >= end && looping() && m_audioLive && m_rate == 1 && end > loopFrom) {
@@ -1489,6 +1496,11 @@ void Player::setAudioError(const QString &error)
 
 void Player::scrub(qint64 frame)
 {
+    // Pointer motion within one frame (or against a bound) needs neither
+    // a fresh draft nor another idle timer. A trim preview still has to
+    // return to the playhead, even at the same position.
+    if (!m_playing && m_previewFrame < 0 && boundedPosition(frame) == m_position)
+        return;
     const qint64 before = m_position;
     if (!m_playing) {
         std::lock_guard lock(m_mutex);
@@ -1524,12 +1536,15 @@ void Player::preview(qint64 frame)
 {
     if (m_playing)
         pause();
+    frame = qBound<qint64>(0, frame, m_duration);
+    if (frame == m_previewFrame)
+        return;
     {
         std::lock_guard lock(m_mutex);
         m_draft = true;
     }
     m_draftIdle.start();
-    m_previewFrame = qBound<qint64>(0, frame, qMax<qint64>(0, m_state.duration()));
+    m_previewFrame = frame;
     requestRender();
 }
 
@@ -1720,7 +1735,7 @@ void Player::armLoop()
 {
     if (!m_feed)
         return;
-    const qint64 end = m_stopAt >= 0 ? m_stopAt : m_state.duration();
+    const qint64 end = m_stopAt >= 0 ? m_stopAt : m_duration;
     const qint64 from = m_stopAt >= 0 ? qMin(m_loopFrom, m_stopAt) : 0;
     if (looping() && m_rate == 1 && end > from)
         m_feed->setLoop(m_state.framesToSamples(from), m_state.framesToSamples(end));

@@ -23,12 +23,12 @@
 #include <memory>
 #include <optional>
 #include <variant>
-#if QT_CONFIG(vulkan)
-#include <QVulkanInstance>
 #include <QOffscreenSurface>
-#if __has_include(<vulkan/vulkan.h>)
+// Qt may support Vulkan even when the SDK headers aren't installed.
+#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && __has_include(<vulkan/vulkan.h>)
+#define A1EDIT_EXPORT_VULKAN 1
+#include <QVulkanInstance>
 #include <QVulkanFunctions>
-#endif
 #endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -1450,14 +1450,8 @@ void Exporter::range(const TimelineState &state, bool useInOut, const QVariantMa
 
 namespace {
 
-#if QT_CONFIG(vulkan) && QT_CONFIG(opengl) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
+#if QT_CONFIG(opengl) && !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
 #define A1EDIT_GLES_FALLBACK 1
-#endif
-// Vulkan for exports: everywhere but macOS on Linux; on Windows only where
-// the Vulkan headers were there at build time (QVulkanInstance is declared
-// only then), for the GPUs that hang on Direct3D 11.
-#if QT_CONFIG(vulkan) && !defined(Q_OS_MACOS) && (!defined(Q_OS_WIN) || __has_include(<vulkan/vulkan.h>))
-#define A1EDIT_EXPORT_VULKAN 1
 #endif
 
 // An offscreen GPU device that renders a frame with GpuRenderer and reads it
@@ -1505,7 +1499,6 @@ public:
         if (m_instance->create()) {
             QRhiVulkanInitParams params;
             params.inst = m_instance.get();
-#if __has_include(<vulkan/vulkan.h>)
             // A discrete GPU before an integrated one, and either before
             // lavapipe: Qt takes the first device the loader lists.
             QRhiVulkanNativeHandles handles;
@@ -1533,7 +1526,6 @@ public:
             }
             if (picked)
                 m_rhi.reset(QRhi::create(QRhi::Vulkan, &params, flags, &handles));
-#endif
             if (!m_rhi)
                 m_rhi.reset(QRhi::create(QRhi::Vulkan, &params, flags));
         } else {
@@ -4035,18 +4027,25 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             // decoding and drawing overlap instead of taking turns (#107).
             // Still one frame at a time through the compositor, in order.
             std::optional<FrameLayers> ahead;
+            // Higher output rates and slow motion can request one sequence
+            // picture several times. Output timecode changes on each copy.
+            const bool repeatable = !(settings.effects && settings.timecodeOverlay && settings.timecodeSource == "output");
             for (qint64 index = 0; index < renderFrames; ++index) {
                 reported = p0 + (p1 - p0) * double(index) / renderFrames;
                 if (!progress(reported))
                     return abort(tr("Export canceled."));
                 const qint64 frame = frameAt(index);
+                qint64 next = index + 1;
+                if (repeatable)
+                    while (next < renderFrames && next - index < 256 && frameAt(next) == frame)
+                        ++next;
                 FrameLayers layers = ahead ? std::move(*ahead) : layersAt(index);
                 ahead.reset();
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
                 bool drawn = false;
                 if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear, nv12)) {
-                    if (index + 1 < renderFrames)
-                        ahead = layersAt(index + 1);
+                    if (next < renderFrames)
+                        ahead = layersAt(next);
                     drawn = gpu->collect(&rgba, keepWaiting);
                 }
                 if (!drawn) {
@@ -4149,28 +4148,30 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                         }
                     }
                 }
-                if (ffmpeg.state() != QProcess::Running)
-                    return stopped();
-                if (nv12) {
-                    const qsizetype nv12Bytes = qsizetype(rendered.width()) * rendered.height() * 3 / 2;
-                    // A frame the CPU drew is converted into a reused buffer, as the GPU would have.
-                    if (!drawn) {
-                        if (nv12Buf.size() != nv12Bytes)
-                            nv12Buf.resize(nv12Bytes);
-                        rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(nv12Buf.data()));
-                        ffmpeg.write(nv12Buf.constData(), nv12Bytes);
-                    } else {
-                        ffmpeg.write(rgba.constData(), nv12Bytes);
-                    }
-                } else {
-                    ffmpeg.write(rgba.constData(), qint64(rendered.width()) * rendered.height() * bytesPerPixel);
+                const qsizetype pixels = qsizetype(rendered.width()) * rendered.height();
+                if (nv12 && !drawn) {
+                    nv12Buf.resize(pixels * 3 / 2);
+                    rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(nv12Buf.data()));
                 }
-                // Up to 64 MB of frames queue up while ffmpeg encodes.
-                const Fed fed = feed(64 * 1024 * 1024);
-                if (fed == Fed::Canceled)
-                    return abort(tr("Export canceled."));
-                if (fed == Fed::Stopped)
-                    return stopped();
+                const QByteArray &picture = nv12 && !drawn ? nv12Buf : rgba;
+                const qsizetype bytes = nv12 ? pixels * 3 / 2 : pixels * bytesPerPixel;
+                // Keep cancellation, progress and encoder backpressure per
+                // output frame even when the rendered buffer is reused.
+                for (;;) {
+                    if (ffmpeg.state() != QProcess::Running || ffmpeg.write(picture.constData(), bytes) != bytes)
+                        return stopped();
+                    const Fed fed = feed(64 * 1024 * 1024);
+                    if (fed == Fed::Canceled)
+                        return abort(tr("Export canceled."));
+                    if (fed == Fed::Stopped)
+                        return stopped();
+                    if (index + 1 == next)
+                        break;
+                    ++index;
+                    reported = p0 + (p1 - p0) * double(index) / renderFrames;
+                    if (!progress(reported))
+                        return abort(tr("Export canceled."));
+                }
             }
             const Fed fed = feed(0);
             if (fed == Fed::Canceled)
@@ -4826,13 +4827,24 @@ bool Exporter::exportPreset(const QString &name, const QString &path) const
     return copyOver(source, path);
 }
 
+void Exporter::cancelPreview()
+{
+    m_previewLatest->store(++m_previewSerial);
+    if (m_previewPool)
+        m_previewPool->clear();
+}
+
 void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
 {
+    cancelPreview();
     const SequenceSet scene = m_scene;
     const TimelineState *state = scene.find(scene.root);
-    if (!state || state->duration() <= 0)
+    const qint64 duration = state ? state->duration() : 0;
+    if (duration <= 0) {
+        emit previewFailed();
         return;
-    frame = qBound<qint64>(0, frame, state->duration() - 1);
+    }
+    frame = qBound<qint64>(0, frame, duration - 1);
     // Only what shapes the picture; a preview needs no sound or sidecars.
     Settings s = Settings::fromMap(map);
     s.captions = "keep";
@@ -4853,8 +4865,7 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
             *v = *v * 960 / w;
     }
     s.outputNameHint = map.value("outputPath").toString();
-    const int serial = ++m_previewSerial;
-    m_previewLatest->store(serial);
+    const int serial = m_previewSerial;
     const RenderOptions options = m_options;
     QPointer<Exporter> self(this);
     // One preview worker of its own: settings tweaks queue behind the render
@@ -4865,7 +4876,6 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
         m_previewPool = new QThreadPool;
         m_previewPool->setMaxThreadCount(1);
     }
-    m_previewPool->clear();
     const std::shared_ptr<std::atomic<int>> latest = m_previewLatest;
     m_previewPool->start([self, scene, frame, s, serial, options, latest] {
         const auto current = [latest, serial] { return latest->load() == serial; };
@@ -4881,8 +4891,13 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
                 QDir(folder + "/" + old).removeRecursively();
         QString error;
         if (!run(scene, frame, frame + 1, folder + "/" + name + ".png", "png", [current](double) { return current(); }, &error, false,
-                 options, nullptr, s))
+                 options, nullptr, s)) {
+            QMetaObject::invokeMethod(qApp, [self, serial] {
+                if (self && serial == self->m_previewSerial)
+                    emit self->previewFailed();
+            }, Qt::QueuedConnection);
             return;
+        }
         const QString file = folder + "/" + name + "/" + name + "_00001.png";
         QMetaObject::invokeMethod(qApp, [self, file, serial] {
             if (self && serial == self->m_previewSerial)

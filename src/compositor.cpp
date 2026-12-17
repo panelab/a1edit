@@ -2426,6 +2426,37 @@ int Compositor::effectBadges(const QString &type)
     return (accelerated ? BadgeAccelerated : 0) | (float32 ? Badge32 : 0) | (grade ? BadgeYuv : 0);
 }
 
+Compositor::VideoPlan Compositor::videoPlan(const TimelineState &state, int sequenceId)
+{
+    if (m_videoPlans.size() >= 32 && !m_videoPlans.contains(sequenceId))
+        m_videoPlans.clear();
+    VideoPlan &plan = m_videoPlans[sequenceId];
+    if (plan.clips.isSharedWith(state.clips) && plan.tracks.isSharedWith(state.tracks))
+        return plan;
+    plan.clips = state.clips;
+    plan.tracks = state.tracks;
+    plan.rows.clear();
+    plan.rows.resize(state.tracks.size());
+    for (int i = 0; i < state.clips.size(); ++i) {
+        const Clip &clip = state.clips[i];
+        if (!state.validTrack(clip.track) || !state.tracks[clip.track].video)
+            continue;
+        const ClipSpan span = clipSpan(state, clip);
+        plan.rows[clip.track].append({i, span.from, span.to, span.to, span.from});
+    }
+    for (auto &row : plan.rows) {
+        // Match clipsOnTrack's order, including equal starts.
+        std::sort(row.begin(), row.end(), [&](const auto &a, const auto &b) {
+            return state.clips[a.index].start < state.clips[b.index].start;
+        });
+        for (int i = 1; i < row.size(); ++i)
+            row[i].latestEnd = qMax(row[i].to, row[i - 1].latestEnd);
+        for (int i = int(row.size()) - 2; i >= 0; --i)
+            row[i].earliestStart = qMin(row[i].from, row[i + 1].earliestStart);
+    }
+    return plan;
+}
+
 void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, double scale, int depth, FrameLayers *out,
                        int onlyTrack, bool matteSource)
 {
@@ -2463,13 +2494,23 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
     };
     // A track serving as a matte at this frame doesn't show itself, as in
     // Premiere since 2022.
+    // Hold a shared snapshot: nested builds can insert or evict plans.
+    const VideoPlan plan = videoPlan(*state, sequenceId);
+    auto firstPossible = [frame](const auto &row) {
+        return std::upper_bound(row.cbegin(), row.cend(), frame,
+                                [](qint64 f, const auto &entry) { return f < entry.latestEnd; });
+    };
     QSet<int> matteTracks;
-    if (onlyTrack < 0)
-        for (const Clip &clip : state->clips)
-            if (clip.enabled && state->validTrack(clip.track) && state->tracks[clip.track].video
-                && clipSpan(*state, clip).active(frame))
-                if (const int matte = matteTrackOf(clip, clip.sourceAt(frame)); matte >= 0)
-                    matteTracks.insert(matte);
+    if (onlyTrack < 0) {
+        for (const auto &row : plan.rows) {
+            for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+                const Clip &clip = state->clips[it->index];
+                if (clip.enabled && it->from <= frame && frame < it->to)
+                    if (const int matte = matteTrackOf(clip, clip.sourceAt(frame)); matte >= 0)
+                        matteTracks.insert(matte);
+            }
+        }
+    }
 
     for (int track = 0; track < state->tracks.size(); ++track) {
         const Track &t = state->tracks[track];
@@ -2478,10 +2519,15 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             continue;
         // Where each clip's layers start, for transitions::pairLayers().
         QVector<QPair<int, int>> starts;
-        for (const int index : state->clipsOnTrack(track)) {
+        const auto &row = plan.rows[track];
+        bool hasTransition = false;
+        for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+            const int index = it->index;
+            const Clip &stored = state->clips[index];
+            hasTransition |= stored.enabled && (stored.transIn > 0 || stored.transOut > 0);
             // Off this frame: no copies of master or group effects (the
             // span doesn't depend on effects).
-            if (const Clip &stored = state->clips[index]; !stored.enabled || !clipSpan(*state, stored).active(frame)
+            if (!stored.enabled || frame < it->from || frame >= it->to
                 || (m_onlyClip >= 0 && sequenceId == set.root && depth == 0 && stored.id != m_onlyClip)) {
                 starts.append({index, int(out->layers.size())});
                 continue;
@@ -3446,7 +3492,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 out->layers.append(dip);
             }
         }
-        transitions::pairLayers(*state, double(frame), starts, out);
+        if (hasTransition)
+            transitions::pairLayers(*state, double(frame), starts, out);
     }
 }
 
@@ -3635,14 +3682,17 @@ void Compositor::readClipAudio(const SequenceSet &set, int sequenceId, const Tim
     Q_UNUSED(state)
 }
 
-const Compositor::MixPlan &Compositor::mixPlan(const TimelineState &state, int sequenceId)
+Compositor::MixPlan Compositor::mixPlan(const TimelineState &state, int sequenceId)
 {
     MixPlan &plan = m_mixPlans[sequenceId];
-    if (plan.rate == m_rate && plan.clips.isSharedWith(state.clips) && plan.tracks.isSharedWith(state.tracks))
+    if (plan.rate == m_rate && plan.fpsNum == state.fpsNum && plan.fpsDen == state.fpsDen
+        && plan.clips.isSharedWith(state.clips) && plan.tracks.isSharedWith(state.tracks))
         return plan;
     plan.clips = state.clips;
     plan.tracks = state.tracks;
     plan.rate = m_rate;
+    plan.fpsNum = state.fpsNum;
+    plan.fpsDen = state.fpsDen;
     plan.entries.clear();
     const double samplesPerFrame = double(m_rate) * state.fpsDen / state.fpsNum;
     for (int i = 0; i < state.clips.size(); ++i) {
@@ -3658,7 +3708,13 @@ const Compositor::MixPlan &Compositor::mixPlan(const TimelineState &state, int s
             if (span.to == clip.end() && tail < double(clip.end()))
                 to = std::llround(tail * samplesPerFrame);
         }
-        plan.entries.append({i, from, to, AudioFx::latency(clip.effects, clip.sourceAt(span.from), m_rate)});
+        const int latency = AudioFx::latency(clip.effects, clip.sourceAt(span.from), m_rate);
+        const qint64 latestEnd = plan.entries.isEmpty() ? to : qMax(to, plan.entries.last().latestEnd);
+        plan.entries.append({i, from, to, latency, latestEnd, from - latency});
+    }
+    for (int i = int(plan.entries.size()) - 2; i >= 0; --i) {
+        auto &entry = plan.entries[i];
+        entry.earliestStart = qMin(entry.earliestStart, plan.entries[i + 1].earliestStart);
     }
     if (m_mixPlans.size() > 32)
         m_mixPlans.removeIf([sequenceId](const auto &it) { return it.key() != sequenceId; });
@@ -3703,9 +3759,14 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
     // rings 15 s at most, and its effects read at most a second beyond the
     // delay they had at its start (plus a track's compensation).
     const qint64 maxShift = trackShift.empty() ? 0 : *std::max_element(trackShift.begin(), trackShift.end());
-    const MixPlan &plan = mixPlan(*state, sequenceId);
-    for (const MixPlan::Entry &entry : plan.entries) {
-        if (entry.to + qint64(15) * m_rate + maxShift < startSample || entry.from - entry.latency - m_rate - maxShift > endSample)
+    const MixPlan plan = mixPlan(*state, sequenceId);
+    const qint64 earliest = startSample - qint64(15) * m_rate - maxShift;
+    const qint64 latest = endSample + m_rate + maxShift;
+    auto first = std::lower_bound(plan.entries.cbegin(), plan.entries.cend(), earliest,
+                                  [](const auto &entry, qint64 sample) { return entry.latestEnd < sample; });
+    for (; first != plan.entries.cend() && first->earliestStart <= latest; ++first) {
+        const MixPlan::Entry &entry = *first;
+        if (entry.to < earliest || entry.from - entry.latency > latest)
             continue;
         const Clip &stored = state->clips[entry.index];
         const Track &track = state->tracks[stored.track];
@@ -3714,15 +3775,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
         Clip masterScratch;
         const Clip &clip = state->withMasterEffects(stored, masterScratch);
         const ClipSpan span = clipSpan(*state, clip);
-        qint64 spanFrom = toSamples(*state, span.from), spanTo = toSamples(*state, span.to);
-        // Sample-accurate edges, where no transition spans the edge.
-        if (clip.headSec >= 0 || clip.tailSec >= 0) {
-            const auto [head, tail] = clip.audioEdges(state->fps());
-            if (span.from == clip.start && head > double(clip.start))
-                spanFrom = std::llround(head * samplesPerFrame);
-            if (span.to == clip.end() && tail < double(clip.end()))
-                spanTo = std::llround(tail * samplesPerFrame);
-        }
+        const qint64 spanFrom = entry.from, spanTo = entry.to;
         const bool wideClip = outCh > 2 && (track.kind == QLatin1String("5.1") || track.kind == QLatin1String("adaptive"))
                               && clip.kind == "media" && !forcedOffline(clip.path);
         // The clip's own effects' delay: its audio is read that far ahead,

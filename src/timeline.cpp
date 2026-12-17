@@ -428,6 +428,58 @@ public:
         return true;
     }
 
+    // Bound contiguous groups of rows without reordering the model. A
+    // long clip can keep its own block in view, never hide a shorter one.
+    struct Block {
+        double first, last, end;
+        bool intersects(const ViewRange &view) const
+        {
+            return first <= view.to && (end >= view.from || last + view.minFrames >= view.from);
+        }
+    };
+    static constexpr int blockRows = 64;
+    QVector<Clip> indexedClips;
+    QVector<Block> blocks;
+
+    void indexViewport()
+    {
+        const auto &clips = std::as_const(m_tl->m_state.clips);
+        if (indexedClips.isSharedWith(clips))
+            return;
+        if (clips.size() < 512) {
+            indexedClips = QVector<Clip>();
+            blocks.clear();
+            return;
+        }
+        indexedClips = clips;
+        blocks.clear();
+        for (int row = 0; row < clips.size(); ++row) {
+            const Clip &c = clips[row];
+            const double start = c.start, end = start + c.duration;
+            if (row % blockRows == 0)
+                blocks.append(Block{start, start, end});
+            else {
+                Block &b = blocks.last();
+                b.first = std::min(b.first, start);
+                b.last = std::max(b.last, start);
+                b.end = std::max(b.end, end);
+            }
+        }
+    }
+
+    int nextCandidate(int row, const ViewRange *previous = nullptr) const
+    {
+        if (row % blockRows || blocks.isEmpty())
+            return row;
+        while (row / blockRows < blocks.size()) {
+            const Block &b = blocks[row / blockRows];
+            if (b.intersects(m_tl->m_view) || (previous && b.intersects(*previous)))
+                break;
+            row += blockRows;
+        }
+        return row;
+    }
+
     void sync(bool resetAll = false)
     {
         const QVector<Clip> &clips = m_tl->m_state.clips;
@@ -438,7 +490,15 @@ public:
         wantIdToRow.reserve(qMin(cap, 256));
         QVector<int> wantOrder;
         wantOrder.reserve(qMin(cap, 256));
-        for (int r = 0; r < n && wantOrder.size() < cap; ++r) {
+        if (!m_tl->m_selectionIndex.clips.isSharedWith(clips) && !m_tl->m_selectionIndex.clips.isEmpty())
+            m_tl->m_selectionIndex = {};
+        if (!indexedClips.isSharedWith(clips)) {
+            indexedClips = QVector<Clip>();
+            blocks.clear();
+        }
+        const bool pinned = !m_tl->m_pinnedClipIds.isEmpty() || m_tl->m_pinnedTrimLink != 0;
+        for (int r = pinned ? 0 : nextCandidate(0); r < n && wantOrder.size() < cap;
+             r = pinned ? r + 1 : nextCandidate(r + 1)) {
             const Clip &c = clips.at(r);
             if (shouldShow(c)) {
                 wantIdToRow.insert(c.id, r);
@@ -663,7 +723,7 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
     m_open = {1};
     // selection() is read by hundreds of bindings: built once per change.
     // Connected first, so it's cleared before any of them reads it.
-    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; });
+    connect(this, &Timeline::selectionChanged, this, [this] { m_selectionListValid = false; m_selectionSummaryValid = false; });
     // What the panels' per-frame reads (propertiesKey, clipParts) can reuse
     // until something they show may have changed.
     const auto bump = [this] { ++m_revision; };
@@ -836,21 +896,27 @@ void Timeline::setViewRange(double from, double to, double minFrames, double wid
     if (was.from == from && was.to == to && was.minFrames == minFrames && was.wideFrames == wideFrames)
         return;
     m_view = {from, to, minFrames, wideFrames};
-    // One dataChanged per run of rows that flipped.
+    m_visibleModel->indexViewport();
+    // A skipped block cannot have changed, so finish the preceding run
+    // at its actual last row, including when the final block is skipped.
     const QList<int> roles{InViewRole};
-    int first = -1;
-    for (int row = 0; row <= m_state.clips.size(); ++row) {
-        const bool flipped = row < m_state.clips.size()
-                             && was.contains(m_state.clips.at(row)) != m_view.contains(m_state.clips.at(row));
-        if (flipped && first < 0)
-            first = row;
-        else if (!flipped && first >= 0) {
-            emit dataChanged(index(first), index(row - 1), roles);
+    int first = -1, last = -1;
+    for (int row = m_visibleModel->nextCandidate(0, &was); row < m_state.clips.size();
+         row = m_visibleModel->nextCandidate(row + 1, &was)) {
+        const Clip &clip = m_state.clips.at(row);
+        if (was.contains(clip) == m_view.contains(clip))
+            continue;
+        if (row != last + 1 && first >= 0) {
+            emit dataChanged(index(first), index(last), roles);
             first = -1;
         }
+        if (first < 0)
+            first = row;
+        last = row;
     }
-    if (m_visibleModel)
-        m_visibleModel->sync();
+    if (first >= 0)
+        emit dataChanged(index(first), index(last), roles);
+    m_visibleModel->sync();
 }
 
 void Timeline::setDuplicateMarkers(bool on)
@@ -1339,6 +1405,7 @@ void Timeline::loadActive(const TimelineState &state)
     m_state.assignTrackIds();
     m_derivedValid = false;
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     m_selection.clear();
     m_selectionUndo.clear();
     m_selectionRedo.clear();
@@ -1373,6 +1440,7 @@ void Timeline::switchTo(int id)
     next.assignMarkerIds();
     m_selection = m_selections.take(id);
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     m_selectionUndo.clear();
     m_selectionRedo.clear();
     applyState(id, next, false);
@@ -1542,10 +1610,12 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     QHash<int, int> nextRows;
     if (!sameRows)
         for (int i = 0; i < next.clips.size(); ++i)
-            nextRows.insert(next.clips[i].id, i);
+            nextRows.insert(next.clips.at(i).id, i);
     const auto inNext = [&](int id) { return sameRows ? true : nextRows.contains(id); };
-    if (!sameRows)
+    if (!sameRows) {
         m_selectionListValid = false; // in clip order, which moved
+        m_selectionSummaryValid = false;
+    }
     if (!m_derivedValid) {
         m_derived = computeDerived();
         m_derivedValid = true;
@@ -1684,43 +1754,52 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             }
         }
     } else {
-    for (int row = 0; row < m_state.clips.size(); ++row) {
-        const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(m_state.clips.at(row).id));
-        if (!sameRows)
-            present.insert(updated.id);
-        if (tracksDiffer && updated == m_state.clips.at(row)) {
-            // A track changed (mute, a height, a band choice) but not the
-            // clip: only what the track decides, its row and band, and only
-            // if they changed, not every role of every clip delegate.
-            const QList<int> roles = placedRoles(updated, updated);
-            if (!roles.isEmpty())
+        // For a value, gain, trim or effect edit, publish the new array once.
+        // Keep the old one for role comparisons instead of detaching and
+        // patching a temporary copy of every clip before discarding it.
+        const QVector<Clip> previous = sameRows ? m_state.clips : QVector<Clip>();
+        if (sameRows)
+            m_state.clips = next.clips;
+        for (int row = 0; row < m_state.clips.size(); ++row) {
+            const Clip &was = sameRows ? previous.at(row) : m_state.clips.at(row);
+            const Clip &updated = next.clips.at(sameRows ? row : nextRows.value(was.id));
+            if (!sameRows)
+                present.insert(updated.id);
+            if (tracksDiffer && updated == was) {
+                // A track changed (mute, a height, a band choice) but not the
+                // clip: only what the track decides, its row and band, and only
+                // if they changed, not every role of every clip delegate.
+                const QList<int> roles = placedRoles(updated, updated);
+                if (!roles.isEmpty())
+                    announce(row, roles);
+            } else if (tracksDiffer) {
+                // A clip that only changed track (its track index moved with a
+                // track added or removed before it) reads what moved and what
+                // the tracks decide; any other change, every role.
+                const QList<int> roles = placedRoles(was, updated);
+                if (!sameRows)
+                    m_state.clips[row] = updated;
                 announce(row, roles);
-        } else if (tracksDiffer) {
-            // A clip that only changed track (its track index moved with a
-            // track added or removed before it) reads what moved and what
-            // the tracks decide; any other change, every role.
-            const QList<int> roles = placedRoles(m_state.clips[row], updated);
-            m_state.clips[row] = updated;
-            announce(row, roles);
-        } else if (!(updated == m_state.clips.at(row))) {
-            if (!samePlacement(m_state.clips.at(row), updated)) {
-                placementChanged = true;
-                touch(m_state.clips.at(row));
-                touch(updated);
+            } else if (!(updated == was)) {
+                if (!samePlacement(was, updated)) {
+                    placementChanged = true;
+                    touch(was);
+                    touch(updated);
+                }
+                // A clip that only moved (a ripple shifts hundreds) announces
+                // just what moved: with no roles every delegate re-read all of
+                // them and re-ran every binding, over half of a ripple edit.
+                const QList<int> roles = movedRoles(was, updated);
+                if (!sameRows)
+                    m_state.clips[row] = updated;
+                announce(row, roles);
             }
-            // A clip that only moved (a ripple shifts hundreds) announces
-            // just what moved: with no roles every delegate re-read all of
-            // them and re-ran every binding, over half of a ripple edit.
-            const QList<int> roles = movedRoles(m_state.clips[row], updated);
-            m_state.clips[row] = updated;
-            announce(row, roles);
         }
-    }
     }
     flushRun();
     QVector<Clip> added;
     if (!sameRows)
-        for (const Clip &clip : next.clips)
+        for (const Clip &clip : std::as_const(next.clips))
             if (!present.contains(clip.id))
                 added.append(clip);
     if (!added.isEmpty()) {
@@ -1793,6 +1872,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     if (selection != m_selection) {
         m_selection = selection;
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     fixTargets();
@@ -3486,15 +3566,53 @@ QVariantList Timeline::markers() const
     return list;
 }
 
+const Timeline::SelectionIndex &Timeline::selectionIndex() const
+{
+    auto &index = m_selectionIndex;
+    if (!index.clips.isSharedWith(m_state.clips)) {
+        index = {};
+        index.clips = m_state.clips;
+        index.rows.reserve(m_state.clips.size());
+        for (int row = 0; row < m_state.clips.size(); ++row) {
+            const Clip &clip = m_state.clips[row];
+            index.rows.insert(clip.id, row);
+            if (clip.group)
+                index.groups[clip.group].append(row);
+            if (clip.link)
+                index.links[clip.link].append(row);
+        }
+    }
+    return index;
+}
+
+QList<int> Timeline::selectionRows(const QSet<int> &ids) const
+{
+    QList<int> rows;
+    if (ids.isEmpty())
+        return rows;
+    rows.reserve(ids.size());
+    if (ids.size() * 8 < m_state.clips.size()) {
+        const auto &lookup = selectionIndex().rows;
+        for (int id : ids)
+            if (const int row = lookup.value(id, -1); row >= 0)
+                rows.append(row);
+        std::sort(rows.begin(), rows.end());
+    } else {
+        for (int row = 0; row < m_state.clips.size(); ++row)
+            if (ids.contains(m_state.clips[row].id))
+                rows.append(row);
+    }
+    return rows;
+}
+
 QVariantList Timeline::selection() const
 {
     if (m_selectionListValid)
         return m_selectionList;
     QVariantList list;
     list.reserve(m_selection.size());
-    for (const Clip &clip : m_state.clips)
-        if (m_selection.contains(clip.id))
-            list.append(clip.id);
+    for (int row : selectionRows(m_selection))
+        list.append(m_state.clips[row].id);
     m_selectionList = list;
     m_selectionListValid = true;
     return list;
@@ -3546,6 +3664,43 @@ QList<int> Timeline::idList(const QVariantList &ids) const
 
 QList<int> Timeline::expand(const QList<int> &ids) const
 {
+    // Keep each expansion in storage order, including groups joined
+    // through a link. Large batches are cheaper to scan directly.
+    if (!ids.isEmpty() && m_state.clips.size() >= 128 && ids.size() * 8 < m_state.clips.size()) {
+        const auto &index = selectionIndex();
+        QSet<int> seen;
+        QList<int> result;
+        for (int id : ids)
+            if (index.rows.contains(id) && !seen.contains(id)) {
+                seen.insert(id);
+                result.append(id);
+            }
+        auto extend = [&](const auto &members, int Clip::*key) {
+            QSet<int> visited;
+            QList<int> rows;
+            for (int id : std::as_const(result)) {
+                const int group = index.clips[index.rows.value(id)].*key;
+                if (group && !visited.contains(group)) {
+                    visited.insert(group);
+                    rows.append(members.value(group));
+                }
+            }
+            std::sort(rows.begin(), rows.end());
+            for (int row : std::as_const(rows)) {
+                const int id = index.clips[row].id;
+                if (!seen.contains(id)) {
+                    seen.insert(id);
+                    result.append(id);
+                }
+            }
+        };
+        extend(index.groups, &Clip::group);
+        if (m_linkedSelection) {
+            extend(index.links, &Clip::link);
+            extend(index.groups, &Clip::group);
+        }
+        return result;
+    }
     // Groups always travel together; links only while Linked Selection is on.
     QList<int> result = m_state.withGroups(ids);
     if (m_linkedSelection)
@@ -4396,6 +4551,7 @@ bool Timeline::duplicateClips(const QVariantList &ids, qint64 frames, int rows)
     if (ok) {
         m_selection = QSet<int>(copies.begin(), copies.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -4474,6 +4630,7 @@ bool Timeline::rearrangeClips(const QVariantList &ids, qint64 frames, int rows)
     if (ok && !placed.isEmpty()) {
         m_selection = QSet<int>(placed.begin(), placed.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -4535,6 +4692,7 @@ bool Timeline::insertMoveClips(const QVariantList &ids, qint64 frames, int rows,
     if (ok && !placed.isEmpty()) {
         m_selection = QSet<int>(placed.begin(), placed.end());
         m_selectionListValid = false;
+        m_selectionSummaryValid = false;
         emit selectionChanged();
     }
     return ok;
@@ -4793,7 +4951,7 @@ bool Timeline::splitClip(int id, qint64 frame)
 
 bool Timeline::splitClipOnly(int id, qint64 frame)
 {
-    if (!m_state.find(id))
+    if (!std::as_const(m_state).find(id))
         return false;
     return edit(tr("Razor"), [&](TimelineState &state) { state.split({id}, frame); });
 }
@@ -4810,7 +4968,7 @@ bool Timeline::splitAt(qint64 frame, bool allTracks)
         // went in before); each track's targeting asked once.
         {
             QHash<int, bool> targeted;
-            for (const Clip &clip : m_state.clips) {
+            for (const Clip &clip : std::as_const(m_state.clips)) {
                 if (clip.start >= frame || frame >= clip.end())
                     continue;
                 auto it = targeted.constFind(clip.track);
@@ -4820,6 +4978,8 @@ bool Timeline::splitAt(qint64 frame, bool allTracks)
                     ids.append(clip.id);
             }
         }
+    if (ids.isEmpty())
+        return false;
     return edit(tr("Add Edit"), [&](TimelineState &state) { state.split(ids, frame); });
 }
 
@@ -8869,7 +9029,7 @@ bool Timeline::audioEffectsEnabled(const QVariantList &ids) const
 
 bool Timeline::setParam(int id, int index, const QString &key, double value, qint64 frame)
 {
-    const Clip *clip = m_state.find(id);
+    const Clip *clip = std::as_const(m_state).find(id);
     if (!clip || index < 0 || index >= clip->effects.size())
         return false;
     const double time = keyTime(*clip, frame);
@@ -8880,7 +9040,7 @@ bool Timeline::setParam(int id, int index, const QString &key, double value, qin
 
 bool Timeline::setParams(int id, int index, const QVariantMap &values, qint64 frame, const QString &undoText)
 {
-    const Clip *clip = m_state.find(id);
+    const Clip *clip = std::as_const(m_state).find(id);
     if (!clip || index < 0 || index >= clip->effects.size() || values.isEmpty())
         return false;
     const double time = keyTime(*clip, frame);
@@ -9162,8 +9322,9 @@ QVariantList Timeline::maskCards(int id, qint64 frame) const
 // panels show depend on the playhead.
 bool Timeline::anyAnimated(const QVariantList &ids) const
 {
+    const auto lookup = m_state.finder(ids.size());
     for (const QVariant &id : ids)
-        if (const Clip *c = m_state.find(id.toInt()))
+        if (const Clip *c = lookup(id.toInt()))
             for (const Effect &e : c->effects)
                 for (const Param &p : e.params)
                     if (p.animated())
@@ -9177,10 +9338,12 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
         return {};
     // Read on every frame while playing: the same clips, unchanged and not
     // animated, give the same key without building and hashing their maps.
-    const qint64 frameKey = anyAnimated(ids) ? frame : std::numeric_limits<qint64>::min();
+    constexpr qint64 still = std::numeric_limits<qint64>::min();
     PropertiesMemo &memo = m_propertiesMemo;
-    if (memo.revision == m_revision && memo.frame == frameKey && memo.ids == ids)
+    const bool current = memo.revision == m_revision && memo.ids == ids;
+    if (current && (memo.frame == still || memo.frame == frame))
         return memo.key;
+    const qint64 frameKey = current || anyAnimated(ids) ? frame : still;
     QByteArray bytes = QJsonDocument(QJsonArray::fromVariantList(sharedProperties(ids, frame))).toJson(QJsonDocument::Compact);
     // The panel reads the first clip whole (clipData) and every clip's
     // speed (speedInfo); the rest of the others' maps cost 0.5 ms each.
@@ -12214,6 +12377,36 @@ QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 
 // ---- Selection --------------------------------------------------------------------
 
+void Timeline::ensureSelectionSummary() const
+{
+    if (m_selectionSummaryValid)
+        return;
+    m_selectionSummaryValid = true;
+    m_firstSelVideo = 0;
+    m_firstSelAudio = 0;
+    m_singleSelTitle = 0;
+    if (m_selection.isEmpty())
+        return;
+    int titleCount = 0;
+    for (int row : selectionRows(m_selection)) {
+        const Clip &clip = m_state.clips[row];
+        if (clip.video && m_firstSelVideo == 0)
+            m_firstSelVideo = clip.id;
+        else if (!clip.video && m_firstSelAudio == 0)
+            m_firstSelAudio = clip.id;
+        if (clip.kind == QLatin1String("title")) {
+            ++titleCount;
+            m_singleSelTitle = titleCount == 1 ? clip.id : 0;
+        }
+        if (m_firstSelVideo && m_firstSelAudio && titleCount >= 2)
+            break;
+    }
+}
+
+int Timeline::firstSelectedVideo() const { ensureSelectionSummary(); return m_firstSelVideo; }
+int Timeline::firstSelectedAudio() const { ensureSelectionSummary(); return m_firstSelAudio; }
+int Timeline::singleSelectedTitle() const { ensureSelectionSummary(); return m_singleSelTitle; }
+
 void Timeline::setSelection(QSet<int> ids)
 {
     if (ids == m_selection)
@@ -12230,17 +12423,25 @@ void Timeline::setSelection(QSet<int> ids)
     }
     m_selection = ids;
     m_selectionListValid = false;
+    m_selectionSummaryValid = false;
     // Runs of rows that flipped go out as one change each.
-    int runStart = -1;
-    for (int row = 0; row <= m_state.clips.size(); ++row) {
-        const bool flipped = row < m_state.clips.size()
-                             && old.contains(m_state.clips[row].id) != ids.contains(m_state.clips[row].id);
-        if (flipped && runStart < 0)
-            runStart = row;
-        if (!flipped && runStart >= 0) {
-            emit dataChanged(index(runStart), index(row - 1), {SelectedRole});
-            runStart = -1;
+    QList<int> changed;
+    if ((old.size() + ids.size()) * 8 < m_state.clips.size()) {
+        QSet<int> flipped = old - ids;
+        flipped.unite(ids - old);
+        changed = selectionRows(flipped);
+    } else {
+        for (int row = 0; row < m_state.clips.size(); ++row) {
+            const int id = m_state.clips.at(row).id;
+            if (old.contains(id) != ids.contains(id))
+                changed.append(row);
         }
+    }
+    for (int i = 0; i < changed.size(); ++i) {
+        const int first = changed.at(i);
+        while (i + 1 < changed.size() && changed.at(i + 1) == changed.at(i) + 1)
+            ++i;
+        emit dataChanged(index(first), index(changed.at(i)), {SelectedRole});
     }
     emit selectionChanged();
 }
@@ -12248,7 +12449,7 @@ void Timeline::setSelection(QSet<int> ids)
 bool Timeline::restoreSelection(QVector<QSet<int>> &from, QVector<QSet<int>> &to)
 {
     QSet<int> live;
-    for (const Clip &clip : m_state.clips)
+    for (const Clip &clip : std::as_const(m_state.clips))
         live.insert(clip.id);
     // Skip back over selections of clips that are all gone now.
     while (!from.isEmpty()) {
@@ -12298,7 +12499,7 @@ void Timeline::selectIds(const QVariantList &ids)
 void Timeline::selectForward(qint64 frame, int track)
 {
     QSet<int> ids;
-    for (const Clip &clip : m_state.clips)
+    for (const Clip &clip : std::as_const(m_state.clips))
         if (clip.end() > frame && (track < 0 || clip.track == track))
             ids.insert(clip.id);
     const QList<int> list = expand(QList<int>(ids.begin(), ids.end()));
@@ -12308,7 +12509,7 @@ void Timeline::selectForward(qint64 frame, int track)
 void Timeline::selectBackward(qint64 frame, int track)
 {
     QSet<int> ids;
-    for (const Clip &clip : m_state.clips)
+    for (const Clip &clip : std::as_const(m_state.clips))
         if (clip.start < frame && (track < 0 || clip.track == track))
             ids.insert(clip.id);
     const QList<int> list = expand(QList<int>(ids.begin(), ids.end()));
@@ -12317,7 +12518,7 @@ void Timeline::selectBackward(qint64 frame, int track)
 
 void Timeline::selectSingle(int id, bool additive)
 {
-    if (!m_state.find(id))
+    if (!std::as_const(m_state).find(id))
         return;
     QSet<int> next = additive ? m_selection : QSet<int>{};
     if (additive && next.contains(id))
@@ -12334,7 +12535,7 @@ void Timeline::selectAllMatching()
     // string per clip.
     QSet<QString> paths;
     QSet<int> sequences;
-    for (const Clip &clip : m_state.clips) {
+    for (const Clip &clip : std::as_const(m_state.clips)) {
         if (!m_selection.contains(clip.id))
             continue;
         if (clip.kind == QLatin1String("sequence"))
@@ -12345,7 +12546,7 @@ void Timeline::selectAllMatching()
     if (paths.isEmpty() && sequences.isEmpty())
         return;
     QSet<int> ids;
-    for (const Clip &clip : m_state.clips)
+    for (const Clip &clip : std::as_const(m_state.clips))
         if (clip.kind == QLatin1String("sequence") ? sequences.contains(clip.sequenceId) : paths.contains(clip.path))
             ids.insert(clip.id);
     setSelection(ids);
@@ -12478,7 +12679,7 @@ int Timeline::selectTrack(int track)
     if (!m_state.validTrack(track))
         return 0;
     QSet<int> ids;
-    for (const Clip &c : m_state.clips)
+    for (const Clip &c : std::as_const(m_state.clips))
         if (c.track == track)
             ids.insert(c.id);
     setSelection(ids);
@@ -12488,7 +12689,7 @@ int Timeline::selectTrack(int track)
 int Timeline::selectAllVideo()
 {
     QSet<int> ids;
-    for (const Clip &c : m_state.clips)
+    for (const Clip &c : std::as_const(m_state.clips))
         if (c.video)
             ids.insert(c.id);
     setSelection(ids);
@@ -12498,7 +12699,7 @@ int Timeline::selectAllVideo()
 int Timeline::selectAllAudio()
 {
     QSet<int> ids;
-    for (const Clip &c : m_state.clips)
+    for (const Clip &c : std::as_const(m_state.clips))
         if (!c.video)
             ids.insert(c.id);
     setSelection(ids);
@@ -12658,7 +12859,7 @@ bool Timeline::selectAdjacent(qint64 frame, bool forward)
     // One step per track that has a selected clip: from its last (or
     // first) selected clip to the next (or previous) clip there.
     QHash<int, const Clip *> edge;
-    for (const Clip &each : m_state.clips) {
+    for (const Clip &each : std::as_const(m_state.clips)) {
         if (!m_selection.contains(each.id))
             continue;
         const Clip *clip = &each;
@@ -12669,7 +12870,7 @@ bool Timeline::selectAdjacent(qint64 frame, bool forward)
     QList<int> next;
     for (auto it = edge.cbegin(); it != edge.cend(); ++it) {
         const Clip *from = it.value(), *pick = nullptr;
-        for (const Clip &clip : m_state.clips) {
+        for (const Clip &clip : std::as_const(m_state.clips)) {
             if (clip.track != from->track || clip.id == from->id)
                 continue;
             if (forward ? clip.start > from->start : clip.start < from->start) {
@@ -12689,27 +12890,13 @@ bool Timeline::selectAdjacent(qint64 frame, bool forward)
 
 qint64 Timeline::nextTargetedEdit(qint64 frame, bool forward) const
 {
-    qint64 best = forward ? std::numeric_limits<qint64>::max() : -1;
     // With nothing targeted, every track's edits count, as in Premiere.
-    const bool any = m_videoTargeted || m_audioTargeted;
-    // Each track's targeting worked out once, not per clip.
-    QVector<char> targeted(m_state.tracks.size(), 0);
-    if (any)
-        for (int t = 0; t < targeted.size(); ++t)
-            targeted[t] = isTrackTargeted(t);
-    for (const Clip &clip : m_state.clips) {
-        if (any && !(clip.track >= 0 && clip.track < targeted.size() && targeted[clip.track]))
-            continue;
-        for (const qint64 edge : {clip.start, clip.end()}) {
-            if (forward && edge > frame)
-                best = qMin(best, edge);
-            else if (!forward && edge < frame)
-                best = qMax(best, edge);
-        }
-    }
-    if (forward)
-        return best == std::numeric_limits<qint64>::max() ? frame : best;
-    return best < 0 ? 0 : best;
+    if (!m_videoTargeted && !m_audioTargeted)
+        return forward ? m_state.nextEdit(frame) : m_state.previousEdit(frame);
+    QVector<char> targeted(m_state.tracks.size());
+    for (int t = 0; t < targeted.size(); ++t)
+        targeted[t] = isTrackTargeted(t);
+    return m_state.editOnTracks(frame, forward, targeted);
 }
 
 void Timeline::selectRange(qint64 from, qint64 to, int rowFrom, int rowTo, bool additive)
@@ -12719,7 +12906,7 @@ void Timeline::selectRange(qint64 from, qint64 to, int rowFrom, int rowTo, bool 
     if (rowTo < rowFrom)
         std::swap(rowFrom, rowTo);
     QSet<int> ids = additive ? m_selection : QSet<int>{};
-    for (const Clip &clip : m_state.clips) {
+    for (const Clip &clip : std::as_const(m_state.clips)) {
         const int row = rowOfTrack(clip.track);
         if (row >= rowFrom && row <= rowTo && clip.start < to && clip.end() > from)
             ids.insert(clip.id);
@@ -12731,7 +12918,7 @@ void Timeline::selectRange(qint64 from, qint64 to, int rowFrom, int rowTo, bool 
 void Timeline::selectAll()
 {
     QSet<int> ids;
-    for (const Clip &clip : m_state.clips)
+    for (const Clip &clip : std::as_const(m_state.clips))
         ids.insert(clip.id);
     setSelection(ids);
 }
@@ -13055,33 +13242,26 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
     // Every part's text, kept for the last few clips asked (Color asks three
     // times per refresh while playing): rebuilt only when the clip may have
     // changed, or the playhead moved over an animated one.
-    const qint64 frameKey = anyAnimated({id}) ? frame : std::numeric_limits<qint64>::min();
+    constexpr qint64 still = std::numeric_limits<qint64>::min();
     QStringList all;
     bool found = false;
-    for (const PartsMemo &memo : std::as_const(m_partsMemo))
-        if (memo.revision == m_revision && memo.pluginRevision == m_pluginRevision && memo.id == id && memo.frame == frameKey) {
-            all = memo.texts;
-            found = true;
-            break;
-        }
-    // The same clip unchanged at another frame (a scrub step): only its
-    // keyed values read the playhead, so the texts from there are kept and
-    // just those are made again, not the whole clip.
     for (PartsMemo &memo : m_partsMemo) {
-        if (found || frameKey == std::numeric_limits<qint64>::min())
-            break;
-        if (memo.revision != m_revision || memo.pluginRevision != m_pluginRevision || memo.id != id
-            || memo.frame == std::numeric_limits<qint64>::min())
+        if (memo.revision != m_revision || memo.pluginRevision != m_pluginRevision || memo.id != id)
             continue;
-        QStringList moved = memo.texts;
-        if (!keyedPartsAt(id, frame, moved))
-            break;
-        memo.frame = frameKey;
-        memo.texts = moved;
-        all = moved;
+        // The animation status was determined when the entry was built.
+        if (memo.frame != still && memo.frame != frame) {
+            QStringList moved = memo.texts;
+            if (!keyedPartsAt(id, frame, moved))
+                break;
+            memo.frame = frame;
+            memo.texts = std::move(moved);
+        }
+        all = memo.texts;
         found = true;
+        break;
     }
     if (!found) {
+        const qint64 frameKey = anyAnimated({id}) ? frame : still;
         all = clipPartTexts(id, frame);
         if (m_partsMemo.size() >= 4)
             m_partsMemo.removeFirst();
@@ -13091,11 +13271,19 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
         return {{"count", 0}, {"at", QVariantList()}, {"texts", QStringList()}};
     QVariantList at;
     QStringList texts;
-    for (int i = 0; i < all.size(); ++i)
-        if (i >= known.size() || known[i] != all[i]) {
+    if (known.isEmpty()) {
+        // First visit: share the memoized strings, including large mask stacks.
+        texts = all;
+        at.reserve(all.size());
+        for (int i = 0; i < all.size(); ++i)
             at.append(i);
-            texts.append(all[i]);
-        }
+    } else {
+        for (int i = 0; i < all.size(); ++i)
+            if (i >= known.size() || known.at(i) != all.at(i)) {
+                at.append(i);
+                texts.append(all.at(i));
+            }
+    }
     return {{"count", int(all.size())}, {"at", at}, {"texts", texts}};
 }
 
@@ -13121,9 +13309,24 @@ bool Timeline::keyedPartsAt(int id, qint64 frame, QStringList &texts) const
             if (const auto found = effect.params.constFind(p.key); found != effect.params.constEnd() && found->animated()) {
                 if (part >= texts.size())
                     return false;
-                text.clear();
-                writeJson(text, paramEntry(*clip, effect, p, time));
-                texts[part] = text;
+                // Within one revision only the sampled value changes. Our
+                // sorted JSON writer puts "value" last, after the key list.
+                // Check the suffix so a schema change falls back to a full entry.
+                const QString &old = texts.at(part);
+                constexpr QStringView marker = u",\"value\":";
+                const qsizetype pos = old.lastIndexOf(marker);
+                const qsizetype start = pos + marker.size();
+                const QStringView tail = QStringView(old).mid(start);
+                if (pos >= 0 && tail.endsWith(u'}') && !tail.contains(u',') && !tail.contains(u']')) {
+                    text.clear();
+                    writeJson(text, found->at(time));
+                    if (tail.chopped(1) != text)
+                        texts[part] = QStringView(old).left(start).toString() + text + u'}';
+                } else {
+                    text.clear();
+                    writeJson(text, paramEntry(*clip, effect, p, time));
+                    texts[part] = text;
+                }
             }
             ++part;
         }
