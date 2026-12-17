@@ -113,7 +113,7 @@ void AudioFeed::setLoop(qint64 from, qint64 to)
 }
 
 // 128 samples (under 3 ms) down into the seam and back up out of it.
-void AudioFeed::loopFades(float *stereo, int count, qint64 at, qint64 from, qint64 to)
+void AudioFeed::loopFades(float *stereo, int count, qint64 at, qint64 from, qint64 to, int stride)
 {
     constexpr qint64 kFade = 128;
     for (int i = 0; i < count; ++i) {
@@ -126,8 +126,8 @@ void AudioFeed::loopFades(float *stereo, int count, qint64 at, qint64 from, qint
         const qint64 toEnd = to - pos, fromStart = pos - from;
         const float g = float(std::min<qint64>({kFade, toEnd, fromStart + 1})) / float(kFade);
         if (g < 1.0f) {
-            stereo[i * 2] *= g;
-            stereo[i * 2 + 1] *= g;
+            for (int c = 0; c < stride; ++c)
+                stereo[i * stride + c] *= g;
         }
     }
 }
@@ -274,6 +274,9 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     // the period size has been seen.
     std::vector<float> &out = m_deviceOut;
     out.assign(size_t(frames) * 2, 0.0f);
+    const int stride = width();
+    if (stride > 2)
+        m_wide.assign(size_t(frames) * stride, 0.0f);
     {
         std::lock_guard lock(m_mutex);
         if (m_opening) {
@@ -291,10 +294,13 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
         }
         take = qMin(frames, available());
         if (take > 0) {
-            std::memcpy(out.data(), m_buffer.data() + m_read * 2, size_t(take) * 2 * sizeof(float));
+            std::memcpy(stride > 2 ? m_wide.data() : out.data(), m_buffer.data() + m_read * stride, size_t(take) * stride * sizeof(float));
+            if (stride > 2)
+                for (qint64 i = 0; i < take; ++i)
+                    std::copy_n(m_wide.data() + i * stride, 2, out.data() + i * 2);
             m_read += take;
             if (m_read > 48000) {
-                m_buffer.erase(m_buffer.begin(), m_buffer.begin() + m_read * 2);
+                m_buffer.erase(m_buffer.begin(), m_buffer.begin() + m_read * stride);
                 m_read = 0;
             }
         }
@@ -336,8 +342,10 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     m_momentaryLufs.store(m_loudness.momentary(), std::memory_order_relaxed);
     m_shortTermLufs.store(m_loudness.shortTerm(), std::memory_order_relaxed);
     m_truePeakDb.store(m_loudness.truePeakDb(), std::memory_order_relaxed);
-    applySolo(out.data(), frames, solo.load(std::memory_order_relaxed));
-    if (const float gain = m_muted.load(std::memory_order_relaxed) ? 0.0f : monitorGain.load(std::memory_order_relaxed); gain != 1.0f)
+    const int soloChannel = solo.load(std::memory_order_relaxed);
+    applySolo(out.data(), frames, soloChannel);
+    const float gain = m_muted.load(std::memory_order_relaxed) ? 0.0f : monitorGain.load(std::memory_order_relaxed);
+    if (gain != 1.0f)
         for (float &sample : out)
             sample *= gain;
     std::vector<float> &mapped = m_deviceMapped;
@@ -345,6 +353,13 @@ qint64 AudioFeed::readData(char *data, qint64 maxSize)
     if (channels != 2 || m_options.mapLeft != 0 || m_options.mapRight != 1) {
         mapped.resize(size_t(frames) * channels);
         mapChannels(out.data(), frames, mapped.data(), channels, m_options.mapLeft, m_options.mapRight);
+        if (!soloChannel)
+            for (int c = 2; c < stride; ++c) {
+                const int dest = m_options.extraMap[c - 2];
+                if (dest >= 0 && dest < channels)
+                    for (qint64 i = 0; i < take; ++i)
+                        mapped[i * channels + dest] += gain * m_wide[i * stride + c];
+            }
         device = mapped.data();
     }
     if (m_float) {
@@ -367,21 +382,23 @@ void AudioFeed::resample(std::vector<float> &chunk, int mixRate)
         swr_free(&m_swr);
     if (!m_swr) {
         m_swrIn = mixRate;
-        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-        if (swr_alloc_set_opts2(&m_swr, &stereo, AV_SAMPLE_FMT_FLT, m_options.sampleRate, &stereo, AV_SAMPLE_FMT_FLT,
-                                mixRate, 0, nullptr) < 0
-            || swr_init(m_swr) < 0) {
+        AVChannelLayout layout{};
+        av_channel_layout_default(&layout, width());
+        const int result = swr_alloc_set_opts2(&m_swr, &layout, AV_SAMPLE_FMT_FLT, m_options.sampleRate, &layout, AV_SAMPLE_FMT_FLT,
+                                mixRate, 0, nullptr);
+        av_channel_layout_uninit(&layout);
+        if (result < 0 || swr_init(m_swr) < 0) {
             swr_free(&m_swr);
             return;
         }
     }
-    const int in = int(chunk.size() / 2);
+    const int in = int(chunk.size() / width());
     const int capacity = swr_get_out_samples(m_swr, in);
-    std::vector<float> out(size_t(qMax(0, capacity)) * 2);
+    std::vector<float> out(size_t(qMax(0, capacity)) * width());
     const uint8_t *input = reinterpret_cast<const uint8_t *>(chunk.data());
     uint8_t *output = reinterpret_cast<uint8_t *>(out.data());
     const int got = swr_convert(m_swr, &output, capacity, &input, in);
-    out.resize(size_t(qMax(0, got)) * 2);
+    out.resize(size_t(qMax(0, got)) * width());
     chunk.swap(out);
 }
 
@@ -400,7 +417,8 @@ void AudioFeed::produce()
     QVector<float> peaks;
     // A quarter second ahead, or a whole one with Extend buffer.
     const qint64 ahead = qint64(m_options.sampleRate) * (m_options.extendBuffer ? 1000 : 250) / 1000;
-    std::vector<float> chunk(kChunk * 2);
+    const int stride = width();
+    std::vector<float> chunk(kChunk * stride);
     ShuttleReader shuttle;
     quint64 shuttleGeneration = 0, resampleGeneration = 0;
     // Shuttling re-reads around the playhead; a small cache of the mix keeps
@@ -440,16 +458,16 @@ void AudioFeed::produce()
                 // The seam: the loop's last samples, then its first ones.
                 const int head = int(loopTo - at);
                 std::fill(chunk.begin(), chunk.end(), 0.0f);
-                compositor.mixAudio(scene, at, head, chunk.data(), &peaks);
+                compositor.mixAudio(scene, at, head, chunk.data(), &peaks, stride);
                 noteMix();
-                compositor.mixAudio(scene, loopFrom, kChunk - head, chunk.data() + size_t(head) * 2, &peaks);
+                compositor.mixAudio(scene, loopFrom, kChunk - head, chunk.data() + size_t(head) * stride, &peaks, stride);
                 noteMix();
-                AudioFeed::loopFades(chunk.data(), kChunk, at, loopFrom, loopTo);
+                AudioFeed::loopFades(chunk.data(), kChunk, at, loopFrom, loopTo, stride);
             } else if (speed == 1) {
-                compositor.mixAudio(scene, at, kChunk, chunk.data(), &peaks);
+                compositor.mixAudio(scene, at, kChunk, chunk.data(), &peaks, stride);
                 noteMix();
                 if (loopTo > loopFrom && at < loopTo && (at < loopFrom + 128 || at + kChunk > loopTo - 128))
-                    AudioFeed::loopFades(chunk.data(), kChunk, at, loopFrom, loopTo);
+                    AudioFeed::loopFades(chunk.data(), kChunk, at, loopFrom, loopTo, stride);
             } else {
                 if (shuttleGeneration != generation) {
                     shuttle.reset(double(at));
@@ -471,15 +489,28 @@ void AudioFeed::produce()
                         out[i * 2 + 1] = inside ? cache[size_t(index) * 2 + 1] : 0.0f;
                     }
                 };
-                chunk.resize(size_t(kChunk) * 2);
+
                 shuttle.next(speed, m_options.shuttlePitch, fetch, chunk.data());
+                if (stride > 2) {
+                    // ShuttleReader supplies a stereo fold-down.
+                    for (int i = kChunk - 1; i >= 0; --i) {
+                        chunk[i * stride + 1] = chunk[i * 2 + 1];
+                        chunk[i * stride] = chunk[i * 2];
+                        std::fill_n(chunk.data() + i * stride + 2, stride - 2, 0.f);
+                    }
+                }
             }
         } catch (...) {
             std::fill(chunk.begin(), chunk.end(), 0.0f);
         }
         if (m_options.monoSum)
-            for (int i = 0; i < kChunk; ++i)
-                chunk[i * 2] = chunk[i * 2 + 1] = (chunk[i * 2] + chunk[i * 2 + 1]) * 0.5f;
+            for (int i = 0; i < kChunk; ++i) {
+                float sum = 0;
+                for (int c = 0; c < stride; ++c)
+                    sum += chunk[i * stride + c];
+                chunk[i * stride] = chunk[i * stride + 1] = sum / qBound(1, compositor.masterChannels(), stride);
+                std::fill_n(chunk.data() + i * stride + 2, stride - 2, 0.f);
+            }
         lock.lock();
         if (generation != m_generation)
             continue;
@@ -495,8 +526,8 @@ void AudioFeed::produce()
             const qint64 keep = qMin<qint64>(kChunk, m_limit);
             for (qint64 i = 0; i < kChunk; ++i) {
                 const float fade = i >= keep ? 0.0f : qMin(1.0f, float(m_limit - i) / 256.0f);
-                chunk[i * 2] *= fade;
-                chunk[i * 2 + 1] *= fade;
+                for (int c = 0; c < stride; ++c)
+                    chunk[i * stride + c] *= fade;
             }
             m_limit = qMax<qint64>(0, m_limit - kChunk);
         }

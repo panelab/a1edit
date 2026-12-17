@@ -3871,7 +3871,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 const double gainEnd = gainAt(end);
                 const double slope = (gainEnd - gainStart) / (end - i);
                 for (int c = 0; c < srcCh; ++c) {
-                    const int o = adaptive ? (c < track.routes.size() ? track.routes[c] : (c < outCh ? c : -1)) : (c < outCh ? c : -1);
+                    const int o = c < track.routes.size() ? track.routes[c] : c;
                     if (o < 0 || o >= outCh)
                         continue;
                     for (int j = i; j < end; ++j)

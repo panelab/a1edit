@@ -671,7 +671,12 @@ PDialog {
                         }
                     }
                     Repeater {
-                        model: [["audioMapLeft", qsTr("Sequence Left →")], ["audioMapRight", qsTr("Sequence Right →")]]
+                        model: {
+                            const rows = [["audioMapLeft", qsTr("Sequence Left →")], ["audioMapRight", qsTr("Sequence Right →")]]
+                            for (let c = 3; c <= Math.min(8, prefs.audioOutputChannels); ++c)
+                                rows.push(["audioMap" + c, qsTr("Sequence %1 →").arg(c)])
+                            return rows
+                        }
                         Row2 {
                             required property var modelData
                             label: modelData[1]
@@ -682,7 +687,7 @@ PDialog {
                                 readonly property var names: [qsTr("Front Left"), qsTr("Front Right"), qsTr("Center"), qsTr("LFE"),
                                                               qsTr("Rear Left"), qsTr("Rear Right"), qsTr("Side Left"), qsTr("Side Right")]
                                 model: { const list = [qsTr("None")]; for (let c = 0; c < prefs.audioOutputChannels; ++c) list.push(names[c] ? qsTr("%1: %2").arg(c + 1).arg(names[c]) : String(c + 1)); return list }
-                                currentIndex: prefs[modelData[0]] + 1
+                                currentIndex: prefs[modelData[0]] < prefs.audioOutputChannels ? prefs[modelData[0]] + 1 : 0
                                 onActivated: (index) => prefs.set(modelData[0], index - 1)
                             }
                         }
