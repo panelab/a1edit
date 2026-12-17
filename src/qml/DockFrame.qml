@@ -60,8 +60,21 @@ Item {
             item.anchors.fill = holder
         }
     }
-    onCurrentIdChanged: Qt.callLater(claim)
-    onVisibleChanged: Qt.callLater(claim)
+    onCurrentIdChanged: { Qt.callLater(claim); syncHover() }
+    onVisibleChanged: { Qt.callLater(claim); syncHover() }
+    Component.onDestruction: if (hoverHeld !== "" && Ui.hoveredPanel === hoverHeld) Ui.hoveredPanel = ""
+    // The panel under the pointer (for ` and hover transport): this
+    // frame's current one while hovered and on screen, given up on exit,
+    // hide or a tab change, unless another frame has taken it since.
+    property string hoverHeld: ""
+    function syncHover() {
+        const id = ownHover.hovered && frame.visible ? frame.currentId : ""
+        if (id === "" && hoverHeld !== "" && Ui.hoveredPanel === hoverHeld)
+            Ui.hoveredPanel = ""
+        if (id !== "")
+            Ui.hoveredPanel = id
+        hoverHeld = id
+    }
     Component.onCompleted: Qt.callLater(claim)
     Connections {
         target: Ui
@@ -118,7 +131,8 @@ Item {
     RoundCorners { borderColor: own.border.color }
 
     HoverHandler {
-        onHoveredChanged: if (hovered && frame.currentId !== "") Ui.hoveredPanel = frame.currentId
+        id: ownHover
+        onHoveredChanged: frame.syncHover()
     }
 
     // #81: VS Code-style collapse to compact vertical rail when dock width is squeezed below 110 px
@@ -216,6 +230,8 @@ Item {
                     // Reachable from the keyboard: Tab to it, Left/Right to
                     // the neighbouring panel, Space or Enter to show it.
                     activeFocusOnTab: true
+                    // A click elsewhere takes its focus ring away (FocusGuard).
+                    readonly property bool keyboardFocusOnly: true
                     Accessible.role: Accessible.PageTab
                     Accessible.name: tabLabel.text
                     Accessible.selected: tab.current
@@ -224,16 +240,15 @@ Item {
                         const next = frame.panels[tab.index + step]
                         if (next === undefined)
                             return
-                        Ui.setCurrent(frame.showSlot, next)
-                        Ui.activePanel = next
+                        Ui.activatePanel(next, false)
                         const item = tabRepeater.itemAt(tab.index + step)
                         if (item)
                             item.forceActiveFocus(Qt.TabFocusReason)
                     }
                     Keys.onLeftPressed: showNeighbour(-1)
                     Keys.onRightPressed: showNeighbour(1)
-                    Keys.onSpacePressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
-                    Keys.onReturnPressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
+                    Keys.onSpacePressed: Ui.activatePanel(tab.modelData, false)
+                    Keys.onReturnPressed: Ui.activatePanel(tab.modelData, false)
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
@@ -261,7 +276,16 @@ Item {
                         font.weight: tab.current ? Font.DemiBold : Font.Normal
                         renderType: Text.NativeRendering
                     }
-                    PTip { visible: tabMouse.containsMouse && tabLabel.truncated; text: tabLabel.text }
+                    // The full name when the label is cut short: elided, or
+                    // partly scrolled out of the strip or under its fades.
+                    // Read only under the pointer, so scrolling costs nothing.
+                    readonly property bool fullNameTip: tabMouse.containsMouse && (tabLabel.truncated || clipped())
+                    PTip { visible: tab.fullNameTip; text: tabLabel.text }
+                    function clipped() {
+                        const left = tab.x + tabLabel.x - tabStrip.contentX
+                        const right = left + tabLabel.contentWidth
+                        return left < (fadeLeft.visible ? fadeLeft.width : 0) || right > tabStrip.width - (fadeRight.visible ? fadeRight.width : 0)
+                    }
                     Rectangle {
                         visible: tab.current
                         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 8; rightMargin: 8 }
@@ -278,8 +302,7 @@ Item {
                         drag.threshold: 10
                         onPressed: (event) => {
                             Ui.placeDragProxy(this, event.x, event.y)
-                            Ui.setCurrent(frame.showSlot, tab.modelData)
-                            Ui.activePanel = tab.modelData
+                            Ui.activatePanel(tab.modelData)
                             if (event.button === Qt.RightButton) {
                                 frame.menuPanel = tab.modelData
                                 panelMenu.popup()
@@ -315,12 +338,14 @@ Item {
         // The edge fade, the >> list of every tab when some are scrolled
         // away, and the panel menu.
         Rectangle {
+            id: fadeLeft
             visible: tabStrip.contentX > 1
             anchors { left: tabStrip.left; top: tabStrip.top; bottom: tabStrip.bottom }
             width: 18
             gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: Style.header } GradientStop { position: 1; color: Qt.alpha(Style.header, 0) } }
         }
         Rectangle {
+            id: fadeRight
             visible: tabStrip.contentX < tabStrip.contentWidth - tabStrip.width - 1
             anchors { right: tabStrip.right; top: tabStrip.top; bottom: tabStrip.bottom }
             width: 18
@@ -356,7 +381,7 @@ Item {
                             text: Ui.panelTitle(modelData)
                             checkable: true
                             checked: modelData === frame.currentId
-                            onTriggered: { Ui.setCurrent(frame.showSlot, modelData); Ui.activePanel = modelData }
+                            onTriggered: Ui.activatePanel(modelData)
                         }
                     }
                 }
@@ -468,7 +493,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: { Ui.showPanel(modelData); Ui.activePanel = modelData; Ui.maximizedPanel = modelData }
+                    onClicked: { Ui.showPanel(modelData); Ui.maximizedPanel = modelData }
                 }
                 PTip { visible: railMouse.containsMouse; text: qsTr("%1 (click to expand)").arg(Ui.panelTitle(modelData)) }
             }
@@ -516,8 +541,7 @@ Item {
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onPressed: (event) => {
-                    Ui.setCurrent(frame.showSlot, stackRow.modelData)
-                    Ui.activePanel = stackRow.modelData
+                    Ui.activatePanel(stackRow.modelData)
                     if (event.button === Qt.RightButton) {
                         frame.menuPanel = stackRow.modelData
                         panelMenu.popup()

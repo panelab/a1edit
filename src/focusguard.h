@@ -24,7 +24,10 @@ protected:
         if (!window)
             return false;
         QQuickItem *focus = window->activeFocusItem();
-        if (!focus || !(focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextEdit")))
+        // So does a button or dock tab that only takes focus from the
+        // keyboard (keyboardFocusOnly): its ring would stay lit on it.
+        if (!focus || !(focus->inherits("QQuickTextInput") || focus->inherits("QQuickTextEdit")
+                        || focus->property("keyboardFocusOnly").toBool()))
             return false;
         const QPointF scene = static_cast<QMouseEvent *>(event)->scenePosition();
         if (!focus->contains(focus->mapFromScene(scene)))
