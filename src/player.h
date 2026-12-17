@@ -269,6 +269,9 @@ public:
     // that frame (another clip's, or a Color Reference marker's).
     static SequenceSet beforeScene(const SequenceSet &scene, const QVariantMap &effect);
     void setRunOn(bool on) { if (on != m_runOn) { m_runOn = on; emit runOnChanged(); } }
+    // #67: allow playhead to seek/scrub past sequence duration on Program Monitor.
+    bool allowPastEnd() const { return m_allowPastEnd; }
+    void setAllowPastEnd(bool on) { m_allowPastEnd = on; }
 
     // Audio Hardware > Device Class: the classes this system offers and a
     // class's devices (AudioOut).
@@ -474,6 +477,7 @@ private:
     QElapsedTimer m_adaptClock;
     QSizeF m_viewSize{960, 540};
     bool m_zoomed = false;
+    bool m_allowPastEnd = false;
     QTimer m_timer;
     double m_tickElapsed = 0; // the clock's seconds at the last tick
     QElapsedTimer m_burstClock; // the last scrub burst
