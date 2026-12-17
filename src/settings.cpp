@@ -1693,10 +1693,13 @@ void Settings::checkCompatibility(bool always)
     // Ids dismissed with Don't Show Again stay quiet at startup; a new
     // problem (a full disk, a missing ffmpeg) still shows.
     const QStringList dismissed = get("generalCompatibilityDismissed").toStringList();
-    QThreadPool::globalInstance()->start([self, always, dismissed] {
+    const QString configuredCache = get(QStringLiteral("cacheDirectory")).toString().trimmed();
+    const QString effectiveCache = configuredCache.isEmpty() ? cacheDirectory() : configuredCache;
+    const bool customCache = !configuredCache.isEmpty();
+    QThreadPool::globalInstance()->start([self, always, dismissed, effectiveCache, customCache] {
         // The audio device is asked here too: on the GUI thread before the
         // first frame it waited for Qt Multimedia, still loading on the pool.
-        QVariantList issues = compatibilityIssues(true);
+        QVariantList issues = compatibilityIssues(true, effectiveCache, customCache);
         if (!always)
             issues.removeIf([&](const QVariant &issue) { return dismissed.contains(issue.toMap().value("id").toString()); });
         const QVariantMap summary = always ? systemSummary() : QVariantMap();
@@ -1707,7 +1710,62 @@ void Settings::checkCompatibility(bool always)
     });
 }
 
-QVariantList Settings::compatibilityIssues(bool audio)
+QVariantMap Settings::cacheDiskIssue(const QString &cachePath, bool accessible, bool valid, qint64 bytesAvailable, const QString &rootPath)
+{
+    if (!accessible || !valid) {
+        return QVariantMap{
+            {"id", "cache-disk"},
+            {"title", tr("Media Cache location is unavailable")},
+            {"detail", tr("The configured Media Cache folder (%1) cannot be accessed or its drive isn't mounted. Choose another Media Cache location in Preferences.").arg(cachePath)}
+        };
+    }
+    if (bytesAvailable < qint64(5) * 1024 * 1024 * 1024) {
+        const QString where = rootPath.isEmpty() ? cachePath : QStringLiteral("%1 (%2)").arg(rootPath, cachePath);
+        return QVariantMap{
+            {"id", "cache-disk"},
+            {"title", tr("Little free disk space for the media cache")},
+            {"detail", tr("%1 GB free on %2. Previews and proxies need room; choose another Media Cache location.")
+                           .arg(bytesAvailable / 1e9, 0, 'f', 1).arg(where)}
+        };
+    }
+    return {};
+}
+
+QVariantMap Settings::checkCacheDiskAt(const QString &target, bool customConfigured)
+{
+    const QString effective = target.isEmpty() ? apppaths::writable(QStandardPaths::GenericCacheLocation) : target;
+    QFileInfo info(effective);
+    QString probePath = effective;
+    bool accessible = info.exists() && info.isDir();
+    if (!accessible && !customConfigured) {
+        QDir().mkpath(effective);
+        accessible = QFileInfo(effective).isDir();
+    } else if (!accessible) {
+        // Accept an uncreated subfolder only if its immediate parent is a real
+        // mounted directory (never silently fall back to system root or /Volumes).
+        const QString parent = info.absolutePath();
+        if (!parent.isEmpty() && parent != effective && QFileInfo(parent).isDir()
+            && parent != QStringLiteral("/Volumes") && parent != QStringLiteral("/media") && parent != QStringLiteral("/mnt")) {
+            const QStorageInfo parentStorage(parent);
+            if (parentStorage.isValid() && parentStorage.isReady()) {
+                accessible = true;
+                probePath = parent;
+            }
+        }
+    }
+    if (!accessible)
+        return cacheDiskIssue(effective, false, false, 0, {});
+    const QStorageInfo cacheDisk(probePath);
+    return cacheDiskIssue(effective, true, cacheDisk.isValid() && cacheDisk.isReady(), cacheDisk.bytesAvailable(), cacheDisk.rootPath());
+}
+
+QVariantMap Settings::checkCacheDisk() const
+{
+    const QString configured = get(QStringLiteral("cacheDirectory")).toString().trimmed();
+    return checkCacheDiskAt(configured.isEmpty() ? cacheDirectory() : configured, !configured.isEmpty());
+}
+
+QVariantList Settings::compatibilityIssues(bool audio, const QString &cachePath, bool customCache)
 {
     QVariantList issues;
     {
@@ -1742,11 +1800,8 @@ QVariantList Settings::compatibilityIssues(bool audio)
                                   {"detail", tr("8 GB or more is recommended for HD editing; 16 GB for 4K. Lower Memory > RAM reserved for other applications, or use proxies.")}});
     if (audio && QMediaDevices::defaultAudioOutput().isNull())
         issues.append(QVariantMap{{"id", "audio"}, {"title", tr("No audio output device")}, {"detail", tr("Playback will be silent. Check Preferences > Audio Hardware.")}});
-    const QStorageInfo cacheDisk(apppaths::writable(QStandardPaths::GenericCacheLocation));
-    if (cacheDisk.isValid() && cacheDisk.bytesAvailable() < qint64(5) * 1024 * 1024 * 1024)
-        issues.append(QVariantMap{{"id", "cache-disk"}, {"title", tr("Little free disk space for the media cache")},
-                                  {"detail", tr("%1 GB free on %2. Previews and proxies need room; choose another Media Cache location.")
-                                                 .arg(cacheDisk.bytesAvailable() / 1e9, 0, 'f', 1).arg(cacheDisk.rootPath())}});
+    if (const QVariantMap disk = checkCacheDiskAt(cachePath, customCache); !disk.isEmpty())
+        issues.append(disk);
     return issues;
 }
 

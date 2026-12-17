@@ -56,6 +56,11 @@ public:
         });
     }
     QString cacheDirectory() const;
+    // Evaluates low-space / unavailable-volume warning for the configured media cache (#100).
+    // Pure helper allows deterministic two-volume testing without filling a disk.
+    static QVariantMap cacheDiskIssue(const QString &cachePath, bool accessible, bool valid, qint64 bytesAvailable, const QString &rootPath);
+    static QVariantMap checkCacheDiskAt(const QString &target, bool customConfigured);
+    QVariantMap checkCacheDisk() const;
 
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
     // Many keys in one go: one insert, one save (Display Presets).
@@ -124,7 +129,7 @@ public:
     // Startup checks (General > Show system compatibility issues): what
     // this system lacks that A1Edit uses, each {title, detail}.
     // `audio`: also check for an output device (GUI thread only).
-    Q_INVOKABLE static QVariantList compatibilityIssues(bool audio = true);
+    Q_INVOKABLE static QVariantList compatibilityIssues(bool audio = true, const QString &cachePath = {}, bool customCache = false);
     // The same on a worker, answered with compatibilityChecked: the GPU
     // memory read may run a program (nvidia-smi), which startup shouldn't
     // wait for. `always`: answered even with no issues (Help > System
