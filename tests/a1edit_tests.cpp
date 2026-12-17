@@ -3974,6 +3974,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(project.save(project.path()));
 
         // The Production moved: the same settings follow it.
+        production.close(); // Release directory watches before moving the tree on Windows.
         const QString moved = dir.filePath("Moved Show");
         QVERIFY(QDir().rename(folder, moved));
         const QString projectFile = QDir(moved).filePath(QFileInfo(project.path()).fileName());
