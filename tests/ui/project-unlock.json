@@ -1,0 +1,11 @@
+[
+ { "eval": "projectPanel.command('readOnly')" },
+ { "wait": 300 },
+ { "check": "projectPanel.readOnly && timeline.readOnly", "note": "project is locked" },
+ { "eval": "projectPanel.command('readOnly')" },
+ { "wait": 300 },
+ { "check": "!projectPanel.readOnly && !timeline.readOnly", "note": "project is writable again" },
+ { "eval": "const path = project.path; project.newProject(); project.open(path)" },
+ { "wait": 300 },
+ { "check": "project.path !== '' && !projectPanel.readOnly && !timeline.readOnly", "note": "unlock survives reopening without a separate save" }
+]
