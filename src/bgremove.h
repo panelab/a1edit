@@ -15,6 +15,7 @@
 
 class Timeline;
 struct Clip;
+struct SequenceSet;
 
 // Remove Background (A1): an effect that cuts the subject out of a clip.
 // A click (or brush strokes) on the Program Monitor seeds a GrabCut cut on
@@ -56,15 +57,25 @@ struct Request {
     QString signature() const;
 };
 Request request(const Effect &effect, const Clip &clip, double fps);
-// The request has what its method needs: strokes, a plate, its model.
+// The request has what its method needs: an include stroke, a plate, its
+// model.
 bool ready(const Request &request);
+// Why it isn't ready, for the interface and export: "model" (not
+// downloaded, or no AI runtime), "subject" (no include stroke: an Exclude
+// stroke alone picks nothing), "plate", or empty when it is.
+QString missing(const Request &request);
 
 // The frame's cut (working size, 0/255) and the picture it was cut from
 // (guide size); false when it isn't analyzed yet. With `run`, a missing
 // analysis runs now on this thread (export, tests); otherwise it is queued.
 bool cutFor(const Request &request, qint64 frame, bool run, QImage *cut, QImage *guide);
-// Runs (or finishes) the analysis now. `progress` gets 0..1 and may stop it.
-bool analyze(const Request &request, const std::function<bool(double)> &progress = {});
+// Runs (or finishes) the analysis now. `progress` gets 0..1 and may stop
+// it; `error` says why it failed. Every frame's cut, guide and edge detail
+// are written (each file whole, or not at all) before the range is marked
+// done, so a finished analysis always has all three.
+bool analyze(const Request &request, const std::function<bool(double)> &progress = {}, QString *error = nullptr);
+// Why the last background analysis of this request failed, or empty.
+QString failure(const Request &request);
 // Analysis state for the interface: running count and overall progress.
 int running();
 double progress();
@@ -72,6 +83,15 @@ double progress();
 void onChanged(std::function<void(bool finished)> callback);
 // Forgets cached cuts in memory (tests).
 void flush();
+
+// Export preflight: one line per Remove Background on the root's clips (and
+// in sequences nested in them) between frames `from` and `to` that would
+// export the original picture instead of its cut-out (model missing, no
+// subject, no plate, a failed analysis). Empty when all is ready.
+QStringList exportProblems(const SequenceSet &scene, qint64 from, qint64 to);
+// How many times a matte that should have been there wasn't, when a render
+// asked for it now (export): the exporter fails when this goes up.
+int renderFailures();
 
 // The finished matte at render time: cut, guided refine, temporal blend
 // and the matte controls, at the guide's size.
@@ -144,6 +164,10 @@ public:
     Q_INVOKABLE QVariantMap toClip(int id, qint64 frame, double fx, double fy) const;
     // The AI model a method needs ("" for none), as aiModels names them.
     Q_INVOKABLE QString methodModel(int method) const { return modelFor(method); }
+    // Where the clip's cut-out stands, for Effect Controls: {state, text}
+    // with state "model", "subject", "plate" (what it still needs),
+    // "analyzing", "failed" or "ready".
+    Q_INVOKABLE QVariantMap status(int id) const;
 
 signals:
     void changed();

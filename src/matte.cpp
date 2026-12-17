@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <functional>
 #include <limits>
 
 namespace matte {
@@ -283,37 +285,146 @@ std::vector<float> smooth(const std::vector<float> &rgb, int w, int h)
     return out;
 }
 
-// The sum over a box, from an integral image (w + 1) x (h + 1).
-struct Integral {
-    int w = 0, h = 0;
-    std::vector<double> s;
-    Integral(const std::vector<float> &v, int width, int height) : w(width), h(height), s(size_t(width + 1) * (height + 1), 0)
-    {
-        for (int y = 0; y < h; ++y) {
-            double row = 0;
-            for (int x = 0; x < w; ++x) {
-                row += v[size_t(y) * w + x];
-                s[size_t(y + 1) * (w + 1) + x + 1] = s[size_t(y) * (w + 1) + x + 1] + row;
-            }
-        }
-    }
-    // Mean over the box of radius r round (x, y), clipped to the picture.
-    double mean(int x, int y, int r) const
-    {
-        const int x0 = std::max(0, x - r), y0 = std::max(0, y - r), x1 = std::min(w, x + r + 1), y1 = std::min(h, y + r + 1);
-        const double sum = s[size_t(y1) * (w + 1) + x1] - s[size_t(y0) * (w + 1) + x1] - s[size_t(y1) * (w + 1) + x0] + s[size_t(y0) * (w + 1) + x0];
-        return sum / std::max(1, (x1 - x0) * (y1 - y0));
-    }
-};
-
+// The mean over the box of radius r round each pixel, clipped to the
+// picture: running sums along the rows, then down the columns (a summed
+// area table of doubles cost a frame-sized allocation per call).
 std::vector<float> boxMean(const std::vector<float> &v, int w, int h, int r)
 {
-    const Integral in(v, w, h);
-    std::vector<float> out(v.size());
+    std::vector<float> rows(v.size()), out(v.size());
     parallelFor(h, qint64(w) * h, [&](int first, int last) {
-        for (int y = first; y < last; ++y)
-            for (int x = 0; x < w; ++x)
-                out[size_t(y) * w + x] = float(in.mean(x, y, r));
+        for (int y = first; y < last; ++y) {
+            const float *in = &v[size_t(y) * w];
+            float *o = &rows[size_t(y) * w];
+            double sum = 0;
+            for (int x = 0; x <= std::min(r, w - 1); ++x)
+                sum += in[x];
+            for (int x = 0; x < w; ++x) {
+                o[x] = float(sum / (std::min(w - 1, x + r) - std::max(0, x - r) + 1));
+                if (x + r + 1 < w)
+                    sum += in[x + r + 1];
+                if (x - r >= 0)
+                    sum -= in[x - r];
+            }
+        }
+    });
+    // Columns in strips, each with its own running sums across the strip.
+    constexpr int kStrip = 64;
+    parallelFor((w + kStrip - 1) / kStrip, qint64(w) * h, [&](int first, int last) {
+        std::vector<double> sum(kStrip);
+        for (int strip = first; strip < last; ++strip) {
+            const int x0 = strip * kStrip, n = std::min(kStrip, w - x0);
+            std::fill(sum.begin(), sum.end(), 0.0);
+            for (int y = 0; y <= std::min(r, h - 1); ++y)
+                for (int i = 0; i < n; ++i)
+                    sum[size_t(i)] += rows[size_t(y) * w + x0 + i];
+            for (int y = 0; y < h; ++y) {
+                const double count = std::min(h - 1, y + r) - std::max(0, y - r) + 1;
+                for (int i = 0; i < n; ++i)
+                    out[size_t(y) * w + x0 + i] = float(sum[size_t(i)] / count);
+                if (y + r + 1 < h)
+                    for (int i = 0; i < n; ++i)
+                        sum[size_t(i)] += rows[size_t(y + r + 1) * w + x0 + i];
+                if (y - r >= 0)
+                    for (int i = 0; i < n; ++i)
+                        sum[size_t(i)] -= rows[size_t(y - r) * w + x0 + i];
+            }
+        }
+    });
+    return out;
+}
+
+// Runs a pass only near the matte's edges: `work` gets a part of the
+// picture (a run of tiles with `reach` pixels round it) and returns it
+// passed; the rest is left as it is. Right for passes that give a flat
+// stretch back unchanged at that distance from any edge (with `extremes`,
+// only stretches of 0 or 255 count as flat). A matte is mostly flat.
+// `cost` is about how many passes over each pixel the work makes.
+QImage onEdges(const QImage &matte, int reach, bool extremes, int cost, const std::function<QImage(const QRect &)> &work)
+{
+    const int w = matte.width(), h = matte.height();
+    constexpr int T = 32;
+    const int tw = (w + T - 1) / T, th = (h + T - 1) / T;
+    std::vector<uint8_t> low(size_t(tw) * th, 255), high(size_t(tw) * th, 0);
+    for (int y = 0; y < h; ++y) {
+        const uchar *line = matte.constScanLine(y);
+        uint8_t *lo = &low[size_t(y / T) * tw], *hi = &high[size_t(y / T) * tw];
+        for (int x = 0; x < w; ++x) {
+            lo[x / T] = std::min(lo[x / T], line[x]);
+            hi[x / T] = std::max(hi[x / T], line[x]);
+        }
+    }
+    const int k = (reach + T - 1) / T;
+    std::vector<uint8_t> active(size_t(tw) * th, 0);
+    for (int ty = 0; ty < th; ++ty)
+        for (int tx = 0; tx < tw; ++tx) {
+            uint8_t lo = 255, hi = 0;
+            for (int y = std::max(0, ty - k); y <= std::min(th - 1, ty + k); ++y)
+                for (int x = std::max(0, tx - k); x <= std::min(tw - 1, tx + k); ++x) {
+                    lo = std::min(lo, low[size_t(y) * tw + x]);
+                    hi = std::max(hi, high[size_t(y) * tw + x]);
+                }
+            active[size_t(ty) * tw + tx] = lo != hi || (extremes && lo != 0 && lo != 255);
+        }
+    // Runs of tiles along each row, worked across the cores (each one is
+    // too small to split up itself).
+    std::vector<QRect> runs;
+    qint64 pixels = 0;
+    for (int ty = 0; ty < th; ++ty)
+        for (int tx = 0; tx < tw;) {
+            if (!active[size_t(ty) * tw + tx]) {
+                ++tx;
+                continue;
+            }
+            int end = tx;
+            while (end < tw && active[size_t(ty) * tw + end])
+                ++end;
+            runs.emplace_back(tx * T, ty * T, std::min(w, end * T) - tx * T, std::min(h, (ty + 1) * T) - ty * T);
+            pixels += qint64(runs.back().width() + 2 * reach) * (runs.back().height() + 2 * reach) * cost;
+            tx = end;
+        }
+    QImage out = matte.copy();
+    uchar *bits = out.bits();
+    const qsizetype stride = out.bytesPerLine();
+    parallelFor(int(runs.size()), pixels, [&](int first, int last) {
+        for (int i = first; i < last; ++i) {
+            const QRect &inner = runs[size_t(i)];
+            const QRect outer = inner.adjusted(-reach, -reach, reach, reach) & QRect(0, 0, w, h);
+            const QImage part = work(outer);
+            for (int y = inner.top(); y <= inner.bottom(); ++y)
+                memcpy(bits + y * stride + inner.left(), part.constScanLine(y - outer.top()) + (inner.left() - outer.left()), size_t(inner.width()));
+        }
+    });
+    return out;
+}
+
+// Bilinear, pixel centers on pixel centers, rows across the cores (Qt's
+// smooth scaling of a frame-sized matte took most of a frame).
+QImage scaledUp(const QImage &grayIn, QSize size)
+{
+    const QImage gray = grayIn.convertToFormat(QImage::Format_Grayscale8);
+    const int w = gray.width(), h = gray.height(), W = size.width(), H = size.height();
+    QImage out(size, QImage::Format_Grayscale8);
+    std::vector<int> x0(static_cast<size_t>(W)), x1(static_cast<size_t>(W));
+    std::vector<float> fx(static_cast<size_t>(W));
+    for (int x = 0; x < W; ++x) {
+        const float sx = std::clamp((x + 0.5f) * float(w) / float(W) - 0.5f, 0.0f, float(w - 1));
+        x0[size_t(x)] = int(sx);
+        x1[size_t(x)] = std::min(w - 1, x0[size_t(x)] + 1);
+        fx[size_t(x)] = sx - float(x0[size_t(x)]);
+    }
+    parallelFor(H, qint64(W) * H, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            const float sy = std::clamp((y + 0.5f) * float(h) / float(H) - 0.5f, 0.0f, float(h - 1));
+            const int y0 = int(sy), y1 = std::min(h - 1, y0 + 1);
+            const float fy = sy - float(y0);
+            const uchar *a = gray.constScanLine(y0), *b = gray.constScanLine(y1);
+            uchar *o = out.scanLine(y);
+            for (int x = 0; x < W; ++x) {
+                const size_t i = size_t(x);
+                const float top = a[x0[i]] + (a[x1[i]] - a[x0[i]]) * fx[i], bottom = b[x0[i]] + (b[x1[i]] - b[x0[i]]) * fx[i];
+                o[x] = uchar(top + (bottom - top) * fy + 0.5f);
+            }
+        }
     });
     return out;
 }
@@ -789,16 +900,190 @@ QImage difference(const QImage &pictureIn, const QImage &plateIn, double thresho
     return toImage(cut, w, h);
 }
 
+// ---- Edge detail -----------------------------------------------------------------
+
+QImage detailBase(const QImage &cut, QSize size)
+{
+    const QImage up = cut.convertToFormat(QImage::Format_Grayscale8).scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage out(size, QImage::Format_Grayscale8);
+    for (int y = 0; y < size.height(); ++y) {
+        const uchar *in = up.constScanLine(y);
+        uchar *line = out.scanLine(y);
+        for (int x = 0; x < size.width(); ++x)
+            line[x] = in[x] >= 128 ? 255 : 0;
+    }
+    return out;
+}
+
+Models fitModels(const QImage &pictureIn, const QImage &cut)
+{
+    Models m;
+    const QImage picture = pictureIn.convertToFormat(QImage::Format_RGB32);
+    const int w = picture.width(), h = picture.height();
+    if (w < 4 || h < 4 || cut.isNull())
+        return m;
+    const std::vector<uint8_t> mask = toMask(cut, w, h);
+    const std::vector<float> rgb = toRgb(picture);
+    // The backdrop near the subject, where the edge is decided.
+    const float band = float(std::max(3, std::max(w, h) / 28)) * 4;
+    const std::vector<float> toSubject = distanceTo(mask, w, h, 1);
+    std::vector<uint8_t> near(mask.size(), 0);
+    for (size_t i = 0; i < mask.size(); ++i)
+        near[i] = mask[i] ? 1 : toSubject[i] < band ? 2 : 0;
+    m.valid = m.subject.fit(samples(rgb, near, 1)) && m.backdrop.fit(samples(rgb, near, 2));
+    return m;
+}
+
+QImage detail(const QImage &pictureIn, const QImage &cutIn, const Models &models, const QImage &plateIn, double threshold,
+              double softness, int reach)
+{
+    QImage none(1, 1, QImage::Format_Grayscale8);
+    none.fill(128);
+    const bool byPlate = !plateIn.isNull();
+    if (pictureIn.isNull() || cutIn.isNull() || (!byPlate && !models.valid))
+        return none;
+    const QImage picture = pictureIn.convertToFormat(QImage::Format_RGB32);
+    const int W = picture.width(), H = picture.height();
+    const QImage plate = byPlate ? plateIn.scaled(W, H, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32)
+                                 : QImage();
+    // The band round the cut's edge, at the cut's size.
+    const QImage cut = cutIn.convertToFormat(QImage::Format_Grayscale8);
+    const int w = cut.width(), h = cut.height();
+    const std::vector<uint8_t> coarse = toMask(cut, w, h);
+    const std::vector<float> toBackdrop = distanceTo(coarse, w, h, 0), toSubject = distanceTo(coarse, w, h, 1);
+    std::vector<uint8_t> band(coarse.size());
+    for (size_t i = 0; i < coarse.size(); ++i)
+        band[i] = (coarse[i] ? toBackdrop[i] : toSubject[i]) <= float(reach);
+    std::vector<int> cutColumn(static_cast<size_t>(W));
+    for (int x = 0; x < W; ++x)
+        cutColumn[size_t(x)] = std::min(w - 1, x * w / W);
+    std::vector<uint8_t> inBand(size_t(W) * H);
+    for (int y = 0; y < H; ++y) {
+        const uint8_t *row = &band[size_t(std::min(h - 1, y * h / H)) * w];
+        for (int x = 0; x < W; ++x)
+            inBand[size_t(y) * W + x] = row[cutColumn[size_t(x)]];
+    }
+    const QImage baseImage = detailBase(cut, QSize(W, H));
+    std::vector<uint8_t> base(size_t(W) * H);
+    for (int y = 0; y < H; ++y)
+        memcpy(&base[size_t(y) * W], baseImage.constScanLine(y), size_t(W));
+
+    // Each pixel judged once, when the fill reaches it: 1 subject, 2
+    // backdrop, 3 can't tell (a mixed edge pixel, colors both have).
+    constexpr double kMargin = 3; // nats: twenty times likelier
+    const double soft = std::max(0.01, softness);
+    std::vector<uint8_t> judged(size_t(W) * H, 0);
+    auto judge = [&](size_t i) -> uint8_t {
+        uint8_t &c = judged[i];
+        if (c)
+            return c;
+        const int x = int(i % size_t(W)), y = int(i / size_t(W));
+        const QRgb p = reinterpret_cast<const QRgb *>(picture.constScanLine(y))[x];
+        if (byPlate) {
+            const QRgb q = reinterpret_cast<const QRgb *>(plate.constScanLine(y))[x];
+            const double dr = qRed(p) - qRed(q), dg = qGreen(p) - qGreen(q), db = qBlue(p) - qBlue(q);
+            const double d = std::sqrt(dr * dr + dg * dg + db * db) / (255 * std::sqrt(3.0));
+            c = d >= threshold + soft / 4 ? 1 : d <= threshold - soft / 4 ? 2 : 3;
+        } else {
+            const float rgb[3] = {float(qRed(p)), float(qGreen(p)), float(qBlue(p))};
+            const double subject = models.subject.cost(rgb), backdrop = models.backdrop.cost(rgb);
+            c = backdrop - subject > kMargin ? 1 : subject - backdrop > kMargin ? 2 : 3;
+        }
+        return c;
+    };
+    QImage out(W, H, QImage::Format_Grayscale8);
+    out.fill(128);
+    std::vector<uint8_t> seen(size_t(W) * H, 0);
+    std::vector<size_t> stack;
+    qint64 changed = 0;
+    // Grows `from` (255 subject, 0 backdrop) across the other side's band
+    // pixels that look like it, from where the two sides touch.
+    auto grow = [&](uint8_t from, uint8_t look) {
+        auto visit = [&](size_t n) {
+            if (base[n] == from || seen[n] || !inBand[n])
+                return;
+            seen[n] = 1;
+            if (judge(n) == look)
+                stack.push_back(n);
+        };
+        auto neighbors = [&](size_t i, auto &&f) {
+            const int x = int(i % size_t(W)), y = int(i / size_t(W));
+            if (x > 0) f(i - 1);
+            if (x + 1 < W) f(i + 1);
+            if (y > 0) f(i - size_t(W));
+            if (y + 1 < H) f(i + size_t(W));
+        };
+        for (size_t i = 0; i < base.size(); ++i)
+            if (base[i] == from && inBand[i])
+                neighbors(i, visit);
+        while (!stack.empty()) {
+            const size_t i = stack.back();
+            stack.pop_back();
+            out.scanLine(int(i / size_t(W)))[i % size_t(W)] = from;
+            ++changed;
+            neighbors(i, visit);
+        }
+    };
+    grow(255, 1);
+    std::fill(seen.begin(), seen.end(), 0);
+    grow(0, 2);
+    if (changed == 0)
+        return none;
+    // Kept as the box round what changed (a frame-sized picture took most
+    // of a frame to read back), with where it sits in the frame.
+    int x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (int y = 0; y < H; ++y) {
+        const uchar *line = out.constScanLine(y);
+        for (int x = 0; x < W; ++x)
+            if (line[x] != 128) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+    }
+    QImage box = out.copy(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    box.setText(QStringLiteral("detail"), QString("%1,%2,%3,%4").arg(x0).arg(y0).arg(W).arg(H));
+    return box;
+}
+
+QImage withDetail(const QImage &matte, const QImage &detail)
+{
+    if (matte.isNull() || detail.isNull())
+        return matte;
+    // Where the box sits in a frame how big; a picture without that is
+    // the whole frame, and one pixel is "no change".
+    QRect at(QPoint(0, 0), detail.size());
+    QSize frame = detail.size();
+    const QStringList place = detail.text(QStringLiteral("detail")).split(',');
+    if (place.size() == 4) {
+        at.moveTo(place[0].toInt(), place[1].toInt());
+        frame = QSize(place[2].toInt(), place[3].toInt());
+    } else if (detail.width() <= 1 && detail.height() <= 1) {
+        return matte;
+    }
+    if (frame.isEmpty() || !QRect(QPoint(0, 0), frame).contains(at))
+        return matte;
+    QImage out = matte.size() == frame ? matte.convertToFormat(QImage::Format_Grayscale8) : scaledUp(matte, frame);
+    const QImage d = detail.convertToFormat(QImage::Format_Grayscale8);
+    for (int y = 0; y < at.height(); ++y) {
+        const uchar *in = d.constScanLine(y);
+        uchar *line = out.scanLine(at.top() + y) + at.left();
+        for (int x = 0; x < at.width(); ++x)
+            if (in[x] != 128)
+                line[x] = in[x] > 128 ? 255 : 0;
+    }
+    return out;
+}
+
 // ---- Clean-up passes ------------------------------------------------------------
 
-QImage guided(const QImage &guide, const QImage &matte, int radius, double epsilon)
+namespace {
+
+// The guided filter over the whole of `matte` (guide already its size).
+QImage guidedAll(const QImage &g, const QImage &matte, int r, double epsilon)
 {
-    if (matte.isNull() || guide.isNull())
-        return matte;
     const int w = matte.width(), h = matte.height();
-    const QImage g = guide.size() == matte.size() ? guide.convertToFormat(QImage::Format_RGB32)
-                                                  : guide.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
-    const int r = std::max(1, radius);
     const size_t n = size_t(w) * h;
     std::vector<float> I[3], p = toFloat(matte);
     for (auto &c : I)
@@ -862,10 +1147,46 @@ QImage guided(const QImage &guide, const QImage &matte, int radius, double epsil
     return fromFloat(q, w, h);
 }
 
-QImage adjust(const QImage &matte, double shift, double choke, double feather)
+}
+
+QImage guided(const QImage &guide, const QImage &matteIn, int radius, double epsilon, bool everywhere)
 {
-    if (matte.isNull())
+    if (matteIn.isNull() || guide.isNull())
+        return matteIn;
+    const int w = matteIn.width(), h = matteIn.height();
+    const QImage g = guide.size() == matteIn.size() ? guide.convertToFormat(QImage::Format_RGB32)
+                                                    : guide.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    const QImage matte = matteIn.convertToFormat(QImage::Format_Grayscale8);
+    const int r = std::max(1, radius);
+    if (everywhere)
+        return guidedAll(g, matte, r, epsilon);
+    // Where the matte is one value over a pixel's windows of windows (2r
+    // round it), the filter gives that value back.
+    return onEdges(matte, 2 * r + 1, false, 24, [&](const QRect &part) { return guidedAll(g.copy(part), matte.copy(part), r, epsilon); });
+}
+
+namespace {
+QImage adjustAll(const QImage &matte, double shift, double choke, double feather);
+}
+
+QImage adjust(const QImage &matteIn, double shift, double choke, double feather, bool everywhere)
+{
+    if (matteIn.isNull())
+        return matteIn;
+    const QImage matte = matteIn.convertToFormat(QImage::Format_Grayscale8);
+    const int grow = int(std::lround(std::abs(shift))), blur = feather > 0.3 ? std::max(1, int(std::lround(feather / 2))) : 0;
+    if (grow == 0 && choke <= 0 && blur == 0)
         return matte;
+    if (everywhere)
+        return adjustAll(matte, shift, choke, feather);
+    // Flat 0 and 255 stay as they are under all three, that far from an edge.
+    return onEdges(matte, grow + 3 * blur + 1, choke > 0, 6, [&](const QRect &part) { return adjustAll(matte.copy(part), shift, choke, feather); });
+}
+
+namespace {
+
+QImage adjustAll(const QImage &matte, double shift, double choke, double feather)
+{
     const int w = matte.width(), h = matte.height();
     std::vector<float> v = toFloat(matte);
     if (const int r = int(std::lround(std::abs(shift))); r > 0)
@@ -883,6 +1204,8 @@ QImage adjust(const QImage &matte, double shift, double choke, double feather)
             v = boxMean(v, w, h, r);
     }
     return fromFloat(v, w, h);
+}
+
 }
 
 QImage blend(const QVector<QImage> &mattes, const QVector<double> &weights)

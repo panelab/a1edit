@@ -33,14 +33,26 @@ PDialog {
         return s
     }
     // An existing file asks first: the suggested name is the same every time.
-    function start(replace) {
+    // An effect that isn't ready (Remove Background without its model or
+    // subject) asks first too: it would export the clip uncut.
+    function start(replace, anyway) {
         if (outputPath.trim() === "" || exporter.running)
             return false
-        if (!replace && prefs.fileExists(outputPath)) {
-            confirm.ask(qsTr("Replace the existing file?"), outputPath, qsTr("Replace"), () => dialog.start(true))
+        const settings = settingsFor(preset)
+        const problems = anyway ? [] : exporter.preflight(false, settings)
+        if (problems.length > 0) {
+            confirm.ask(qsTr("Export without the cut-out?"),
+                        problems.join("\n\n") + "\n\n" + qsTr("These clips would export as they are, with no transparency."),
+                        qsTr("Export Anyway"), () => Qt.callLater(() => dialog.start(replace, true)))
             return true
         }
-        exporter.start(outputPath, preset.presetId, false, settingsFor(preset))
+        if (!replace && prefs.fileExists(outputPath)) {
+            confirm.ask(qsTr("Replace the existing file?"), outputPath, qsTr("Replace"), () => dialog.start(true, anyway))
+            return true
+        }
+        if (anyway)
+            settings.ignoreEffectProblems = true
+        exporter.start(outputPath, preset.presetId, false, settings)
         Ui.toast(qsTr("Exporting %1").arg(outputPath.split("/").pop()))
         close()
         return true
