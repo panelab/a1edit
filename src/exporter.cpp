@@ -3014,10 +3014,183 @@ QString Exporter::mediaTimecode(const QString &startTimecode, double mediaFps, d
     return frames ? QString::number(frame) : formatTimecode(frame, fps, isDropTimecode(startTimecode, fps));
 }
 
+QVariantList Exporter::smartRenderForecast(const QString &presetId, bool useInOut, const QVariantMap &settingsMap) const
+{
+    const TimelineState *state = m_scene.find(m_scene.root);
+    if (!state)
+        return {};
+    qint64 from = 0, to = 0;
+    range(*state, useInOut, settingsMap, &from, &to);
+    return smartRenderForecastFor(m_scene, presetId, from, to, Settings::fromMap(settingsMap));
+}
+
+QVariantList Exporter::smartRenderForecastFor(const SequenceSet &scene, const QString &presetId, qint64 from, qint64 to, const Settings &s)
+{
+    QVariantList out;
+    const TimelineState *state = scene.find(scene.root);
+    if (!state || to <= from)
+        return out;
+    auto pushSpan = [&](qint64 a, qint64 b, const QString &status, const QString &reason) {
+        if (b <= a)
+            return;
+        if (!out.isEmpty()) {
+            QVariantMap last = out.last().toMap();
+            if (last.value("status").toString() == status && last.value("reason").toString() == reason
+                && last.value("to").toLongLong() == a) {
+                last["to"] = b;
+                last["endTimecode"] = state->timecode(b);
+                out.last() = last;
+                return;
+            }
+        }
+        out.append(QVariantMap{
+            {"from", a}, {"to", b},
+            {"startTimecode", state->timecode(a)}, {"endTimecode", state->timecode(b)},
+            {"status", status}, {"reason", reason}
+        });
+    };
+
+    const QList<Preset> allPresets = availablePresets();
+    const auto presetIt = std::find_if(allPresets.cbegin(), allPresets.cend(), [&](const Preset &p) { return p.id == presetId; });
+    if (presetIt == allPresets.cend()) {
+        pushSpan(from, to, QStringLiteral("unknown"), tr("Unknown export preset."));
+        return out;
+    }
+    const Preset *preset = &*presetIt;
+    if (!s.smartRender) {
+        pushSpan(from, to, QStringLiteral("encode"), tr("Smart rendering is disabled in export settings."));
+        return out;
+    }
+    if (!isProres(presetId) && !isDnx(presetId) && presetId != "mxf_avcintra") {
+        pushSpan(from, to, QStringLiteral("encode"), tr("Preset %1 requires full encoding (smart render supports ProRes, DNx, and AVC-Intra MXF).").arg(preset->label));
+        return out;
+    }
+    // Check global settings that force a full encode (shared logic with smartEncode()).
+    QString globalReason;
+    if ((s.width > 0 && s.width != state->width) || (s.height > 0 && s.height != state->height))
+        globalReason = tr("Output resolution differs from sequence size.");
+    else if (s.fpsNum > 0 && qint64(s.fpsNum) * state->fpsDen != qint64(state->fpsNum) * s.fpsDen)
+        globalReason = tr("Output frame rate differs from sequence frame rate.");
+    else if (s.colorSpace != "rec709" || hdr::workingTransfer(state->settings.workingColorSpace) != 0)
+        globalReason = tr("Color space / HDR conversion requires re-encoding.");
+    else if (s.alpha || s.alphaOnly || s.vr || s.fieldOrder != "progressive")
+        globalReason = tr("Alpha, VR, or interlaced output requires re-encoding.");
+    else if (s.cropLeft != 0 || s.cropTop != 0 || s.cropRight != 0 || s.cropBottom != 0)
+        globalReason = tr("Output crop requires re-encoding.");
+    else if (s.captions == "burn" || (s.captions == "keep" && state->showCaptions && !state->captions.isEmpty()))
+        globalReason = tr("Burned-in captions require re-encoding.");
+    else if (s.effects && (!s.lut.isEmpty() || !s.imageOverlay.isEmpty() || !s.nameOverlay.isEmpty() || s.timecodeOverlay
+                           || s.videoLimiter || !s.toneMapping.isEmpty() || s.sdrConform || s.loudness))
+        globalReason = tr("Export-level LUT, overlay, or limiter requires re-encoding.");
+    if (!globalReason.isEmpty()) {
+        pushSpan(from, to, QStringLiteral("encode"), globalReason);
+        return out;
+    }
+
+    const QString wantProfile = probedProfile(*preset, s), wantFormat = pixelFormat(*preset, s, false);
+    const QString wantCodec = isProres(preset->id) ? QStringLiteral("prores")
+                            : isAvcIntra(preset->id) ? QStringLiteral("h264") : QStringLiteral("dnxhd");
+    if (wantProfile.isEmpty()) {
+        pushSpan(from, to, QStringLiteral("unknown"), tr("Target codec profile could not be determined."));
+        return out;
+    }
+
+    QVector<qint64> cuts{from, to};
+    for (const Clip &clip : state->clips) {
+        if (clip.track < 0 || clip.track >= state->tracks.size() || !state->tracks[clip.track].video)
+            continue;
+        for (const qint64 f : {clip.start, clip.end(), clip.start + clip.transIn, clip.end() - clip.transOut})
+            if (f > from && f < to)
+                cuts.append(f);
+    }
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+
+    QHash<QString, QString> streamMismatchReason;
+    for (int i = 0; i + 1 < cuts.size(); ++i) {
+        const qint64 a = cuts[i], b = cuts[i + 1];
+        double start = 0;
+        QString source = rewrapSource(scene, a, b, &start);
+        bool fromPreview = false;
+        if (source.isEmpty() && s.usePreviews && PreviewCache::instance()->previewFor(scene, a, b, &source, &start))
+            fromPreview = true;
+        if (!source.isEmpty()) {
+            if (!streamMismatchReason.contains(source)) {
+                const QStringList stream = videoStreamOf(source);
+                const MediaInfo probed = MediaInfo::probe(source);
+                if (stream.size() < 3)
+                    streamMismatchReason.insert(source, tr("unknown"));
+                else if (!probed.hdr.isEmpty())
+                    streamMismatchReason.insert(source, tr("HDR source requires Rec. 709 tone-mapping."));
+                else if (stream[0] != wantCodec || stream[1] != wantProfile || stream[2] != wantFormat)
+                    streamMismatchReason.insert(source, tr("Source codec (%1 / %2) differs from preset (%3 / %4).")
+                                                            .arg(stream[0], stream[1], wantCodec, wantProfile));
+                else
+                    streamMismatchReason.insert(source, QString());
+            }
+            const QString mismatch = streamMismatchReason.value(source);
+            if (mismatch.isEmpty()) {
+                pushSpan(a, b, QStringLiteral("eligible"),
+                         fromPreview ? tr("Eligible (estimate): rendered preview matches %1.").arg(preset->label)
+                                     : tr("Eligible (estimate): untouched clip matches %1.").arg(preset->label));
+            } else if (mismatch == "unknown") {
+                pushSpan(a, b, QStringLiteral("unknown"), tr("Source stream metadata unavailable (estimate)."));
+            } else {
+                pushSpan(a, b, QStringLiteral("encode"), mismatch);
+            }
+            continue;
+        }
+        // Explain why rewrapSource rejected [a, b).
+        QVector<const Clip *> active;
+        for (const Clip &clip : state->clips) {
+            const Track &track = state->tracks[clip.track];
+            if (!track.video || track.hidden || !clip.enabled || clip.end() <= a || clip.start >= b)
+                continue;
+            active.append(&clip);
+        }
+        QString why;
+        if (active.isEmpty())
+            why = tr("Empty gap (black frames must be encoded).");
+        else if (active.size() > 1)
+            why = tr("Composited multi-track layers (%1 clips) require encoding.").arg(active.size());
+        else {
+            const Clip *c = active.first();
+            if (c->kind != "media")
+                why = tr("Generated / graphic / nested clip requires encoding.");
+            else if (std::abs(c->speed - 1.0) > 1e-9 || c->reverse)
+                why = tr("Speed / reverse retiming requires encoding.");
+            else if ((c->transIn > 0 && c->start + c->transIn > a) || (c->transOut > 0 && c->end() - c->transOut < b))
+                why = tr("Transition requires encoding.");
+            else {
+                QString fxName;
+                for (const Effect &fx : c->effects) {
+                    if (!fx.enabled) continue;
+                    const EffectDef *def = effects::find(fx.type);
+                    if (!def || !def->intrinsic) { fxName = def ? def->name : fx.type; break; }
+                    const Effect fresh = effects::make(fx.type);
+                    for (auto it = fx.params.begin(); it != fx.params.end(); ++it)
+                        if (it->animated() || std::abs(it->value - fresh.params.value(it.key()).value) > 1e-9) {
+                            fxName = def->name;
+                            break;
+                        }
+                    if (!fxName.isEmpty()) break;
+                }
+                if (!fxName.isEmpty())
+                    why = tr("Applied or modified effect (%1) requires encoding.").arg(fxName);
+                else
+                    why = tr("Source size, frame rate, or codec does not match sequence.");
+            }
+        }
+        pushSpan(a, b, QStringLiteral("encode"), why);
+    }
+    return out;
+}
+
 int Exporter::smartEncode(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const Preset &preset,
                           const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                           const RenderOptions &options, QString *renderer, const Settings &settings)
 {
+    // The frames to export: In to Out, or the whole sequence.
     const TimelineState *state = scene.find(scene.root);
     if (!state || to <= from)
         return -1;
