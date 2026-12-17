@@ -515,7 +515,9 @@ std::optional<hdr::ToneMap> exportToneMap(const Exporter::Settings &s, const Seq
     if (!s.effects || (!method && !s.sdrConform))
         return std::nullopt;
     hdr::ToneMap map;
-    const QString name = method ? s.toneMapping : sequence.autoToneMap ? sequence.toneMapMethod : QString("clip");
+    const QString name = method ? s.toneMapping
+                         : hdr::workingTransfer(sequence.workingColorSpace) ? sequence.outputCurve()
+                         : sequence.autoToneMap ? sequence.toneMapMethod : QString("clip");
     map.method = hdr::toneMapMethod(name);
     if (s.sdrConform) {
         map.gain = float(std::pow(2.0, std::clamp(s.sdrBrightness, -100.0, 100.0) / 50.0));

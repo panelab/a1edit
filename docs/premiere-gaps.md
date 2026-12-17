@@ -526,9 +526,9 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene) — *(A1Edit: Rec. 709 / 2020 / 2100 HLG / 2100 PQ (Scene): camera curve undone, highlights rolled off)*
 - [x] 409. sRGB as an override color space — *(A1Edit: sRGB override, display-referred)*
 - [-] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw — *(A1Edit: dropped: camera raw needs the vendors' SDKs (ProRes RAW, ARRIRAW, R3D, Canon and Sony raw); ffmpeg can't decode them, so there's nothing to color manage)*
-- [ ] 411. **Wide Gamut (Tone Mapped)** color setup
+- [x] 411. **Wide Gamut (Tone Mapped)** — Rec. 2100 PQ working space and Rec. 709 default delivery
 - [ ] 412. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct
-- [~] 413. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)*
+- [x] 413. **Output Tone Mapping** — separate output curve with media inheritance and export override
 - [x] 414. Tone mapping algorithm: Hue Preservation — *(A1Edit: Hue Preservation: luminance roll-off, then the least desaturation that fits (CPU and shader))*
 - [x] 415. Tone mapping algorithm: By Channel — *(A1Edit: By Channel: per-channel roll-off)*
 - [x] 416. Tone mapping algorithm: Max RGB — *(A1Edit: Max RGB (the existing neutral curve, renamed as Premiere names it))*
@@ -1271,7 +1271,7 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)
 - [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media — already built (72ed629): Sequence Settings and the Color Management panel set a sequence's working color space to Rec. 709, Rec. 2100 PQ or Rec. 2100 HLG, and exports follow it
-- [~] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first
+- [x] 961. Lumetri HDR White, HDR Specular and HDR Range — HDR controls and highlight grading verified by hdrTimelineExport and lumetriWheelHdrRange
 
 ## P11. Projects, timeline, touch and accessibility (42)
 

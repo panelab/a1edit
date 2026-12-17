@@ -7,6 +7,22 @@ import QtQuick
 QtObject {
     id: ui
     property string tool: "select"
+    readonly property var colorSetups: [qsTr("Direct Rec. 709 (SDR)"), qsTr("Direct Rec. 2100 PQ (HDR)"),
+                                        qsTr("Direct Rec. 2100 HLG (HDR)"), qsTr("Wide Gamut (Tone Mapped)")]
+    readonly property var directSpaces: ["rec709", "rec2100pq", "rec2100hlg"]
+    readonly property var outputCurves: ["inherit", "clip", "neutral", "filmic", "hue", "channel"]
+    readonly property var outputCurveNames: [qsTr("Follow Media Settings"), qsTr("Clip"), qsTr("Max RGB"),
+                                             qsTr("Filmic"), qsTr("Hue Preservation"), qsTr("By Channel")]
+    function colorSetup(settings, index) {
+        const next = Object.assign({}, settings)
+        next.toneMappedOutput = index === 3
+        next.workingColorSpace = next.toneMappedOutput ? "rec2100pq" : directSpaces[index]
+        if (next.toneMappedOutput) {
+            next.outputToneMapMethod = "neutral"
+            next.outputGamutCompression = true
+        }
+        return next
+    }
     // Menus open now (PMenu counts itself): the app's shortcuts wait.
     property int openMenus: 0
     // The context menu of text fields and areas (TextEditMenu.qml): one for
