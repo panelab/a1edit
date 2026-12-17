@@ -1,5 +1,6 @@
 #include "audiorack.h"
 #include "ladspahost.h"
+#include "vst3host.h"
 
 #include "audiotap.h"
 #include "timelinestate.h"
@@ -168,6 +169,8 @@ std::unique_ptr<AudioNode> make(const QString &type)
 {
     if (ladspa::isPlugin(type))
         return ladspa::makeNode(type);
+    if (vst3::isPlugin(type))
+        return vst3::makeNode(type);
     if (auto node = makeEqNode(type))
         return node;
     if (auto node = makeDynamicsNode(type))

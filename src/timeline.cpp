@@ -56,6 +56,7 @@
 #include "audiorack.h"
 #include "mediapool.h"
 #include "ladspahost.h"
+#include "vst3host.h"
 
 #include <QBuffer>
 #include <QJSValue>
@@ -11624,7 +11625,8 @@ QVariantList Timeline::colorAwareEffects() const
 
 int Timeline::scanAudioPlugins(const QStringList &extra)
 {
-    const int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));
+    int added = effects::addPlugins(ladspa::scan(ladspa::folders(extra)));
+    added += effects::addPlugins(vst3::scan(vst3::folders(extra)));
     ++m_pluginRevision;
     emit pluginsChanged();
     return added;
@@ -11659,7 +11661,8 @@ void Timeline::scanAudioPluginsLater(const QStringList &extra)
     if (m_pluginScans++ == 0)
         emit scanningPluginsChanged();
     processPool()->start([self, extra] {
-        const QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
+        QVector<EffectDef> defs = ladspa::scan(ladspa::folders(extra));
+        defs += vst3::scan(vst3::folders(extra));
         QMetaObject::invokeMethod(qApp, [self, defs] {
             if (!self)
                 return;
@@ -11677,9 +11680,27 @@ QVariantList Timeline::audioPlugins() const
 {
     QVariantList list;
     for (const ladspa::Plugin &p : ladspa::known())
-        list.append(QVariantMap{{"type", QStringLiteral("ladspa:%1").arg(p.id)}, {"name", p.name}, {"maker", p.maker},
-                                {"file", p.file}, {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono (run per channel)")}});
+        list.append(QVariantMap{{"type", QStringLiteral("ladspa:%1").arg(p.id)}, {"format", QStringLiteral("LADSPA")},
+                                {"name", p.name}, {"maker", p.maker}, {"file", p.file},
+                                {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono (run per channel)")}});
+    for (const vst3::Plugin &p : vst3::known())
+        list.append(QVariantMap{{"type", QStringLiteral("vst3:%1").arg(p.cid)}, {"format", QStringLiteral("VST3")},
+                                {"name", p.name}, {"maker", p.vendor}, {"file", p.bundle},
+                                {"channels", p.audioIn >= 2 ? tr("Stereo") : tr("Mono")}});
     return list;
+}
+
+QVariantList Timeline::audioPluginFailures() const
+{
+    QVariantList list;
+    for (const vst3::Failure &f : vst3::failures())
+        list.append(QVariantMap{{"bundle", f.bundle}, {"reason", f.reason}});
+    return list;
+}
+
+bool Timeline::isAudioPluginMissing(const QString &type) const
+{
+    return vst3::isMissing(type);
 }
 
 QVariantList Timeline::videoPlugins() const
@@ -11712,7 +11733,11 @@ QString Timeline::videoPluginCrash()
 
 QStringList Timeline::audioPluginFolders(const QStringList &extra) const
 {
-    return ladspa::folders(extra);
+    QStringList all = ladspa::folders(extra);
+    for (const QString &d : vst3::folders(extra))
+        if (!all.contains(d))
+            all.append(d);
+    return all;
 }
 
 // ---- Selection --------------------------------------------------------------------
