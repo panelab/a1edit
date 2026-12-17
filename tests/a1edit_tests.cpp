@@ -1312,7 +1312,7 @@ private slots:
         QCOMPARE(tl.selection(), QVariantList({993, 994}));
         tl.setLinkedSelection(false);
         tl.select(994, false);
-        QCOMPARE(tl.selection(), QVariantList({994}));
+        QCOMPARE(tl.selection(), QVariantList{QVariant(994)});
     }
 
     void exportPreviewOnlyPublishesTheLatestRequest()
