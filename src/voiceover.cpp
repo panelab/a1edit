@@ -443,7 +443,12 @@ bool VoiceOver::openSource()
         if (!device.isFormatSupported(format))
             return false;
     }
+    if (!m_mediaDevices) {
+        m_mediaDevices = new QMediaDevices(this);
+        connect(m_mediaDevices, &QMediaDevices::audioInputsChanged, this, &VoiceOver::handleAudioInputsChanged);
+    }
     m_source = std::make_unique<QAudioSource>(device, format);
+    m_activeInputId = device.id();
     // Half a second of room: a busy UI thread (playback, a redraw) must not
     // overrun it and drop samples from the take.
     m_source->setBufferSize(format.bytesForDuration(500'000));
@@ -474,6 +479,29 @@ void VoiceOver::closeSource()
         m_source->stop();
     m_source.reset();
     m_sourceDevice = nullptr;
+    m_activeInputId.clear();
+}
+
+void VoiceOver::handleAudioInputsChanged()
+{
+    if (!m_source)
+        return;
+    const QList<QAudioDevice> inputs = QMediaDevices::audioInputs();
+    const bool stillPresent = std::any_of(inputs.cbegin(), inputs.cend(), [&](const QAudioDevice &d) { return d.id() == m_activeInputId; });
+    const QByteArray defId = QMediaDevices::defaultAudioInput().id();
+    const bool defaultChanged = m_inputId.isEmpty() && !defId.isEmpty() && defId != m_activeInputId;
+    if (!stillPresent) {
+        if (m_recording) {
+            stop();
+            emit message(tr("Recording input device disconnected. Your recording so far was saved."));
+            return;
+        }
+        closeSource();
+        openSource();
+    } else if (defaultChanged && !m_recording) {
+        closeSource();
+        openSource();
+    }
 }
 
 // The input stays open while anything wants it: the mixer's Meter
