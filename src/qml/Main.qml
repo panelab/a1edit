@@ -4136,7 +4136,9 @@ ApplicationWindow {
             }
         }
     }
-    readonly property Item timelinePanel: timelineFrame.timelineView
+    // The timeline on screen: maximized (`), it's the second view, and
+    // zoom, page and reveal commands act on that one.
+    readonly property Item timelinePanel: maxTimelineLoader.item ? maxTimelineLoader.item.timelineView : timelineFrame.timelineView
     readonly property bool colorWorkspace: Ui.workspaceMode === "color"
     // Color Monitor: Solo draws only the current clip; Clip mode limits the
     // ruler to it and loops it. The current clip is read only while either is on.
