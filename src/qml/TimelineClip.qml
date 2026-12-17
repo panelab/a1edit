@@ -155,14 +155,14 @@ Item {
     readonly property bool near: clipId > 0 && (inGroup || trimming
                                  ? true
                                  : inView && panel.rowsShown.charAt(row) !== "0")
-    x: near ? shownStart * panel.ppf : 0
+    x: near ? shownStart * panel.layoutPpf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
     readonly property bool toNewTrack: moving && panel.dragZone === (isVideo ? 1 : 2)
     // Placed only while drawn: a vertical scroll or a track's new height
     // moves every row, and with it each clip that reads its row's place.
     y: !near ? 0 : toNewTrack ? panel.newTrackRect(panel.dragZone).y : panel.rowY(shownRow) + 1
-    width: near ? Math.max(2, shownLength * panel.ppf) : 2
+    width: near ? Math.max(2, shownLength * panel.layoutPpf) : 2
     height: !near ? 2 : toNewTrack ? panel.newTrackRect(panel.dragZone).height : panel.heightOf(shownRow) - 2
     // A clip away from the view has no parent: its stacking and its body's
     // look wait until it comes back, so Select All on a long sequence
@@ -201,11 +201,27 @@ Item {
     readonly property bool showsContent: visible && (inView || width >= 4)
     property bool holdContent: false
     onShowsContentChanged: if (showsContent) holdContent = true
-    onClipIdChanged: { hotEdges = 0; if (clipId <= 0) holdContent = false }
+    onClipIdChanged: { hotEdges = 0; if (clipId <= 0) holdContent = false; reportDrawn() }
     readonly property bool contentActive: showsContent || holdContent
     // Set once the clip and what it shows at first are made (see bodyContent).
     property bool made: false
     Component.onCompleted: made = true
+    // Made and placed: the clip strips leave this clip to the item, and
+    // draw it themselves until then (Timeline.noteDrawn).
+    readonly property bool drawn: made && near
+    onDrawnChanged: reportDrawn()
+    property int drawnId: 0
+    function reportDrawn() {
+        const id = drawn ? clipId : 0
+        if (id === drawnId)
+            return
+        if (drawnId > 0)
+            timeline.noteDrawn(drawnId, false)
+        drawnId = id
+        if (id > 0)
+            timeline.noteDrawn(id, true)
+    }
+    Component.onDestruction: if (drawnId > 0) timeline.noteDrawn(drawnId, false)
     Connections {
         target: panel
         function onSweepContent() { if (!clipItem.showsContent) clipItem.holdContent = false }
@@ -220,8 +236,8 @@ Item {
     // clip clear of the 256 px steps holding the view's edges (edgeLeft,
     // edgeRight) doesn't read the scroll either:
     // only the few clips across an edge follow it pixel by pixel.
-    readonly property real visLeft: !visible ? 0 : x >= panel.edgeLeft + 256 ? 0 : x + width <= panel.edgeLeft ? width
-                                    : Math.min(width, Math.max(0, panel.viewLeft - x))
+    readonly property real visLeft: !visible ? 0 : x >= panel.layoutEdgeLeft + 256 ? 0 : x + width <= panel.layoutEdgeLeft ? width
+                                    : Math.min(width, Math.max(0, panel.layoutViewLeft - x))
     // How far the transition boxes reach into this clip from each edge: the
     // name starts after the head one and stops before the tail one, as in
     // Premiere, instead of running under a "Cross Dissolve" label.
@@ -252,10 +268,10 @@ Item {
     readonly property real nameTailCover: transUnderName ? 0 : tailCover
     // Only for a clip in view: with a transition on every cut, each zoom
     // step otherwise works these out again for every clip of the sequence.
-    readonly property real headCover: near && transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.ppf) : 0
-    readonly property real tailCover: near && transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.ppf) : 0
-    readonly property real visRight: !visible ? 0 : x + width <= panel.edgeRight ? width : x >= panel.edgeRight + 256 ? visLeft
-                                     : Math.max(visLeft, Math.min(width, panel.viewRight - x))
+    readonly property real headCover: near && transIn > 0 ? Math.min(width, (hasPrev ? transIn - transInLead : transIn) * panel.layoutPpf) : 0
+    readonly property real tailCover: near && transOut > 0 ? Math.min(width, (hasNext ? transOutLead : transOut) * panel.layoutPpf) : 0
+    readonly property real visRight: !visible ? 0 : x + width <= panel.layoutEdgeRight ? width : x >= panel.layoutEdgeRight + 256 ? visLeft
+                                     : Math.max(visLeft, Math.min(width, panel.layoutViewRight - x))
 
     Rectangle {
         id: body
@@ -329,7 +345,7 @@ Item {
                     readonly property real thumbWidth: Math.max(8, thumbHeight * 16 / 9)
                     readonly property int first: Math.floor(clipItem.visLeft / thumbWidth)
                     readonly property int last: Math.ceil(clipItem.visRight / thumbWidth)
-                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed) }
+                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed) }
                     function url(us) { return "image://thumb/" + us + "/" + encodeURIComponent(clipItem.path) }
                     visible: shown
                     anchors.fill: parent
@@ -398,8 +414,8 @@ Item {
                     width: visible ? clipItem.visRight - clipItem.visLeft : 0
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
-                    endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
                     scale: panel.clipPrefs.spectrogramScale
                     scheme: panel.clipPrefs.spectrogramScheme
                     gainDb: panel.clipPrefs.spectrogramGain
@@ -425,8 +441,8 @@ Item {
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
-                        endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.ppf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                        startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                        endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
                         // Dynamic Waveforms follow the clip's volume.
                         gain: panel.clipPrefs.dynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
                         rectified: panel.clipPrefs.rectified
@@ -871,7 +887,7 @@ Item {
         function move(event) {
             const p = mapToItem(clipItem.parent, event.x, event.y)
             if (Ui.tool === "razor")
-                panel.razorX = panel.razorFrame(p.x) * panel.ppf
+                panel.razorX = panel.razorFrame(p.x) * panel.layoutPpf
             if (!pressed || Ui.tool === "razor" || panel.dragCancelled)
                 return
             lastModifiers = event.modifiers
@@ -885,7 +901,7 @@ Item {
                     timeline.beginGesture()
                 }
                 // An edit only when the frame under the pointer changes.
-                const to = Math.round(p.x / panel.ppf)
+                const to = Math.round(p.x / panel.layoutPpf)
                 const moved = timeline.moveClipMarker(clipItem.clipId, markerDrag, to)
                 if (moved >= 0)
                     markerDrag = moved
@@ -921,7 +937,7 @@ Item {
             if (Ui.tool === "slide") {
                 panel.dragMode = "slide"
                 const bounds = panel.cutPreview
-                const f = bounds.edges ? Math.max(bounds.min, Math.min(bounds.max, Math.round(dx / panel.ppf))) : 0
+                const f = bounds.edges ? Math.max(bounds.min, Math.min(bounds.max, Math.round(dx / panel.layoutPpf))) : 0
                 panel.dragFrames = f
                 Ui.slipPreview = { clipId: clipItem.clipId, frames: f, slide: true }
                 panel.showHint(qsTr("Slide %1").arg(panel.signedTimecode(f)), clipItem, event.x, event.y)
@@ -933,7 +949,7 @@ Item {
                     panel.showHint(qsTr("Can't slip: the clip already uses all of its media. Trim it first."), clipItem, event.x, event.y)
                     return
                 }
-                const f = Math.max(-clipItem.inPoint, Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, -Math.round(dx / panel.ppf)))
+                const f = Math.max(-clipItem.inPoint, Math.min(clipItem.sourceFrames - clipItem.inPoint - clipItem.length, -Math.round(dx / panel.layoutPpf)))
                 panel.dragMode = "slip"
                 panel.dragFrames = f
                 Ui.slipPreview = { clipId: clipItem.clipId, frames: f, slide: false }
@@ -942,7 +958,7 @@ Item {
             }
             if (Ui.tool !== "select" && Ui.tool !== "trackForward" && Ui.tool !== "trackBackward")
                 return
-            let f = Math.round(dx / panel.ppf)
+            let f = Math.round(dx / panel.layoutPpf)
             if (Ui.snapping) {
                 const snappedStart = panel.snap(clipItem.start + f, panel.dragIds)
                 if (snappedStart !== clipItem.start + f)
@@ -1015,7 +1031,7 @@ Item {
                 if (!shown)
                     return
                 const r = mapToItem(spectro, penMarquee.x, penMarquee.y)
-                const secOf = x => x / panel.ppf * clipItem.usPerFrame / 1e6
+                const secOf = x => x / panel.layoutPpf * clipItem.usPerFrame / 1e6
                 const options = { fromSec: secOf(penMarquee.x), toSec: secOf(penMarquee.x + penMarquee.width),
                                   lowHz: spectro.hzAt(r.y + penMarquee.height), highHz: spectro.hzAt(r.y) }
                 const base = typeof project !== "undefined" && project.path !== "" ? project.path.substring(0, project.path.lastIndexOf("/"))
@@ -1156,6 +1172,8 @@ Item {
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
+        // What a dot reads while the list it stood for is shorter.
+        readonly property var noKey: ({ x: 0, y: 0, frame: 0, time: 0, interpolation: 0 })
         // The key right-clicked, and its menu (one per clip, on first use).
         property var menuKey: null
         Loader {
@@ -1234,6 +1252,10 @@ Item {
                 Qt.callLater(redraw)
         }
         function redraw() {
+            // Deferred: a clip item made asynchronously can be destroyed
+            // (a zoom ran past it) before this runs, its context gone.
+            if (typeof timeline === "undefined")
+                return
             curve = keys.length > 0 && visible && clipItem.band
                     ? timeline.bandCurve(clipItem.clipId, Math.max(8, Math.min(1024, Math.round(width / 3)))) : null
             if (lineLoader.item)
@@ -1521,16 +1543,18 @@ Item {
                 }
             }
         }
+        // Keyed by count, read by index: a slot taken by another clip with
+        // as many keys (a zoom or scroll rebinds hundreds), or an edit that
+        // hands keyed clips new key lists (a ripple shifts hundreds), keeps
+        // its dots and moves them; keyed on the list it made every dot again,
+        // two icons and a mouse area each. None while the band is hidden.
         Repeater {
-            model: rubber.keys.length
+            model: rubber.visible ? rubber.keys.length : 0
             Rectangle {
                 id: dot
                 objectName: "bandKey"
                 required property int index
-                // Keyed by count, read by index: an edit that moves keyed
-                // clips (a ripple shifts hundreds) hands each a new key list,
-                // and keyed on the list it remade every dot of every clip.
-                readonly property var modelData: rubber.keys[index] || ({})
+                readonly property var modelData: rubber.keys[index] || rubber.noKey
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
@@ -1714,7 +1738,7 @@ Item {
         // clip worked the default length out of the preferences (four
         // by-name lookups) again on each zoom step, half a zoom's cost on a
         // 2,000-clip timeline.
-        readonly property real span: !visible ? 0 : Math.min(clipItem.width, Math.max(12, Ui.transitionFrames(clipItem.isVideo) * panel.ppf
+        readonly property real span: !visible ? 0 : Math.min(clipItem.width, Math.max(12, Ui.transitionFrames(clipItem.isVideo) * panel.layoutPpf
                                                                           / ((clipItem.transitionDropSide === 1 ? clipItem.hasPrev : clipItem.hasNext) ? 2 : 1)))
         x: clipItem.transitionDropSide === 1 ? 0 : clipItem.width - span
         width: span
@@ -1799,7 +1823,7 @@ Item {
         // beyond keeps its own edge and body; none at a cut (the neighbour's
         // edge is right there).
         readonly property real gap: head ? clipItem.gapBefore : clipItem.gapAfter
-        readonly property real reach: gap < 0 ? 8 : Math.min(8, gap * panel.ppf / 2) // within the Loader's 10
+        readonly property real reach: gap < 0 ? 8 : Math.min(8, gap * panel.layoutPpf / 2) // within the Loader's 10
         readonly property real overhang: Math.max(grab - inner, reach)
         width: inner + overhang
         height: parent.height
@@ -1914,7 +1938,7 @@ Item {
             if (!moved && panel.dragMode === "ripple" && clipItem.hasPrefs && prefs.timelineLiveRipple)
                 panel.rippleFollowers = timeline.rippleFollowers(clipItem.clipId, head)
             moved = true
-            let d = Math.round((x - pressX) / panel.ppf)
+            let d = Math.round((x - pressX) / panel.layoutPpf)
             const point = head ? clipItem.start : clipItem.start + clipItem.length
             if (Ui.snapping)
                 d = panel.snap(point + d, snapExclude) - point
@@ -1933,7 +1957,7 @@ Item {
             // make by accident and hard to see or grab afterwards. One frame
             // is still there for the asking, within a few pixels of the end.
             if (panel.dragMode === "trim" || panel.dragMode === "ripple") {
-                const past = head ? x - (clipItem.start + clipItem.length) * panel.ppf : clipItem.start * panel.ppf - x
+                const past = head ? x - (clipItem.start + clipItem.length) * panel.layoutPpf : clipItem.start * panel.layoutPpf - x
                 if (past > 8) {
                     panel.dragFrames = 0
                     panel.trimPreview(clipItem, head, 0)
@@ -2146,7 +2170,7 @@ Item {
                     return
                 const at = mapToItem(clipItem, event.x, 0).x
                 const dx = fade.head ? at - pressX : pressX - at
-                const frames = Math.max(0, Math.min(clipItem.length, Math.round(startFrames + dx / panel.ppf)))
+                const frames = Math.max(0, Math.min(clipItem.length, Math.round(startFrames + dx / panel.layoutPpf)))
                 const now = fade.head ? clipItem.transIn : clipItem.transOut
                 // On one of several selected clips, every selected clip
                 // fades the same (and selected neighbors cross-fade), as one
@@ -2223,7 +2247,7 @@ Item {
         y: clipItem.transTop
         height: clipItem.transHeight
         // This clip's side of the cut; the other clip draws the rest.
-        width: Math.max(2, Math.min(clipItem.width, (paired ? (head ? frames - lead : lead) : frames) * panel.ppf))
+        width: Math.max(2, Math.min(clipItem.width, (paired ? (head ? frames - lead : lead) : frames) * panel.layoutPpf))
         x: 0 // the Loader places it
         color: "transparent"
         clip: true
@@ -2236,8 +2260,8 @@ Item {
         // single block across the cut, as in Premiere.
         Item {
             id: whole
-            x: box.head && box.paired ? -box.lead * panel.ppf : 0
-            width: Math.max(4, box.frames * panel.ppf)
+            x: box.head && box.paired ? -box.lead * panel.layoutPpf : 0
+            width: Math.max(4, box.frames * panel.layoutPpf)
             height: box.height
             // A dark bar with a light outline; picked, it turns light with a
             // white outline.
@@ -2330,7 +2354,7 @@ Item {
                 Loader {
                     id: warning
                     required property bool modelData
-                    readonly property real span: (modelData ? box.shortfall.start : box.shortfall.end) * panel.ppf
+                    readonly property real span: (modelData ? box.shortfall.start : box.shortfall.end) * panel.layoutPpf
                     active: span > 0
                     objectName: modelData ? "insufficientStart" : "insufficientEnd"
                     x: modelData ? 0 : whole.width - width
@@ -2394,7 +2418,7 @@ Item {
                 if (!rolling && Math.abs(dx) < 6)
                     return
                 rolling = true
-                const want = Math.round(dx / panel.ppf)
+                const want = Math.round(dx / panel.layoutPpf)
                 if (want !== rolled && timeline.rollTransitionCut(clipItem.clipId, box.head, want - rolled))
                     rolled = want
                 panel.showHint(qsTr("Move Cut %1").arg(timeline.timecode(Math.abs(rolled))), clipItem, mapToItem(clipItem, event.x, 0).x, 0)
@@ -2431,7 +2455,7 @@ Item {
                 const dx = mapToItem(clipItem, event.x, 0).x - pressX
                 // Centered, the duration grows on both sides of the cut.
                 const scale = box.paired && Math.abs(box.lead * 2 - box.frames) <= 1 ? 2 : 1
-                const wanted = Math.round(startFrames + (box.head ? dx : -dx) * scale / panel.ppf)
+                const wanted = Math.round(startFrames + (box.head ? dx : -dx) * scale / panel.layoutPpf)
                 clears = wanted <= 0
                 const frames = Math.max(1, wanted)
                 if (frames !== box.frames)

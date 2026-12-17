@@ -82,7 +82,14 @@ private:
     double m_shortPpf = -1, m_shortMin = -1;
     QSet<int> m_hiddenSet;
     QVariantList m_hiddenFor;
+    // Every clip by start, and the longest, for the clips in view that have
+    // no item drawn yet (Timeline::isDrawn): one being made, or a zoom that
+    // ran ahead of the items. Made again only when the clip list changes.
+    QVector<Clip> m_allFor;
+    QVector<int> m_all;
+    qint64 m_longest = 0;
     void invalidateShortCache();
+    void appendBar(QVector<Bar> &bars, const Clip &clip, double left, double right) const;
     void scheduleRefresh();
     void refresh();
     QColor colorOf(int label, const QString &kind, bool video, bool still, bool linked) const;

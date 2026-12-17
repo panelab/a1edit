@@ -122,6 +122,8 @@
 #include "teamproject.h"
 #include "theme.h"
 #include "textviewportsweep.h"
+#include "childwindowstacking.h"
+#include <private/qquickwindow_p.h>
 #include "timeline.h"
 #include "masktracker.h"
 #include "transcriber.h"
@@ -11005,6 +11007,50 @@ private slots:
         QVERIFY(big->flags().testFlag(QQuickItem::ItemObservesViewport));
         empty->setProperty("text", QString(20000, QLatin1Char('x')));
         QVERIFY(empty->flags().testFlag(QQuickItem::ItemObservesViewport));
+    }
+
+    void childWindowStackingKeepsPolishWorking()
+    {
+        // The helper puts an item at the front of each frame's polish list
+        // (polished last) to clear Qt's restack flag. Other items still get
+        // polished, and the helper's item never stays in the list, where it
+        // would stop later polish() calls from asking for a frame.
+        if (!ChildWindowStacking::supported())
+            QSKIP("this Qt has no child-window stacking flag");
+        struct Probe : QQuickItem {
+            int polished = 0;
+            std::function<void()> raise;
+            void updatePolish() override
+            {
+                ++polished;
+                if (raise)
+                    raise();
+            }
+        };
+        QQuickWindow window;
+        window.resize(200, 100);
+        ChildWindowStacking stacking(&window);
+        auto *d = QQuickWindowPrivate::get(&window);
+        Probe probe;
+        probe.setParentItem(window.contentItem());
+        // A hidden window doesn't polish: the helper's item comes out again.
+        probe.polish();
+        QEvent request(QEvent::UpdateRequest);
+        QCoreApplication::sendEvent(&window, &request);
+        QCOMPARE(d->itemsToPolish.size(), 1);
+        QCOMPARE(d->itemsToPolish.first(), &probe);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(probe.polished >= 1);
+        QVERIFY(d->itemsToPolish.isEmpty());
+        // An item polished in the frame raises the flag (a Column moving an
+        // item that just gained children does); it ends the frame cleared.
+        probe.raise = [d] { d->needsChildWindowStackingOrderUpdate = true; };
+        const int before = probe.polished;
+        probe.polish();
+        QTRY_VERIFY(probe.polished > before);
+        QVERIFY(!d->needsChildWindowStackingOrderUpdate);
+        QVERIFY(d->itemsToPolish.isEmpty());
     }
 
     void waveformShowsClippingInRed()

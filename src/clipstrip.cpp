@@ -26,6 +26,9 @@ Timeline *ClipStrip::timeline() const
 
 void ClipStrip::invalidateShortCache()
 {
+    m_allFor.clear();
+    m_all.clear();
+    m_longest = 0;
     m_shortFor.clear();
     m_short.clear();
     m_shortPpf = -1;
@@ -52,6 +55,7 @@ void ClipStrip::setTimeline(Timeline *timeline)
         connect(timeline, &Timeline::changed, this, &ClipStrip::scheduleRefresh);
         connect(timeline, &Timeline::stateChanged, this, &ClipStrip::scheduleRefresh);
         connect(timeline, &Timeline::selectionChanged, this, &ClipStrip::scheduleRefresh);
+        connect(timeline, &Timeline::drawnChanged, this, &ClipStrip::scheduleRefresh);
         connect(timeline, &Timeline::tracksChanged, this, [this] {
             invalidateShortCache();
             scheduleRefresh();
@@ -152,45 +156,36 @@ void ClipStrip::refresh()
             const double firstStart = (left - std::max(1.0, m_minWidth)) / m_ppf;
             auto from = std::lower_bound(m_short.cbegin(), m_short.cend(), firstStart,
                                          [&](int i, double v) { return double(state.clips.at(i).start) < v; });
-            const int trackCount = state.tracks.size();
             for (auto at = from; at != m_short.cend(); ++at) {
                 const Clip &clip = state.clips.at(*at);
                 if (clip.start * m_ppf > right)
                     break;
-                if (clip.duration <= 0 || clip.video != m_video || m_hiddenSet.contains(clip.id))
-                    continue;
-                if (clip.track < 0 || clip.track >= trackCount)
-                    continue;
-                const double x0 = clip.start * m_ppf;
-                const double x1 = x0 + std::max(1.0, clip.duration * m_ppf);
-                if (x1 < left || x0 > right)
-                    continue;
-                const int row = state.displayRow(clip.track);
-                if (row < 0 || row >= trackCount || row >= m_rows.size())
-                    continue;
-                const QVariantList r = m_rows.at(row).toList();
-                if (r.size() < 2)
-                    continue;
-                const double y = r.at(0).toDouble() + 1, h = r.at(1).toDouble() - 2;
-                if (h <= 0)
-                    continue;
-                const bool media = clip.kind == QLatin1String("media");
-                const bool selected = m_timeline->isSelected(clip.id);
-                QColor color;
-                if (!clip.video && media && clip.label < 0 && m_defaultLabels.value(QStringLiteral("audio"), -1).toInt() < 0)
-                    color = m_fallbackColors.value(selected ? QStringLiteral("audioSelected") : QStringLiteral("audio")).value<QColor>();
-                else {
-                    color = colorOf(clip.label, clip.kind, clip.video, clip.sourceUs < 0, clip.link != 0);
-                    if (selected)
-                        color = color.lighter(!clip.video && media ? 112 : 118);
+                appendBar(bars, clip, left, right);
+            }
+        }
+        // The wider clips in view with no item drawn for them yet, under
+        // where it will be.
+        if (!state.clips.isEmpty()) {
+            if (!m_allFor.isSharedWith(state.clips)) {
+                m_all.resize(state.clips.size());
+                m_longest = 0;
+                for (int i = 0; i < state.clips.size(); ++i) {
+                    m_all[i] = i;
+                    m_longest = std::max(m_longest, state.clips.at(i).duration);
                 }
-                const Track &track = state.tracks.at(clip.track);
-                const bool off = !clip.enabled || (clip.video ? track.hidden : track.muted);
-                if (off)
-                    color.setAlphaF(0.35);
-                // Whole pixels, at least one wide, so neighbours stay apart.
-                const double px0 = std::floor(x0 - left), px1 = std::max(px0 + 1, std::floor(x1 - left));
-                bars.append({QRectF(px0, y, px1 - px0, h), color, clip.id});
+                std::sort(m_all.begin(), m_all.end(), [&](int a, int b) { return state.clips.at(a).start < state.clips.at(b).start; });
+                m_allFor = state.clips;
+            }
+            const double firstStart = left / m_ppf - double(m_longest);
+            auto from = std::lower_bound(m_all.cbegin(), m_all.cend(), firstStart,
+                                         [&](int i, double v) { return double(state.clips.at(i).start) < v; });
+            for (auto at = from; at != m_all.cend(); ++at) {
+                const Clip &clip = state.clips.at(*at);
+                if (clip.start * m_ppf > right)
+                    break;
+                if (clip.duration * m_ppf < m_minWidth || m_timeline->isDrawn(clip.id))
+                    continue;
+                appendBar(bars, clip, left, right);
             }
         }
     }
@@ -202,6 +197,48 @@ void ClipStrip::refresh()
     }
     if (m_bars.size() != before)
         emit countChanged();
+}
+
+void ClipStrip::appendBar(QVector<Bar> &bars, const Clip &clip, double left, double right) const
+{
+    const TimelineState &state = m_timeline->state();
+    const int trackCount = state.tracks.size();
+    if (clip.duration <= 0 || clip.video != m_video || m_hiddenSet.contains(clip.id))
+        return;
+    if (clip.track < 0 || clip.track >= trackCount)
+        return;
+    const double x0 = clip.start * m_ppf;
+    const double x1 = x0 + std::max(1.0, clip.duration * m_ppf);
+    if (x1 < left || x0 > right)
+        return;
+    const int row = state.displayRow(clip.track);
+    if (row < 0 || row >= trackCount || row >= m_rows.size())
+        return;
+    const QVariantList r = m_rows.at(row).toList();
+    if (r.size() < 2)
+        return;
+    const double y = r.at(0).toDouble() + 1, h = r.at(1).toDouble() - 2;
+    if (h <= 0)
+        return;
+    const bool media = clip.kind == QLatin1String("media");
+    const bool selected = m_timeline->isSelected(clip.id);
+    QColor color;
+    if (!clip.video && media && clip.label < 0 && m_defaultLabels.value(QStringLiteral("audio"), -1).toInt() < 0)
+        color = m_fallbackColors.value(selected ? QStringLiteral("audioSelected") : QStringLiteral("audio")).value<QColor>();
+    else {
+        color = colorOf(clip.label, clip.kind, clip.video, clip.sourceUs < 0, clip.link != 0);
+        if (selected)
+            color = color.lighter(!clip.video && media ? 112 : 118);
+    }
+    const Track &track = state.tracks.at(clip.track);
+    const bool off = !clip.enabled || (clip.video ? track.hidden : track.muted);
+    if (off)
+        color.setAlphaF(0.35);
+    // Whole pixels, at least one wide, so neighbours stay apart; clipped to
+    // the strip (a long clip's bar would reach far past it).
+    const double px0 = std::max(-1.0, std::floor(x0 - left));
+    const double px1 = std::max(px0 + 1, std::min(right - left + 1, std::floor(x1 - left)));
+    bars.append({QRectF(px0, y, px1 - px0, h), color, clip.id});
 }
 
 int ClipStrip::clipAt(double x, double y) const
