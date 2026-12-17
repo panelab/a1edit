@@ -72,6 +72,7 @@ bool Session::previewFile(const QString &path)
     state.adoptFormat(info);
     state.place(info, -1, -1, 0, 0, 1, false);
     m_source->pause();
+    m_sourceClip = -1;
     m_sourcePath = path;
     m_source->setState(state);
     m_source->seek(0);
@@ -100,8 +101,69 @@ void Session::setSourceMarks(qint64 inUs, qint64 outUs)
     emit sourceMarksChanged();
 }
 
+QVariantList Session::linkedSources() const
+{
+    QVariantList items;
+    const auto &state = m_timeline->state();
+    const Clip *current = state.find(m_sourceClip);
+    if (!current || m_sourceSequence != m_timeline->activeSequence() || !m_sourceLink
+        || current->link != m_sourceLink || current->path != m_sourcePath)
+        return items;
+    for (int id : state.withLinked({m_sourceClip})) {
+        const Clip &c = *state.find(id);
+        if (m_pool->info(c.path))
+            items.append(QVariantMap{{"id", id}, {"name", tr("Track %1 · %2").arg(c.track + 1).arg(QFileInfo(c.path).fileName())}});
+    }
+    return items;
+}
+
+bool Session::openLinkedSource(int id)
+{
+    const auto &state = m_timeline->state();
+    const Clip *part = state.find(id);
+    if (!part || !part->link || !m_pool->info(part->path) || state.withLinked({id}).size() < 2)
+        return false;
+    const Clip c = *part;
+    const qint64 first = state.framesToUs(c.in);
+    const qint64 last = state.framesToUs(c.in + qRound64(c.duration * c.speed));
+    loadSource(c.path);
+    m_sourceSequence = m_timeline->activeSequence();
+    m_sourceClip = id;
+    m_sourceLink = c.link;
+    setSourceMarks(first, last);
+    m_source->seek(sourceIn());
+    emit sourceChanged();
+    return true;
+}
+
+bool Session::trimLinkedSource()
+{
+    if (linkedSources().size() < 2 || sourceIn() < 0 || sourceOut() <= sourceIn())
+        return false;
+    const auto &state = m_timeline->state();
+    const Clip c = *state.find(m_sourceClip);
+    if (c.reverse || c.remap() || c.speed <= 0)
+        return false;
+    const auto item = sourceItem();
+    const auto edge = [&](const char *key) {
+        return qRound64((state.usToFrames(item.value(key).toLongLong()) - c.in) / c.speed);
+    };
+    const qint64 from = edge("inUs"), to = edge("outUs");
+    TimelineState trial = state;
+    // Grow first so a shifted range can pass the original Out.
+    const auto trim = [&](bool head, qint64 d) { return !d || trial.trim(c.id, head, d, false); };
+    if ((to > c.duration && !trim(false, to - c.duration)) || !trim(true, from)
+        || (to < c.duration && !trim(false, to - c.duration))
+        || trial.find(c.id)->start != c.start + from || trial.find(c.id)->end() != c.start + to) {
+        emit message(tr("The linked trim exceeds a component or track boundary."));
+        return false;
+    }
+    return m_timeline->editWith(tr("Trim Linked Source"), [&](TimelineState &s) { s = trial; });
+}
+
 void Session::loadSource(const QString &path)
 {
+    m_sourceClip = -1;
     // A nested sequence (Ctrl-double-click in the timeline): the Source
     // monitor plays that sequence, nests inside it included.
     if (path.startsWith("sequence://")) {
