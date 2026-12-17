@@ -11466,6 +11466,35 @@ private slots:
         QCOMPARE(SequenceSettings::fromMap(s.toMap()).panLaw, QStringLiteral("-4.5"));
         QCOMPARE(SequenceSettings::fromMap({{"panLaw", "-9"}}).panLaw, QStringLiteral("balance"));
     }
+    void sequenceChannelLayouts()
+    {
+        // Request Layout: names by mix, named layouts, custom labels.
+        QCOMPARE(SequenceSettings().channelNames(), QStringList({"L", "R"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "mono"}}).channelNames(), QStringList({"M"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "5.1"}}).channelNames(), QStringList({"L", "R", "C", "LFE", "Ls", "Rs"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}}).channelNames(), QStringList({"1", "2", "3"}));
+        const SequenceSettings seven = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 8}, {"channelLayout", "7.1"}});
+        QCOMPARE(seven.channelNames(), QStringList({"L", "R", "C", "LFE", "Ls", "Rs", "Lrs", "Rrs"}));
+        const SequenceSettings ambi = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 4}, {"channelLayout", "ambix1"}});
+        QCOMPARE(ambi.channelNames(), QStringList({"W", "Y", "Z", "X"}));
+        // A layout that doesn't fit the mix is dropped (7.1 on 6 channels,
+        // anything on stereo); custom needs a label per channel.
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 6}, {"channelLayout", "7.1"}}).channelLayout.isEmpty());
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "stereo"}, {"channelLayout", "quad"}}).channelLayout.isEmpty());
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}, {"channelLayout", "custom"},
+                                           {"channelLabels", QStringList{"Dx", "Mx"}}}).channelLayout.isEmpty());
+        const SequenceSettings custom = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}, {"channelLayout", "custom"},
+                                                                   {"channelLabels", QStringList{" Dialog ", "Music", "Effects and more"}}});
+        QCOMPARE(custom.channelNames(), QStringList({"Dialog", "Music", "Effects and"}));
+        // Saved and read back, through the map and the project's JSON.
+        QCOMPARE(SequenceSettings::fromMap(custom.toMap()), custom);
+        QCOMPARE(SequenceSettings::fromJson(custom.toJson()), custom);
+        QCOMPARE(SequenceSettings::fromJson(seven.toJson()).channelNames(), seven.channelNames());
+        // Back to stereo: the layout goes with the multichannel mix.
+        const SequenceSettings stereo = SequenceSettings::fromMap({{"audioMix", "stereo"}}, custom);
+        QVERIFY(stereo.channelLayout.isEmpty() && stereo.channelLabels.isEmpty());
+        QCOMPARE(stereo.channelNames(), QStringList({"L", "R"}));
+    }
     void sequenceColorOverrides()
     {
         // Graphics White Override and Color Space Aware Effects, per sequence.
