@@ -36,39 +36,167 @@ bool autoBezier(int interpolation) { return interpolation == 5; }
 constexpr double third = 1.0 / 3.0;
 
 // Progress along a segment from 0 to 1 by the keys' easing alone, so x and
-// y of a curved motion path move together.
-double easedProgress(double t, int from, int to)
+// y of a curved motion path move together (and its derivative du/dt).
+double easedProgress(double t, int from, int to, double *duDt = nullptr)
 {
     const bool slowStart = easesOut(from), slowEnd = easesIn(to);
-    if (slowStart && slowEnd)
-        return t * t * (3 - 2 * t);
-    if (slowStart)
+    if (slowStart && slowEnd) {
+        if (duDt)
+            *duDt = 6.0 * t * (1.0 - t);
+        return t * t * (3.0 - 2.0 * t);
+    }
+    if (slowStart) {
+        if (duDt)
+            *duDt = 2.0 * t;
         return t * t;
-    if (slowEnd)
-        return 1 - (1 - t) * (1 - t);
+    }
+    if (slowEnd) {
+        if (duDt)
+            *duDt = 2.0 * (1.0 - t);
+        return 1.0 - (1.0 - t) * (1.0 - t);
+    }
+    if (duDt)
+        *duDt = 1.0;
     return t;
 }
 
-// A cubic Bezier from (0, y0) to (1, y3) with handles reaching x1 and
-// 1 - x2 along time: the value at time fraction t.
-double bezierAt(double t, double y0, double x1, double y1, double x2, double y2, double y3)
-{
-    auto curve = [](double u, double a, double b, double c, double d) {
-        const double v = 1 - u;
-        return v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d;
-    };
-    double u = t;
-    // Time is a curve of its own when influences aren't a third; it only
-    // ever rises, so halving finds where it reaches t.
-    if (std::abs(x1 - third) > 1e-9 || std::abs(x2 - 2 * third) > 1e-9) {
-        double lo = 0, hi = 1;
-        for (int i = 0; i < 40; ++i) {
-            u = (lo + hi) / 2;
-            (curve(u, 0, x1, x2, 1) < t ? lo : hi) = u;
+// Precomputed cubic segment in monomial form P(u) = ((a*u + b)*u + c)*u + d
+// for both X (time fraction) and Y (value), or Hermite spatial path.
+struct CachedSegment {
+    double t0 = 0, t1 = 0, dt = 1, invDt = 1;
+    double y0 = 0;
+    bool hold = false;
+    bool spatial = false;
+    bool linearX = true;
+    int interpA = 0, interpB = 0;
+    // Monomial cubic coefficients for X(u) and Y(u), u in [0, 1].
+    double xa = 0, xb = 0, xc = 1; // xd = 0
+    double ya = 0, yb = 0, yc = 0, yd = 0;
+    // Spatial Hermite values & tangents.
+    double va = 0, vb = 0, ma = 0, mb = 0;
+
+    inline double evalX(double u) const { return ((xa * u + xb) * u + xc) * u; }
+    inline double evalDx(double u) const { return (3.0 * xa * u + 2.0 * xb) * u + xc; }
+    inline double evalY(double u) const { return ((ya * u + yb) * u + yc) * u + yd; }
+    inline double evalDy(double u) const { return (3.0 * ya * u + 2.0 * yb) * u + yc; }
+
+    double eval(double time, double *velOut) const
+    {
+        if (hold) {
+            if (velOut)
+                *velOut = 0.0;
+            return y0;
         }
-        u = (lo + hi) / 2;
+        const double t = (time - t0) * invDt;
+        if (spatial) {
+            double duDt = 1.0;
+            const double u = easedProgress(t, interpA, interpB, velOut ? &duDt : nullptr);
+            const double u2 = u * u, u3 = u2 * u;
+            if (velOut) {
+                const double dhDu = (6.0 * u2 - 6.0 * u) * va + (3.0 * u2 - 4.0 * u + 1.0) * ma
+                                  + (-6.0 * u2 + 6.0 * u) * vb + (3.0 * u2 - 2.0 * u) * mb;
+                *velOut = dhDu * duDt * invDt;
+            }
+            return (2.0 * u3 - 3.0 * u2 + 1.0) * va + (u3 - 2.0 * u2 + u) * ma
+                 + (-2.0 * u3 + 3.0 * u2) * vb + (u3 - u2) * mb;
+        }
+        double u = t;
+        if (!linearX) {
+            // Monotonic cubic X(u) = t on [0, 1]: Newton-Raphson with bracket
+            // tightening converges to < 1e-12 in 3-4 iterations vs 40 bisections.
+            double lo = 0.0, hi = 1.0;
+            for (int iter = 0; iter < 8; ++iter) {
+                const double err = evalX(u) - t;
+                if (std::abs(err) < 1e-12)
+                    break;
+                if (err < 0.0)
+                    lo = u;
+                else
+                    hi = u;
+                const double dx = evalDx(u);
+                const double next = dx > 1e-12 ? (u - err / dx) : 0.5 * (lo + hi);
+                u = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
+            }
+            if (std::abs(evalX(u) - t) > 1e-10) {
+                for (int iter = 0; iter < 32; ++iter) {
+                    const double err = evalX(u) - t;
+                    if (std::abs(err) < 1e-12)
+                        break;
+                    (err < 0.0 ? lo : hi) = u;
+                    u = 0.5 * (lo + hi);
+                }
+            }
+        }
+        if (velOut) {
+            const double dx = linearX ? 1.0 : evalDx(u);
+            *velOut = dx > 1e-9 ? (evalDy(u) / dx) * invDt : 0.0;
+        }
+        return evalY(u);
     }
-    return curve(u, y0, y1, y2, y3);
+};
+
+CachedSegment buildSegment(const Param &param, int i)
+{
+    const auto &keys = param.keys;
+    const Keyframe &a = keys[i], &b = keys[i + 1];
+    CachedSegment s;
+    s.t0 = a.time;
+    s.t1 = b.time;
+    s.y0 = a.value;
+    s.dt = b.time - a.time;
+    if (a.interpolation == 1 || s.dt <= 0.0) {
+        s.hold = true;
+        return s;
+    }
+    s.invDt = 1.0 / s.dt;
+    if ((a.spatial >= 1 || b.spatial == 3) && a.outInfluence <= 0 && b.inInfluence <= 0) {
+        s.spatial = true;
+        s.interpA = a.interpolation;
+        s.interpB = b.interpolation;
+        s.va = a.value;
+        s.vb = b.value;
+        const double p0 = i > 0 ? keys[i - 1].value : a.value;
+        const double p3 = i + 2 < keys.size() ? keys[i + 2].value : b.value;
+        double ma = (b.value - p0) * 0.5, mb = (p3 - a.value) * 0.5;
+        if (a.spatial == 2) {
+            const double d = b.value - a.value;
+            auto limit = [d](double m) {
+                if (d == 0.0 || (m > 0.0) != (d > 0.0))
+                    return 0.0;
+                return std::abs(m) > 3.0 * std::abs(d) ? 3.0 * d : m;
+            };
+            ma = limit(ma);
+            mb = limit(mb);
+        }
+        if (a.spatial == 3)
+            ma = 3.0 * a.spatialOut;
+        else if (a.spatial == 0)
+            ma = b.value - a.value;
+        if (b.spatial == 3)
+            mb = -3.0 * b.spatialIn;
+        else if (b.spatial == 0)
+            mb = b.value - a.value;
+        s.ma = ma;
+        s.mb = mb;
+        return s;
+    }
+    const Param::Handle out = param.outHandle(i), in = param.inHandle(i + 1);
+    const double x1 = out.influence, x2 = 1.0 - in.influence;
+    const double y0 = a.value;
+    const double y1 = a.value + out.speed * out.influence * s.dt;
+    const double y2 = b.value - in.speed * in.influence * s.dt;
+    const double y3 = b.value;
+    s.linearX = std::abs(x1 - third) <= 1e-9 && std::abs(x2 - 2.0 * third) <= 1e-9;
+    if (!s.linearX) {
+        s.xc = 3.0 * x1;
+        s.xb = 3.0 * (x2 - 2.0 * x1);
+        s.xa = 1.0 - s.xb - s.xc;
+    }
+    s.yd = y0;
+    s.yc = 3.0 * (y1 - y0);
+    s.yb = 3.0 * (y2 - 2.0 * y1 + y0);
+    s.ya = (y3 - y0) - s.yb - s.yc;
+    return s;
 }
 }
 
@@ -132,82 +260,117 @@ Param::Handle Param::inHandle(int i) const
     return {(k.value - prev.value) / dt, third};
 }
 
-double Param::at(double time) const
+double Param::atWithVelocity(double time, double *velocity) const
 {
-    if (keys.isEmpty())
+    if (keys.isEmpty()) {
+        if (velocity)
+            *velocity = 0.0;
         return value;
-    if (time <= keys.first().time)
+    }
+    if (time <= keys.first().time) {
+        if (velocity) {
+            if (keys.size() >= 2 && time == keys.first().time && keys[0].interpolation != 1)
+                buildSegment(*this, 0).eval(time, velocity);
+            else
+                *velocity = 0.0;
+        }
         return keys.first().value;
-    if (time >= keys.last().time)
+    }
+    if (time >= keys.last().time) {
+        if (velocity) {
+            if (keys.size() >= 2 && time == keys.last().time && keys[keys.size() - 2].interpolation != 1)
+                buildSegment(*this, int(keys.size()) - 2).eval(time, velocity);
+            else
+                *velocity = 0.0;
+        }
         return keys.last().value;
-    // The segment by binary search (tracked masks and positions have a key
-    // per frame, so a scan from the first key per lookup added up): the
-    // first key at or after `time` ends it.
+    }
     const int after = int(std::lower_bound(keys.cbegin(), keys.cend(), time, [](const Keyframe &k, double t) { return k.time < t; })
                           - keys.cbegin());
-    for (int i = std::max(0, after - 1); i + 1 < keys.size(); ++i) {
-        const Keyframe &a = keys[i], &b = keys[i + 1];
-        if (time < a.time || time > b.time)
-            continue;
-        if (a.interpolation == 1 || b.time <= a.time)
-            return a.value;
-        const double dt = b.time - a.time;
-        const double t = (time - a.time) / dt;
-        // A curved motion path: a Catmull-Rom curve through the neighboring
-        // keys' values, travelled at the pace the easing sets.
-        if ((a.spatial >= 1 || b.spatial == 3) && a.outInfluence <= 0 && b.inInfluence <= 0) {
-            const double p0 = i > 0 ? keys[i - 1].value : a.value;
-            const double p3 = i + 2 < keys.size() ? keys[i + 2].value : b.value;
-            const double u = easedProgress(t, a.interpolation, b.interpolation), u2 = u * u, u3 = u2 * u;
-            // Hermite form of the Catmull-Rom curve: tangents from the
-            // neighbors. Continuous Bezier (2) keeps the path from
-            // overshooting a key: a tangent pointing back is flattened and a
-            // steep one limited, so the path stays between the keys.
-            double ma = (b.value - p0) / 2, mb = (p3 - a.value) / 2;
-            if (a.spatial == 2) {
-                const double d = b.value - a.value;
-                auto limit = [d](double m) {
-                    if (d == 0 || (m > 0) != (d > 0))
-                        return 0.0;
-                    return std::abs(m) > 3 * std::abs(d) ? 3 * d : m;
-                };
-                ma = limit(ma);
-                mb = limit(mb);
-            }
-            // Bezier keys: their own handles (a Bezier control point a third
-            // of the tangent away); a linear key heads straight on.
-            if (a.spatial == 3)
-                ma = 3 * a.spatialOut;
-            else if (a.spatial == 0)
-                ma = b.value - a.value;
-            if (b.spatial == 3)
-                mb = -3 * b.spatialIn;
-            else if (b.spatial == 0)
-                mb = b.value - a.value; // arriving at a linear key straight on too
-            return (2 * u3 - 3 * u2 + 1) * a.value + (u3 - 2 * u2 + u) * ma + (-2 * u3 + 3 * u2) * b.value + (u3 - u2) * mb;
-        }
-        // Everything else is one cubic Bezier per segment from the two
-        // keys' handles: linear handles make a straight line, eased ones a
-        // smoothstep, auto Bezier a Catmull-Rom curve, continuous Bezier a curve
-        // that doesn't overshoot.
-        const Handle out = outHandle(i), in = inHandle(i + 1);
-        return bezierAt(t, a.value, out.influence, a.value + out.speed * out.influence * dt, 1 - in.influence,
-                        b.value - in.speed * in.influence * dt, b.value);
+    if (velocity && after < int(keys.size()) - 1 && keys[after].time == time && keys[after].interpolation == 1) {
+        *velocity = 0.0;
+        return keys[after].value;
     }
-    return keys.last().value;
+    const int seg = std::clamp(after - 1, 0, int(keys.size()) - 2);
+    return buildSegment(*this, seg).eval(time, velocity);
+}
+
+double Param::at(double time) const
+{
+    return atWithVelocity(time, nullptr);
 }
 
 double Param::velocityAt(double time) const
 {
     if (keys.size() < 2 || time < keys.first().time || time > keys.last().time)
-        return 0;
-    // Held keys have no speed until the next key.
-    for (int i = 0; i + 1 < keys.size(); ++i)
-        if (time >= keys[i].time && time < keys[i + 1].time && keys[i].interpolation == 1)
-            return 0;
-    const double h = 0.01;
-    const double lo = std::max(keys.first().time, time - h), hi = std::min(keys.last().time, time + h);
-    return hi > lo ? (at(hi) - at(lo)) / (hi - lo) : 0;
+        return 0.0;
+    double v = 0.0;
+    atWithVelocity(time, &v);
+    return v;
+}
+
+void Param::sampleSpan(const double *times, int count, double *outValues, double *outVelocities) const
+{
+    if (count <= 0)
+        return;
+    if (keys.isEmpty()) {
+        for (int i = 0; i < count; ++i) {
+            outValues[i] = value;
+            if (outVelocities)
+                outVelocities[i] = 0.0;
+        }
+        return;
+    }
+    if (keys.size() == 1) {
+        const double v0 = keys.first().value;
+        for (int i = 0; i < count; ++i) {
+            outValues[i] = v0;
+            if (outVelocities)
+                outVelocities[i] = 0.0;
+        }
+        return;
+    }
+    const double firstT = keys.first().time, lastT = keys.last().time;
+    const double firstV = keys.first().value, lastV = keys.last().value;
+    const int lastSeg = int(keys.size()) - 2;
+    int cachedIdx = -1;
+    CachedSegment cached;
+    int hint = 0;
+    for (int i = 0; i < count; ++i) {
+        const double t = times[i];
+        if (t < firstT) {
+            outValues[i] = firstV;
+            if (outVelocities)
+                outVelocities[i] = 0.0;
+            continue;
+        }
+        if (t > lastT) {
+            outValues[i] = lastV;
+            if (outVelocities)
+                outVelocities[i] = 0.0;
+            continue;
+        }
+        // Monotonic segment hint: O(1) amortized for forward or reverse sweeps,
+        // binary search fallback if times jump (e.g. non-monotonic time remap).
+        int seg = hint;
+        if (t >= keys[seg].time && t <= keys[seg + 1].time) {
+            // already in segment
+        } else if (seg + 1 <= lastSeg && t >= keys[seg + 1].time && t <= keys[seg + 2].time) {
+            ++seg;
+        } else if (seg > 0 && t >= keys[seg - 1].time && t <= keys[seg].time) {
+            --seg;
+        } else {
+            const int after = int(std::lower_bound(keys.cbegin(), keys.cend(), t, [](const Keyframe &k, double x) { return k.time < x; })
+                                  - keys.cbegin());
+            seg = std::clamp(after - 1, 0, lastSeg);
+        }
+        hint = seg;
+        if (seg != cachedIdx) {
+            cached = buildSegment(*this, seg);
+            cachedIdx = seg;
+        }
+        outValues[i] = cached.eval(t, outVelocities ? &outVelocities[i] : nullptr);
+    }
 }
 
 void Param::setKey(double time, double v, int interpolation)
