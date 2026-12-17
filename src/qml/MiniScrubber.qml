@@ -150,9 +150,26 @@ Item {
                 color: major ? Style.textDim : Style.textFaint
             }
         }
+        // Window markers to the visible span + overscan (including spanning
+        // duration markers) so long zoomed sequences don't instantiate hundreds
+        // of off-screen delegates (#121).
+        readonly property var visibleMarkers: {
+            const all = bar.markers || []
+            if (all.length <= 24 || bar.total <= 0)
+                return all
+            const span = Math.max(1, (bar.viewEnd - bar.viewStart) * bar.total)
+            const pad = span * 0.25 + 8
+            const lo = bar.viewStart * bar.total - pad
+            const hi = bar.viewEnd * bar.total + pad
+            return all.filter(m => {
+                const start = m.frame || 0
+                const end = start + Math.max(0, m.duration || 0)
+                return end >= lo && start <= hi
+            })
+        }
         // Keyed on the marker's id: adding or moving one marker builds or
         // updates its flag only, not every flag.
-        KeyedListModel { id: markerModel; keyProperty: "id"; values: bar.markers }
+        KeyedListModel { id: markerModel; keyProperty: "id"; values: ruler.visibleMarkers }
         Repeater {
             model: markerModel
             Item {
