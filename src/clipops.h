@@ -383,4 +383,12 @@ private:
     QVariantMap m_lastLoudness;
     QHash<QString, QVariantMap> m_loudness; // by clipLoudness's key; {} while measuring
     QHash<QString, std::vector<qint64>> m_histograms; // levelHistogram's counts per clip
+    // Cached per-sequence media usage counts (#102), keyed by shared clips buffer.
+    struct SeqUsageCache {
+        QVector<Clip> clips;
+        QHash<QString, QPair<int, int>> counts;
+    };
+    mutable QHash<int, SeqUsageCache> m_usageBySeq;
+    mutable QVariantMap m_usageCache;
+    mutable bool m_usageCacheValid = false;
 };
