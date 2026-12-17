@@ -48,13 +48,14 @@ public:
     QVariantList sourceMarkers() const;
     // In and Out as frames (-1 for none): the marks dragged on the ruler.
     Q_INVOKABLE void setSourceRangeFrames(qint64 in, qint64 out);
-    Q_INVOKABLE bool editSource(bool overwrite);
+    Q_INVOKABLE bool editSource(bool overwrite, int streams = 0);
     // Three- and four-point editing: Insert or Overwrite follow the
     // sequence In and Out as well as the source's. When both sides are
     // fully marked and differ in length, `fit` picks the Fit Clip answer
     // ("speed", "ignoreSourceIn", "ignoreSourceOut", "ignoreSequenceIn",
     // "ignoreSequenceOut"); left empty, fitClipNeeded asks for one.
-    Q_INVOKABLE bool editSourceFit(bool overwrite, const QString &fit);
+    // `streams`: 0 = as patched, 1 = video only, 2 = audio only (#79).
+    Q_INVOKABLE bool editSourceFit(bool overwrite, const QString &fit, int streams = 0);
 
 signals:
     void sourceChanged();
