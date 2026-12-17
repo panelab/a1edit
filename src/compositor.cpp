@@ -2758,6 +2758,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                         timed = true;
                     for (const Param &p : e.params)
                         timed = timed || p.animated();
+                    // Wiggle Paths drifts with no keys at all.
+                    timed = timed || shapelayer::movesOverTime(e);
                     // Wiggle, loop and expressions live in the strings
                     // ("@wiggle.<param>", "@expr.<param>"...) with no keys,
                     // and change every frame.

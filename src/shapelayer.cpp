@@ -123,6 +123,11 @@ double Walker::angleAt(double t) const
     return a < 0 ? a + 360 : a;
 }
 
+bool movesOverTime(const Effect &e)
+{
+    return e.params.contains(QStringLiteral("wiggleSize")) && e.param("wiggleSize", 0) > 1e-3 && e.param("wiggleSpeed", 0) > 1e-9;
+}
+
 QVector<ParamDef> params()
 {
     return {{"starInner", tr("Star Inner Radius"), 50, 1, 100, 0.5, 1, " %"},
