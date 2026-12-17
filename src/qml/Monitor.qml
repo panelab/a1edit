@@ -2363,7 +2363,9 @@ Item {
                 // proportion, Alt from the center; just past a corner turns
                 // it. Ellipses start in it.
                 property bool boxToggled: false
-                readonly property bool boxMode: info.shape === 1 ? !boxToggled : boxToggled
+                // The graphics Pen edits an existing outline until a new graphic starts.
+                readonly property bool penEdit: Ui.tool === "pen" && !monitor.penPoints.length
+                readonly property bool boxMode: !penEdit && (info.shape === 1 ? !boxToggled : boxToggled)
                 // The mask's box in layer pixels: center, size, turn.
                 function boxFrame() {
                     const c = info.center || { x: 0.5, y: 0.5 }
@@ -2888,7 +2890,7 @@ Item {
                     id: editMouse
                     objectName: "maskEditArea"
                     anchors.fill: parent
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length
                     preventStealing: true
                     property string what: "" // "point", "move", "feather", "expansion"
                     property point start
@@ -2936,7 +2938,7 @@ Item {
                     hoverEnabled: true
                     property string hover: ""
                     property real hoverTurn: 0
-                    cursorShape: hover === "rotate" ? Qt.BlankCursor : hover === "move" ? Qt.SizeAllCursor
+                    cursorShape: hover === "insert" ? Qt.CrossCursor : hover === "rotate" ? Qt.BlankCursor : hover === "move" ? Qt.SizeAllCursor
                                : hover === "h0" ? Qt.SizeHorCursor : hover === "h90" ? Qt.SizeVerCursor
                                : hover === "h45" ? Qt.SizeFDiagCursor : hover === "h135" ? Qt.SizeBDiagCursor : undefined
                     function hoverAt(x, y) {
@@ -2961,6 +2963,8 @@ Item {
                         } else if (hitPoint(x, y) >= 0 || hitHandle(x, y)) {
                             return "move"
                         }
+                        if (o.penEdit)
+                            return o.nearPath(x, y, 6) ? "insert" : ""
                         return o.inside(x, y) ? "move" : ""
                     }
                     onExited: hover = ""
@@ -2977,7 +2981,7 @@ Item {
                     }
                     onDoubleClicked: (event) => {
                         const o = maskOverlay
-                        if (o.inside(event.x, event.y) || o.boxMode) {
+                        if (!o.penEdit && (o.inside(event.x, event.y) || o.boxMode)) {
                             o.boxToggled = !o.boxToggled
                             o.selectedPoint = -1
                             o.selectedPoints = []
@@ -3068,7 +3072,7 @@ Item {
                         const near = (item) => item.visible && Math.abs(item.x + item.width / 2 - event.x) <= 8 && Math.abs(item.y + item.height / 2 - event.y) <= 8
                         if (edgeHandles.visible && near(featherHandle)) { what = "feather"; o.beginDrag(); return }
                         if (edgeHandles.visible && near(expansionHandle)) { what = "expansion"; o.beginDrag(); return }
-                        if (cmd && o.nearPath(event.x, event.y, 6)) {
+                        if ((cmd || o.penEdit) && o.nearPath(event.x, event.y, 6)) {
                             const p = o.toLayer(event.x, event.y)
                             timeline.insertMaskPoint(o.clipId, program.position, p.x, p.y, o.geo.w, o.geo.h, o.effect, o.slot)
                             // Keep dragging to pull Bezier handles out of the
@@ -3083,6 +3087,11 @@ Item {
                                 pulled = false
                                 o.selectedPoint = added
                             }
+                            return
+                        }
+                        // Away from the outline the Pen can start a graphic, even inside the mask.
+                        if (o.penEdit) {
+                            event.accepted = false
                             return
                         }
                         // Just outside the edge: turn the mask about its center,
@@ -3274,7 +3283,7 @@ Item {
                 Rectangle {
                     id: centerHandle
                     objectName: "maskCenter"
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !!maskOverlay.info.center
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && !!maskOverlay.info.center
                     readonly property point at: maskOverlay.viewCenter
                     x: at.x - 6; y: at.y - 6; width: 12; height: 12; radius: 6
                     color: "transparent"; border.color: "#f5c518"; border.width: 2
@@ -3285,7 +3294,7 @@ Item {
                 Item {
                     id: edgeHandles
                     anchors.fill: parent
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && maskOverlay.viewOutline.length > 2
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && maskOverlay.viewOutline.length > 2
                     readonly property real expansionY: maskOverlay.viewTop.y - maskOverlay.expansion * maskOverlay.s
                     readonly property real featherY: expansionY - 12 - maskOverlay.feather * maskOverlay.s
                     Rectangle {
