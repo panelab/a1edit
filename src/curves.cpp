@@ -231,13 +231,31 @@ bool reverse(Param &param, double from, double to)
 {
     QVector<int> inside;
     for (int i = 0; i < param.keys.size(); ++i)
-        if (param.keys[i].time >= from - 0.5 && param.keys[i].time <= to + 0.5)
+        if (param.keys[i].time >= std::min(from, to) - 0.5 && param.keys[i].time <= std::max(from, to) + 0.5)
             inside.append(i);
-    if (inside.size() < 2)
+    return reverse(param, inside);
+}
+
+bool reverse(Param &param, const QVector<int> &indices)
+{
+    QVector<int> picked;
+    for (const int i : indices)
+        if (i >= 0 && i < param.keys.size() && !picked.contains(i))
+            picked.append(i);
+    if (picked.size() < 2)
         return false;
-    const double first = param.keys[inside.first()].time, last = param.keys[inside.last()].time;
-    for (const int i : inside) {
-        Keyframe &k = param.keys[i];
+    double first = param.keys[picked.first()].time, last = first;
+    for (const int i : picked) {
+        first = std::min(first, param.keys[i].time);
+        last = std::max(last, param.keys[i].time);
+    }
+    QVector<Keyframe> moved, kept;
+    for (int i = 0; i < param.keys.size(); ++i) {
+        if (!picked.contains(i)) {
+            kept.append(param.keys[i]);
+            continue;
+        }
+        Keyframe k = param.keys[i];
         k.time = first + last - k.time;
         // Arriving becomes leaving: the handles swap sides and turn.
         std::swap(k.inSpeed, k.outSpeed);
@@ -248,7 +266,12 @@ bool reverse(Param &param, double from, double to)
             k.interpolation = 4;
         else if (k.interpolation == 4)
             k.interpolation = 3;
+        moved.append(k);
     }
+    kept.removeIf([&](const Keyframe &k) {
+        return std::any_of(moved.begin(), moved.end(), [&](const Keyframe &m) { return std::abs(m.time - k.time) < 0.5; });
+    });
+    param.keys = kept + moved;
     std::sort(param.keys.begin(), param.keys.end(), [](const Keyframe &x, const Keyframe &y) { return x.time < y.time; });
     return true;
 }

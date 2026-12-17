@@ -141,6 +141,9 @@ struct Layer {
     } keyRefine;
     double blur = 0;                      // radius in sequence pixels
     double blurAngle = -1;                // degrees for a directional blur; -1 blurs every way
+    // How many of the `fx` passes run before the blur: a blur placed after
+    // Particles blurs the particles too.
+    int blurAfter = 0;
     // Track Matte Key: another track's picture in sequence space (drawn on
     // transparency); its alpha or luma sets how much of this layer shows.
     std::shared_ptr<FrameLayers> matte;

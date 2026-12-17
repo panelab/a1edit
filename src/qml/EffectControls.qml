@@ -7,6 +7,10 @@ import QtQuick.Layouts
 // navigator and reset on the left and its keyframes on a lane to the right.
 Item {
     id: controls
+    // This panel's window, for its icons (Icon.hostWindow): a clip with many
+    // effects has hundreds, each its own window watcher, and dropping one
+    // as its block went searched all of the window's connections.
+    readonly property var hostWindow: Window.window
     readonly property var transitionPick: Ui.selectedTransition
     readonly property int videoId: timeline.firstSelectedVideo
     readonly property int audioId: timeline.firstSelectedAudio
@@ -1010,7 +1014,7 @@ Item {
                         x: 9
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 6
-                        Icon { id: chipIcon; anchors.verticalCenter: parent.verticalCenter; name: chip.icon; size: 15; color: chip.ink }
+                        Icon { hostWindow: controls.hostWindow; id: chipIcon; anchors.verticalCenter: parent.verticalCenter; name: chip.icon; size: 15; color: chip.ink }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             width: chip.width - 18 - chipIcon.width - 6
@@ -1238,7 +1242,7 @@ Item {
                                     }
                                     Text { anchors.verticalCenter: parent.verticalCenter; text: masterBlock.modelData.name; color: Style.text; font.pixelSize: Style.body; font.weight: Font.DemiBold }
                                 }
-                                IconButton {
+                                IconButton { hostWindow: controls.hostWindow;
                                     objectName: "masterRemove_" + masterBlock.modelData.index
                                     anchors.right: parent.right
                                     anchors.rightMargin: 6
@@ -1456,14 +1460,14 @@ Item {
                     onTextEdited: controls.search = text
                     onEscaped: { controls.search = ""; text = "" }
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     visible: controls.search !== ""
                     icon: "close"
                     iconSize: 11
                     tip: qsTr("Clear the search")
                     onClicked: controls.search = ""
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     objectName: "ecFilter"
                     icon: "funnel"
                     iconSize: 13
@@ -1471,14 +1475,14 @@ Item {
                     tip: qsTr("Filter Properties: show only keyframed properties")
                     onClicked: controls.onlyKeyframed = !controls.onlyKeyframed
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     icon: "lock"
                     iconSize: 12
                     checked: controls.pinned
                     tip: qsTr("Pin to Clip")
                     onClicked: controls.pinned = !controls.pinned
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     icon: "list"
                     iconSize: 12
                     checked: controls.timelineView
@@ -1486,7 +1490,7 @@ Item {
                     onClicked: controls.timelineView = !controls.timelineView
                 }
                 // Play only this clip's audio, and loop it (Ctrl+L here).
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     objectName: "ecPlayAudio"
                     visible: prefs.ecAudioPlayback !== false
                     icon: "speaker"
@@ -1497,7 +1501,7 @@ Item {
                     tip: qsTr("Play Only the Audio for This Clip")
                     onClicked: controls.playAudio()
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     visible: prefs.ecAudioPlayback !== false
                     icon: "loop"
                     iconSize: 12
@@ -1505,7 +1509,7 @@ Item {
                     tip: qsTr("Toggle Looping Audio Playback")
                     onClicked: prefs.set("ecLoopAudio", !prefs.ecLoopAudio)
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     icon: "magnet"
                     iconSize: 12
                     checked: controls.snapKeys
@@ -1687,13 +1691,13 @@ Item {
                     }
                 }
                 readonly property string shape: ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][interpolation] || "kfLinear"
-                Icon {
+                Icon { hostWindow: controls.hostWindow;
                     anchors.centerIn: parent
                     name: colorKey.shape + "Edge"
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
                     color: Style.keyEdge
                 }
-                Icon {
+                Icon { hostWindow: controls.hostWindow;
                     anchors.centerIn: parent
                     name: colorKey.shape
                     size: colorKeyMouse.containsMouse || colorKeyMouse.pressed ? 20 : 19
@@ -1776,7 +1780,7 @@ Item {
         signal clicked()
         width: 19
         height: 22
-        Icon { anchors.centerIn: parent; name: nav.icon; size: nav.iconSize; color: navMouse.containsMouse && nav.enabled ? Style.strong : nav.ink }
+        Icon { hostWindow: controls.hostWindow; anchors.centerIn: parent; name: nav.icon; size: nav.iconSize; color: navMouse.containsMouse && nav.enabled ? Style.strong : nav.ink }
         MouseArea { id: navMouse; anchors.fill: parent; hoverEnabled: true; enabled: nav.enabled; onClicked: nav.clicked() }
         // Made on first hover (three of these on every property row).
         Loader { active: navMouse.containsMouse && nav.tip !== ""; sourceComponent: PTip { visible: navMouse.containsMouse; text: nav.tip } }
@@ -1793,7 +1797,7 @@ Item {
         height: 25
         color: Style.panelAlt
         Text { id: label; x: 10; anchors.verticalCenter: parent.verticalCenter; color: Style.strong; font.family: Style.font; font.pixelSize: Style.body + 1 }
-        Icon { x: controls.leftWidth - 26; anchors.verticalCenter: parent.verticalCenter; name: "cornerUp"; size: 12; color: Style.text }
+        Icon { hostWindow: controls.hostWindow; x: controls.leftWidth - 26; anchors.verticalCenter: parent.verticalCenter; name: "cornerUp"; size: 12; color: Style.text }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
         Item {
             x: controls.leftWidth
@@ -1975,7 +1979,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             x: 2 + blockHeader.indent
             spacing: 0
-            IconButton {
+            IconButton { hostWindow: controls.hostWindow;
                 width: 24
                 icon: controls.collapsed[blockHeader.clipId + ":" + blockHeader.blockKey] ? "chevronRight" : "chevronDown"
                 iconSize: 14
@@ -1987,7 +1991,7 @@ Item {
                     controls.collapsed = next
                 }
             }
-            IconButton {
+            IconButton { hostWindow: controls.hostWindow;
                 width: 28
                 icon: "fx"
                 iconSize: 17
@@ -2088,15 +2092,15 @@ Item {
             x: controls.leftWidth - width - 4
             anchors.verticalCenter: parent.verticalCenter
             // Surprise Me on the modern effects: a random new look per click.
-            IconButton {
+            IconButton { hostWindow: controls.hostWindow;
                 objectName: "ecSurprise"
                 visible: !!blockHeader.effectData && timeline.canSurprise(blockHeader.effectData.type)
                 icon: "dice"; iconSize: 15; tip: qsTr("Surprise Me")
                 onClicked: timeline.surpriseEffect(blockHeader.clipId, blockHeader.effectData.index, program.position)
             }
-            IconButton { visible: blockHeader.canToggle; icon: "star"; iconSize: 14; tip: qsTr("Save Preset…"); onClicked: Ui.run("internal.savePreset:" + blockHeader.clipId + ":" + blockHeader.blockKey) }
-            IconButton { visible: blockHeader.removable; icon: "trash"; iconSize: 15; tip: qsTr("Remove Effect"); onClicked: blockHeader.removed() }
-            IconButton { visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 14; tint: Style.textDim; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }
+            IconButton { hostWindow: controls.hostWindow; visible: blockHeader.canToggle; icon: "star"; iconSize: 14; tip: qsTr("Save Preset…"); onClicked: Ui.run("internal.savePreset:" + blockHeader.clipId + ":" + blockHeader.blockKey) }
+            IconButton { hostWindow: controls.hostWindow; visible: blockHeader.removable; icon: "trash"; iconSize: 15; tip: qsTr("Remove Effect"); onClicked: blockHeader.removed() }
+            IconButton { hostWindow: controls.hostWindow; visible: blockHeader.canToggle; icon: "resetArrow"; iconSize: 14; tint: Style.textDim; tip: qsTr("Reset Effect"); onClicked: blockHeader.reset() }
         }
     }
 
@@ -2202,7 +2206,7 @@ Item {
                     x: 8 + groupHeading.index * 14
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: groupHeading.index === 0 ? "fx" : "chevronDown"; size: 13; color: Style.textDim }
+                    Icon { hostWindow: controls.hostWindow; anchors.verticalCenter: parent.verticalCenter; name: groupHeading.index === 0 ? "fx" : "chevronDown"; size: 13; color: Style.textDim }
                     Text { anchors.verticalCenter: parent.verticalCenter; text: groupHeading.modelData; color: Style.strong; font.pixelSize: Style.body + 1 }
                 }
             }
@@ -2253,7 +2257,7 @@ Item {
                 visible: block.fx.missing === true
                 width: block.width
                 height: visible ? missingText.implicitHeight + 10 : 0
-                Icon { id: missingIcon; x: 26; y: 6; name: "warning"; size: 13; color: Style.warning }
+                Icon { hostWindow: controls.hostWindow; id: missingIcon; x: 26; y: 6; name: "warning"; size: 13; color: Style.warning }
                 Text {
                     id: missingText
                     x: 46
@@ -2323,7 +2327,7 @@ Item {
                         height: visible ? 26 : 0
                         readonly property bool open: block.individualOpen
                         function toggle() { controls.toggleExpanded(block.individualKey) }
-                        IconButton {
+                        IconButton { hostWindow: controls.hostWindow;
                             x: 26
                             anchors.verticalCenter: parent.verticalCenter
                             width: 20
@@ -2560,7 +2564,7 @@ Item {
                                     Layout.preferredHeight: 22
                                     Layout.alignment: stringRow.tall ? Qt.AlignTop : Qt.AlignVCenter
                                     // A color's stopwatch, as a number's: keys it over time.
-                                    IconButton {
+                                    IconButton { hostWindow: controls.hostWindow;
                                         objectName: "ecColorStopwatch"
                                         x: 25
                                         width: 24
@@ -2771,7 +2775,7 @@ Item {
         Rectangle { anchors.bottom: parent.bottom; width: controls.leftWidth; height: 1; color: Style.line; opacity: 0.55 }
 
         // Twirl a property open: its graphs when keyframed, else a slider.
-        IconButton {
+        IconButton { hostWindow: controls.hostWindow;
             x: 4
             anchors.verticalCenter: parent.verticalCenter
             width: 20
@@ -2812,7 +2816,7 @@ Item {
 
         // Fixed columns: stopwatch, label, values, then the keyframe
         // navigator and reset pinned to the right edge of the left pane.
-        IconButton {
+        IconButton { hostWindow: controls.hostWindow;
             x: 25
             anchors.verticalCenter: parent.verticalCenter
             width: 24
@@ -2961,7 +2965,7 @@ Item {
                 height: 20
                 radius: 4
                 color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.gray(0.2)
-                Icon {
+                Icon { hostWindow: controls.hostWindow;
                     id: maskTwirl
                     x: 4
                     anchors.verticalCenter: parent.verticalCenter
@@ -3026,7 +3030,7 @@ Item {
                     }
                 }
                 // Inverted, as the switch on Premiere's mask heading.
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     objectName: "maskInvertToggle"
                     anchors.right: parent.right
                     anchors.rightMargin: 2
@@ -3112,28 +3116,28 @@ Item {
                 visible: active
                 sourceComponent: Row {
                     spacing: 2
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskEllipse"
                         icon: "ellipse"
                         iconSize: 14
                         tip: qsTr("Create ellipse mask")
                         onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 1)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskRectangle"
                         icon: "rectangle"
                         iconSize: 14
                         tip: qsTr("Create rectangle mask")
                         onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 2)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskPolygon"
                         icon: "polygon"
                         iconSize: 14
                         tip: qsTr("Create 4-point polygon mask (drag its points in the Program Monitor)")
                         onClicked: controls.addMask(propertyRow.clipId, propertyRow.effectIndex, 3)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskPen"
                         icon: "pen"
                         iconSize: 14
@@ -3154,7 +3158,7 @@ Item {
                             Ui.maskDrawClip = propertyRow.clipId
                         }
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskRemove"
                         readonly property var used: propertyRow.row.kind === "maskTools"
                                                     ? (timeline.historyIndex, timeline.masksOf(propertyRow.clipId, propertyRow.effectIndex)) : []
@@ -3178,35 +3182,35 @@ Item {
                 visible: active
                 sourceComponent: Row {
                     spacing: 2
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         icon: "stepBack"; iconSize: 12; enabled: !timeline.maskTracking
                         tip: qsTr("Track selected mask backward one frame")
                         onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         icon: "playBack"; iconSize: 12; enabled: !timeline.maskTracking
                         tip: qsTr("Track selected mask backward")
                         onClicked: timeline.trackMask(propertyRow.clipId, program.position, -1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskTrackBoth"
                         icon: "playAround"; iconSize: 12; enabled: !timeline.maskTracking
                         tip: qsTr("Track selected mask bi-directionally")
                         onClicked: timeline.trackMask(propertyRow.clipId, program.position, 0, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         icon: "play"; iconSize: 12; enabled: !timeline.maskTracking
                         tip: qsTr("Track selected mask forward")
                         onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, true, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         icon: "stepForward"; iconSize: 12; enabled: !timeline.maskTracking
                         tip: qsTr("Track selected mask forward one frame")
                         onClicked: timeline.trackMask(propertyRow.clipId, program.position, 1, false, trackOptions.method, propertyRow.effectIndex, propertyRow.row.slot || 1)
                     }
                     // Frame or Clip: what moving the tracked mask in the Program
                     // Monitor changes (this frame's key, or all of them).
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         objectName: "maskClipLevel"
                         icon: "film"; iconSize: 12
                         checked: Ui.maskClipLevel
@@ -3214,7 +3218,7 @@ Item {
                                               : qsTr("Frame-level adjustments: moving the mask keys this frame only (click for clip-level)")
                         onClicked: Ui.maskClipLevel = !Ui.maskClipLevel
                     }
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         visible: timeline.maskTracking
                         icon: "close"; iconSize: 10
                         tip: qsTr("Stop tracking (%1%)").arg(Math.round(timeline.maskTrackProgress * 100))
@@ -3223,7 +3227,7 @@ Item {
                     // The tracking method and Preview, in a wrench menu as
                     // Premiere has them: the row stays as narrow as its buttons,
                     // where a dropdown and a check box ran into the lanes.
-                    IconButton {
+                    IconButton { hostWindow: controls.hostWindow;
                         id: trackOptions
                         objectName: "maskTrackOptions"
                         icon: "wrench"; iconSize: 12
@@ -3361,7 +3365,7 @@ Item {
                 readonly property bool onKey: frames.some(f => Math.abs(f - controls.playhead) < 0.5)
                 property int picked: -1     // the key picked in the lane (its index)
                 property real dragFrames: 0 // while one is dragged
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     objectName: "maskPathStopwatch"
                     x: 25
                     anchors.verticalCenter: parent.verticalCenter
@@ -3456,8 +3460,8 @@ Item {
                             x: controls.laneX(shownFrame) - width / 2
                             width: 18
                             height: parent.height
-                            Icon { anchors.centerIn: parent; name: "kfLinearEdge"; size: 19; color: Style.keyEdge }
-                            Icon {
+                            Icon { hostWindow: controls.hostWindow; anchors.centerIn: parent; name: "kfLinearEdge"; size: 19; color: Style.keyEdge }
+                            Icon { hostWindow: controls.hostWindow;
                                 anchors.centerIn: parent
                                 name: "kfLinear"
                                 size: pathKeyMouse.containsMouse ? 20 : 19
@@ -3561,7 +3565,7 @@ Item {
             }
         }
         }
-        IconButton {
+        IconButton { hostWindow: controls.hostWindow;
             x: controls.leftWidth - 30
             anchors.verticalCenter: parent.verticalCenter
             width: 26
@@ -3625,13 +3629,13 @@ Item {
                     // Bezier, Continuous Bezier and the eases, a circle for Auto
                     // Bezier, a half diamond and block for Hold. Blue when picked.
                     readonly property string shape: keyItem.modelData.rove ? "kfRove" : ["kfLinear", "kfHold", "kfBezier", "kfBezier", "kfBezier", "kfAuto", "kfBezier"][keyItem.modelData.interpolation] || "kfLinear"
-                    Icon {
+                    Icon { hostWindow: controls.hostWindow;
                         anchors.centerIn: parent
                         name: keyItem.shape + "Edge"
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
                         color: Style.keyEdge
                     }
-                    Icon {
+                    Icon { hostWindow: controls.hostWindow;
                         anchors.centerIn: parent
                         name: keyItem.shape
                         size: keyMouse.containsMouse || keyMouse.pressed ? 20 : 19
@@ -4046,7 +4050,7 @@ Item {
                     from: 0; to: 100; decimals: 0; suffix: " %"
                     onEdited: (v) => gradRoot.change(parent.at, { at: v / 100 })
                 }
-                IconButton {
+                IconButton { hostWindow: controls.hostWindow;
                     objectName: "ecGradientRemove"
                     icon: "trash"; iconSize: 12
                     enabled: gradRoot.stops.length > 2

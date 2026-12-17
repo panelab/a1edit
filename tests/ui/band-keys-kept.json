@@ -1,0 +1,62 @@
+[
+ {
+  "eval": "prefs.set('timelineBands', true); const v = timeline.tracks.filter(t => t.video).map(t => timeline.clipAt(t.index, 10)).find(id => id > 0); const F = { id: v, dots: () => { const all = []; (function f(o) { if (!o) return; if (o.objectName === 'bandKey' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return all.sort((a, b) => a.modelData.frame - b.modelData.frame) }, clipItem: (id) => { let found = null; (function f(o) { if (!o || found) return; if (o.clipId === id && o.trackOff !== undefined) { found = o; return } for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); return found } }; Ui.transitionClipboard = F; timeline.setBand(v, 0.8, 20, true); timeline.setBand(v, 0.4, 40, true); timeline.setBand(v, 0.6, 60, true)"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "const F = Ui.transitionClipboard; F.before = F.dots(); F.xs = F.before.map(d => d.x); F.before.length"
+ },
+ {
+  "check": "Ui.transitionClipboard.before.length === 3",
+  "note": "three keys on the opacity band"
+ },
+ {
+  "eval": "timeline.trimClip(Ui.transitionClipboard.id, true, 10)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(() => { const F = Ui.transitionClipboard, after = F.dots(); return after.length === 3 && after.every(d => F.before.includes(d)) })()",
+  "note": "an edit that hands the clip a new key list keeps its key dots (keyed by count, not rebuilt)"
+ },
+ {
+  "check": "(() => { const F = Ui.transitionClipboard, after = F.dots(); return after.some((d, i) => Math.abs(d.x - F.xs[i]) > 0.5) })()",
+  "note": "and the kept dots follow the keys to where the edit put them"
+ },
+ {
+  "eval": "timeline.setBand(Ui.transitionClipboard.id, 0.5, 30, true)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "Ui.transitionClipboard.dots().length === 4 && Ui.transitionClipboard.dots()[1].modelData.frame === 30",
+  "note": "a key added makes one more dot, in its place"
+ },
+ {
+  "eval": "const F = Ui.transitionClipboard; F.track = timeline.clip(F.id).track; F.other = timeline.tracks.filter(t => t.video).map(t => t.index).find(i => i !== F.track); timeline.setTrackFlag(F.track, 'hidden', true)"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.clipItem(Ui.transitionClipboard.id).trackOff === true",
+  "note": "a clip follows its own track being hidden (each clip reads its row's track)"
+ },
+ {
+  "eval": "const F = Ui.transitionClipboard; timeline.setTrackFlag(F.track, 'hidden', false); timeline.setTrackFlag(F.other, 'hidden', true); timeline.setTrackFlag(F.track, 'locked', true)"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.clipItem(Ui.transitionClipboard.id).trackOff === false && Ui.transitionClipboard.clipItem(Ui.transitionClipboard.id).trackInfo.locked === true",
+  "note": "another track hidden leaves it shown, and its own track locked reaches it"
+ },
+ {
+  "quit": 0
+ }
+]

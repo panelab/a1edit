@@ -117,6 +117,7 @@
 #include <QFile>
 #include <QFont>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QRegularExpression>
 #if defined(A1EDIT_PORTAL)
 #include <QDBusConnection>
@@ -534,6 +535,10 @@ int main(int argc, char *argv[])
     // hinting forced on top of it snaps glyphs and spaces them unevenly.
     QFont font(desktopInterfaceFont());
     font.setPixelSize(11);
+    // The family fontconfig really draws with: where Noto Sans isn't
+    // installed it substitutes one (DejaVu Sans), and Canvas text, which
+    // only takes installed families, warned on every font it set.
+    font.setFamily(QFontInfo(font).family());
 #endif
     app.setFont(font);
 
