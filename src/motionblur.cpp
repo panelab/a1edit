@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace motionblur {
 
@@ -225,17 +226,35 @@ Layer flattened(const Layer &layer, const FrameLayers &frame, QSize size)
         samples = fewer;
     }
     const int w = size.width(), h = size.height();
-    QVector<float> sum(qsizetype(w) * h * 4, 0.0f);
+    Layer base = layer;
+    base.motionSamples.clear();
+    base.matte.reset();
+    base.opacity = 1;
+    base.blend = 0;
+    // A video frame made a picture once, at the size the sharp render
+    // draws it, rather than again for every sample (swscale was 40% of a
+    // blurred 1080p frame). Not with source effects (sized in the frame's
+    // own pixels) or HDR (tone mapped on the way): those stay as they were.
+    if (base.kind == Layer::Frame && base.frame && !base.source.active() && base.frame->transfer == VideoFrame::Sdr) {
+        const double sx = double(w) / qMax(1, frame.width), sy = double(h) / qMax(1, frame.height);
+        const QSize pixels = QSizeF(base.size.width() * sx, base.size.height() * sy).toSize().expandedTo(QSize(1, 1));
+        const QImage picture = base.frame->toImage(pixels, base.toneMap).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+        if (!picture.isNull()) {
+            base.kind = Layer::Image;
+            base.image = picture;
+            base.frame.reset();
+        }
+    }
+    // Sums of up to kSoftwareSamples 8-bit values: 16 bits hold them, and
+    // add four to a pixel in one go where floats took four.
+    static_assert(kSoftwareSamples * 255 <= 65535);
+    std::vector<quint16> sum(size_t(w) * h * 4, 0);
     for (const Layer::Sample &s : samples) {
         FrameLayers one;
         one.width = frame.width;
         one.height = frame.height;
         one.transparent = true;
-        Layer alone = layer;
-        alone.motionSamples.clear();
-        alone.matte.reset();
-        alone.opacity = 1;
-        alone.blend = 0;
+        Layer alone = base;
         const Placement at = place(layer, s);
         alone.center = at.center;
         alone.size = at.size;
@@ -244,32 +263,40 @@ Layer flattened(const Layer &layer, const FrameLayers &frame, QSize size)
         one.layers.append(alone);
         const QImage image = Compositor::flatten(one, size).convertToFormat(QImage::Format_ARGB32_Premultiplied);
         // Rows over the cores (each pixel's sum adds up in the same order).
-        float *const total = sum.data();
+        quint16 *const total = sum.data();
         parallelFor(h, qint64(w) * h, [&](int first, int last) {
             for (int y = first; y < last; ++y) {
-                const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-                float *out = total + qsizetype(y) * w * 4;
-                for (int x = 0; x < w; ++x) {
-                    out[x * 4] += qRed(line[x]);
-                    out[x * 4 + 1] += qGreen(line[x]);
-                    out[x * 4 + 2] += qBlue(line[x]);
-                    out[x * 4 + 3] += qAlpha(line[x]);
-                }
+                // Byte by byte: B, G, R, A in memory on little-endian,
+                // A, R, G, B on big; the average below reads them as QRgb.
+                const uchar *line = image.constScanLine(y);
+                quint16 *out = total + size_t(y) * w * 4;
+                for (int i = 0; i < w * 4; ++i)
+                    out[i] += line[i];
             }
         });
     }
     QImage average(size, QImage::Format_ARGB32_Premultiplied);
-    const float n = float(samples.size());
+    const int n = int(samples.size());
     uchar *const bits = average.bits();
     const qsizetype stride = average.bytesPerLine();
+    // Every sum's average, rounded to nearest as lround did: a table read
+    // per byte where a division was.
+    std::array<uchar, kSoftwareSamples * 255 + 1> mean{};
+    for (int v = 0; v <= n * 255; ++v)
+        mean[size_t(v)] = uchar((v + n / 2) / n);
     parallelFor(h, qint64(w) * h * 4, [&](int first, int last) {
+        // A color no more than its alpha.
         for (int y = first; y < last; ++y) {
             QRgb *line = reinterpret_cast<QRgb *>(bits + y * stride);
-            const float *in = sum.constData() + qsizetype(y) * w * 4;
-            for (int x = 0; x < w; ++x) {
-                auto c = [&](int k) { return std::clamp(int(std::lround(in[x * 4 + k] / n)), 0, 255); };
-                const int a = c(3);
-                line[x] = qRgba(std::min(c(0), a), std::min(c(1), a), std::min(c(2), a), a);
+            const quint16 *in = sum.data() + size_t(y) * w * 4;
+            for (int x = 0; x < w; ++x, in += 4) {
+                // The same bytes summed: read back as the QRgb they were.
+                QRgb packed;
+                uchar *c = reinterpret_cast<uchar *>(&packed);
+                for (int k = 0; k < 4; ++k)
+                    c[k] = mean[in[k]];
+                const int a = qAlpha(packed);
+                line[x] = qRgba(std::min(qRed(packed), a), std::min(qGreen(packed), a), std::min(qBlue(packed), a), a);
             }
         }
     });
