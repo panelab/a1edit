@@ -63,6 +63,12 @@ public:
     Q_INVOKABLE bool newProjectTab(qint64 currentPlayhead = 0);
     Q_INVOKABLE qint64 switchProjectTab(int index, qint64 currentPlayhead = 0);
     Q_INVOKABLE bool closeProjectTab(int index, bool force = false);
+    // Project panel items dropped on another project's tab: copies of the
+    // media, subclips and sequences (with the media and sequences those use)
+    // go into that project's top bin, and its tab comes forward, as dragging
+    // between two Project panels in Premiere. Returns how many came in, -1
+    // when nothing could be copied. `playhead` is this tab's, to keep.
+    Q_INVOKABLE int copyItemsToTab(const QVariantList &keys, int tab, qint64 playhead = 0);
     // Open with the parse and the media probes on a worker: opening is true
     // meanwhile, then openFinished(ok, path). False while one is opening.
     Q_INVOKABLE bool openLater(const QString &path);

@@ -33697,6 +33697,75 @@ private slots:
         QCOMPARE(buf2[0], 0.25f);
     }
 
+    // Project items dropped on another project's tab are copied into it:
+    // a sequence brings the sequence it nests and the media both use;
+    // media the other project has already isn't added twice.
+    void projectTabsCopyItemsBetweenProjects()
+    {
+        if (m_colors.isEmpty() || m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MediaPool pool;
+        Timeline tl(&pool);
+        Project proj(&pool, &tl, dir.filePath("state"));
+        // Tab 0: two files; sequence "Inner" holds the picture, "Main" nests it
+        // and has the tone.
+        QVERIFY(pool.addNow(m_colors));
+        QVERIFY(pool.addNow(m_tone));
+        const int inner = tl.newSequence("Inner", 640, 360, 30, 1);
+        tl.placeMedia(m_colors, 0, tl.trackAtRow(0), false, -1, -1, 0, 0);
+        const int main = tl.newSequence("Main", 640, 360, 30, 1);
+        tl.placeMedia(QString("sequence://%1").arg(inner), 0, tl.trackAtRow(0), false, -1, -1, 0, 0);
+        QVERIFY(std::any_of(tl.state().clips.cbegin(), tl.state().clips.cend(), [&](const Clip &c) { return c.kind == "sequence" && c.sequenceId == inner; }));
+        tl.placeMedia(m_tone, 0, tl.trackAtRow(int(tl.state().tracks.size()) - 1), false, -1, -1, 0, 0);
+        QVERIFY(proj.save(dir.filePath("A.a1edit")));
+        const int sequencesBefore = int(tl.sequences().size());
+
+        // Tab 1: another project that has the tone already.
+        QVERIFY(proj.newProjectTab(5));
+        QCOMPARE(proj.activeProjectTab(), 1);
+        QVERIFY(pool.addNow(m_tone));
+        QVERIFY(proj.save(dir.filePath("B.a1edit")));
+        QCOMPARE(proj.switchProjectTab(0, 0), 5);
+
+        QElapsedTimer t;
+        t.start();
+        const int count = proj.copyItemsToTab({QString("sequence://%1").arg(main)}, 1, 7);
+        qInfo() << "copy to another project tab:" << t.elapsed() << "ms";
+        QCOMPARE(proj.activeProjectTab(), 1);
+        // Main, Inner and the picture came; the tone was there already.
+        QCOMPARE(count, 3);
+        QStringList names;
+        for (const QVariant &v : tl.sequences())
+            names << v.toMap().value("name").toString();
+        QVERIFY2(names.contains("Main") && names.contains("Inner"), qPrintable(names.join(",")));
+        QVERIFY(pool.info(m_colors) && pool.info(m_tone));
+        // The copied Main still nests the copied Inner.
+        int copiedInner = 0, copiedMain = 0;
+        for (const QVariant &v : tl.sequences()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("name") == "Inner") copiedInner = m.value("id").toInt();
+            if (m.value("name") == "Main") copiedMain = m.value("id").toInt();
+        }
+        bool nested = false;
+        for (const SequenceEntry &entry : tl.library())
+            if (entry.id == copiedMain)
+                for (const Clip &c : entry.state.clips)
+                    nested |= c.kind == "sequence" && c.sequenceId == copiedInner;
+        QVERIFY(nested);
+        QVERIFY(proj.dirty());
+
+        // The first project is as it was; dropping on the tab already
+        // showing (or nothing known) copies nothing.
+        QCOMPARE(proj.switchProjectTab(0, 0), 7);
+        QCOMPARE(int(tl.sequences().size()), sequencesBefore);
+        QCOMPARE(proj.copyItemsToTab({QString("sequence://%1").arg(main)}, 0), -1);
+        QCOMPARE(proj.copyItemsToTab({QString("/nowhere.mov")}, 1), -1);
+        // A plain media item on its own.
+        QCOMPARE(proj.copyItemsToTab({m_colors}, 1), 0); // B has it now
+    }
+
     // Two projects open in tabs keep their own sequences and playheads, get
     // told apart by folder, and a changed one only closes when forced (#104).
     void projectTabsKeepEachProjectSeparate()
