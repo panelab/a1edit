@@ -328,10 +328,25 @@ public:
                     const bool mayChangeVis = roles.isEmpty() || roles.contains(Timeline::StartRole)
                                            || roles.contains(Timeline::DurationRole) || roles.contains(Timeline::TrackRole)
                                            || roles.contains(Timeline::RowRole);
-                    if (mayChangeVis)
+                    // An edit announces its rows in runs (one a clip, when
+                    // every other clip changed): the view is worked out once
+                    // the edit is applied, not once a run (a pass over every
+                    // clip each time: 500 passes for a paste on 500 clips).
+                    if (mayChangeVis && m_tl->m_applying)
+                        m_syncDeferred = true;
+                    else if (mayChangeVis)
                         sync();
                     notifySourceRange(first, last, roles);
                 });
+    }
+
+    // The sync an edit's runs held back (Timeline::applyState).
+    void flushDeferredSync()
+    {
+        if (!m_syncDeferred)
+            return;
+        m_syncDeferred = false;
+        sync();
     }
 
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_slotToRow.size()); }
@@ -707,6 +722,7 @@ private:
     }
 
     Timeline *m_tl;
+    bool m_syncDeferred = false;
     QVector<int> m_slotToRow;
     QVector<int> m_slotToId;
     QVector<bool> m_slotInView;
@@ -1824,6 +1840,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     // Only the rows whose neighbour-dependent values changed.
     if (!placementChanged) {
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
     } else {
         QSet<int> only;
         if (!everyDerived) {
@@ -1851,6 +1868,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 m_derived.insert(it.key(), std::move(it.value()));
         }
         m_applying = false;
+        m_visibleModel->flushDeferredSync();
         if (!moved.isEmpty()) {
             static const QList<int> derivedRoles{PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
                                                  ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole};

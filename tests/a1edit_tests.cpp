@@ -1280,6 +1280,47 @@ private slots:
         }
     }
 
+    void visibleSlotsFollowEditsOnScatteredRows()
+    {
+        // Edits touching every other row announce many runs; the slot model
+        // syncs once after them and must match a full scan.
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 400; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.start = i * 100;
+            clip.duration = 10;
+            state.clips.append(clip);
+        }
+        Timeline tl;
+        tl.reset(state);
+        const Timeline::ViewRange view{15000, 25000, 1.0, 0};
+        tl.setViewRange(view.from, view.to, view.minFrames, view.wideFrames);
+        const auto check = [&] {
+            QSet<int> visible, actual;
+            for (const auto &clip : tl.state().clips)
+                if (view.contains(clip))
+                    visible.insert(clip.id);
+            auto *model = tl.visibleClips();
+            for (int slot = 0; slot < model->rowCount(); ++slot) {
+                const auto index = model->index(slot, 0);
+                if (model->data(index, Timeline::InViewRole).toBool())
+                    actual.insert(model->data(index, Timeline::IdRole).toInt());
+            }
+            QCOMPARE(actual, visible);
+        };
+        check();
+        QVariantList odd;
+        for (int i = 1; i < 400; i += 2)
+            odd << i + 1;
+        QVERIFY(tl.moveClips(odd, 20000, 0));
+        check();
+        tl.undo();
+        check();
+        tl.redo();
+        check();
+    }
+
     void sparseSelectionFollowsGroupsLinksAndReset()
     {
         TimelineState state = TimelineState::makeDefault(1, 1);
