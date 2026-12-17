@@ -312,6 +312,7 @@ void MediaPool::clear()
     m_inputLuts.clear();
     m_markers.clear();
     m_audioFormats.clear();
+    m_channelMaps.clear();
     m_masterSpeeds.clear();
     m_offlineFiles.clear();
     m_layered.clear();
@@ -750,6 +751,7 @@ void MediaPool::remove(const QString &path)
     m_markers.remove(path);
     m_hidden.remove(path);
     m_audioFormats.remove(path);
+    m_channelMaps.remove(path);
     m_masterSpeeds.remove(path);
     m_freeform.remove(path);
     m_offlineFiles.remove(path);
@@ -1075,6 +1077,7 @@ void MediaPool::movePathState(const QString &from, const QString &to)
     move(m_labelOf);
     move(m_markers);
     move(m_audioFormats);
+    move(m_channelMaps);
     move(m_masterSpeeds);
     move(m_freeform);
     if (m_hidden.remove(from))
@@ -1370,7 +1373,7 @@ void MediaPool::setHidden(const QStringList &keys, bool hidden)
 
 void MediaPool::setAudioFormat(const QStringList &paths, int format)
 {
-    format = std::clamp(format, -1, 4);
+    format = std::clamp(format, -1, 5);
     bool changed = false;
     for (const QString &path : paths) {
         if (rowOf(path) < 0 || audioFormat(path) == format)
@@ -1379,6 +1382,8 @@ void MediaPool::setAudioFormat(const QStringList &paths, int format)
             m_audioFormats.remove(path);
         else
             m_audioFormats.insert(path, format);
+        if (format != 5)
+            m_channelMaps.remove(path);
         changed = true;
     }
     if (changed) {
@@ -1386,6 +1391,42 @@ void MediaPool::setAudioFormat(const QStringList &paths, int format)
         emit edited();
         bump();
     }
+}
+
+QVariantMap MediaPool::setAudioChannelMap(const QStringList &paths, const QVariantList &map)
+{
+    int maxReq = 0;
+    for (const QVariant &v : map) {
+        const QVariantMap row = v.toMap();
+        maxReq = std::max(maxReq, row.value("left").toInt() + 1);
+        if (row.value("kind").toString() == QLatin1String("stereo"))
+            maxReq = std::max(maxReq, row.value("right").toInt() + 1);
+    }
+    int applied = 0, skipped = 0;
+    bool changed = false;
+    for (const QString &path : paths) {
+        const MediaInfo *inf = info(path);
+        if (!inf || !inf->hasAudio || (!map.isEmpty() && inf->channels < maxReq)) {
+            ++skipped;
+            continue;
+        }
+        if (map.isEmpty()) {
+            m_channelMaps.remove(path);
+            if (m_audioFormats.value(path, -1) == 5)
+                m_audioFormats.remove(path);
+        } else {
+            m_channelMaps.insert(path, map);
+            m_audioFormats.insert(path, 5);
+        }
+        ++applied;
+        changed = true;
+    }
+    if (changed) {
+        emit organizationChanged();
+        emit edited();
+        bump();
+    }
+    return {{"applied", applied}, {"skipped", skipped}};
 }
 
 void MediaPool::setMasterSpeed(const QStringList &paths, double speed, bool reverse)
@@ -1868,6 +1909,9 @@ QJsonObject MediaPool::organization() const
     QJsonObject audioFormats;
     for (auto it = m_audioFormats.begin(); it != m_audioFormats.end(); ++it)
         audioFormats.insert(it.key(), it.value());
+    QJsonObject channelMaps;
+    for (auto it = m_channelMaps.begin(); it != m_channelMaps.end(); ++it)
+        channelMaps.insert(it.key(), QJsonArray::fromVariantList(it.value()));
     QJsonObject inputLuts;
     for (auto it = m_inputLuts.begin(); it != m_inputLuts.end(); ++it)
         inputLuts.insert(it.key(), it.value());
@@ -1897,7 +1941,7 @@ QJsonObject MediaPool::organization() const
             layered.insert(it.key(), it.value());
         return layered;
     };
-    return QJsonObject{{"bins", binArray}, {"placement", placement}, {"labels", labels}, {"hidden", hidden}, {"colorOverride", colorOverrides}, {"audioFormat", audioFormats}, {"masterSpeed", masterSpeeds}, {"inputLut", inputLuts}, {"mediaMarkers", markers},
+    return QJsonObject{{"bins", binArray}, {"placement", placement}, {"labels", labels}, {"hidden", hidden}, {"colorOverride", colorOverrides}, {"audioFormat", audioFormats}, {"channelMaps", channelMaps}, {"masterSpeed", masterSpeeds}, {"inputLut", inputLuts}, {"mediaMarkers", markers},
                        {"subclips", subclipArray}, {"offline", offline}, {"interpret", interpret},
                        {"pixelAspect", aspects}, {"fieldOrder", fields}, {"alphaMode", alphas},
                        {"freeform", QJsonObject{{"positions", positions}, {"tileSize", m_freeformTileSize}}},
@@ -1979,7 +2023,11 @@ void MediaPool::setOrganization(const QJsonObject &json, bool later)
     m_audioFormats.clear();
     const QJsonObject audioFormats = json.value("audioFormat").toObject();
     for (auto it = audioFormats.begin(); it != audioFormats.end(); ++it)
-        m_audioFormats.insert(it.key(), std::clamp(it.value().toInt(), -1, 4));
+        m_audioFormats.insert(it.key(), std::clamp(it.value().toInt(), -1, 5));
+    m_channelMaps.clear();
+    const QJsonObject channelMaps = json.value("channelMaps").toObject();
+    for (auto it = channelMaps.begin(); it != channelMaps.end(); ++it)
+        m_channelMaps.insert(it.key(), it.value().toArray().toVariantList());
     for (auto it = m_inputLuts.begin(); it != m_inputLuts.end(); ++it)
         colorpipe::setInputLut(it.key(), {});
     m_inputLuts.clear();

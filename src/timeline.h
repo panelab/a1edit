@@ -1512,6 +1512,8 @@ public:
     bool scanningPlugins() const { return m_pluginScans > 0; }
     Q_INVOKABLE QVariantList audioPlugins() const;
     Q_INVOKABLE QStringList audioPluginFolders(const QStringList &extra) const;
+    // #105: Custom source audio channel map breakout on placement.
+    bool breakoutToChannelMap(int id, int sourceChannels, const QVariantList &map);
     // Video Plug-in Manager (OpenFX): every plug-in binary found, {file,
     // name, effects, enabled, crashed, loaded}; switching one on loads it
     // now (true when it added effects), off takes effect at the next launch.

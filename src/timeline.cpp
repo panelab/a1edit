@@ -3518,7 +3518,12 @@ QVariantList Timeline::placeMedia(const QString &path, qint64 frame, int track, 
         && (info.width != m_state.width || info.height != m_state.height
             || (info.fpsNum > 0 && qint64(info.fpsNum) * m_state.fpsDen != qint64(m_state.fpsNum) * info.fpsDen)))
         emit clipMismatch(info.name, info.width, info.height, info.fpsNum, info.fpsDen);
-    if (breakout)
+    const QVariantList customMap = m_pool && !path.startsWith("sequence://") && format == 5 ? m_pool->audioChannelMap(path) : QVariantList{};
+    if (!customMap.isEmpty()) {
+        for (const int id : std::as_const(ids))
+            if (!clipIsVideo(id))
+                breakoutToChannelMap(id, sourceChannels, customMap);
+    } else if (breakout)
         for (const int id : std::as_const(ids))
             if (!clipIsVideo(id)) {
                 if (pairs)
@@ -7219,6 +7224,67 @@ bool Timeline::breakoutToMono(int id, int channels)
             part.id = state.nextId++;
             part.track = track;
             state.clips.append(part);
+        }
+    });
+}
+
+bool Timeline::breakoutToChannelMap(int id, int sourceChannels, const QVariantList &map)
+{
+    const Clip *clip = m_state.find(id);
+    if (!clip || clip->video || map.isEmpty() || sourceChannels < 1)
+        return false;
+    return edit(tr("Apply Audio Channel Map"), [&](TimelineState &state) {
+        if (!state.find(id) || !state.editable(state.find(id)->track))
+            return;
+        const Clip base = *state.find(id);
+        QSet<int> used;
+        auto trackFor = [&](int layout, int after) {
+            const QVector<int> order = state.displayOrder();
+            bool seen = after < 0;
+            for (const int track : order) {
+                if (track == after) { seen = true; continue; }
+                if (!seen || used.contains(track) || state.tracks[track].video || !state.editable(track)
+                    || !state.kindAccepts(state.tracks[track].kind, layout))
+                    continue;
+                bool free = true;
+                for (const Clip &other : state.clips)
+                    if (other.track == track && other.id != id && other.start < base.end() && other.end() > base.start)
+                        free = false;
+                if (free)
+                    return track;
+            }
+            const int added = state.addTracks(false, 1, 999, layout == 1 ? QStringLiteral("mono") : QStringLiteral("standard"));
+            return added >= 0 ? added : base.track;
+        };
+        int prevTrack = -1;
+        bool firstUsed = false;
+        const int linkGroup = base.link > 0 ? base.link : state.nextLink++;
+        for (const QVariant &v : map) {
+            const QVariantMap entry = v.toMap();
+            const bool isStereo = entry.value("kind").toString() == QLatin1String("stereo");
+            const int left = qBound(0, entry.value("left").toInt(), sourceChannels - 1);
+            const int layout = isStereo ? 2 : 1;
+            const int chMode = isStereo ? (Clip::PairChannel + left / 2) : (Clip::PickChannel + left);
+            const int targetTrack = !firstUsed && state.kindAccepts(state.tracks[base.track].kind, layout)
+                                        ? base.track : trackFor(layout, prevTrack);
+            used.insert(targetTrack);
+            prevTrack = targetTrack;
+            if (!firstUsed) {
+                firstUsed = true;
+                Clip *first = state.find(id);
+                first->track = targetTrack;
+                first->channels = chMode;
+                first->sourceChannels = sourceChannels;
+                first->link = linkGroup;
+            } else {
+                Clip extra = base;
+                extra.id = state.nextId++;
+                extra.track = targetTrack;
+                extra.channels = chMode;
+                extra.sourceChannels = sourceChannels;
+                extra.link = linkGroup;
+                state.clips.append(extra);
+            }
         }
     });
 }
