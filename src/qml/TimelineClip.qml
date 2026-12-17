@@ -81,24 +81,28 @@ Item {
     readonly property var trackInfo: near ? panel.tracks[row] || ({}) : ({})
     readonly property bool inGroup: panel.dragSet[clipId] === true
     readonly property bool moving: inGroup && panel.dragMode === "move" && !panel.dragCopy && !panel.dragInsert
-    readonly property bool trimming: (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "roll" || panel.dragMode === "stretch")
+    readonly property string cutEdge: panel.cutPreview.edges?.[clipId] || ""
+    readonly property bool trimFromHead: cutEdge ? cutEdge === "head" : panel.trimHead
+    readonly property bool trimming: cutEdge === "head" || cutEdge === "tail"
+                                     || (panel.dragMode === "trim" || panel.dragMode === "ripple" || panel.dragMode === "stretch")
                                      && (panel.trimId === clipId
                                          || (panel.trimLink !== 0 && link === panel.trimLink && timeline.linkedSelection))
     // Only the clips an edit carries read the drag: each pointer step of a
     // drag re-ran this in every clip of the sequence.
-    readonly property real delta: inGroup || trimming || rippling ? panel.dragFrames : 0
+    readonly property real delta: inGroup || cutEdge === "move" || trimming || rippling ? panel.dragFrames : 0
     // Live Ripple Edit: carried along by a ripple trim while it's dragged;
     // decided once as the drag starts, so only these clips read the delta.
     readonly property bool rippling: panel.rippleFollowers[clipId] === true
-    readonly property real shownStart: start + (moving || (inGroup && panel.dragMode === "slide") ? delta : 0)
-                                       + (trimming && panel.trimHead && panel.dragMode !== "ripple" ? delta : 0)
+    readonly property real shownStart: start + (moving || cutEdge === "move" ? delta : 0)
+                                       + (trimming && trimFromHead && panel.dragMode !== "ripple" ? delta : 0)
                                        + (rippling ? (panel.trimHead ? -delta : delta) : 0)
-    readonly property real shownLength: length + (trimming ? (panel.trimHead ? -delta : delta) : 0)
+    readonly property real shownLength: length + (trimming ? (trimFromHead ? -delta : delta) : 0)
     // What the drawn sound starts from and how fast it plays while an edit
     // is dragged, so the waveform follows a trim, ripple, roll, rate
     // stretch or slip live instead of sliding with the edge. Clips not
     // being edited short-circuit and don't read the drag at all.
-    readonly property real shownInUs: inUs + (trimming && panel.trimHead && panel.dragMode !== "stretch" ? delta * usPerFrame * speed : 0)
+    readonly property real shownInUs: inUs + (trimming && trimFromHead !== reverse && panel.dragMode !== "stretch"
+                                      ? (reverse ? -delta : delta) * usPerFrame * speed : 0)
                                       + (panel.dragMode === "slip" && inGroup ? delta * usPerFrame : 0)
     readonly property real shownSpeed: trimming && panel.dragMode === "stretch" ? speed * length / Math.max(1, shownLength) : speed
     readonly property int shownRow: {
@@ -914,8 +918,9 @@ Item {
                 return
             }
             if (Ui.tool === "slide") {
-                const f = Math.round(dx / panel.ppf)
                 panel.dragMode = "slide"
+                const bounds = panel.cutPreview
+                const f = bounds.edges ? Math.max(bounds.min, Math.min(bounds.max, Math.round(dx / panel.ppf))) : 0
                 panel.dragFrames = f
                 Ui.slipPreview = { clipId: clipItem.clipId, frames: f, slide: true }
                 panel.showHint(qsTr("Slide %1").arg(panel.signedTimecode(f)), clipItem, event.x, event.y)
@@ -1869,10 +1874,7 @@ Item {
             snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
             panel.dragMode = Ui.tool === "select" ? edge.selectMode(event) : Ui.tool === "rateStretch" ? "stretch" : Ui.tool
             panel.dragFrames = 0
-            // A roll stops where either clip runs out of media.
-            rollReach = panel.dragMode === "roll" ? timeline.rollLimits(clipItem.clipId, head) : ({})
         }
-        property var rollReach: ({})
         // The Selection tool trims; Ctrl makes it a ripple. With Trim's
         // "without modifier key" preference, the outer edge of a cut between
         // two clips rolls and the rest ripples.
@@ -1914,8 +1916,8 @@ Item {
                 d = panel.snap(point + d, snapExclude) - point
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
-            else if (panel.dragMode === "roll" && rollReach.min !== undefined)
-                d = Math.max(rollReach.min, Math.min(rollReach.max, d))
+            else if (panel.dragMode === "roll")
+                d = panel.cutPreview.edges ? Math.max(panel.cutPreview.min, Math.min(panel.cutPreview.max, d)) : 0
             else
                 // A frame hold's tail has no end of media: it's one frame.
                 d = head ? Math.max(-clipItem.inPoint, Math.min(clipItem.length - 1, d))

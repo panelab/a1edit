@@ -449,6 +449,7 @@ public:
     // Re-editing one (double-clicking a counting leader): its settings, on
     // it and on the clips linked to it.
     Q_INVOKABLE bool setItemSettings(int id, const QVariantMap &item);
+    Q_INVOKABLE QVariantMap slidePreview(int id) const;
     Q_INVOKABLE bool slideClip(int id, qint64 delta);
     Q_INVOKABLE bool rateStretch(int id, bool head, qint64 delta);
     Q_INVOKABLE bool setAudioLevel(const QVariantList &ids, double db, bool relative);
