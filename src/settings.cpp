@@ -734,15 +734,11 @@ void Settings::save()
             if (value(key) != base.value(key))
                 object.insert(key, QJsonValue::fromVariant(value(key)));
     }
-    // Production overrides are window-local. Save the user's normal cache,
-    // including on subsequent saves while the production remains open.
-    const QString personalCache = get("productionSavedCache").toString();
-    if (!personalCache.isEmpty() && (!merged || m_changedKeys.contains("mediaCacheLocation")
-                                     || m_changedKeys.contains("productionSavedCache")))
+    // A production overrides the cache only in its own window. Never
+    // publish its temporary path to other windows or the next session.
+    const QString personalCache = object.take("productionSavedCache").toString();
+    if (!personalCache.isEmpty())
         object.insert("mediaCacheLocation", personalCache);
-    const QString legacyCache = object.take("productionSavedCache").toString();
-    if (!legacyCache.isEmpty() && personalCache.isEmpty() && !m_changedKeys.contains("mediaCacheLocation"))
-        object.insert("mediaCacheLocation", legacyCache);
     m_changedKeys.clear();
     QDir().mkpath(QFileInfo(m_file).absolutePath());
     QSaveFile file(m_file);
