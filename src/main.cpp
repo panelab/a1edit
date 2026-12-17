@@ -599,6 +599,7 @@ int main(int argc, char *argv[])
     Timeline timeline(&pool);
     Project project(&pool, &timeline);
     Player program;
+    program.setAllowPastEnd(true);
     Player source;
     Exporter exporter;
     SequencePresets sequencePresets;
