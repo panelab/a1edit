@@ -2287,6 +2287,9 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
     if (const TimelineState *root = set.find(set.root)) {
         result.working = hdr::workingTransfer(root->settings.workingColorSpace);
         result.toneMap = toneMapFor(*root);
+        // Only the final conversion, never individual inputs or nested layers.
+        if (result.working && root->settings.outputGamutCompression)
+            result.toneMap.gamutCompress = true;
     }
     // Captions go over everything, previews included.
     auto addCaption = [&](FrameLayers &into) {

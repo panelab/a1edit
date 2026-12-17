@@ -85,7 +85,7 @@ Item {
     }
     function setProject(key, value) { const v = {}; v[key] = value; project.setSettings(v) }
     // Color setup presets live in Preferences, shared by every project.
-    readonly property var colorKeys: ["workingColorSpace", "autoToneMap", "toneMapMethod", "graphicsWhite", "awareEffects"]
+    readonly property var colorKeys: ["workingColorSpace", "autoToneMap", "outputGamutCompression", "toneMapMethod", "graphicsWhite", "awareEffects"]
     readonly property var colorPresets: prefs.colorSetupPresets || []
     function saveColorPreset(name) {
         const values = {}
@@ -425,6 +425,14 @@ Item {
                         text: qsTr("Auto Tone Map Media")
                         checked: panel.seq.autoToneMap !== false
                         onToggled: panel.setSeq("autoToneMap", checked)
+                    }
+                    PCheckBox {
+                        Layout.leftMargin: 28
+                        objectName: "cmOutputGamutCompression"
+                        text: qsTr("Output Gamut Compression")
+                        enabled: panel.working.startsWith("rec2100")
+                        checked: panel.seq.outputGamutCompression === true
+                        onToggled: panel.setSeq("outputGamutCompression", checked)
                     }
                 }
                 // Which effects follow Color Space Aware Effects, and how far.

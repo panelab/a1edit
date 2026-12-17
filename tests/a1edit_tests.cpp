@@ -21437,6 +21437,31 @@ private slots:
         }
     }
 
+    void outputGamutCompression()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.settings.workingColorSpace = "rec2100pq";
+        RenderOptions options{false};
+        options.toneMap = hdr::ToneMap{}; // Export overrides the curve.
+        Compositor compositor(options);
+        const auto plain = compositor.layers(state, 0, 1.0);
+        QVERIFY(!plain.toneMap.gamutCompress);
+        state.settings = SequenceSettings::fromMap({{"outputGamutCompression", true}}, state.settings);
+        state.settings = SequenceSettings::fromJson(state.settings.toJson());
+        QVERIFY(state.settings.toMap().value("outputGamutCompression").toBool());
+        const auto compressed = compositor.layers(state, 0, 1.0);
+        QVERIFY(compressed.toneMap.gamutCompress);
+        QImage green(1, 1, QImage::Format_RGBA64);
+        green.fill(QColor::fromRgbF(0.3, 0.58, 0.3));
+        const auto sdr = [&](const FrameLayers &frame) {
+            return hdrsoft::toOutput(green, frame.working, 0, frame.toneMap).pixelColor(0, 0);
+        };
+        QVERIFY(sdr(compressed).red() > sdr(plain).red() + 10);
+        QCOMPARE(hdrsoft::toOutput(green, compressed.working, compressed.working, compressed.toneMap), green);
+        state.settings.workingColorSpace = "rec709";
+        QVERIFY(!compositor.layers(state, 0, 1.0).toneMap.gamutCompress);
+    }
+
     void sequenceClipColorSettings()
     {
         // Input Gamut Compression: a Rec. 2020 green past Rec. 709 keeps

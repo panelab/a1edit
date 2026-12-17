@@ -533,7 +533,7 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 415. Tone mapping algorithm: By Channel — *(A1Edit: By Channel: per-channel roll-off)*
 - [x] 416. Tone mapping algorithm: Max RGB — *(A1Edit: Max RGB (the existing neutral curve, renamed as Premiere names it))*
 - [ ] 417. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences
-- [ ] 418. **Output Gamut Compression**
+- [x] 418. **Output Gamut Compression** for HDR sequences converted to SDR
 - [x] 419. **Graphics White Override** per sequence — *(A1Edit: Graphics White in Color Management (Sequence) and the New Sequence dialog: Same as Project, 100, 203 or 300 nits; titles and export use it)*
 - [x] 420. Color Space Aware Effects setting per sequence ("Same as Project") — *(A1Edit: Color Space Aware Effects per sequence: Same as Project, On or Off)*
 - [x] 421. List of color-space-aware effects with their awareness level — *(A1Edit: Color Management > Color Space Aware Effects lists each video effect: Lumetri partially aware (Exposure in linear light), the rest not aware, with how many clips use each)*

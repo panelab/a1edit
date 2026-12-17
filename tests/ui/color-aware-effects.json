@@ -8,5 +8,11 @@
  {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAutoToneMap') !== null", "note": "one click opens Advanced"},
  {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList') !== null && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.rows[0].type === 'lumetri' && Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.rows[0].used === 1", "note": "Lumetri leads the list as partially aware, with its use count"},
  {"check": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmAwareList').item.unaware > 10", "note": "the rest are counted as not aware"},
+ {"eval": "Ui.ensurePanel('colorManagement').setSeq('workingColorSpace', 'rec2100pq')"},
+ {"wait": 150},
+ {"eval": "const b = Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmOutputGamutCompression'); b.checked = true; b.toggled()"},
+ {"check": "timeline.sequenceSettings.outputGamutCompression === true", "note": "Advanced enables compression for the HDR composite"},
+ {"eval": "timeline.undo()"},
+ {"check": "timeline.sequenceSettings.outputGamutCompression === false", "note": "undo restores the previous output setting"},
  {"quit": 0}
 ]
