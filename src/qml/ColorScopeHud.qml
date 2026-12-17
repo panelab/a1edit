@@ -202,6 +202,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
+        MoveCursor {}
         cursorShape: prefs.colorHudAnchor === "free" ? Qt.SizeAllCursor : Qt.ArrowCursor
         property point grab
         onPressed: (e) => {
