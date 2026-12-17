@@ -32905,6 +32905,26 @@ private slots:
         QVERIFY(tl.transitionsOnTrack(0).isEmpty());
     }
 
+    // The gap under the playhead, and the next one along, for Selection
+    // Follows Playhead and Select Next Gap (#83).
+    void gapAtPlayheadAndNextGap()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        const MediaInfo m1 = fakeMedia("/tmp/gap_a.mp4", 4, true, true);
+        const MediaInfo m2 = fakeMedia("/tmp/gap_b.mp4", 4, true, true);
+        pool.addProbed(m1, 0);
+        pool.addProbed(m2, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        QVERIFY(!st.place(m1, 0, 2'000'000, 0, 0, 2, false).isEmpty());
+        QVERIFY(!st.place(m2, 0, 2'000'000, 120, 0, 2, false).isEmpty());
+        tl.reset(st);
+
+        const QVariantMap gap = tl.gapAtPlayhead(80);
+        QCOMPARE(gap.value("start").toLongLong(), 60);
+        QCOMPARE(gap.value("end").toLongLong(), 120);
+        QCOMPARE(tl.stepGap(10, true, 0).value("start").toLongLong(), 60);
+    }
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
