@@ -691,6 +691,11 @@ ApplicationWindow {
     function paste() {
         if (Ui.activePanel === "text" && textPanel.pasteTranscript())
             return
+        // The Project panel (or a bin) takes files or an image, never clips.
+        if (win.activeBin()) {
+            win.pasteIntoProject()
+            return
+        }
         // Band keys copied on the Timeline go back on the picked clip under
         // the playhead (else the first picked): of a linked pair, the one
         // with the copied effect (Volume keys go to the audio).
@@ -719,17 +724,25 @@ ApplicationWindow {
             ops.pasteMarkers(at)
             return
         }
-        // #82: Paste clipboard image or local file URLs into Project / Timeline / Program Monitor.
-        if (Ui.activePanel === "project" || Ui.activePanel === "timeline" || Ui.activePanel === "program") {
-            const pasted = project.pasteClipboard(Ui.projectBin)
-            if (pasted.kind === "image" && pasted.path) {
-                if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
-                    timeline.placeMedia(pasted.path, program.position, -1, false, -1, -1, 0, 1)
-                toast.show(qsTr("Pasted image from clipboard."))
-            } else if (pasted.kind === "files" && pasted.paths && pasted.paths.length > 0) {
-                toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(pasted.paths.length))
-            }
+        // #82: Paste clipboard image or local file URLs into the Timeline / Program Monitor.
+        if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
+            win.pasteIntoProject()
+    }
+    function pasteIntoProject() {
+        const pasted = project.pasteClipboard(Ui.projectBin)
+        if (pasted.kind === "image" && pasted.path) {
+            if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
+                timeline.placeMedia(pasted.path, program.position, -1, false, -1, -1, 0, 1)
+            toast.show(qsTr("Pasted image from clipboard."))
+        } else if (pasted.kind === "files" && pasted.paths && pasted.paths.length > 0) {
+            toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(pasted.paths.length))
         }
+    }
+    // The Project panel or a bin panel while it's the active panel, else null:
+    // edit commands work on its items there, never on the sequence's clips.
+    function activeBin() {
+        const id = Ui.activePanel
+        return id === "project" ? projectPanel : String(id).startsWith("bin:") ? (Ui.panelItems[id] || null) : null
     }
     // Multi-camera cut: the multicam clip under the playhead switches to
     // `angle` from here on, while playing or stopped.
@@ -764,8 +777,11 @@ ApplicationWindow {
             return
         if (Ui.activePanel === "effectControls" && Ui.selectedKeys.length === 0 && effectControlsPanel.removeSelectedEffect())
             return
-        if (Ui.activePanel === "effects" && effectsPanel.deletePicked())
+        // Effects deletes its own picked item or nothing, never clips.
+        if (Ui.activePanel === "effects") {
+            effectsPanel.deletePicked()
             return
+        }
         if (Ui.activePanel === "text" && textPanel.cutTranscriptSelection())
             return
         if (Ui.activePanel === "effectControls" && Ui.selectedKeys.length > 0) {
@@ -803,7 +819,7 @@ ApplicationWindow {
             Ui.selectedTransition = null
             return
         }
-        if (Ui.activePanel === "project") {
+        if (win.activeBin()) {
             removeProjectItem()
             return
         }
@@ -907,19 +923,19 @@ ApplicationWindow {
             { id: "edit.redoSelection", label: qsTr("Redo Selection"), category: qsTr("Edit"), keys: ["Ctrl+Alt+Shift+Z"], enabled: () => timeline.canRedoSelection(), run: () => timeline.redoSelection() },
             { id: "edit.redo", label: qsTr("Redo"), category: qsTr("Edit"), keys: ["Ctrl+Shift+Z", "Ctrl+Y"], enabled: () => timeline.canRedo || Ui.drawnUndone > 0,
               run: () => { if (Ui.drawnUndone > 0) Ui.drawRedo(); else timeline.redo() } },
-            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked),
+            { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => !win.activeBin() && (timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked)),
               run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
-            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked), run: () => win.copy() },
+            { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => !win.activeBin() && (timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked)), run: () => win.copy() },
             { id: "edit.copyFrame", label: qsTr("Copy Frame"), category: qsTr("Edit"), keys: [],
               run: () => { if (program.copyFrameToClipboard()) toast.show(qsTr("Copied current frame to clipboard.")) } },
             { id: "edit.paste", label: qsTr("Paste"), category: qsTr("Edit"), keys: ["Ctrl+V"], run: () => win.paste() },
-            { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
+            { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], enabled: () => !win.activeBin(), run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
             { id: "edit.pasteMask", label: qsTr("Paste Mask"), category: qsTr("Edit"), keys: [], enabled: () => timeline.hasCopiedMask() && timeline.selection.some(id => timeline.clipIsVideo(id)),
               run: () => { const n = timeline.pasteMaskOnClips(timeline.selection); if (n > 0) Ui.toast(qsTr("Pasted the mask on %n clip(s).", "", n)) } },
-            { id: "edit.pasteAttributes", label: qsTr("Paste Attributes…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+V"], enabled: () => timeline.selection.length > 0 && timeline.hasClipboard(), run: () => pasteAttributesDialog.openNow() },
+            { id: "edit.pasteAttributes", label: qsTr("Paste Attributes…"), category: qsTr("Edit"), keys: ["Ctrl+Alt+V"], enabled: () => !win.activeBin() && timeline.selection.length > 0 && timeline.hasClipboard(), run: () => pasteAttributesDialog.openNow() },
             { id: "edit.clear", label: qsTr("Clear"), category: qsTr("Edit"), keys: ["Delete", "Backspace"], run: () => win.deleteSelection(false) },
             { id: "edit.rippleDelete", label: qsTr("Ripple Delete"), category: qsTr("Edit"), keys: ["Shift+Delete", "Alt+Backspace"], run: () => win.deleteSelection(true) },
-            { id: "edit.duplicate", label: qsTr("Duplicate"), category: qsTr("Edit"), keys: ["Ctrl+Shift+/"], enabled: () => timeline.selection.length > 0,
+            { id: "edit.duplicate", label: qsTr("Duplicate"), category: qsTr("Edit"), keys: ["Ctrl+Shift+/"], enabled: () => !win.activeBin() && timeline.selection.length > 0,
               // The copy lands right after the selection, on the same tracks.
               run: () => {
                   const clips = timeline.selection.map(id => timeline.clip(id)).filter(c => c && c.length > 0)
@@ -943,7 +959,8 @@ ApplicationWindow {
               run: () => { const g = timeline.stepGap(program.position, true); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
             { id: "select.previousGap", label: qsTr("Select Previous Gap"), category: qsTr("Sequence"), keys: [],
               run: () => { const g = timeline.stepGap(program.position, false); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
-            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"], run: () => { Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
+            { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"],
+              run: () => { const bin = win.activeBin(); if (bin) { bin.setSelection([]); return } Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
             // View: each acts on the active monitor, as Premiere's View menu does.
             { id: "view.resolutionEighth", label: qsTr("Playback Resolution: 1/8"), category: qsTr("View"), keys: [], run: () => Ui.player().resolution = 8 },
@@ -2181,6 +2198,40 @@ ApplicationWindow {
     // its arrows, Enter and Escape, as a native one does: one shared gate,
     // so each Shortcut depends on a single property rather than four.
     readonly property bool shortcutsLive: !win.modalOpen && Ui.openMenus === 0 && !Ui.colorLatched
+    // Home and Import cover the editor: only project, file and app keys
+    // work there, so Delete or Space can't edit or play a hidden sequence.
+    readonly property bool overlayShown: showHome || importMode
+    readonly property bool editorShortcutsLive: shortcutsLive && !overlayShown
+    // Leaving Home or Import gives the keyboard back to what had it before
+    // (the covered layout was disabled, which took focus from it), or to
+    // the active panel if that went. Nothing had it (as at launch): nothing.
+    property Item focusBeforeOverlay: null
+    property bool overlayEntered: false
+    onOverlayShownChanged: {
+        if (overlayShown) {
+            if (!overlayEntered)
+                focusBeforeOverlay = activeFocusItem && activeFocusItem.parent && activeFocusItem !== contentItem ? activeFocusItem : null
+            overlayEntered = true
+            return
+        }
+        Qt.callLater(() => {
+            if (win.overlayShown || !win.overlayEntered)
+                return
+            win.overlayEntered = false
+            const back = win.focusBeforeOverlay
+            win.focusBeforeOverlay = null
+            // Only when nothing has it now: the window's root, or its content.
+            const now = win.activeFocusItem
+            if (!back || (now && now.parent && now !== win.contentItem))
+                return
+            const panel = back.visible ? back : Ui.activePanel === "timeline" ? win.timelinePanel : Ui.panelItems[Ui.activePanel]
+            if (panel && panel.visible)
+                panel.forceActiveFocus()
+        })
+    }
+    function worksOnOverlay(id) {
+        return /^(file\.(newProject|open|openInNewTab|newProjectTab|openReadOnly|closeProject|closeAll|save|saveAs|saveCopy|saveAll|import|importFolder|importSequence|export|quit)|help\..*|edit\.(preferences|keyboard)|window\.fullScreen)$/.test(id)
+    }
     // While a text input has keyboard focus, editing/timeline shortcuts
     // (Ctrl+A, Ctrl+C/X/V/Z, Delete, Backspace, Space, J/K/L/M/I/O, etc.)
     // belong exclusively to the text field (#78).
@@ -2203,9 +2254,10 @@ ApplicationWindow {
             // neither. Only those three keys read penDrawing.
             readonly property bool penKey: modelData.sequence === "Return" || modelData.sequence === "Enter" || modelData.sequence === "Escape"
             readonly property bool keepInText: win.worksInText(modelData.id, modelData.sequence)
+            readonly property bool onOverlay: win.worksOnOverlay(modelData.id)
             sequence: modelData.sequence
             context: Qt.ApplicationShortcut
-            enabled: win.shortcutsLive && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
+            enabled: (onOverlay ? win.shortcutsLive : win.editorShortcutsLive) && (!win.textInputFocused || keepInText) && (!penKey || !Ui.penDrawing)
             onActivated: win.runShortcut(modelData.id, modelData.sequence)
         }
     }
@@ -2261,6 +2313,9 @@ ApplicationWindow {
     }
     function runShortcut(id, sequence) {
         if (win.textInputFocused && !win.worksInText(id, sequence))
+            return
+        // Mouse shortcuts come here without a Shortcut's gate.
+        if (win.overlayShown && !win.worksOnOverlay(id))
             return
         lastShortcut = id
         // Recording line by line: Return keeps the line and stops, Escape
@@ -2486,6 +2541,12 @@ ApplicationWindow {
     // clip Effect Controls shows; on the timeline, with keyframes of a
     // clip's band picked, every keyframe of those bands; else every clip.
     function selectAllHere() {
+        // Project: every row it shows (search results, open bins).
+        const bin = win.activeBin()
+        if (bin) {
+            bin.setSelection(bin.rows.map(r => r.item.path))
+            return
+        }
         if (Ui.activePanel === "effectControls") {
             const ids = [effectControlsPanel.videoId, effectControlsPanel.audioId].filter((id, i, all) => id > 0 && all.indexOf(id) === i)
             if (ids.length > 0) {
@@ -3957,6 +4018,8 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 4
                 visible: !maxFrame.visible && Ui.maximizedPanel !== "timeline"
+                // Covered by Home or Import: out of the Tab order.
+                enabled: !win.overlayShown
                 orientation: Qt.Vertical
                 handle: Rectangle {
                     implicitHeight: 4
@@ -4085,10 +4148,13 @@ ApplicationWindow {
                 slot: "max"
                 showSlot: Ui.maximizedPanel !== "" && Ui.maximizedPanel !== "timeline" && !Ui.isFloating(Ui.frameOf(Ui.maximizedPanel)) ? Ui.frameOf(Ui.maximizedPanel) : ""
                 visible: showSlot !== ""
+                enabled: !win.overlayShown
             }
             Loader {
+                id: maxTimelineLoader
                 anchors.fill: parent
                 anchors.margins: 4
+                enabled: !win.overlayShown
                 active: Ui.maximizedPanel === "timeline"
                 sourceComponent: maxTimeline
             }
@@ -4102,6 +4168,7 @@ ApplicationWindow {
                 onFinished: win.importMode = false
             }
             HomeScreen {
+                objectName: "homeScreen"
                 anchors.fill: parent
                 visible: win.showHome
                 onNewProject: { commands.run("file.newProject"); win.showHome = false }
@@ -4110,7 +4177,9 @@ ApplicationWindow {
             }
         }
     }
-    readonly property Item timelinePanel: timelineFrame.timelineView
+    // The timeline on screen: maximized (`), it's the second view, and
+    // zoom, page and reveal commands act on that one.
+    readonly property Item timelinePanel: maxTimelineLoader.item ? maxTimelineLoader.item.timelineView : timelineFrame.timelineView
     readonly property bool colorWorkspace: Ui.workspaceMode === "color"
     // Color Monitor: Solo draws only the current clip; Clip mode limits the
     // ruler to it and loops it. The current clip is read only while either is on.
