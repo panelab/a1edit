@@ -255,7 +255,8 @@ Item {
         viewRangePending = true
         Qt.callLater(() => {
             viewRangePending = false
-            timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
+            // A batch of clip items a frame; the strips draw the rest.
+            timeline.setViewRangeSpread(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
         })
     }
     Component.onCompleted: {
