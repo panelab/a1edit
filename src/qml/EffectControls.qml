@@ -13,6 +13,9 @@ Item {
     readonly property int videoId: { const s = timeline.selection; for (const id of s) if (timeline.clipIsVideo(id)) return id; return 0 }
     readonly property int audioId: { const s = timeline.selection; for (const id of s) if (!timeline.clipIsVideo(id)) return id; return 0 }
     property var videoClip: ({})
+    // Channel Map: Re-map… on an audio effect.
+    ChannelMapDialog { id: channelMapDialog; objectName: "channelMapDialog" }
+    readonly property var channelMap: channelMapDialog
     // Play Audio: the selected clip's audio alone, from the playhead when
     // it's over the clip, else from its start; again stops it.
     function playAudio() {
@@ -261,6 +264,9 @@ Item {
             rows.push({ kind: "maskTools", param: byKey.maskShape, label: "" })
         const maskKeys = ["maskShape", "maskX", "maskY", "maskWidth", "maskHeight", "maskRotation", "maskFeather", "maskOpacity", "maskExpansion", "maskInvert"]
         const list = fx.params.filter(p => !byKey.maskShape || !maskKeys.includes(p.key))
+        // Dynamics Processing with a drawn curve: Threshold, Ratio and Knee
+        // no longer shape it, so they show dimmed.
+        const curveDrawn = fx.type === "compressor" && ((fx.strings || []).find(s => s.key === "curve") || {}).value > ""
         for (let i = 0; i < list.length; ++i) {
             const p = list[i]
             if ((p.key === "corner" && shapeKind !== "" && shapeKind !== "Rectangle") || (p.key === "sides" && shapeKind !== "" && shapeKind !== "Polygon"))
@@ -279,7 +285,7 @@ Item {
             else if (!p.animatable && p.min === 0 && p.max === 1)
                 rows.push({ kind: "check", param: p, label: p.label })
             else
-                rows.push({ kind: "param", param: p, label: p.label })
+                rows.push({ kind: "param", param: p, label: p.label, disabled: curveDrawn && ["threshold", "ratio", "knee"].includes(p.key) })
         }
         if (byKey.maskShape)
             maskRows()
@@ -1302,17 +1308,24 @@ Item {
         id: block
         property int clipId
         property var fx: ({ params: [], strings: [], index: 0, type: "" })
+        // An audio effect lists Bypass, Custom Setup and Channel Map, then
+        // its own parameters under Individual Parameters, as Premiere does.
+        readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.video !== true
+        readonly property var bypassParam: audioFx && fx.params ? (fx.params.find(p => p.key === "bypass") || null) : null
         readonly property var rows: {
-            const all = fx && fx.params ? controls.rowsFor(fx) : []
+            const all = fx && fx.params ? controls.rowsFor(fx).filter(r => !bypassParam || r.param !== bypassParam) : []
             if (!controls.onlyKeyframed)
                 return all
-            return all.filter(r => (r.kind === "param" || r.kind === "pair")
+            return all.filter(r => (r.kind === "param" || r.kind === "pair" || r.kind === "check")
                                    && (r.kind === "pair" ? r.params : [r.param]).some(p => p && p.animated))
         }
+        readonly property string individualKey: clipId + ":" + fx.index + ":individual"
+        // Filter Properties (keyframed only) opens the group, so its keys show.
+        readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.expanded[individualKey] === true
         readonly property bool open: !controls.collapsed[clipId + ":" + fx.index]
         readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
         width: parent ? parent.width : 0
-        visible: !controls.onlyKeyframed || rows.length > 0
+        visible: !controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)
 
         BlockHeader {
             title: block.fx.name || ""
@@ -1333,179 +1346,239 @@ Item {
             topPadding: 2
             bottomPadding: 4
 
-            // Audio effects open their editor from Custom Setup, as in Premiere.
-            RowLayout {
-                visible: block.clipId === controls.audioId && block.fx.intrinsic === false
+            // Audio effects as Premiere lists them: Bypass (a switch I can
+            // keyframe), Custom Setup (the Clip Fx Editor), Channel Map, and
+            // the effect's own controls folded under Individual Parameters.
+            PropertyRow {
+                objectName: "ecBypass"
+                visible: block.bypassParam !== null && (!controls.onlyKeyframed || block.bypassParam.animated)
+                height: visible ? 26 : 0
+                row: block.bypassParam ? { kind: "check", param: block.bypassParam, label: qsTr("Bypass") } : ({})
+                clipId: block.clipId
+                effectIndex: block.fx.index
+                effectType: block.fx.type
+                locked: block.clipData.locked === true
+            }
+            Item {
+                visible: block.audioFx && !controls.onlyKeyframed
                 width: controls.leftWidth
-                height: 26
-                spacing: 6
-                Item { Layout.preferredWidth: 40 }
-                Text { Layout.preferredWidth: 108; text: qsTr("Custom Setup"); color: Style.text; font.pixelSize: Style.body }
+                height: visible ? 26 : 0
+                Text { x: 52; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Custom Setup"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body + 1 }
                 PButton {
                     objectName: "customSetup"
+                    x: 164
+                    anchors.verticalCenter: parent.verticalCenter
                     implicitHeight: 20
+                    compact: true
                     text: qsTr("Edit…")
                     onClicked: Ui.openClipFx(block.clipId, block.fx.index)
                 }
-                Item { Layout.fillWidth: true }
             }
-
-            // EQs and filters draw their response under Custom Setup, live
-            // as their values change (audiorack::response, as the editor uses).
             Item {
-                id: curveBox
-                readonly property bool audioFx: block.clipId === controls.audioId && block.fx.intrinsic === false
-                readonly property var hz: { const out = []; for (let i = 0; i < 96; ++i) out.push(20 * Math.pow(1000, i / 95)); return out }
-                readonly property var values: { const v = {}; for (const p of block.fx.params || []) v[p.key] = p.value; return v }
-                readonly property var db: audioFx ? audioTap.response(block.fx.type, values, hz) : []
-                objectName: "fxResponse"
-                visible: db.length > 0
+                visible: block.audioFx && !controls.onlyKeyframed
                 width: controls.leftWidth
-                height: visible ? 78 : 0
-                onDbChanged: curve.requestPaint()
-                Rectangle {
-                    x: 48; y: 4
-                    width: parent.width - 56; height: 68
-                    color: Style.panelAlt
-                    border.color: Style.border
-                    radius: 2
-                    Canvas {
-                        id: curve
-                        anchors.fill: parent
-                        anchors.margins: 1
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.reset()
-                            const d = curveBox.db
-                            if (!d.length)
-                                return
-                            // ±12 dB unless the curve needs more (to ±48).
-                            let most = 12
-                            for (const v of d) most = Math.max(most, Math.min(48, Math.ceil(Math.abs(v) / 6) * 6))
-                            const y = (v) => height / 2 - Math.max(-most, Math.min(most, v)) / most * (height / 2 - 2)
-                            ctx.strokeStyle = Style.border
-                            ctx.lineWidth = 1
-                            for (const f of [100, 1000, 10000]) {
-                                const x = Math.log(f / 20) / Math.log(1000) * width
-                                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
-                            }
-                            ctx.beginPath(); ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2); ctx.stroke()
-                            ctx.strokeStyle = Style.accent
-                            ctx.lineWidth = 1.5
-                            ctx.beginPath()
-                            for (let i = 0; i < d.length; ++i) {
-                                const x = i / (d.length - 1) * width
-                                if (i === 0) ctx.moveTo(x, y(d[i])); else ctx.lineTo(x, y(d[i]))
-                            }
-                            ctx.stroke()
-                            ctx.fillStyle = Style.textFaint
-                            ctx.font = "9px sans-serif"
-                            ctx.fillText("+" + most, 2, 9)
-                            ctx.fillText("-" + most, 2, height - 2)
-                        }
-                    }
+                height: visible ? 26 : 0
+                Text { x: 52; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Channel Map"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body + 1 }
+                PButton {
+                    objectName: "channelMapButton"
+                    x: 164
+                    anchors.verticalCenter: parent.verticalCenter
+                    implicitHeight: 20
+                    compact: true
+                    text: qsTr("Re-map…")
+                    enabled: block.clipData.locked !== true
+                    onClicked: channelMapDialog.openFor(block.clipId, block.fx)
                 }
             }
-
-            // Built-in presets of an audio effect (Premiere's Presets menu in the header).
-            RowLayout {
-                id: presetRow
-                readonly property var list: block.clipId === controls.audioId && block.fx.intrinsic === false ? audioTap.presets(block.fx.type) : []
-                visible: list.length > 0
+            Item {
+                objectName: "individualParams"
+                visible: block.audioFx && !controls.onlyKeyframed
                 width: controls.leftWidth
-                height: 26
-                spacing: 6
-                Item { Layout.preferredWidth: 40 }
-                Text { Layout.preferredWidth: 108; text: qsTr("Presets"); color: Style.text; font.pixelSize: Style.body }
-                PComboBox {
-                    objectName: "effectPresetBox"
-                    Layout.preferredWidth: 180
-                    displayText: qsTr("Choose…")
-                    model: presetRow.list.map(p => p.name)
-                    onActivated: (index) => timeline.setParams(block.clipId, block.fx.index, presetRow.list[index].values, program.position, qsTr("Apply Preset"))
+                height: visible ? 26 : 0
+                readonly property bool open: block.individualOpen
+                function toggle() { controls.toggleExpanded(block.individualKey) }
+                IconButton {
+                    x: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 20
+                    icon: block.individualOpen ? "chevronDown" : "chevronRight"
+                    iconSize: 13
+                    tint: Style.text
+                    tip: block.individualOpen ? qsTr("Hide the parameters") : qsTr("Show the parameters")
+                    onClicked: parent.toggle()
                 }
-                Item { Layout.fillWidth: true }
+                Text {
+                    x: 52
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Individual Parameters")
+                    color: Style.text
+                    font.family: Style.font
+                    font.pixelSize: Style.body + 1
+                }
+                MouseArea { x: 52; width: 160; height: parent.height; onClicked: parent.toggle() }
             }
 
-            // Text, colors and choices (titles, tints, keys).
-            Repeater {
-                id: stringRows
-                // Lumetri's curves and looks have their own editors in Lumetri
-                // Color; other effects' curves (Luma Curve, RGB Curves) show here.
-                readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
-                model: shown.length
-                RowLayout {
-                    required property int index
-                    readonly property var entry: stringRows.shown[index] || ({})
+            Column {
+                visible: block.individualOpen
+                width: parent.width
+
+                // EQs and filters draw their response under Custom Setup, live
+                // as their values change (audiorack::response, as the editor uses).
+                Item {
+                    id: curveBox
+                    readonly property bool audioFx: block.clipId === controls.audioId && block.fx.intrinsic === false
+                    readonly property var hz: { const out = []; for (let i = 0; i < 96; ++i) out.push(20 * Math.pow(1000, i / 95)); return out }
+                    readonly property var values: { const v = {}; for (const p of block.fx.params || []) v[p.key] = p.value; return v }
+                    readonly property var db: audioFx ? audioTap.response(block.fx.type, values, hz) : []
+                    objectName: "fxResponse"
+                    visible: db.length > 0
                     width: controls.leftWidth
-                    height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : 28
-                    spacing: 6
-                    Item { Layout.preferredWidth: 44 }
-                    Text { Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6; text: entry.label || ""; color: Style.text; font.pixelSize: Style.body }
-                    Loader {
-                        Layout.fillWidth: true
-                        Layout.rightMargin: 10
-                        sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
-                                       : entry.kind === "file" ? fileEditor
-                                       : entry.kind === "noiseProfile" ? noiseProfileEditor
-                                       : entry.kind === "curve" ? curveEditor : choiceEditor
-                        onLoaded: { item.entry = Qt.binding(() => parent.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
-                    }
-                }
-            }
-
-            Repeater {
-                model: block.rows.length
-                Column {
-                    id: rowColumn
-                    required property int index
-                    width: parent ? parent.width : 0
-                    PropertyRow {
-                        id: propertyRow
-                        row: block.rows[rowColumn.index] || ({})
-                        clipId: block.clipId
-                        effectIndex: block.fx.index
-                        effectType: block.fx.type
-                        locked: block.clipData.locked === true
-                    }
-                    // Twirled open: the Value and Velocity graphs.
-                    Loader {
-                        active: propertyRow.open && !propertyRow.animated
-                        visible: active
-                        width: controls.leftWidth
-                        height: active ? 28 : 0
-                        sourceComponent: Item {
-                            readonly property var p: propertyRow.params[0]
-                            PSlider {
-                                objectName: "ecSlider"
-                                x: 164
-                                width: Math.max(60, controls.leftWidth - 164 - 40)
-                                anchors.verticalCenter: parent.verticalCenter
-                                from: parent.p ? parent.p.min : 0
-                                to: parent.p ? parent.p.max : 1
-                                value: parent.p ? parent.p.value : 0
-                                centered: from < 0 && to > 0
-                                enabled: !propertyRow.locked
-                                onMoved: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, parent.p.key, value, program.position)
+                    height: visible ? 78 : 0
+                    onDbChanged: curve.requestPaint()
+                    Rectangle {
+                        x: 48; y: 4
+                        width: parent.width - 56; height: 68
+                        color: Style.panelAlt
+                        border.color: Style.border
+                        radius: 2
+                        Canvas {
+                            id: curve
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                const d = curveBox.db
+                                if (!d.length)
+                                    return
+                                // ±12 dB unless the curve needs more (to ±48).
+                                let most = 12
+                                for (const v of d) most = Math.max(most, Math.min(48, Math.ceil(Math.abs(v) / 6) * 6))
+                                const y = (v) => height / 2 - Math.max(-most, Math.min(most, v)) / most * (height / 2 - 2)
+                                ctx.strokeStyle = Style.border
+                                ctx.lineWidth = 1
+                                for (const f of [100, 1000, 10000]) {
+                                    const x = Math.log(f / 20) / Math.log(1000) * width
+                                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
+                                }
+                                ctx.beginPath(); ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2); ctx.stroke()
+                                ctx.strokeStyle = Style.accent
+                                ctx.lineWidth = 1.5
+                                ctx.beginPath()
+                                for (let i = 0; i < d.length; ++i) {
+                                    const x = i / (d.length - 1) * width
+                                    if (i === 0) ctx.moveTo(x, y(d[i])); else ctx.lineTo(x, y(d[i]))
+                                }
+                                ctx.stroke()
+                                ctx.fillStyle = Style.textFaint
+                                ctx.font = "9px sans-serif"
+                                ctx.fillText("+" + most, 2, 9)
+                                ctx.fillText("-" + most, 2, height - 2)
                             }
                         }
                     }
-                    Loader {
-                        active: propertyRow.open && propertyRow.animated
-                        visible: active
-                        width: parent.width
-                        sourceComponent: KeyframeGraph {
+                }
+
+                // Built-in presets of an audio effect (Premiere's Presets menu in the header).
+                RowLayout {
+                    id: presetRow
+                    readonly property var list: block.clipId === controls.audioId && block.fx.intrinsic === false ? audioTap.presets(block.fx.type) : []
+                    visible: list.length > 0
+                    width: controls.leftWidth
+                    height: 26
+                    spacing: 6
+                    Item { Layout.preferredWidth: 40 }
+                    Text { Layout.preferredWidth: 108; text: qsTr("Presets"); color: Style.text; font.pixelSize: Style.body }
+                    PComboBox {
+                        objectName: "effectPresetBox"
+                        Layout.preferredWidth: 180
+                        displayText: qsTr("Choose…")
+                        model: presetRow.list.map(p => p.name)
+                        onActivated: (index) => timeline.setParams(block.clipId, block.fx.index, presetRow.list[index].values, program.position, qsTr("Apply Preset"))
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                // Text, colors and choices (titles, tints, keys).
+                Repeater {
+                    id: stringRows
+                    // Lumetri's curves and looks have their own editors in Lumetri
+                    // Color; other effects' curves (Luma Curve, RGB Curves) show here.
+                    readonly property var shown: block.fx.strings ? block.fx.strings.filter(s => s.kind !== "look" && s.kind !== "hidden" && (s.kind !== "curve" || block.fx.type !== "lumetri")) : []
+                    model: shown.length
+                    RowLayout {
+                        required property int index
+                        readonly property var entry: stringRows.shown[index] || ({})
+                        width: controls.leftWidth
+                        height: entry.kind === "text" ? 66 : entry.kind === "curve" ? 150 : 28
+                        spacing: 6
+                        Item { Layout.preferredWidth: 44 }
+                        Text { Layout.preferredWidth: 110; Layout.alignment: Qt.AlignTop; Layout.topMargin: 6; text: entry.label || ""; color: Style.text; font.pixelSize: Style.body }
+                        Loader {
+                            Layout.fillWidth: true
+                            Layout.rightMargin: 10
+                            sourceComponent: entry.kind === "text" ? textEditor : entry.kind === "color" ? colorEditor : entry.kind === "font" ? fontEditor
+                                           : entry.kind === "file" ? fileEditor
+                                           : entry.kind === "noiseProfile" ? noiseProfileEditor
+                                           : entry.kind === "curve" ? curveEditor : choiceEditor
+                            onLoaded: { item.entry = Qt.binding(() => parent.entry); item.clipId = block.clipId; item.effectIndex = Qt.binding(() => block.fx.index) }
+                        }
+                    }
+                }
+
+                Repeater {
+                    model: block.rows.length
+                    Column {
+                        id: rowColumn
+                        required property int index
+                        width: parent ? parent.width : 0
+                        PropertyRow {
+                            id: propertyRow
+                            row: block.rows[rowColumn.index] || ({})
                             clipId: block.clipId
                             effectIndex: block.fx.index
-                            paramKeys: propertyRow.params.filter(p => p && p.animated).map(p => p.key)
-                            laneLeft: controls.leftWidth
-                            laneWidth: controls.laneWidth
-                            clipStart: controls.viewFirst
-                            clipLength: controls.viewFrames
-                            locked: propertyRow.locked
+                            effectType: block.fx.type
+                            locked: block.clipData.locked === true
+                        }
+                        // Twirled open: the Value and Velocity graphs.
+                        Loader {
+                            active: propertyRow.open && !propertyRow.animated
+                            visible: active
+                            width: controls.leftWidth
+                            height: active ? 28 : 0
+                            sourceComponent: Item {
+                                readonly property var p: propertyRow.params[0]
+                                PSlider {
+                                    objectName: "ecSlider"
+                                    x: 164
+                                    width: Math.max(60, controls.leftWidth - 164 - 40)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    from: parent.p ? parent.p.min : 0
+                                    to: parent.p ? parent.p.max : 1
+                                    value: parent.p ? parent.p.value : 0
+                                    centered: from < 0 && to > 0
+                                    enabled: !propertyRow.locked
+                                    onMoved: timeline.setParam(propertyRow.clipId, propertyRow.effectIndex, parent.p.key, value, program.position)
+                                }
+                            }
+                        }
+                        Loader {
+                            active: propertyRow.open && propertyRow.animated
+                            visible: active
+                            width: parent.width
+                            sourceComponent: KeyframeGraph {
+                                clipId: block.clipId
+                                effectIndex: block.fx.index
+                                paramKeys: propertyRow.params.filter(p => p && p.animated).map(p => p.key)
+                                laneLeft: controls.leftWidth
+                                laneWidth: controls.laneWidth
+                                clipStart: controls.viewFirst
+                                clipLength: controls.viewFrames
+                                locked: propertyRow.locked
+                            }
                         }
                     }
-                }
+            }
             }
         }
     }
