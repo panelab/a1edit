@@ -100,6 +100,13 @@ public:
     Q_INVOKABLE QString convertProject(const QString &parentFolder, const QString &name);
 
     static bool isProduction(const QString &folder);
+    // Production Settings: the Color and Scratch Disks settings every
+    // project of the Production shares (kept in production.json). A project
+    // opening here takes them on; changing them in Project Settings changes
+    // them for all. The renderer is an app preference, shared already.
+    static const QStringList &sharedSettingKeys();
+    Q_INVOKABLE QVariantMap sharedSettings() const;
+    Q_INVOKABLE bool isSharedSetting(const QString &key) const { return active() && sharedSettingKeys().contains(key); }
 
 signals:
     void changed();
@@ -112,6 +119,9 @@ private:
     void projectOpened(const QString &path);
     void updateReferences();
     void markInUse(const QString &path);
+    // The open project's shared settings into production.json, when they
+    // differ (Project Settings changed them).
+    void storeSharedSettings();
     void clearInUse();
     QJsonObject manifest() const;
 

@@ -510,11 +510,24 @@ void Project::setSettings(const QVariantMap &values)
         return;
     m_settings = next;
     emit settingsChanged();
+    emit settingsEdited();
     const bool was = dirty();
     m_mediaDirty = true;
     ++m_mediaEdits;
     if (!was)
         emit dirtyChanged();
+}
+
+void Project::adoptSettings(const QVariantMap &values)
+{
+    QVariantMap next = m_settings;
+    for (auto it = values.begin(); it != values.end(); ++it)
+        if (next.contains(it.key()))
+            next.insert(it.key(), it.value());
+    if (next == m_settings)
+        return;
+    m_settings = next;
+    emit settingsChanged();
 }
 
 QVariantMap Project::pasteClipboard(int binId)
