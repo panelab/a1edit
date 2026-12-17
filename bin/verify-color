@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Run the focused color suite on a Release build. Keep per-case evidence."""
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+build = Path(sys.argv[1] if len(sys.argv) > 1 else "build-cmake").resolve()
+app = build / ("a1edit.app/Contents/MacOS/a1edit" if sys.platform == "darwin" else "a1edit")
+report = Path(tempfile.mkdtemp(prefix="a1edit-color-"))
+print("Evidence", report, flush=True)
+cases = {}
+summary = dict(platform=platform.platform(), architecture=platform.machine(), build=str(build),
+               commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+               cases=cases)
+def record():
+    (report / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+def run(name, args, home, script=None):
+    env = dict(os.environ, A1EDIT_HOME=str(home), HOME=str(home), XDG_STATE_HOME=str(home/"state"),
+               XDG_CONFIG_HOME=str(home/"config"), XDG_CACHE_HOME=str(home/"cache"), QT_FORCE_STDERR_LOGGING="1")
+    env.pop("A1EDIT_SCRIPT", None)
+    if script:
+        env["A1EDIT_SCRIPT"] = str(script)
+    log = report / (name + ".log")
+    with log.open("w") as out:
+        try:
+            rc = subprocess.run(args, cwd=root, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=240).returncode
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(exc, file=out)
+            rc = -1
+    text = log.read_text(errors="replace")
+    ok = rc == 0 and "FAIL" not in text and (not script or "script: ok" in text)
+    if name == "qt":
+        ok = ok and "0 failed" in text and "0 skipped" in text
+    cases[name] = dict(ok=ok, exit=rc, log=log.name)
+    record()
+    print(name, "PASS" if ok else "CHECK LOG", flush=True)
+    return ok
+
+record()
+run("qt", [build/"a1edit_tests", "wideGamutOutput", "outputGamutCompression", "sequenceClipColorSettings",
+           "hdrSignalMath", "hdrSoftwareRenderer", "lumetriWheelHdrRange", "hdrTimelineExport"], report)
+for name, source, sound, duration in [("a", "testsrc2", "sine=f=330", "6"), ("b", "mandelbrot", "anoisesrc=a=0.3", "4")]:
+    if not run("fixture-" + name, ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source+"=s=1920x1080:r=30",
+            "-f", "lavfi", "-i", sound, "-t", duration, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", report/(name+".mp4")], report):
+        sys.exit(1)
+for name in ["color-aware-effects", "color-management", "sequence-color-overrides", "sequence-settings"]:
+    home = report / name
+    home.mkdir()
+    project = home / "ui.a1edit"
+    if not run(name+"-new", [app, "new", project, report/"a.mp4", report/"b.mp4", report/"a.mp4"], home):
+        continue
+    data = json.loads(project.read_text())
+    clips = sorted((c for c in data["sequences"][0]["sequence"]["clips"] if c["video"]), key=lambda c: c["start"])
+    clips[0]["transOut"] = clips[1]["transIn"] = 30
+    project.write_text(json.dumps(data))
+    run(name, [app, project], home, root/"tests/ui"/(name+".json"))
+sys.exit(0 if all(c["ok"] for c in cases.values()) else 1)

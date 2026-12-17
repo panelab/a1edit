@@ -14,5 +14,11 @@
  {"check": "timeline.sequenceSettings.outputGamutCompression === true", "note": "Advanced enables compression for the HDR composite"},
  {"eval": "timeline.undo()"},
  {"check": "timeline.sequenceSettings.outputGamutCompression === false", "note": "undo restores the previous output setting"},
+ {"eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmColorSetup').activated(3)"},
+ {"check": "timeline.sequenceSettings.workingColorSpace === 'rec2100pq' && timeline.sequenceSettings.toneMappedOutput && timeline.sequenceSettings.outputGamutCompression && exportDialog.sequenceDefaults().colorSpace === 'rec709'", "note": "Wide Gamut composites in PQ and exports SDR by default"},
+ {"eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmOutputToneMap').activated(4)"},
+ {"check": "timeline.sequenceSettings.outputToneMapMethod === 'hue' && timeline.sequenceSettings.toneMapMethod === 'neutral'", "note": "output curve is independent of input"},
+ {"eval": "Ui.transitionClipboard.find(Ui.ensurePanel('colorManagement'), 'cmColorSetup').activated(2)"},
+ {"check": "!timeline.sequenceSettings.toneMappedOutput && exportDialog.sequenceDefaults().colorSpace === 'rec2100hlg'", "note": "Direct HLG restores HDR export"},
  {"quit": 0}
 ]

@@ -20,6 +20,7 @@ QJsonObject SequenceSettings::toJson() const
     // per sequence on every save, autosave and snapshot compare).
     return QJsonObject{{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
             {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"toneMappedOutput", toneMappedOutput}, {"outputToneMapMethod", outputToneMapMethod},
             {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
@@ -46,8 +47,9 @@ SequenceSettings SequenceSettings::fromJson(const QJsonObject &json)
 
 QVariantMap SequenceSettings::toMap() const
 {
-    return {{"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
+    return {{"outputColorSpace", outputColorSpace()}, {"editingMode", editingMode},       {"pixelAspect", pixelAspect},   {"fieldOrder", fieldOrder},
             {"workingColorSpace", workingColorSpace}, {"autoToneMap", autoToneMap},
+            {"toneMappedOutput", toneMappedOutput}, {"outputToneMapMethod", outputToneMapMethod},
             {"outputGamutCompression", outputGamutCompression}, {"toneMapMethod", toneMapMethod},
             {"graphicsWhite", graphicsWhite}, {"awareEffects", awareEffects},
             {"audioRate", audioRate}, {"audioSamples", audioSamples},
@@ -102,7 +104,11 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
         s.outputGamutCompression = map.value("outputGamutCompression").toBool();
     if (map.contains("autoToneMap"))
         s.autoToneMap = map.value("autoToneMap").toBool();
-    text("toneMapMethod", s.toneMapMethod, {"clip", "neutral", "filmic"});
+    const QStringList curves{"clip", "neutral", "filmic", "hue", "channel"};
+    text("toneMapMethod", s.toneMapMethod, curves);
+    text("outputToneMapMethod", s.outputToneMapMethod, curves + QStringList{"inherit"});
+    s.toneMappedOutput = s.workingColorSpace != "rec709"
+                         && map.value("toneMappedOutput", s.toneMappedOutput).toBool();
     if (map.contains("graphicsWhite"))
         s.graphicsWhite = map.value("graphicsWhite").toInt() <= 0 ? 0 : qBound(80, map.value("graphicsWhite").toInt(), 1000);
     text("awareEffects", s.awareEffects, {"project", "on", "off"});

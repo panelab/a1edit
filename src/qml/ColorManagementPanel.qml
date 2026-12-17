@@ -72,6 +72,7 @@ Item {
         const info = timeline.sequenceInfo(timeline.activeSequence)
         const next = Object.assign({}, timeline.sequenceSettings)
         next[key] = value
+        if (key === "workingColorSpace" && value === "rec709") next.toneMappedOutput = false
         timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen, next, false)
     }
     // Sequence Clip settings: this clip's, and with Apply to all clip
@@ -85,7 +86,7 @@ Item {
     }
     function setProject(key, value) { const v = {}; v[key] = value; project.setSettings(v) }
     // Color setup presets live in Preferences, shared by every project.
-    readonly property var colorKeys: ["workingColorSpace", "autoToneMap", "outputGamutCompression", "toneMapMethod", "graphicsWhite", "awareEffects"]
+    readonly property var colorKeys: ["workingColorSpace", "toneMappedOutput", "outputToneMapMethod", "autoToneMap", "outputGamutCompression", "toneMapMethod", "graphicsWhite", "awareEffects"]
     readonly property var colorPresets: prefs.colorSetupPresets || []
     function saveColorPreset(name) {
         const values = {}
@@ -97,6 +98,10 @@ Item {
     function applyColorPreset(p) {
         const info = timeline.sequenceInfo(timeline.activeSequence)
         const next = Object.assign({}, timeline.sequenceSettings)
+        // Presets saved before separate output controls used direct output.
+        next.toneMappedOutput = false
+        next.outputToneMapMethod = "inherit"
+        next.outputGamutCompression = false
         for (const k of colorKeys)
             if (p.values[k] !== undefined)
                 next[k] = p.values[k]
@@ -335,10 +340,13 @@ Item {
                     PComboBox {
                         objectName: "cmColorSetup"
                         width: parent.width
-                        readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
-                        model: [qsTr("Direct Rec. 709 (SDR)"), qsTr("Direct Rec. 2100 PQ (HDR)"), qsTr("Direct Rec. 2100 HLG (HDR)")]
-                        currentIndex: Math.max(0, values.indexOf(panel.working))
-                        onActivated: (i) => panel.setSeq("workingColorSpace", values[i])
+                        model: Ui.colorSetups
+                        currentIndex: panel.seq.toneMappedOutput ? 3 : Ui.directSpaces.indexOf(panel.working)
+                        onActivated: (i) => {
+                            const info = timeline.sequenceInfo(timeline.activeSequence)
+                            timeline.applySequenceSettings(info.width, info.height, info.fpsNum, info.fpsDen,
+                                                           Ui.colorSetup(panel.seq, i), false)
+                        }
                     }
                 }
                 Row2 {
@@ -350,21 +358,34 @@ Item {
                         width: parent.width
                         readonly property var values: ["rec709", "rec2100pq", "rec2100hlg"]
                         model: ["Rec. 709", "Rec. 2100 PQ", "Rec. 2100 HLG"]
-                        currentIndex: Math.max(0, values.indexOf(panel.working))
+                        currentIndex: panel.seq.toneMappedOutput ? 0 : values.indexOf(panel.working)
                         PTip { visible: parent.hovered; text: qsTr("Follows the Color Setup above") }
+                    }
+                }
+                Row2 {
+                    label: qsTr("Output Tone Mapping:")
+                    PComboBox {
+                        objectName: "cmOutputToneMap"
+                        width: parent.width
+                        enabled: panel.working !== "rec709"
+                        model: Ui.outputCurveNames
+                        currentIndex: Math.max(0, Ui.outputCurves.indexOf(panel.seq.outputToneMapMethod))
+                        onActivated: (i) => panel.setSeq("outputToneMapMethod", Ui.outputCurves[i])
                     }
                 }
                 Row2 {
                     label: qsTr("Output Peak Luminance:")
                     enabled: false
-                    PComboBox { width: parent.width; model: [qsTr("Working and Output Color Spaces Match")] }
+                    PComboBox { width: parent.width; model: [panel.seq.toneMappedOutput ? qsTr("SDR (100 nits)") : qsTr("Working and Output Color Spaces Match")] }
                 }
                 Text {
                     objectName: "cmHdrNote"
                     Layout.fillWidth: true
                     visible: panel.working !== "rec709"
                     wrapMode: Text.WordWrap
-                    text: qsTr("Layers composite in HDR on the GPU and HDR exports keep the highlights; the monitors show it tone-mapped for an SDR display.")
+                    text: panel.seq.toneMappedOutput
+                          ? qsTr("Layers composite in %1. Monitors and default exports are tone mapped to Rec. 709.").arg(panel.workingName)
+                          : qsTr("Layers composite in HDR on the GPU and HDR exports keep the highlights; the monitors show it tone-mapped for an SDR display.")
                     color: Style.textFaint
                     font.family: Style.font
                     font.pixelSize: Style.small

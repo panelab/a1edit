@@ -21437,6 +21437,29 @@ private slots:
         }
     }
 
+    void wideGamutOutput()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        auto &s = state.settings;
+        s = SequenceSettings::fromMap({{"workingColorSpace", "rec2100pq"}, {"toneMappedOutput", true},
+                                       {"autoToneMap", false}, {"toneMapMethod", "channel"}, {"outputToneMapMethod", "hue"}});
+        s = SequenceSettings::fromJson(s.toJson());
+        QCOMPARE(s.outputColorSpace(), QString("rec709"));
+        QCOMPARE(s.toneMapMethod, QString("channel"));
+        Compositor compositor(RenderOptions{false});
+        const auto frame = compositor.layers(state, 0, 1.0);
+        QCOMPARE(frame.working, int(VideoFrame::Pq));
+        QCOMPARE(frame.toneMap.method, int(hdr::ToneMap::HuePreserve));
+        RenderOptions options{false};
+        options.toneMap = hdr::ToneMap{hdr::ToneMap::Filmic};
+        QCOMPARE(Compositor(options).layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::Filmic));
+        s = SequenceSettings::fromMap({{"outputToneMapMethod", "inherit"}, {"toneMappedOutput", false}}, s);
+        QCOMPARE(s.outputColorSpace(), QString("rec2100pq"));
+        QCOMPARE(compositor.layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::Clip));
+        s.autoToneMap = true;
+        QCOMPARE(compositor.layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::ByChannel));
+    }
+
     void outputGamutCompression()
     {
         TimelineState state = TimelineState::makeDefault();

@@ -553,14 +553,14 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Wide-gamut and HDR color
 
-- [ ] 433. **Wide Gamut (Tone Mapped)** color setup (gaps 411)
+- [x] 433. **Wide Gamut (Tone Mapped)** — Rec. 2100 PQ working space and Rec. 709 default delivery (gaps 411)
 - [ ] 434. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct (gaps 412)
-- [~] 435. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)* (gaps 413)
+- [x] 435. **Output Tone Mapping** — separate output curve with media inheritance and export override (gaps 413)
 - [ ] 436. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences (gaps 417)
 - [x] 437. **Output Gamut Compression** for HDR sequences on SDR monitors and exports (gaps 418)
 - [ ] 438. Look LUTs applied in a color-space-aware way (gaps 425)
 - [ ] 439. Lumetri working in the sequence working space (Lumetri color space note) (gaps 426)
-- [~] 440. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first (gaps 961)
+- [x] 440. Lumetri HDR White, HDR Specular and HDR Range — HDR controls and highlight grading verified by hdrTimelineExport and lumetriWheelHdrRange (gaps 961)
 - [~] 441. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet (gaps 939)
 
 ### Masks
