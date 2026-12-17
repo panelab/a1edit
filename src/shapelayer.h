@@ -49,6 +49,11 @@ QPainterPath regular(const Effect &e, double time, double w, double h, bool star
 // The operators over an outline; `time` in frames at `fps`.
 QPainterPath operators(const QPainterPath &path, const Effect &e, double time, double fps);
 
+// Whether the operators move the outline with time on their own, keys or
+// none (Wiggle Paths drifts at Wiggles/Second): a graphic holding such a
+// layer is drawn again every frame, not cached as a still.
+bool movesOverTime(const Effect &e);
+
 // The closed and open pieces an outline is made of, curves kept.
 QVector<QPainterPath> pieces(const QPainterPath &path);
 
