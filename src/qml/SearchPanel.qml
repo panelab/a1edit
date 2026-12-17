@@ -272,8 +272,8 @@ Rectangle {
             if (result.what === "media") {
                 openInSource(result)
             } else {
+                Ui.productionReveal = { project: result.projectPath, media: "" }
                 Ui.showPanel("production")
-                productionPanel.reveal(result.projectPath)
             }
         } else if (result.kind === "sequence") {
             timeline.openSequence(result.id)

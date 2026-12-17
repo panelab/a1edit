@@ -2887,8 +2887,32 @@ bool Exporter::ftpUpload(const QString &path, const Settings &s, const std::func
 
 namespace {
 
-// What ffprobe says of a file's first video stream: codec, profile, pixel format.
+QStringList probeVideoStream(const QString &path);
+
+// What ffprobe says of a file's first video stream: codec, profile, pixel
+// format. Kept per file (path, size, modified time): the render bar and the
+// Export dialog's forecast ask again after every edit, and each probe is a
+// process start.
 QStringList videoStreamOf(const QString &path)
+{
+    static QMutex lock;
+    static QHash<QString, std::pair<QString, QStringList>> known;
+    const QFileInfo info(path);
+    const QString stamp = QString::number(info.size()) + ':' + QString::number(info.lastModified().toMSecsSinceEpoch());
+    {
+        QMutexLocker locked(&lock);
+        if (const auto it = known.constFind(path); it != known.cend() && it->first == stamp)
+            return it->second;
+    }
+    const QStringList stream = probeVideoStream(path);
+    QMutexLocker locked(&lock);
+    if (known.size() > 512)
+        known.clear();
+    known.insert(path, {stamp, stream});
+    return stream;
+}
+
+QStringList probeVideoStream(const QString &path)
 {
     QProcess probe;
     probe.start("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,pix_fmt", "-of",

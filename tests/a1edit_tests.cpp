@@ -4154,6 +4154,17 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(hits[1].toMap().value("path").toString(), QStringLiteral("/m/interview-cam-a.mp4"));
         QCOMPARE(production.search("interview", 1).size(), 1);
         QVERIFY(production.search("pilot", 10).isEmpty()); // the open project isn't searched here
+        // Reveal in Project across projects: which other project has a file.
+        QCOMPARE(production.projectHoldingMedia("/m/broll.mp4"), other);
+        QVERIFY(production.projectHoldingMedia("/m/nowhere.mp4").isEmpty());
+        // Open project tabs: the other tab holding the file.
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), -1);
+        QVERIFY(project.openInNewTab(other, 0));
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), -1); // the tab showing has it itself
+        QCOMPARE(project.switchProjectTab(0, 0), 0);
+        QCOMPARE(project.tabHoldingMedia("/m/broll.mp4"), 1);
+        QCOMPARE(project.tabHoldingMedia("/m/nowhere.mp4"), -1);
+        QVERIFY(project.closeProjectTab(1, true));
 
         // A change to the other project is seen.
         QTest::qWait(1100);
@@ -11437,6 +11448,35 @@ private slots:
         QCOMPARE(SequenceSettings::fromMap(s.toMap()).panLaw, QStringLiteral("-4.5"));
         QCOMPARE(SequenceSettings::fromMap({{"panLaw", "-9"}}).panLaw, QStringLiteral("balance"));
     }
+    void sequenceChannelLayouts()
+    {
+        // Request Layout: names by mix, named layouts, custom labels.
+        QCOMPARE(SequenceSettings().channelNames(), QStringList({"L", "R"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "mono"}}).channelNames(), QStringList({"M"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "5.1"}}).channelNames(), QStringList({"L", "R", "C", "LFE", "Ls", "Rs"}));
+        QCOMPARE(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}}).channelNames(), QStringList({"1", "2", "3"}));
+        const SequenceSettings seven = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 8}, {"channelLayout", "7.1"}});
+        QCOMPARE(seven.channelNames(), QStringList({"L", "R", "C", "LFE", "Ls", "Rs", "Lrs", "Rrs"}));
+        const SequenceSettings ambi = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 4}, {"channelLayout", "ambix1"}});
+        QCOMPARE(ambi.channelNames(), QStringList({"W", "Y", "Z", "X"}));
+        // A layout that doesn't fit the mix is dropped (7.1 on 6 channels,
+        // anything on stereo); custom needs a label per channel.
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 6}, {"channelLayout", "7.1"}}).channelLayout.isEmpty());
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "stereo"}, {"channelLayout", "quad"}}).channelLayout.isEmpty());
+        QVERIFY(SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}, {"channelLayout", "custom"},
+                                           {"channelLabels", QStringList{"Dx", "Mx"}}}).channelLayout.isEmpty());
+        const SequenceSettings custom = SequenceSettings::fromMap({{"audioMix", "multichannel"}, {"audioChannels", 3}, {"channelLayout", "custom"},
+                                                                   {"channelLabels", QStringList{" Dialog ", "Music", "Effects and more"}}});
+        QCOMPARE(custom.channelNames(), QStringList({"Dialog", "Music", "Effects and"}));
+        // Saved and read back, through the map and the project's JSON.
+        QCOMPARE(SequenceSettings::fromMap(custom.toMap()), custom);
+        QCOMPARE(SequenceSettings::fromJson(custom.toJson()), custom);
+        QCOMPARE(SequenceSettings::fromJson(seven.toJson()).channelNames(), seven.channelNames());
+        // Back to stereo: the layout goes with the multichannel mix.
+        const SequenceSettings stereo = SequenceSettings::fromMap({{"audioMix", "stereo"}}, custom);
+        QVERIFY(stereo.channelLayout.isEmpty() && stereo.channelLabels.isEmpty());
+        QCOMPARE(stereo.channelNames(), QStringList({"L", "R"}));
+    }
     void sequenceColorOverrides()
     {
         // Graphics White Override and Color Space Aware Effects, per sequence.
@@ -18654,6 +18694,28 @@ private slots:
         QVERIFY(changed >= 6);
     }
 
+    void mediaMarkersFollowReadOnly()
+    {
+        // A read-only project's source clip markers stay as they are; the
+        // project reading its own file still brings them in.
+        MediaPool pool;
+        QSignalSpy refused(&pool, &MediaPool::markersReadOnlyChanged);
+        QVERIFY(pool.addMarker("/clips/a.mov", 1000000));
+        QVERIFY(pool.addMarker("/clips/a.mov", 2000000));
+        pool.setMarkersReadOnly(true);
+        QCOMPARE(refused.size(), 1);
+        const int revision = pool.markersRevision();
+        QVERIFY(!pool.addMarker("/clips/a.mov", 3000000));
+        QVERIFY(!pool.removeMarker("/clips/a.mov", 1000000));
+        QVERIFY(!pool.clearMarkers("/clips/a.mov"));
+        QCOMPARE(pool.markers("/clips/a.mov").size(), 2);
+        QCOMPARE(pool.markersRevision(), revision);
+        pool.setMarkersReadOnly(false);
+        QVERIFY(pool.removeMarker("/clips/a.mov", 1000000));
+        QVERIFY(pool.addMarker("/clips/a.mov", 3000000));
+        QCOMPARE(pool.markers("/clips/a.mov").size(), 2);
+    }
+
     void mediaMarkersKeep()
     {
         // The Source Monitor's markers live on the media: saved with the
@@ -22276,6 +22338,100 @@ private slots:
                 qInfo() << "1080p 20 s ProRes HQ export, smart" << smart << ":" << t.elapsed() << "ms" << renderer;
             }
         }
+    }
+
+    void renderBarShowsSmartRenderStretches()
+    {
+        // ProRes previews: an untouched ProRes clip shows blue on the render
+        // bar (a render or export copies it), the same clip with an effect
+        // stays yellow; H.264 previews show no smart stretch at all.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString source = m_media.filePath("smart-bar.mov");
+        if (!ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=3", "-c:v", "prores_ks", "-profile:v", "3",
+                     "-pix_fmt", "yuv422p10le", source}))
+            QSKIP("this ffmpeg can't write ProRes");
+        const MediaInfo info = MediaInfo::probe(source);
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 320;
+        state.height = 240;
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.settings.previewFormat = "prores";
+        state.settings.previewWidth = 320;
+        state.settings.previewHeight = 240;
+        state.place(info, -1, -1, 0, 0, 3, false);
+        for (int id : state.place(info, -1, -1, 30, 0, 3, false))
+            if (state.find(id)->video)
+                state.find(id)->effects.append(effects::make("bw"));
+        PreviewCache *cache = PreviewCache::instance();
+        const auto stateAt = [&](qint64 frame) {
+            for (const QVariant &v : cache->renderBar()) {
+                const QVariantMap m = v.toMap();
+                if (m["from"].toLongLong() <= frame && frame < m["to"].toLongLong())
+                    return m["state"].toString();
+            }
+            return QString();
+        };
+        QElapsedTimer timer;
+        timer.start();
+        cache->setScene(single(state));
+        const qint64 setMs = timer.elapsed();
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString("smart"), 20'000);
+        qInfo() << "smart render bar: setScene" << setMs << "ms on the interface thread, forecast shown after" << timer.elapsed() << "ms";
+        QCOMPARE(stateAt(29), QString("smart"));
+        QCOMPARE(stateAt(35), QString("live"));
+
+        state.settings.previewFormat = "";
+        cache->setScene(single(state));
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString(), 5'000);
+        QCOMPARE(stateAt(35), QString("live"));
+
+        // 2,000 clips (#61's size), every other one with an effect: the bar
+        // rebuild on the interface thread, H.264 previews against ProRes
+        // with the smart stretches layered in.
+        TimelineState big = TimelineState::makeDefault();
+        big.width = 320;
+        big.height = 240;
+        big.fpsNum = 10;
+        big.fpsDen = 1;
+        big.settings.previewWidth = 320;
+        big.settings.previewHeight = 240;
+        for (int i = 0; i < 2000; ++i)
+            for (int id : big.place(info, -1, -1, qint64(i) * 30, 0, 3, false))
+                if (i % 2 && big.find(id)->video)
+                    big.find(id)->effects.append(effects::make("bw"));
+        // One edit at a time (the opacity of the 1,002nd clip): the
+        // bar's intervals and costs are rebuilt and, with ProRes previews, a
+        // forecast is handed to the worker.
+        QCOMPARE(big.clips.size(), 2000);
+        const int edited = big.clips[1001].id;
+        const auto edits = [&]() {
+            double worst = 0;
+            for (int i = 0; i < 20; ++i) {
+                Clip *clip = big.find(edited);
+                for (Effect &fx : clip->effects)
+                    if (fx.type == "opacity")
+                        fx.params["opacity"].value = 50 + i;
+                QElapsedTimer t;
+                t.start();
+                cache->setScene(single(big));
+                cache->renderBar();
+                worst = std::max(worst, t.nsecsElapsed() / 1e6);
+            }
+            return worst;
+        };
+        big.settings.previewFormat = "";
+        cache->setScene(single(big));
+        QVERIFY(!cache->renderBar().isEmpty());
+        const double h264Ms = edits();
+        big.settings.previewFormat = "prores";
+        cache->setScene(single(big));
+        QTRY_COMPARE_WITH_TIMEOUT(stateAt(5), QString("smart"), 60'000);
+        const double proresMs = edits();
+        qInfo() << "render bar at 2000 clips, worst setScene + bar:" << h264Ms << "ms (H.264 previews)," << proresMs << "ms (ProRes, smart)";
+        QVERIFY2(proresMs < 16, qPrintable(QString::number(proresMs)));
+        cache->setScene(single(state));
     }
 
     void smartRenderCopiesUntouchedAvcIntra()
@@ -33815,6 +33971,75 @@ private slots:
         float buf2[4] = {0.25f, -0.25f, 0.5f, -0.5f};
         node->process(fx, 0.0, buf2, 2, 48000);
         QCOMPARE(buf2[0], 0.25f);
+    }
+
+    // Project items dropped on another project's tab are copied into it:
+    // a sequence brings the sequence it nests and the media both use;
+    // media the other project has already isn't added twice.
+    void projectTabsCopyItemsBetweenProjects()
+    {
+        if (m_colors.isEmpty() || m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MediaPool pool;
+        Timeline tl(&pool);
+        Project proj(&pool, &tl, dir.filePath("state"));
+        // Tab 0: two files; sequence "Inner" holds the picture, "Main" nests it
+        // and has the tone.
+        QVERIFY(pool.addNow(m_colors));
+        QVERIFY(pool.addNow(m_tone));
+        const int inner = tl.newSequence("Inner", 640, 360, 30, 1);
+        tl.placeMedia(m_colors, 0, tl.trackAtRow(0), false, -1, -1, 0, 0);
+        const int main = tl.newSequence("Main", 640, 360, 30, 1);
+        tl.placeMedia(QString("sequence://%1").arg(inner), 0, tl.trackAtRow(0), false, -1, -1, 0, 0);
+        QVERIFY(std::any_of(tl.state().clips.cbegin(), tl.state().clips.cend(), [&](const Clip &c) { return c.kind == "sequence" && c.sequenceId == inner; }));
+        tl.placeMedia(m_tone, 0, tl.trackAtRow(int(tl.state().tracks.size()) - 1), false, -1, -1, 0, 0);
+        QVERIFY(proj.save(dir.filePath("A.a1edit")));
+        const int sequencesBefore = int(tl.sequences().size());
+
+        // Tab 1: another project that has the tone already.
+        QVERIFY(proj.newProjectTab(5));
+        QCOMPARE(proj.activeProjectTab(), 1);
+        QVERIFY(pool.addNow(m_tone));
+        QVERIFY(proj.save(dir.filePath("B.a1edit")));
+        QCOMPARE(proj.switchProjectTab(0, 0), 5);
+
+        QElapsedTimer t;
+        t.start();
+        const int count = proj.copyItemsToTab({QString("sequence://%1").arg(main)}, 1, 7);
+        qInfo() << "copy to another project tab:" << t.elapsed() << "ms";
+        QCOMPARE(proj.activeProjectTab(), 1);
+        // Main, Inner and the picture came; the tone was there already.
+        QCOMPARE(count, 3);
+        QStringList names;
+        for (const QVariant &v : tl.sequences())
+            names << v.toMap().value("name").toString();
+        QVERIFY2(names.contains("Main") && names.contains("Inner"), qPrintable(names.join(",")));
+        QVERIFY(pool.info(m_colors) && pool.info(m_tone));
+        // The copied Main still nests the copied Inner.
+        int copiedInner = 0, copiedMain = 0;
+        for (const QVariant &v : tl.sequences()) {
+            const QVariantMap m = v.toMap();
+            if (m.value("name") == "Inner") copiedInner = m.value("id").toInt();
+            if (m.value("name") == "Main") copiedMain = m.value("id").toInt();
+        }
+        bool nested = false;
+        for (const SequenceEntry &entry : tl.library())
+            if (entry.id == copiedMain)
+                for (const Clip &c : entry.state.clips)
+                    nested |= c.kind == "sequence" && c.sequenceId == copiedInner;
+        QVERIFY(nested);
+        QVERIFY(proj.dirty());
+
+        // The first project is as it was; dropping on the tab already
+        // showing (or nothing known) copies nothing.
+        QCOMPARE(proj.switchProjectTab(0, 0), 7);
+        QCOMPARE(int(tl.sequences().size()), sequencesBefore);
+        QCOMPARE(proj.copyItemsToTab({QString("sequence://%1").arg(main)}, 0), -1);
+        QCOMPARE(proj.copyItemsToTab({QString("/nowhere.mov")}, 1), -1);
+        // A plain media item on its own.
+        QCOMPARE(proj.copyItemsToTab({m_colors}, 1), 0); // B has it now
     }
 
     // Two projects open in tabs keep their own sequences and playheads, get
