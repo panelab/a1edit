@@ -12,14 +12,27 @@ Item {
     property url folder: StandardPaths.writableLocation(StandardPaths.MoviesLocation)
     property var picked: []
     readonly property string folderPath: Ui.localPath(folder)
+    // #73: Quick Places with Downloads first, plus user-pinned favourites & newest-first sort toggle.
+    property bool sortNewestFirst: true
+    property var pinnedFolders: prefs.browserFavorites || []
     readonly property var places: [
-        { name: qsTr("Home"), url: StandardPaths.writableLocation(StandardPaths.HomeLocation) },
+        { name: qsTr("Downloads"), url: StandardPaths.writableLocation(StandardPaths.DownloadLocation) },
+        { name: qsTr("Desktop"), url: StandardPaths.writableLocation(StandardPaths.DesktopLocation) },
         { name: qsTr("Movies"), url: StandardPaths.writableLocation(StandardPaths.MoviesLocation) },
         { name: qsTr("Music"), url: StandardPaths.writableLocation(StandardPaths.MusicLocation) },
         { name: qsTr("Pictures"), url: StandardPaths.writableLocation(StandardPaths.PicturesLocation) },
-        { name: qsTr("Desktop"), url: StandardPaths.writableLocation(StandardPaths.DesktopLocation) },
-        { name: qsTr("Downloads"), url: StandardPaths.writableLocation(StandardPaths.DownloadLocation) }
+        { name: qsTr("Home"), url: StandardPaths.writableLocation(StandardPaths.HomeLocation) }
     ].concat(project.path !== "" ? [{ name: qsTr("Project Folder"), url: "file://" + project.path.substring(0, project.path.lastIndexOf("/")) }] : [])
+     .concat((pinnedFolders || []).map(p => ({ name: p.substring(p.lastIndexOf("/") + 1) || p, url: Ui.fileUrl(p), pinned: true, path: p })))
+    function togglePinCurrent() {
+        const cur = folderPath
+        if (!cur) return
+        const list = (prefs.browserFavorites || []).slice()
+        const i = list.indexOf(cur)
+        if (i >= 0) list.splice(i, 1); else list.push(cur)
+        prefs.set("browserFavorites", list)
+        pinnedFolders = list
+    }
     function pathOf(url) { return Ui.localPath(url) }
     // Import mode hands the files to its own settings instead.
     property var importHandler: null
@@ -127,6 +140,8 @@ Item {
         showDirsFirst: true
         showDotAndDotDot: false
         showHidden: false
+        sortField: browser.sortNewestFirst ? FolderListModel.Time : FolderListModel.Name
+        sortReversed: false
         nameFilters: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts", "*.mpg", "*.wmv",
                       "*.wav", "*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff",
                       "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.a1edit",
@@ -188,6 +203,26 @@ Item {
                     Layout.fillWidth: true
                     text: browser.folderPath
                     onAccepted: browser.folder = Ui.fileUrl(text)
+                }
+                IconButton {
+                    objectName: "browserSortRecent"
+                    chip: true
+                    text: browser.sortNewestFirst ? qsTr("Recent") : qsTr("A–Z")
+                    implicitHeight: 22
+                    checked: browser.sortNewestFirst
+                    tip: qsTr("Toggle Newest First vs Name sort")
+                    onClicked: browser.sortNewestFirst = !browser.sortNewestFirst
+                }
+                IconButton {
+                    objectName: "browserPinFolder"
+                    chip: true
+                    icon: "star"
+                    iconSize: 12
+                    implicitWidth: 22
+                    implicitHeight: 22
+                    checked: (browser.pinnedFolders || []).indexOf(browser.folderPath) >= 0
+                    tip: checked ? qsTr("Remove from Favourites") : qsTr("Add to Favourites")
+                    onClicked: browser.togglePinCurrent()
                 }
             }
             ListView {
