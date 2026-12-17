@@ -281,6 +281,12 @@ private:
     QString m_colors; // one second each of red, green, blue at 10 fps, with a 440 Hz tone
     QString m_tone;
     QString m_noise;
+    // gpuPicture()'s device, made the first time it's asked for.
+#if QT_CONFIG(vulkan)
+    std::unique_ptr<QVulkanInstance> m_vulkan;
+#endif
+    std::unique_ptr<QRhi> m_rhi;
+    std::unique_ptr<GpuRenderer> m_gpu;
 
 private slots:
     void initTestCase()
@@ -8973,6 +8979,246 @@ private slots:
             const double difference = meanDifference(cpu, gpu);
             QVERIFY2(difference < baseline + 6, qPrintable(QString("%1: %2 against %3 (%4)").arg(c.first).arg(difference).arg(baseline).arg(renderer)));
         }
+    }
+
+    // ---- Glow and Particles ------------------------------------------------
+
+    // A frame drawn by the GPU renderer straight into a texture and read
+    // back, without an encoder in between: Vulkan, under a window system
+    // only (the offscreen platform has none). Null when there's no GPU.
+    QImage gpuPicture(const FrameLayers &frame, QSize size)
+    {
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+        if (QGuiApplication::platformName() == "offscreen")
+            return {};
+        if (!m_vulkan) {
+            m_vulkan = std::make_unique<QVulkanInstance>();
+            m_vulkan->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+            if (!m_vulkan->create())
+                return {};
+            QRhiVulkanInitParams params;
+            params.inst = m_vulkan.get();
+            m_rhi.reset(QRhi::create(QRhi::Vulkan, &params));
+            if (m_rhi)
+                m_gpu = std::make_unique<GpuRenderer>(m_rhi.get());
+        }
+        if (!m_gpu || !m_gpu->isValid())
+            return {};
+        std::unique_ptr<QRhiTexture> texture(m_rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                                                               QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+        texture->create();
+        std::unique_ptr<QRhiTextureRenderTarget> target(m_rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+        std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        target->create();
+        QRhiCommandBuffer *cb = nullptr;
+        if (m_rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+            return {};
+        m_gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+        QRhiReadbackResult result;
+        QRhiResourceUpdateBatch *readback = m_rhi->nextResourceUpdateBatch();
+        readback->readBackTexture({texture.get()}, &result);
+        cb->resourceUpdate(readback);
+        m_rhi->endOffscreenFrame();
+        QImage image(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                     QImage::Format_RGBA8888_Premultiplied);
+        image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        return m_rhi->isYUpInFramebuffer() ? image.flipped(Qt::Vertical) : image;
+#else
+        Q_UNUSED(frame);
+        Q_UNUSED(size);
+        return {};
+#endif
+    }
+
+    // A 320 x 180 night scene for Glow and Particles: a dark blue sky
+    // getting lighter toward the bottom, three street lights and a lit
+    // window, so there is something bright to glow and dark to snow on.
+    QString nightCard()
+    {
+        const QString card = m_media.filePath("night.mp4");
+        if (!QFileInfo::exists(card))
+            ffmpeg({"-f", "lavfi", "-i",
+                    "color=0x101828:s=320x180:r=10:d=2,"
+                    "drawbox=x=0:y=120:w=320:h=60:color=0x2a2a30:t=fill,"
+                    "drawbox=x=60:y=60:w=6:h=6:color=white:t=fill,"
+                    "drawbox=x=160:y=50:w=8:h=8:color=0xffd070:t=fill,"
+                    "drawbox=x=250:y=70:w=6:h=6:color=0xff4040:t=fill,"
+                    "drawbox=x=200:y=130:w=30:h=20:color=0xffe8a0:t=fill",
+                    "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", card});
+        return card;
+    }
+
+    // `type` on the night scene at these settings: the state, and its frame
+    // `frame` as layers.
+    TimelineState nightWith(const QString &type, const QVariantMap &params)
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 320;
+        state.height = 180;
+        const int id = state.place(MediaInfo::probe(nightCard()), -1, -1, 0, 0, 3, false, true, false).first();
+        state.addEffect(id, type);
+        Effect *effect = &state.find(id)->effects.last();
+        for (auto it = params.begin(); it != params.end(); ++it)
+            if (it.value().typeId() == QMetaType::QString)
+                effect->strings[it.key()] = it.value();
+            else
+                effect->params[it.key()] = Param{it.value().toDouble(), {}};
+        return state;
+    }
+
+    void glowLeavesTheDarkAlone()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // On the card (grey, a white box top-left, a red one bottom-right)
+        // at 60%: grey is under the threshold, white and red's red channel
+        // over it. Far from the boxes the grey stays exactly as it was; next
+        // to the white box it brightens, next to the red one it reddens.
+        const QImage plain = layerFxCpu("vrSharpen", {{"amount", 0}});
+        const QImage glow = layerFxCpu("glow", {{"threshold", 60}, {"radius", 4}, {"intensity", 1}});
+        QVERIFY(!glow.isNull());
+        for (int y = 0; y < 14; ++y)
+            for (int x = 70; x < 96; ++x)
+                QVERIFY2(glow.pixel(x, y) == plain.pixel(x, y), qPrintable(QString("%1,%2").arg(x).arg(y)));
+        for (int y = 36; y < 54; ++y)
+            for (int x = 0; x < 30; ++x)
+                QVERIFY2(glow.pixel(x, y) == plain.pixel(x, y), qPrintable(QString("%1,%2").arg(x).arg(y)));
+        const QColor nearWhite(glow.pixel(50, 10)), wasGrey(plain.pixel(50, 10));
+        QVERIFY2(nearWhite.green() > wasGrey.green() + 15, qPrintable(nearWhite.name() + " " + wasGrey.name()));
+        const QColor nearRed(glow.pixel(46, 40)), alsoGrey(plain.pixel(46, 40));
+        QVERIFY2(nearRed.red() > alsoGrey.red() + 15 && std::abs(nearRed.green() - alsoGrey.green()) <= 2,
+                 qPrintable(nearRed.name() + " " + alsoGrey.name()));
+        // Inside the boxes nothing goes darker.
+        QVERIFY(QColor(glow.pixel(10, 10)).green() >= QColor(plain.pixel(10, 10)).green());
+        // Glow only (None) is black where nothing glows; A & B colors tint
+        // the glow; Behind changes nothing on an opaque picture.
+        const QImage only = layerFxCpu("glow", {{"radius", 4}, {"composite", 2}});
+        QCOMPARE(QColor(only.pixel(90, 5)).value(), 0);
+        QVERIFY(QColor(only.pixel(50, 10)).value() > 20);
+        const QImage tinted = layerFxCpu("glow", {{"radius", 4}, {"colors", 1}, {"colorA", QString("#00ff00")}, {"colorB", QString("#00ff00")}});
+        QVERIFY2(QColor(tinted.pixel(50, 10)).green() > QColor(tinted.pixel(50, 10)).blue() + 10, qPrintable(QColor(tinted.pixel(50, 10)).name()));
+        const QImage behind = layerFxCpu("glow", {{"radius", 4}, {"composite", 1}});
+        QVERIFY2(meanDifference(behind, plain) < 0.01, qPrintable(QString::number(meanDifference(behind, plain))));
+        // Screen brightens next to the white box too; Lighten only where the
+        // glow outshines the grey, right at the edge. Neither darkens.
+        for (int operation = 1; operation <= 2; ++operation) {
+            const QImage other = layerFxCpu("glow", {{"radius", 4}, {"operation", operation}, {"intensity", 2}});
+            const int x = operation == 1 ? 50 : 48;
+            QVERIFY2(QColor(other.pixel(x, 10)).green() > QColor(plain.pixel(x, 10)).green() + 5,
+                     qPrintable(QString("%1: %2").arg(operation).arg(QColor(other.pixel(x, 10)).name())));
+            QVERIFY(QColor(other.pixel(52, 10)).green() >= QColor(plain.pixel(52, 10)).green());
+            QVERIFY(other.pixel(90, 5) == plain.pixel(90, 5));
+        }
+    }
+
+    void particlesAreTheSameEveryTime()
+    {
+        // Each type, drawn twice for the same moment, is the same picture;
+        // a later moment or another seed is a different one.
+        for (int type = 0; type <= 5; ++type) {
+            Effect effect = effects::make("particles");
+            effect.params["type"] = Param{double(type), {}};
+            layerfx::Context context;
+            context.frame = QSizeF(320, 180);
+            context.seconds = 2.5;
+            const QImage a = layerfx::drawParticles(effect, context, QSize(320, 180));
+            const QImage b = layerfx::drawParticles(effect, context, QSize(320, 180));
+            QCOMPARE(a, b);
+            int lit = 0;
+            for (int y = 0; y < a.height(); ++y)
+                for (int x = 0; x < a.width(); ++x)
+                    lit += qAlpha(a.pixel(x, y)) > 8;
+            QVERIFY2(lit > 40, qPrintable(QString("type %1: %2 pixels").arg(type).arg(lit)));
+            context.seconds = 2.9;
+            QVERIFY2(layerfx::drawParticles(effect, context, QSize(320, 180)) != a, qPrintable(QString::number(type)));
+            context.seconds = 2.5;
+            effect.params["seed"] = Param{7, {}};
+            QVERIFY2(layerfx::drawParticles(effect, context, QSize(320, 180)) != a, qPrintable(QString::number(type)));
+        }
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // Through the compositor too: the same frame twice, the same picture,
+        // whatever was drawn in between.
+        TimelineState state = nightWith("particles", {{"type", 0}});
+        Compositor compositor(RenderOptions{false});
+        const QImage first = Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180));
+        Compositor::flatten(compositor.layers(state, 3, 1.0), QSize(320, 180));
+        QCOMPARE(Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)), first);
+        // Over Black: black between the particles.
+        state = nightWith("particles", {{"type", 1}, {"composite", 1}});
+        const QImage black = Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180));
+        QCOMPARE(QColor(black.pixel(2, 2)).value() < 40, true);
+        // Saved and opened again, with a keyframe, it draws the same frame.
+        state = nightWith("particles", {{"type", 2}, {"seed", 3}});
+        Effect *sparks = &state.clips.first().effects.last();
+        sparks->params["birthRate"].keys = {Keyframe{0, 50}, Keyframe{30, 150}};
+        const TimelineState reopened = TimelineState::fromJson(state.toJson());
+        QCOMPARE(reopened.clips.first().effects.last().type, QString("particles"));
+        QCOMPARE(Compositor::flatten(compositor.layers(reopened, 12, 1.0), QSize(320, 180)),
+                 Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
+        state = nightWith("glow", {{"radius", 20}, {"colors", 1}, {"colorB", QString("#3355ff")}});
+        const TimelineState glowAgain = TimelineState::fromJson(state.toJson());
+        QCOMPARE(glowAgain.clips.first().effects.last().strings.value("colorB").toString(), QString("#3355ff"));
+        QCOMPARE(Compositor::flatten(compositor.layers(glowAgain, 12, 1.0), QSize(320, 180)),
+                 Compositor::flatten(compositor.layers(state, 12, 1.0), QSize(320, 180)));
+    }
+
+    void glowAndParticlesOnBothRenderers()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // On the night scene, each case on the CPU and on the GPU: straight
+        // from the renderer when a window system gives Vulkan (A1EDIT_DUMP
+        // keeps both as PNGs), and through an export like the other layer
+        // effects' checks, against the plain scene's own difference.
+        const QList<QPair<QString, QVariantMap>> cases{
+            {"glow", {{"radius", 12}, {"intensity", 1.5}}},
+            {"glow", {{"radius", 30}, {"threshold", 40}, {"operation", 1}, {"colors", 1}}},
+            {"glow", {{"radius", 8}, {"operation", 2}, {"composite", 2}}},
+            {"glow", {{"radius", 10}, {"maskShape", 2}, {"maskX", 25}, {"maskWidth", 50}, {"maskHeight", 100}, {"maskFeather", 0}}},
+            {"particles", {{"type", 0}}},
+            {"particles", {{"type", 1}}},
+            {"particles", {{"type", 2}}},
+            {"particles", {{"type", 3}}},
+            {"particles", {{"type", 4}}},
+            {"particles", {{"type", 5}, {"composite", 1}, {"color", QString("#80ff80")}}},
+            {"particles", {{"type", 0}, {"composite", 2}, {"wind", 30}}}};
+        const QStringList names{"glow", "glow-ab", "glow-only", "glow-masked", "snow", "rain", "sparks", "dust", "bokeh", "custom", "snow-only"};
+        const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+        const QSize size(320, 180);
+        Compositor compositor(RenderOptions{false});
+        TimelineState plain = nightWith("vrSharpen", {{"amount", 0}});
+        QString renderer;
+        const double baseline = meanDifference(Compositor::flatten(compositor.layers(plain, 10, 1.0), size),
+                                               exported(plain, 0, 20, "night-plain.mp4", &renderer));
+        QVERIFY2(baseline < 8, qPrintable(QString::number(baseline)));
+        int direct = 0;
+        for (int i = 0; i < cases.size(); ++i) {
+            const TimelineState state = nightWith(cases[i].first, cases[i].second);
+            const FrameLayers frame = compositor.layers(state, 10, 1.0);
+            const QImage cpu = Compositor::flatten(frame, size);
+            if (!dump.isEmpty())
+                cpu.save(dump + "/" + names[i] + "-cpu.png");
+            const QImage gpu = gpuPicture(frame, size);
+            if (!gpu.isNull()) {
+                ++direct;
+                if (!dump.isEmpty())
+                    gpu.save(dump + "/" + names[i] + "-gpu.png");
+                // The same math in floats on both sides: within a level or
+                // two on average, plus the plain scene's own difference.
+                const double plainDifference = meanDifference(Compositor::flatten(compositor.layers(plain, 10, 1.0), size),
+                                                              gpuPicture(compositor.layers(plain, 10, 1.0), size));
+                const double difference = meanDifference(cpu, gpu);
+                QVERIFY2(difference < plainDifference + 1.5,
+                         qPrintable(QString("%1: %2 against %3").arg(names[i]).arg(difference).arg(plainDifference)));
+            }
+            const QImage encoded = exported(state, 0, 20, "night-" + names[i] + ".mp4");
+            const double difference = meanDifference(cpu, encoded);
+            QVERIFY2(difference < baseline + 6, qPrintable(QString("%1: %2 against %3 (%4)").arg(names[i]).arg(difference).arg(baseline).arg(renderer)));
+        }
+        if (!direct)
+            qInfo("no Vulkan under this platform; compared through the export (%s)", qPrintable(renderer));
     }
 
     void dropShadowOnBothRenderers()

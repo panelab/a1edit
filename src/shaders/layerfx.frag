@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform LayerFx {
 layout(binding = 1) uniform sampler2D t0; // the layer so far (premultiplied)
 layout(binding = 2) uniform sampler2D t1; // a picture drawn on the CPU (Lightning) or another track (Bump Layer)
 layout(binding = 3) uniform sampler2D t2; // the effect's mask coverage in red, when info2.w is set
+layout(binding = 4) uniform sampler2D t3; // the layer as it came into the pass before (Glow's second pass)
 
 const float PI = 3.14159265358979;
 
@@ -38,8 +39,28 @@ vec4 src1(vec2 q)
         q.y = 1.0 - q.y;
     return texture(t1, q);
 }
+vec4 src3(vec2 q)
+{
+    if (info2.x > 0.5)
+        q.y = 1.0 - q.y;
+    return texture(t3, q);
+}
 vec3 straight(vec4 c) { return c.a > 0.0 ? c.rgb / c.a : vec3(0.0); }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+// Glow's first pass reads what glows: the channels above the threshold
+// (or the alpha above it), with how much glows in alpha.
+vec4 glowSource(vec4 c)
+{
+    float threshold = p[1].x, range = max(1.0 - threshold, 1e-3);
+    vec3 s = straight(c);
+    if (p[0].w > 0.5) {
+        float k = clamp((c.a - threshold) / range, 0.0, 1.0);
+        return vec4(s * k, k);
+    }
+    vec3 b = max(s - vec3(threshold), vec3(0.0)) / range * c.a;
+    return vec4(b, max(b.r, max(b.g, b.b)));
+}
 
 // Hash without sine (Dave Hoskins), the same in float on GPU and CPU.
 float hash13(vec3 p3)
@@ -295,9 +316,12 @@ void main()
         vec2 dir = vec2(sin(p[0].w), -cos(p[0].w));
         vec2 across = vec2(-dir.y, dir.x);
         int samples = int(p[1].z + 0.5);
+        // No integer max(): GLSL 1.20 hasn't one, and the OpenGL backend
+        // would fail to compile the whole shader.
+        int count = samples < 1 ? 1 : samples;
         outc = vec4(0.0);
         for (int i = 0; i < 4; ++i) {
-            if (i >= max(samples, 1))
+            if (i >= count)
                 break;
             vec2 o = samples <= 1 ? vec2(0.0) : vec2(i == 0 || i == 3 ? -0.25 : 0.25, i < 2 ? -0.25 : 0.25);
             if (samples == 2)
@@ -309,7 +333,7 @@ void main()
             vec2 q = Q - across * offset;
             outc += src(vec2(q.x / aspect, q.y));
         }
-        outc /= float(max(samples, 1));
+        outc /= float(count);
     } else if (kind == 8) {
         // Turbulent Displace: type, amount, size, complexity; offset,
         // evolution (turns), seed; pinning, cycle on, cycle length.
@@ -734,6 +758,59 @@ void main()
         if (eyes == 1) q.y *= 0.5;
         else if (eyes == 2) q.x *= 0.5;
         outc = src(q);
+    } else if (kind == 31 || kind == 32) {
+        // Glow: a Gaussian over 2n + 1 taps, across in the first pass (from
+        // the bright parts) and down in the second, which lays it over the
+        // picture from before the first: on top (add, screen or lighten),
+        // behind, or alone.
+        int n = int(p[0].z + 0.5);
+        vec2 stepUv = kind == 31 ? vec2(p[0].x, 0.0) : vec2(0.0, p[0].y);
+        vec4 sum = vec4(0.0);
+        float total = 0.0;
+        for (int j = 0; j <= 160; ++j) {
+            if (j > 2 * n)
+                break;
+            float o = float(j - n), x = 3.0 * o / max(float(n), 1.0);
+            float w = exp(-0.5 * x * x);
+            vec4 s = src(uv + stepUv * o);
+            sum += (kind == 31 ? glowSource(s) : s) * w;
+            total += w;
+        }
+        sum /= total;
+        if (kind == 31) {
+            outc = sum;
+        } else {
+            vec4 base = src3(uv);
+            float k = clamp(sum.a, 0.0, 1.0);
+            vec3 glow = sum.rgb;
+            if (p[1].z > 0.5)
+                glow = mix(p[4].rgb, p[3].rgb, smoothstep(0.0, 1.0, k)) * k;
+            glow *= p[1].y;
+            vec3 g = clamp(glow, 0.0, 1.0);
+            float ga = max(g.r, max(g.g, g.b));
+            int composite = int(p[1].w + 0.5), mode = int(p[2].x + 0.5);
+            if (composite == 0) {
+                vec3 b = base.rgb;
+                vec3 c = mode == 0 ? b + glow : mode == 1 ? b + g - b * g : max(b, g);
+                float a = base.a + ga * (1.0 - base.a);
+                outc = vec4(min(c, vec3(a)), a);
+            } else if (composite == 1) {
+                outc = base + vec4(g, ga) * (1.0 - base.a);
+            } else {
+                outc = vec4(g, ga);
+            }
+        }
+    } else if (kind == 33) {
+        // Particles: the picture drawn on the CPU over the layer, over
+        // black, or alone.
+        vec4 parts = src1(uv);
+        int composite = int(p[0].x + 0.5);
+        if (composite == 1)
+            outc = vec4(parts.rgb, 1.0);
+        else if (composite == 2)
+            outc = parts;
+        else
+            outc = parts + here * (1.0 - parts.a);
     } else if (kind == 29) {
         // Rolling Shutter Repair: each line was read a little later than
         // the one before; move it back by the camera's motion over that
@@ -763,9 +840,10 @@ void main()
         outc = src(q);
     }
 
-    // The effect's mask: the pass shows only where it covers.
+    // The effect's mask: the pass shows only where it covers (over the
+    // picture from before the first pass, for Glow's second).
     if (info2.w > 0.5)
-        outc = mix(here, outc, texture(t2, vUv).r);
+        outc = mix(kind == 32 ? src3(uv) : here, outc, texture(t2, vUv).r);
     if (info2.y > 0.5)
         outc = vec4(sil.rgb * outc.a, outc.a);
     fragColor = outc;
