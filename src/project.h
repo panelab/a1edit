@@ -148,6 +148,8 @@ public:
     // "cache" (the media cache) or a folder path. Before the first save,
     // "project" falls back to the media cache.
     Q_INVOKABLE QString scratchFolder(const QString &kind) const;
+    // #82: Paste clipboard image (saved to Pasted/ PNG and imported) or local file URLs.
+    Q_INVOKABLE QVariantMap pasteClipboard(int binId = 0);
     // Free space on the disk holding `folder`, in bytes (-1 unknown).
     Q_INVOKABLE static double freeSpace(const QString &folder);
     // Where Auto Save puts versions (Scratch Disks > Project Auto Save).

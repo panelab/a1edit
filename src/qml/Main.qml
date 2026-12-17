@@ -683,8 +683,21 @@ ApplicationWindow {
             return
         }
         const at = program.position
-        if (timeline.paste(at, false, prefs.timelinePasteToTargets !== false))
+        if (timeline.paste(at, false, prefs.timelinePasteToTargets !== false)) {
             ops.pasteMarkers(at)
+            return
+        }
+        // #82: Paste clipboard image or local file URLs into Project / Timeline / Program Monitor.
+        if (Ui.activePanel === "project" || Ui.activePanel === "timeline" || Ui.activePanel === "program") {
+            const pasted = project.pasteClipboard(Ui.projectBin)
+            if (pasted.kind === "image" && pasted.path) {
+                if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
+                    timeline.placeMedia(pasted.path, program.position, -1, false, -1, -1, 0, 1)
+                toast.show(qsTr("Pasted image from clipboard."))
+            } else if (pasted.kind === "files" && pasted.paths && pasted.paths.length > 0) {
+                toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(pasted.paths.length))
+            }
+        }
     }
     // Multi-camera cut: the multicam clip under the playhead switches to
     // `angle` from here on, while playing or stopped.
@@ -861,6 +874,8 @@ ApplicationWindow {
             { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked),
               run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
             { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked), run: () => win.copy() },
+            { id: "edit.copyFrame", label: qsTr("Copy Frame"), category: qsTr("Edit"), keys: [],
+              run: () => { if (program.copyFrameToClipboard()) toast.show(qsTr("Copied current frame to clipboard.")) } },
             { id: "edit.paste", label: qsTr("Paste"), category: qsTr("Edit"), keys: ["Ctrl+V"], run: () => win.paste() },
             { id: "edit.pasteInsert", label: qsTr("Paste Insert"), category: qsTr("Edit"), keys: ["Ctrl+Shift+V"], run: () => { const at = program.position; if (timeline.paste(at, true, prefs.timelinePasteToTargets !== false)) ops.pasteMarkers(at) } },
             { id: "edit.pasteMask", label: qsTr("Paste Mask"), category: qsTr("Edit"), keys: [], enabled: () => timeline.hasCopiedMask() && timeline.selection.some(id => timeline.clipIsVideo(id)),

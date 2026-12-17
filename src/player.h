@@ -318,6 +318,8 @@ public:
     qint64 timecodeStart() const { return m_timecodeStart; }
     // Export Frame: the current frame at full sequence size.
     Q_INVOKABLE bool saveFrame(const QString &path);
+    // #82: Copy Frame puts the current full-res Program frame onto the system clipboard.
+    Q_INVOKABLE bool copyFrameToClipboard();
     // The same on a worker; frameSaved(ok, path) when written.
     Q_INVOKABLE bool saveFrameLater(const QString &path);
     double measuredFps() const { return m_measuredFps; }
