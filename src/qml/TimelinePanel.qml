@@ -1076,7 +1076,7 @@ Item {
                     checked: Ui.selectionFollowsPlayhead
                     onClicked: Ui.run("sequence.selectionFollowsPlayhead")
                 }
-                IconButton { icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: Ui.keyText("markers.add"); onClicked: Ui.run("markers.add") }
+                IconButton { icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: Ui.keyText("markers.add"); onClicked: { Ui.activePanel = "timeline"; Ui.activeMonitor = "program"; Ui.run("markers.add") } }
                 IconButton { icon: "wrench"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Timeline Display Settings"); onClicked: displayMenu.popup(this, 0, height) }
                 // Caption track options: show them, pick the active track, add one.
                 IconButton {
