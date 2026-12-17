@@ -15849,7 +15849,11 @@ private slots:
             error /= double(size.width()) * size.height() * 4;
             const QPoint mid(size.width() / 3, size.height() / 2);
             const QRgba64 signal = frame->toSignal(size).pixelColor(mid).rgba64();
-            QVERIFY2(error < 2, qPrintable(QString("%1: mean error %2; at %3,%4 flatten %5 flattenHdr %6 toSignal %7 %8 %9 %10 (format %11)")
+            // The 8-bit path's swscale tables run about 1% under BT.601 and
+            // take chroma nearest; the 16-bit one is BT.601 with bilinear
+            // chroma: 0 apart for 8-bit sources, 2.3 for 10-bit. A broken
+            // conversion (Apple Silicon's swscale to RGBA64) was 40.
+            QVERIFY2(error < 3, qPrintable(QString("%1: mean error %2; at %3,%4 flatten %5 flattenHdr %6 toSignal %7 %8 %9 %10 (format %11)")
                                                .arg(name).arg(error).arg(mid.x()).arg(mid.y())
                                                .arg(flat.pixelColor(mid).name(QColor::HexArgb), deep.pixelColor(mid).name(QColor::HexArgb))
                                                .arg(signal.red()).arg(signal.green()).arg(signal.blue()).arg(signal.alpha()).arg(int(frame->format))));

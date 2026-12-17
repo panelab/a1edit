@@ -1418,20 +1418,67 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     // (making one builds its filter tables, about a millisecond, per frame).
     struct SwsFree { void operator()(SwsContext *c) const { sws_freeContext(c); } };
     thread_local std::unique_ptr<SwsContext, SwsFree> cached;
+    const bool yuv = format != RGBA && format != RGBA64;
+    // Deep Y'CbCr to 16-bit R'G'B': swscale only scales (to 16-bit 4:4:4)
+    // and the matrix is done here. Its own Y'CbCr to RGBA64 is wrong on
+    // Apple Silicon (bright green came out near black, 8 and 10-bit alike).
+    const bool ownMatrix = deepOut && yuv;
     SwsContext *sws = sws_getCachedContext(cached.release(), width, height, source, scaled.width(), scaled.height(),
-                                           deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                                           ownMatrix ? AV_PIX_FMT_YUV444P16LE : deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA,
+                                           SWS_BILINEAR, nullptr, nullptr, nullptr);
     cached.reset(sws);
     if (!sws)
         return {};
-    if (format != RGBA && format != RGBA64) {
+    if (yuv && !ownMatrix) {
         const int *coefficients = sws_getCoefficients(colorspace == 601 ? SWS_CS_ITU601 : colorspace == 2020 ? SWS_CS_BT2020 : SWS_CS_ITU709);
         sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }
     QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
-    uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
-    int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
-    if (image.isNull() || sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+    if (image.isNull())
         return {};
+    if (ownMatrix) {
+        const int w = scaled.width(), h = scaled.height();
+        std::vector<quint16> yuvPlanes(size_t(w) * h * 3);
+        uint8_t *planes[4] = {reinterpret_cast<uint8_t *>(yuvPlanes.data()), reinterpret_cast<uint8_t *>(yuvPlanes.data() + size_t(w) * h),
+                              reinterpret_cast<uint8_t *>(yuvPlanes.data() + size_t(w) * h * 2), nullptr};
+        int strides[4] = {w * 2, w * 2, w * 2, 0};
+        if (sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+            return {};
+        // Kr, Kb of the file's matrix; code values at 16 bits (swscale
+        // widens 8, 10 and 12-bit samples to it), limited range unless full.
+        // Fixed point at 2^13 (sums stay under 2^31): a 4K frame's matrix in
+        // 11 ms on one core, where floats with rounding took 43 to 91.
+        const double kr = colorspace == 601 ? 0.299 : colorspace == 2020 ? 0.2627 : 0.2126;
+        const double kb = colorspace == 601 ? 0.114 : colorspace == 2020 ? 0.0593 : 0.0722;
+        const double kg = 1 - kr - kb;
+        const double unit = 8192, ky = 65535.0 / (fullRange ? 65535 : 60160 - 4096) * unit, kc = 65535.0 / (fullRange ? 65535 : 61440 - 4096) * unit;
+        const int yBlack = fullRange ? 0 : 4096, cy = int(std::lround(ky));
+        const int crR = int(std::lround(2 * (1 - kr) * kc)), cbB = int(std::lround(2 * (1 - kb) * kc));
+        const int cbG = int(std::lround(-2 * (1 - kb) * kb / kg * kc)), crG = int(std::lround(-2 * (1 - kr) * kr / kg * kc));
+        uchar *const base = image.bits();
+        const qsizetype stride = image.bytesPerLine();
+        const quint16 *const ys = yuvPlanes.data(), *const cbs = ys + size_t(w) * h, *const crs = cbs + size_t(w) * h;
+        parallelFor(h, qint64(w) * h, [&](int from, int to) {
+            const auto code = [](int v) { return quint16(v < 0 ? 0 : v > 65535 ? 65535 : v); };
+            for (int y = from; y < to; ++y) {
+                const size_t row = size_t(y) * w;
+                quint16 *out = reinterpret_cast<quint16 *>(base + y * stride);
+                for (int x = 0; x < w; ++x, out += 4) {
+                    const int l = cy * (ys[row + x] - yBlack) + 4096; // + half a step, rounding
+                    const int cb = cbs[row + x] - 32768, cr = crs[row + x] - 32768;
+                    out[0] = code((l + crR * cr) >> 13);
+                    out[1] = code((l + cbG * cb + crG * cr) >> 13);
+                    out[2] = code((l + cbB * cb) >> 13);
+                    out[3] = 65535;
+                }
+            }
+        });
+    } else {
+        uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
+        int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
+        if (sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+            return {};
+    }
     if (toneMap) {
         // Rows side by side: several pow/exp per pixel made a 4K frame
         // tens of milliseconds on one core.
