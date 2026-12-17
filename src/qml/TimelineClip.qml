@@ -1521,12 +1521,15 @@ Item {
             }
         }
         Repeater {
-            model: rubber.keys
+            model: rubber.keys.length
             Rectangle {
                 id: dot
                 objectName: "bandKey"
-                required property var modelData
                 required property int index
+                // Keyed by count, read by index: an edit that moves keyed
+                // clips (a ripple shifts hundreds) hands each a new key list,
+                // and keyed on the list it remade every dot of every clip.
+                readonly property var modelData: rubber.keys[index] || ({})
                 readonly property bool shifted: rubber.grouping && picked
                 x: (modelData.x + (shifted ? rubber.groupShift / Math.max(1, clipItem.length) : 0)) * rubber.width - 3.5
                 y: (1 - Math.max(0, Math.min(1, modelData.y + (shifted ? rubber.groupDy : 0)))) * rubber.height - 3.5
