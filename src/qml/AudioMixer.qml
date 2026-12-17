@@ -1244,8 +1244,7 @@ Item {
                 onCenterEdited: (v) => timeline.setTrackFlag(strip.trackIndex, "center", v)
                 onLfeEdited: (v) => timeline.setTrackFlag(strip.trackIndex, "lfe", v)
             }
-            // A 5.1 track plays its channels straight through; an Adaptive
-            // one routes them.
+            // Both wide track types expose direct channel assignments.
             Item {
                 Layout.alignment: Qt.AlignHCenter
                 visible: !strip.master && !mixer.clipMixer && mixer.mixChannels > 2 && (parent.trackKind === "5.1" || parent.trackKind === "adaptive")
@@ -1259,7 +1258,7 @@ Item {
                 }
                 PButton {
                     objectName: "adaptiveRouting"
-                    visible: parent.parent.trackKind === "adaptive"
+                    visible: parent.parent.trackKind === "adaptive" || parent.parent.trackKind === "5.1"
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 26
                     compact: true
@@ -1558,7 +1557,7 @@ Item {
         function openFor(index, info) {
             track = index
             const list = (info.routes || []).slice()
-            const count = Math.max(list.length, mixer.mixChannels)
+            const count = info.kind === "5.1" ? 6 : Math.max(list.length, mixer.mixChannels)
             for (let i = list.length; i < count; ++i)
                 list.push(i < mixer.mixChannels ? i : -1)
             routes = list

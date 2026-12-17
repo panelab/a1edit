@@ -160,6 +160,7 @@ Item {
         // Drag inside to move the view.
         MouseArea {
             anchors.fill: parent
+            MoveCursor {}
             cursorShape: pressed ? Qt.ClosedHandCursor : Qt.SizeAllCursor
             preventStealing: true
             property point from

@@ -866,7 +866,7 @@ void VideoDecoder::keepBehind(qint64 from, qint64 until)
     VideoFramePtr frame = normalize();
     if (!frame)
         return;
-    const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
+    const qint64 bytes = qint64(frame->width) * frame->height * (frame->format == VideoFrame::RGBA64 ? 8 : frame->format == VideoFrame::RGBA ? 4 : frame->deep() ? 3 : 2) * 3 / 4;
     m_back.emplace(from, Cached{frame, until, bytes});
     m_backBytes += bytes;
     g_scrubBytes += bytes;
@@ -991,7 +991,7 @@ VideoFramePtr VideoDecoder::normalize()
     const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
     const bool rgba = descriptor && (descriptor->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_ALPHA | AV_PIX_FMT_FLAG_PAL));
     const int depth = descriptor ? descriptor->comp[0].depth : 8;
-    const AVPixelFormat target = rgba ? AV_PIX_FMT_RGBA
+    const AVPixelFormat target = rgba ? (depth > 8 ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA)
                                : depth > 10 ? AV_PIX_FMT_YUV420P12LE : depth > 8 ? AV_PIX_FMT_YUV420P10LE : AV_PIX_FMT_YUV420P;
     m_normalizeSws = sws_getCachedContext(m_normalizeSws, src->width, src->height, format, src->width, src->height,
                                           target, SWS_BILINEAR, nullptr, nullptr, nullptr);
@@ -1036,6 +1036,17 @@ VideoFramePtr VideoDecoder::normalize()
         parallelFor(out->height, qint64(width) * out->height, [&](int first, int last) {
             for (int y = first; y < last; ++y) {
                 uint8_t *px = base + size_t(y) * stride;
+                if (target == AV_PIX_FMT_RGBA64LE) {
+                    auto *p = reinterpret_cast<quint16 *>(px);
+                    for (int x = 0; x < width; ++x, p += 4) {
+                        if (mode == 0) p[3] = 65535;
+                        else if (mode == 1) p[3] = 65535 - p[3];
+                        else if (p[3])
+                            for (int k = 0; k < 3; ++k)
+                                p[k] = quint16(std::min(65535u, (p[k] * 65535u + p[3] / 2) / p[3]));
+                    }
+                    continue;
+                }
                 if (mode == 0) {
                     for (int x = 0; x < width; ++x, px += 4)
                         px[3] = 255;
@@ -1054,8 +1065,8 @@ VideoFramePtr VideoDecoder::normalize()
             }
         });
     }
-    result->format = rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
-    result->bits = target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
+    result->format = target == AV_PIX_FMT_RGBA64LE ? VideoFrame::RGBA64 : rgba ? VideoFrame::RGBA : target == AV_PIX_FMT_YUV420P ? VideoFrame::YUV420P : VideoFrame::YUV420P16;
+    result->bits = target == AV_PIX_FMT_RGBA64LE ? 16 : target == AV_PIX_FMT_YUV420P12LE ? 12 : target == AV_PIX_FMT_YUV420P10LE ? 10 : 8;
     result->fullRange = rgba ? true : result->fullRange;
     // RGB stills aren't guessed to be camera log (the auto detection reads
     // video files), but their HDR tags and a Source Settings override stand.
@@ -1138,6 +1149,11 @@ void toSdrFromLight(float l[3], const ToneMap &map)
                 v = y + (v - y) * t;
         }
     }
+    // Shift negative primaries together so clipping cannot erase hue differences.
+    if (map.method == ToneMap::HuePreserve) {
+        const float floor = std::min({0.f, c[0], c[1], c[2]});
+        for (float &v : c) v -= floor;
+    }
     // SDR Conform: brightness as a gain, contrast as a power around mid grey.
     for (float &v : c) {
         v = std::max(v, 0.0f) * map.gain;
@@ -1177,21 +1193,11 @@ void toSdrFromLight(float l[3], const ToneMap &map)
             for (float &v : c)
                 v = roll(v);
         } else {
-            // Luminance rolls off and every channel follows it; what still
-            // passes white goes toward the color's own luminance.
-            const float y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-            if (y > knee) {
-                const float s = roll(y) / y;
-                for (float &v : c)
-                    v *= s;
-            }
-            const float y2 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-            const float m = std::max({c[0], c[1], c[2]});
-            if (m > 1 && y2 < 1) {
-                const float t = (1 - y2) / (m - y2);
-                for (float &v : c)
-                    v = y2 + (v - y2) * t;
-            }
+            // Roll luminance and fit the peak with a common scale.
+            const float y = .2126f*c[0] + .7152f*c[1] + .0722f*c[2];
+            const float peak = std::max({c[0], c[1], c[2], 1.f});
+            const float scale = std::min(1.f/peak, y > knee ? roll(y)/y : 1.f);
+            for (float &v : c) v *= scale;
         }
     } // Clip: whatever passes white is cut there.
     if (map.highlightSat < 1 && map.method != ToneMap::Clip) {
@@ -1210,6 +1216,7 @@ void toSdrFromLight(float l[3], const ToneMap &map)
 
 int workingTransfer(const QString &space)
 {
+    if (space == QLatin1String("acescct")) return colorpipe::AcesCct;
     return space == QLatin1String("rec2100pq") ? int(VideoFrame::Pq) : space == QLatin1String("rec2100hlg") ? int(VideoFrame::Hlg) : 0;
 }
 
@@ -1230,6 +1237,19 @@ float sceneToHlg(float l)
 
 void encodeHdr(float rgb[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct) {
+        // Rec. 2020 display light to AP1, with diffuse white at scene 1.
+        const float r = rgb[0], g = rgb[1], b = rgb[2];
+        rgb[0] = .974903f*r + .019578f*g + .005519f*b;
+        rgb[1] = .002170f*r + .995587f*g + .002243f*b;
+        rgb[2] = .004781f*r + .024553f*g + .970666f*b;
+        const float white = std::clamp(colorpipe::options().hdrWhite.load(), 50.f, 1000.f);
+        for (int i = 0; i < 3; ++i) {
+            const float x = rgb[i] / white;
+            rgb[i] = x <= .0078125f ? 10.54023774f*x + .072905534f : (std::log2(x) + 9.72f) / 17.52f;
+        }
+        return;
+    }
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
             rgb[i] = nitsToPq(rgb[i]);
@@ -1246,6 +1266,17 @@ void encodeHdr(float rgb[3], int transfer)
 
 void decodeHdr(float rgb[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct) {
+        const float white = std::clamp(colorpipe::options().hdrWhite.load(), 50.f, 1000.f);
+        auto light = [white](float x) {
+            return white * (x <= .15525114f ? (x - .072905534f) / 10.54023774f : std::exp2(x*17.52f - 9.72f));
+        };
+        const float r = light(rgb[0]), g = light(rgb[1]), b = light(rgb[2]);
+        rgb[0] = 1.025816f*r - .020030f*g - .005786f*b;
+        rgb[1] = -.002225f*r + 1.004534f*g - .002309f*b;
+        rgb[2] = -.004997f*r - .025311f*g + 1.030308f*b;
+        return;
+    }
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
             rgb[i] = pqToNits(rgb[i]);
@@ -1272,6 +1303,16 @@ void sdrToHdr(float rgb[3], int transfer, float white)
 
 void sdrImageToHdr(uchar *data, qsizetype pixels, int transfer, float white)
 {
+    if (transfer == colorpipe::AcesCct) {
+        auto *p = reinterpret_cast<quint16 *>(data);
+        for (qsizetype i = 0; i < pixels; ++i, p += 4) {
+            float rgb[3] = {p[0]/65535.f, p[1]/65535.f, p[2]/65535.f};
+            sdrToHdr(rgb, transfer, white);
+            for (int k = 0; k < 3; ++k)
+                p[k] = quint16(std::clamp(rgb[k], 0.f, 1.f)*65535.f + .5f);
+        }
+        return;
+    }
     // A table per channel to linear light; the primaries mix; then a fine
     // table from linear (0..1 of white) to the signal, interpolated. Made
     // once per transfer and white, shared by the threads.
@@ -1361,32 +1402,83 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
         target = target.scaled(maxSize, Qt::KeepAspectRatio);
     target = target.expandedTo(QSize(2, 2));
     const QSize scaled = (rotation == 90 || rotation == 270) ? target.transposed() : target;
-    const AVPixelFormat source = format == RGBA ? AV_PIX_FMT_RGBA : format == NV12 ? AV_PIX_FMT_NV12
+    const AVPixelFormat source = format == RGBA64 ? AV_PIX_FMT_RGBA64LE : format == RGBA ? AV_PIX_FMT_RGBA : format == NV12 ? AV_PIX_FMT_NV12
                                : format == P010 ? AV_PIX_FMT_P010LE
                                : format == YUV420P16 ? (bits == 12 ? AV_PIX_FMT_YUV420P12LE : AV_PIX_FMT_YUV420P10LE)
                                : AV_PIX_FMT_YUV420P;
     // HDR goes through 16-bit R'G'B' so tone mapping starts from the full
     // precision, then down to 8 bits after it.
-    const bool toneMap = !signal && transfer != Sdr && format != RGBA;
-    const bool deepOut = toneMap || signal;
+    const bool toneMap = !signal && transfer != Sdr && format != RGBA && format != RGBA64;
+    // An 8-bit source's signal goes out at 8 bits and is widened after:
+    // nothing to keep below that, and swscale's 8-bit 4:2:0 to RGBA64 is
+    // wrong on Apple Silicon (bright green came out near black).
+    const bool narrow = format == RGBA || format == YUV420P || format == NV12;
+    const bool deepOut = toneMap || (signal && !narrow);
     // One scaler per thread, reused while the sizes and formats stay
     // (making one builds its filter tables, about a millisecond, per frame).
     struct SwsFree { void operator()(SwsContext *c) const { sws_freeContext(c); } };
     thread_local std::unique_ptr<SwsContext, SwsFree> cached;
+    const bool yuv = format != RGBA && format != RGBA64;
+    // Deep Y'CbCr to 16-bit R'G'B': swscale only scales (to 16-bit 4:4:4)
+    // and the matrix is done here. Its own Y'CbCr to RGBA64 is wrong on
+    // Apple Silicon (bright green came out near black, 8 and 10-bit alike).
+    const bool ownMatrix = deepOut && yuv;
     SwsContext *sws = sws_getCachedContext(cached.release(), width, height, source, scaled.width(), scaled.height(),
-                                           deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+                                           ownMatrix ? AV_PIX_FMT_YUV444P16LE : deepOut ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA,
+                                           SWS_BILINEAR, nullptr, nullptr, nullptr);
     cached.reset(sws);
     if (!sws)
         return {};
-    if (format != RGBA) {
+    if (yuv && !ownMatrix) {
         const int *coefficients = sws_getCoefficients(colorspace == 601 ? SWS_CS_ITU601 : colorspace == 2020 ? SWS_CS_BT2020 : SWS_CS_ITU709);
         sws_setColorspaceDetails(sws, coefficients, fullRange ? 1 : 0, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }
     QImage image(scaled, deepOut ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
-    uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
-    int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
-    if (image.isNull() || sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+    if (image.isNull())
         return {};
+    if (ownMatrix) {
+        const int w = scaled.width(), h = scaled.height();
+        std::vector<quint16> yuvPlanes(size_t(w) * h * 3);
+        uint8_t *planes[4] = {reinterpret_cast<uint8_t *>(yuvPlanes.data()), reinterpret_cast<uint8_t *>(yuvPlanes.data() + size_t(w) * h),
+                              reinterpret_cast<uint8_t *>(yuvPlanes.data() + size_t(w) * h * 2), nullptr};
+        int strides[4] = {w * 2, w * 2, w * 2, 0};
+        if (sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+            return {};
+        // Kr, Kb of the file's matrix; code values at 16 bits (swscale
+        // widens 8, 10 and 12-bit samples to it), limited range unless full.
+        // Fixed point at 2^13 (sums stay under 2^31): a 4K frame's matrix in
+        // 11 ms on one core, where floats with rounding took 43 to 91.
+        const double kr = colorspace == 601 ? 0.299 : colorspace == 2020 ? 0.2627 : 0.2126;
+        const double kb = colorspace == 601 ? 0.114 : colorspace == 2020 ? 0.0593 : 0.0722;
+        const double kg = 1 - kr - kb;
+        const double unit = 8192, ky = 65535.0 / (fullRange ? 65535 : 60160 - 4096) * unit, kc = 65535.0 / (fullRange ? 65535 : 61440 - 4096) * unit;
+        const int yBlack = fullRange ? 0 : 4096, cy = int(std::lround(ky));
+        const int crR = int(std::lround(2 * (1 - kr) * kc)), cbB = int(std::lround(2 * (1 - kb) * kc));
+        const int cbG = int(std::lround(-2 * (1 - kb) * kb / kg * kc)), crG = int(std::lround(-2 * (1 - kr) * kr / kg * kc));
+        uchar *const base = image.bits();
+        const qsizetype stride = image.bytesPerLine();
+        const quint16 *const ys = yuvPlanes.data(), *const cbs = ys + size_t(w) * h, *const crs = cbs + size_t(w) * h;
+        parallelFor(h, qint64(w) * h, [&](int from, int to) {
+            const auto code = [](int v) { return quint16(v < 0 ? 0 : v > 65535 ? 65535 : v); };
+            for (int y = from; y < to; ++y) {
+                const size_t row = size_t(y) * w;
+                quint16 *out = reinterpret_cast<quint16 *>(base + y * stride);
+                for (int x = 0; x < w; ++x, out += 4) {
+                    const int l = cy * (ys[row + x] - yBlack) + 4096; // + half a step, rounding
+                    const int cb = cbs[row + x] - 32768, cr = crs[row + x] - 32768;
+                    out[0] = code((l + crR * cr) >> 13);
+                    out[1] = code((l + cbG * cb + crG * cr) >> 13);
+                    out[2] = code((l + cbB * cb) >> 13);
+                    out[3] = 65535;
+                }
+            }
+        });
+    } else {
+        uint8_t *planes[4] = {image.bits(), nullptr, nullptr, nullptr};
+        int strides[4] = {int(image.bytesPerLine()), 0, 0, 0};
+        if (sws_scale(sws, frame->data, frame->linesize, 0, height, planes, strides) <= 0)
+            return {};
+    }
     if (toneMap) {
         // Rows side by side: several pow/exp per pixel made a 4K frame
         // tens of milliseconds on one core.
@@ -1410,6 +1502,8 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
         });
         image = sdr;
     }
+    if (signal && !deepOut)
+        image = image.convertToFormat(QImage::Format_RGBA64);
     if (rotation)
         image = image.transformed(QTransform().rotate(rotation));
     return image;

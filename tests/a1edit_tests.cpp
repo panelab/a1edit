@@ -47,6 +47,7 @@
 #include "audiofx.h"
 #include "audiorack.h"
 #include "vst3host.h"
+#include "vst3processor.h"
 #include "audioprocess.h"
 #include "audiopresets.h"
 #include <array>
@@ -1035,6 +1036,52 @@ private slots:
         QVERIFY(!state.move(state.withLinked({a[0]}), 10, 0));
         QVERIFY(state.split({a[0]}, 10).isEmpty());
         QVERIFY(!state.remove({a[0]}, false));
+    }
+
+    void linkedComponentGaps()
+    {
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        const auto ids = st.place(fakeMedia("/gap.mp4", 4, true, true), 0, -1, 10, 0, 2, false);
+        QCOMPARE(ids.size(), 2);
+        Clip *part = st.find(ids.last());
+        part->start += 10;
+        part->duration -= 20;
+        const qint64 end = part->end();
+        QVERIFY(st.trim(ids.first(), true, 6, false));
+        QCOMPARE(st.find(ids.last())->start, 20);
+        QCOMPARE(st.find(ids.last())->in, 0);
+        QVERIFY(st.trim(ids.first(), true, 7, false));
+        QCOMPARE(st.find(ids.last())->start, 23);
+        QCOMPARE(st.find(ids.last())->in, 3);
+        QVERIFY(st.trim(ids.first(), false, -8, false));
+        QCOMPARE(st.find(ids.last())->end(), end);
+        QVERIFY(st.trim(ids.first(), false, -5, false));
+        QCOMPARE(st.find(ids.last())->end(), end - 3);
+    }
+
+    void linkedSourceEdit()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        Player program, source;
+        Session session(&pool, &tl, &program, &source);
+        const auto media = fakeMedia("/tmp/linked.mp4", 4, true, true);
+        pool.addProbed(media, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        st.adoptFormat(media);
+        const auto ids = st.place(media, 0, -1, 0, 0, 2, false);
+        QCOMPARE(ids.size(), 2);
+        tl.reset(st);
+        QVERIFY(session.openLinkedSource(ids.first()));
+        QCOMPARE(session.linkedSources().size(), 2);
+        session.setSourceRangeFrames(4, 24);
+        QVERIFY(session.trimLinkedSource());
+        for (int id : ids) {
+            QCOMPARE(tl.state().find(id)->start, 4);
+            QCOMPARE(tl.state().find(id)->end(), 24);
+        }
+        tl.undo();
+        QCOMPARE(tl.state().find(ids.last())->start, 0);
     }
 
     void trimRespectsSourceAndNeighbors()
@@ -15753,6 +15800,120 @@ private slots:
         clip->effect("motion")->params["scale"] = Param{percent, {}};
     }
 
+    // A 16-bit export keeps a 16-bit gradient's 1,920 steps, on the CPU and
+    // on the GPU, plain and through a Lumetri grade. A grade sent the CPU's
+    // layer through the 8-bit compositor (248 steps left), its 3D table was
+    // 8 bits a channel (about 300 through Apple's texture filter), and half
+    // floats on the GPU kept about 1,700.
+    void deepGpuExportLevels()
+    {
+        const QString ramp = m_media.filePath("ramp16.png");
+        {
+            QImage image(1920, 1080, QImage::Format_RGBA64);
+            for (int y = 0; y < image.height(); ++y) {
+                auto *line = reinterpret_cast<QRgba64 *>(image.scanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    const quint16 v = quint16(std::lround(x * 65535.0 / (image.width() - 1)));
+                    line[x] = QRgba64::fromRgba64(v, v, v, 65535);
+                }
+            }
+            QVERIFY(image.save(ramp));
+        }
+        const MediaInfo info = MediaInfo::probe(ramp);
+        auto levels = [&](bool graded, bool gpu, QString *renderer) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = 1920;
+            state.height = 1080;
+            const int id = state.place(info, -1, -1, 0, 0, 3, false).first();
+            if (graded) {
+                state.addEffect(id, "lumetri");
+                state.find(id)->effect("lumetri")->params["fadedFilm"] = Param{10, {}};
+            }
+            qputenv("A1EDIT_GPU", gpu ? "on" : "off");
+            auto restore = qScopeGuard([] { qunsetenv("A1EDIT_GPU"); });
+            const QString name = QString("deep-%1-%2.png").arg(graded).arg(gpu);
+            const QString out = m_media.filePath(name);
+            QString error;
+            if (!Exporter::run(single(state), 0, 1, out, "png", [](double) { return true; }, &error, gpu, {}, renderer,
+                               Exporter::Settings::fromMap({{"maxDepth", true}}))) {
+                qWarning("%s", qPrintable(error));
+                return -1;
+            }
+            const QString base = QFileInfo(name).completeBaseName();
+            const QImage file(QDir(m_media.filePath(base)).filePath(base + "_00001.png"));
+            if (file.isNull() || file.depth() <= 32)
+                return -2;
+            const QImage image = file.convertToFormat(QImage::Format_RGBA64);
+            QSet<quint16> seen;
+            const auto *line = reinterpret_cast<const QRgba64 *>(image.constScanLine(540));
+            for (int x = 0; x < image.width(); ++x)
+                seen.insert(line[x].green());
+            return int(seen.size());
+        };
+        int cpu[2], gpu[2];
+        QString renderer;
+        for (bool graded : {false, true}) {
+            cpu[graded] = levels(graded, false, nullptr);
+            gpu[graded] = levels(graded, true, &renderer);
+            qInfo("%s: CPU %d levels, %s %d", graded ? "graded" : "plain", cpu[graded], qPrintable(renderer), gpu[graded]);
+        }
+        for (bool graded : {false, true}) {
+            QVERIFY2(cpu[graded] > 1800, qPrintable(QString::number(cpu[graded])));
+            if (renderer == "GPU")
+                QVERIFY2(gpu[graded] > cpu[graded] * 9 / 10, qPrintable(QString("%1 of %2").arg(gpu[graded]).arg(cpu[graded])));
+        }
+    }
+
+    void deepSdrVideoMatchesFlatten()
+    {
+        // 16-bit exports of an SDR sequence composite video in 16 bits
+        // (flattenHdr, VideoFrame::toSignal); the picture must be the one
+        // the 8-bit path draws, for 8- and 10-bit sources.
+        if (QStandardPaths::findExecutable("ffmpeg").isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QSize size(320, 180);
+        const QList<std::pair<QString, QStringList>> sources{
+            {"sdr8.mkv", {"-pix_fmt", "yuv420p", "-c:v", "ffv1"}},
+            {"sdr10.mkv", {"-pix_fmt", "yuv420p10le", "-c:v", "ffv1"}},
+        };
+        for (const auto &[name, codec] : sources) {
+            const QString path = m_media.filePath(name);
+            QVERIFY(ffmpeg(QStringList{"-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=0.1"} + codec + QStringList{path}));
+            VideoDecoder decoder(path, false);
+            const auto frame = decoder.frame(0);
+            QVERIFY2(frame, qPrintable(name));
+            FrameLayers layers;
+            layers.width = size.width();
+            layers.height = size.height();
+            Layer video;
+            video.kind = Layer::Frame;
+            video.frame = frame;
+            video.size = QSizeF(size);
+            video.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+            layers.layers.append(video);
+            const QImage flat = Compositor::flatten(layers, size).convertToFormat(QImage::Format_RGBA8888);
+            const QImage deep = Compositor::flattenHdr(layers, size).convertToFormat(QImage::Format_RGBA8888);
+            QCOMPARE(deep.size(), flat.size());
+            double error = 0;
+            for (int y = 0; y < size.height(); ++y) {
+                const uchar *a = flat.constScanLine(y), *b = deep.constScanLine(y);
+                for (int x = 0; x < size.width() * 4; ++x)
+                    error += std::abs(a[x] - b[x]);
+            }
+            error /= double(size.width()) * size.height() * 4;
+            const QPoint mid(size.width() / 3, size.height() / 2);
+            const QRgba64 signal = frame->toSignal(size).pixelColor(mid).rgba64();
+            // The 8-bit path's swscale tables run about 1% under BT.601 and
+            // take chroma nearest; the 16-bit one is BT.601 with bilinear
+            // chroma: 0 apart for 8-bit sources, 2.3 for 10-bit. A broken
+            // conversion (Apple Silicon's swscale to RGBA64) was 40.
+            QVERIFY2(error < 3, qPrintable(QString("%1: mean error %2; at %3,%4 flatten %5 flattenHdr %6 toSignal %7 %8 %9 %10 (format %11)")
+                                               .arg(name).arg(error).arg(mid.x()).arg(mid.y())
+                                               .arg(flat.pixelColor(mid).name(QColor::HexArgb), deep.pixelColor(mid).name(QColor::HexArgb))
+                                               .arg(signal.red()).arg(signal.green()).arg(signal.blue()).arg(signal.alpha()).arg(int(frame->format))));
+        }
+    }
+
     void hdrSignalMath()
     {
         // A1 HDR timelines: SDR white lands on HDR Graphics White (203 nits:
@@ -21846,6 +22007,12 @@ private slots:
         compositor.mixAudio(single(state), 4800, 4800, two.data(), nullptr, 2);
         QVERIFY(std::abs(energy(two, 2, 0) / energy(six, 6, 2) - 0.5) < 0.05);
 
+        // Direct output assignment moves the center to the rear right.
+        TimelineState routed = state;
+        QVERIFY(routed.setTrackFlag(clip->track, "routes", QVariantList{0, 1, 5, 3, 4, -1}));
+        compositor.mixAudio(single(routed), 4800, 4800, six.data(), nullptr, 6);
+        QVERIFY(energy(six, 6, 5) > 10 && energy(six, 6, 2) < 1e-3);
+
         // A stereo clip on a standard track: the surround panner moves it.
         TimelineState pan = TimelineState::makeDefault();
         pan.settings.audioMix = "5.1";
@@ -21983,6 +22150,108 @@ private slots:
             node->processWide(e, 0, bus.data(), frames, 6, rate);
             QVERIFY(energy(bus, 6, 5) > 1e-3 && energy(bus, 6, 0) > 1e-4 && energy(bus, 6, 3) == 0);
         }
+    }
+
+    void wideColorPipeline()
+    {
+        const auto settings = SequenceSettings::fromMap({{"workingColorSpace", "acescct"}, {"inverseGraphics", true}});
+        QCOMPARE(settings.outputColorSpace(), QString("rec709"));
+        QVERIFY(SequenceSettings::fromJson(settings.toJson()).inverseGraphics);
+        const int aces = hdr::workingTransfer(settings.workingColorSpace);
+        QCOMPARE(aces, int(colorpipe::AcesCct));
+        float light[3] = {500, 203, 12};
+        hdr::encodeHdr(light, aces);
+        hdr::decodeHdr(light, aces);
+        QVERIFY(std::abs(light[0]-500) < .01 && std::abs(light[1]-203) < .01 && std::abs(light[2]-12) < .01);
+        QImage title(2, 2, QImage::Format_RGBA8888);
+        title.fill(Qt::white);
+        hdr::ToneMap map;
+        for (int w : {int(VideoFrame::Pq), int(VideoFrame::Hlg), aces}) {
+            map.inverseGraphics = false;
+            const auto plain = hdrsoft::sdrToWorking(title, w, true, map);
+            map.inverseGraphics = true;
+            const auto restored = hdrsoft::sdrToWorking(title, w, true, map);
+            QVERIFY(restored.pixelColor(0, 0).redF() > plain.pixelColor(0, 0).redF());
+            QVERIFY(hdrsoft::toOutput(restored, w, 0, map).pixelColor(0, 0).red() >= 253);
+            auto lut = std::make_shared<ColorLut>();
+            lut->size = 2;
+            lut->image = ColorLut::make(2);
+            lut->image.fill(Qt::red);
+            ColorParams grade;
+            grade.lut = lut;
+            QImage graded = plain;
+            hdrsoft::grade(graded, grade, w);
+            const auto patch = hdrsoft::toOutput(graded, w, 0, map).pixelColor(0, 0);
+            QVERIFY2(patch.red() > 230 && patch.green() < 20 && patch.blue() < 20, qPrintable(patch.name()));
+        }
+    }
+
+    void pngSixteenBitInput()
+    {
+        QImage image(512, 8, QImage::Format_RGBA64);
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixelColor(x, y, QColor::fromRgba64(20000+x, 30000+x, 40000+x, 50000+x));
+        const QString path = m_media.filePath("fine-ramp.png");
+        QVERIFY(image.save(path));
+        VideoDecoder decoder(path, false);
+        const auto frame = decoder.frame(0);
+        QVERIFY(frame);
+        QCOMPARE(frame->format, VideoFrame::RGBA64);
+        QCOMPARE(frame->bits, 16);
+        const auto signal = frame->toSignal({});
+        for (int x = 0; x < 512; ++x) {
+            QCOMPARE(signal.pixelColor(x, 0).rgba64().red(), quint16(20000+x));
+            QCOMPARE(signal.pixelColor(x, 0).rgba64().alpha(), quint16(50000+x));
+        }
+    }
+
+    void wideGamutOutput()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        auto &s = state.settings;
+        s = SequenceSettings::fromMap({{"workingColorSpace", "rec2100pq"}, {"toneMappedOutput", true},
+                                       {"autoToneMap", false}, {"toneMapMethod", "channel"}, {"outputToneMapMethod", "hue"}});
+        s = SequenceSettings::fromJson(s.toJson());
+        QCOMPARE(s.outputColorSpace(), QString("rec709"));
+        QCOMPARE(s.toneMapMethod, QString("channel"));
+        Compositor compositor(RenderOptions{false});
+        const auto frame = compositor.layers(state, 0, 1.0);
+        QCOMPARE(frame.working, int(VideoFrame::Pq));
+        QCOMPARE(frame.toneMap.method, int(hdr::ToneMap::HuePreserve));
+        RenderOptions options{false};
+        options.toneMap = hdr::ToneMap{hdr::ToneMap::Filmic};
+        QCOMPARE(Compositor(options).layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::Filmic));
+        s = SequenceSettings::fromMap({{"outputToneMapMethod", "inherit"}, {"toneMappedOutput", false}}, s);
+        QCOMPARE(s.outputColorSpace(), QString("rec2100pq"));
+        QCOMPARE(compositor.layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::Clip));
+        s.autoToneMap = true;
+        QCOMPARE(compositor.layers(state, 0, 1.0).toneMap.method, int(hdr::ToneMap::ByChannel));
+    }
+
+    void outputGamutCompression()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        state.settings.workingColorSpace = "rec2100pq";
+        RenderOptions options{false};
+        options.toneMap = hdr::ToneMap{}; // Export overrides the curve.
+        Compositor compositor(options);
+        const auto plain = compositor.layers(state, 0, 1.0);
+        QVERIFY(!plain.toneMap.gamutCompress);
+        state.settings = SequenceSettings::fromMap({{"outputGamutCompression", true}}, state.settings);
+        state.settings = SequenceSettings::fromJson(state.settings.toJson());
+        QVERIFY(state.settings.toMap().value("outputGamutCompression").toBool());
+        const auto compressed = compositor.layers(state, 0, 1.0);
+        QVERIFY(compressed.toneMap.gamutCompress);
+        QImage green(1, 1, QImage::Format_RGBA64);
+        green.fill(QColor::fromRgbF(0.3, 0.58, 0.3));
+        const auto sdr = [&](const FrameLayers &frame) {
+            return hdrsoft::toOutput(green, frame.working, 0, frame.toneMap).pixelColor(0, 0);
+        };
+        QVERIFY(sdr(compressed).red() > sdr(plain).red() + 10);
+        QCOMPARE(hdrsoft::toOutput(green, compressed.working, compressed.working, compressed.toneMap), green);
+        state.settings.workingColorSpace = "rec709";
+        QVERIFY(!compositor.layers(state, 0, 1.0).toneMap.gamutCompress);
     }
 
     void sequenceClipColorSettings()
@@ -32618,12 +32887,16 @@ private slots:
         // arrow, and each one differs from the others.
         TrimCursors cursors;
         QHash<QString, QImage> drawn;
-        for (const QString kind : {"trim", "ripple", "roll", "slip", "slide"}) {
+        for (const QString kind : {"trim", "ripple", "roll", "slip", "slide", "move"}) {
             QQuickItem item;
             cursors.apply(&item, kind, false);
             QCOMPARE(item.cursor().shape(), Qt::BitmapCursor);
             const QPixmap pixmap = item.cursor().pixmap();
             QVERIFY(!pixmap.isNull());
+            QVERIFY(pixmap.devicePixelRatio() >= qGuiApp->devicePixelRatio());
+#ifdef Q_OS_MACOS
+            QVERIFY(pixmap.width() >= 64);
+#endif
             // HiDPI: drawn at the screen's ratio, 32 logical pixels across.
             QCOMPARE(pixmap.deviceIndependentSize().toSize(), QSize(32, 32));
             // Trim and ripple point with their bracket's bar (a tail edge's
@@ -34886,6 +35159,29 @@ private slots:
 
     // The VST3 scan lists effects, leaves out instruments, records a broken
     // bundle without stopping, and spots a plug-in missing here (#108).
+    void vst3NativeProcessing()
+    {
+        vst3::Plugin plugin;
+        plugin.binary = QString::fromUtf8(VST3_FIXTURE_PATH);
+        plugin.cid = "0123456789ABCDEF0123456789ABCDEF";
+        vst3::Processor processor(plugin);
+        std::vector<float> in(2050 * 2), out(in.size());
+        for (int i = 0; i < 2050; ++i) {
+            in[2 * i] = 0.25f;
+            in[2 * i + 1] = -0.75f;
+        }
+        for (int rate : {48000, 44100}) {
+            QVERIFY(processor.render(in.data(), out.data(), 2050, rate));
+            QCOMPARE(processor.latency(), 17);
+            QCOMPARE(out[0], -0.375f);
+            QCOMPARE(out.back(), 0.125f);
+            processor.reset();
+        }
+        plugin.cid = QString(32, '0');
+        vst3::Processor wrong(plugin);
+        QVERIFY(!wrong.render(in.data(), out.data(), 1, 48000));
+    }
+
     void vst3ScanFindsEffectsAndSkipsBroken()
     {
         QTemporaryDir dir;

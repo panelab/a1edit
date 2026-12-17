@@ -2347,11 +2347,13 @@ ApplicationWindow {
         const c = timeline.clip(id)
         if (!c || !c.path)
             return
-        session.loadSource(c.path)
+        const linked = session.openLinkedSource(id)
+        if (!linked) session.loadSource(c.path)
         if (c.kind === "media" && c.sourceUs >= 0) {
             const span = Math.max(1, Math.round(c.length * (c.speed || 1)))
             const first = Math.round(c.inPoint)
-            session.setSourceRangeFrames(first, first + span)
+            if (!linked)
+                session.setSourceRangeFrames(first, first + span)
             const into = program.position >= c.start && program.position < c.start + c.length ? Math.round((program.position - c.start) * (c.speed || 1)) : 0
             source.seek(first + into)
         }

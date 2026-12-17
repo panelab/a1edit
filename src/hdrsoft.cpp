@@ -83,6 +83,11 @@ float lookup(const std::vector<float> &table, float x)
 // Code values (0..65535) to light in nits, Rec. 2020.
 void decode(const quint16 in[3], float out[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct) {
+        for (int i = 0; i < 3; ++i) out[i] = in[i] / 65535.f;
+        hdr::decodeHdr(out, transfer);
+        return;
+    }
     const Tables &t = tables();
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
@@ -101,6 +106,8 @@ void decode(const quint16 in[3], float out[3], int transfer)
 // Light in nits to code values 0..1.
 void encode(float rgb[3], int transfer)
 {
+    if (transfer == colorpipe::AcesCct)
+        return hdr::encodeHdr(rgb, transfer);
     const Tables &t = tables();
     if (transfer == VideoFrame::Pq) {
         for (int i = 0; i < 3; ++i)
@@ -174,7 +181,7 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
         // The sequence's own transfer: nothing to do.
     } else if (transfer == VideoFrame::Sdr) {
         hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, graphicsWhite());
-    } else if (transfer == VideoFrame::Pq || transfer == VideoFrame::Hlg) {
+    } else if (transfer == VideoFrame::Pq || transfer == VideoFrame::Hlg || transfer == colorpipe::AcesCct) {
         eachPixel(image, [&](quint16 *p, int, int) {
             float l[3];
             decode(p, l, transfer);
@@ -195,32 +202,76 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
             p[2] = code(c[2]);
         });
     }
-    return premultiplied(std::move(image), frame.format != VideoFrame::RGBA);
+    return premultiplied(std::move(image), frame.format != VideoFrame::RGBA && frame.format != VideoFrame::RGBA64);
 }
 
-QImage sdrToWorking(const QImage &sdr, int working, bool keep)
+// Invert the output shoulder before lifting SDR artwork. Use the same
+// Rec. 709 to Rec. 2020 transform as media, without clipping the extra light.
+static void liftGraphic(float c[3], int working, const hdr::ToneMap &map)
+{
+    const float white = graphicsWhite();
+    if (!map.inverseGraphics || map.method == hdr::ToneMap::Clip)
+        return hdr::sdrToHdr(c, working, white);
+    for (int i = 0; i < 3; ++i) c[i] = std::pow(c[i], 2.4f);
+    const float knee = std::clamp(map.knee, .3f, .98f);
+    const float peak = std::max(1.01f, (kPeak / white - knee) / (1 - knee));
+    auto inverse = [&](float y) {
+        if (map.method == hdr::ToneMap::Filmic) {
+            const float a = 2.51f - 2.43f*y, b = .03f - .59f*y;
+            return (std::sqrt(b*b + .56f*a*y) - b) / (1.2f*a);
+        }
+        if (y <= knee) return y;
+        const float t = (y - knee) / (1 - knee);
+        return knee + (1 - knee)*2*t / (1 - t + std::sqrt((1-t)*(1-t) + 4*t/(peak*peak)));
+    };
+    if (map.method == hdr::ToneMap::ByChannel || map.method == hdr::ToneMap::Filmic) {
+        for (int i = 0; i < 3; ++i) c[i] = inverse(c[i]);
+    } else {
+        const float m = map.method == hdr::ToneMap::HuePreserve ? .2126f*c[0]+.7152f*c[1]+.0722f*c[2] : std::max({c[0],c[1],c[2]});
+        if (m > knee) {
+            const float scale = inverse(m) / m;
+            for (int i = 0; i < 3; ++i) c[i] *= scale;
+        }
+    }
+    const float r = c[0]*white, g = c[1]*white, b = c[2]*white;
+    c[0] = .6274f*r + .3293f*g + .0433f*b;
+    c[1] = .0691f*r + .9195f*g + .0114f*b;
+    c[2] = .0164f*r + .0880f*g + .8956f*b;
+    hdr::encodeHdr(c, working);
+}
+
+QImage sdrToWorking(const QImage &sdr, int working, bool keep, const hdr::ToneMap &map)
 {
     // Titles, captions and graphics are the same cached QImage frame after
     // frame: the lifted copy is kept (per thread, the last few, by cache
     // key, working space and graphics white) instead of converting the
     // whole picture to 16 bits and lifting it every frame.
-    struct Entry { qint64 key; int working; float white; QImage lifted; };
+    struct Entry { qint64 key; int working; float white; hdr::ToneMap map; QImage lifted; };
     thread_local QList<Entry> recent;
     const float white = graphicsWhite();
     const qint64 key = sdr.cacheKey();
     for (qsizetype i = 0; keep && i < recent.size(); ++i)
-        if (recent[i].key == key && recent[i].working == working && recent[i].white == white) {
+        if (recent[i].key == key && recent[i].working == working && recent[i].white == white && recent[i].map == map) {
             if (i > 0)
                 recent.move(i, 0);
             return recent.first().lifted;
         }
     QImage image = sdr.convertToFormat(QImage::Format_RGBA64);
-    hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, white);
+    if (map.inverseGraphics) {
+        eachPixel(image, [&](quint16 *p, int, int) {
+            if (!p[3]) return;
+            float rgb[3] = {p[0]/65535.f, p[1]/65535.f, p[2]/65535.f};
+            liftGraphic(rgb, working, map);
+            for (int k = 0; k < 3; ++k) p[k] = code(rgb[k]);
+        });
+    } else {
+        hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, white);
+    }
     QImage lifted = premultiplied(std::move(image));
     if (!keep)
         return lifted;
     // Up to 64 MB a thread (four 1080p pictures at 16 bits).
-    recent.prepend({key, working, white, lifted});
+    recent.prepend({key, working, white, map, lifted});
     qint64 bytes = 0;
     for (qsizetype i = 0; i < recent.size(); ++i) {
         bytes += recent[i].lifted.sizeInBytes();
@@ -232,10 +283,10 @@ QImage sdrToWorking(const QImage &sdr, int working, bool keep)
     return lifted;
 }
 
-QColor colorToWorking(const QColor &sdr, int working)
+QColor colorToWorking(const QColor &sdr, int working, const hdr::ToneMap &map)
 {
     float c[3] = {float(sdr.redF()), float(sdr.greenF()), float(sdr.blueF())};
-    hdr::sdrToHdr(c, working, graphicsWhite());
+    liftGraphic(c, working, map);
     return QColor::fromRgba64(code(c[0]), code(c[1]), code(c[2]), sdr.rgba64().alpha());
 }
 
@@ -267,9 +318,37 @@ void grade(QImage &image, const ColorParams &c, int working)
             base[i] = lookup(t.gammaDown, std::min(v, 1.0f));
             above[i] = std::max(v - 1.0f, 0.0f);
         }
+        if (working == colorpipe::AcesCct) {
+            // Run the controls in AP1. Keep the highlight split and look
+            // conversion in the common linear Rec. 2020 domain.
+            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
+            base[0] = lookup(t.gammaDown, .974903f*r + .019578f*g + .005519f*b);
+            base[1] = lookup(t.gammaDown, .002170f*r + .995587f*g + .002243f*b);
+            base[2] = lookup(t.gammaDown, .004781f*r + .024553f*g + .970666f*b);
+        }
         gradeColor(base[0], base[1], base[2], c);
-        if (c.lut)
-            c.lut->apply(base[0], base[1], base[2]);
+        if (working == colorpipe::AcesCct) {
+            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
+            base[0] = lookup(t.gammaDown, 1.025816f*r - .020030f*g - .005786f*b);
+            base[1] = lookup(t.gammaDown, -.002225f*r + 1.004534f*g - .002309f*b);
+            base[2] = lookup(t.gammaDown, -.004997f*r - .025311f*g + 1.030308f*b);
+        }
+        if (c.lut) {
+            // Display looks expect Rec. 709. Apply only their delta, retaining
+            // wide-gamut residuals and the separate highlight component.
+            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
+            float sample[3] = {1.6605f*r-.5876f*g-.0728f*b, -.1246f*r+1.1329f*g-.0083f*b, -.0182f*r-.1006f*g+1.1187f*b};
+            float before[3];
+            for (int i = 0; i < 3; ++i) {
+                before[i] = std::clamp(sample[i], 0.f, 1.f);
+                sample[i] = lookup(t.gammaDown, before[i]);
+            }
+            c.lut->apply(sample[0], sample[1], sample[2]);
+            for (int i = 0; i < 3; ++i) sample[i] = lookup(t.gammaUp, sample[i]) - before[i];
+            base[0] = lookup(t.gammaDown, r + .6274f*sample[0]+.3293f*sample[1]+.0433f*sample[2]);
+            base[1] = lookup(t.gammaDown, g + .0691f*sample[0]+.9195f*sample[1]+.0114f*sample[2]);
+            base[2] = lookup(t.gammaDown, b + .0164f*sample[0]+.0880f*sample[1]+.8956f*sample[2]);
+        }
         const float vignette = c.vignette != 0 ? colorVignette((x + 0.5f) / w, (y + 0.5f) / h, c, aspect) : 1.0f;
         for (int i = 0; i < 3; ++i) {
             float v = lookup(t.gammaUp, base[i]) + above[i] * gain;

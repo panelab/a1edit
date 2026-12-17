@@ -30,3 +30,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Steinberg VST 3 plug-in interfaces
+
+The interface headers in `src/pluginterfaces` come from
+[Steinberg vst3_pluginterfaces](https://github.com/steinbergmedia/vst3_pluginterfaces/tree/4f547e8e102b47de4a8b8aaf343c73b700786372).
+Copyright © 2026 Steinberg Media Technologies GmbH.
+See [the MIT license](src/pluginterfaces/LICENSE.txt).

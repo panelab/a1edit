@@ -526,22 +526,22 @@ Color spaces and tone mapping, the 26.0 mask redesign, AI Object Mask details, H
 - [x] 408. Scene-referred variants: Rec. 709 (Scene), Rec. 2020 (Scene), Rec. 2100 HLG (Scene), Rec. 2100 PQ (Scene) — *(A1Edit: Rec. 709 / 2020 / 2100 HLG / 2100 PQ (Scene): camera curve undone, highlights rolled off)*
 - [x] 409. sRGB as an override color space — *(A1Edit: sRGB override, display-referred)*
 - [-] 410. Camera raw color management for ProRes RAW, ARRI, Canon, RED and Sony raw — *(A1Edit: dropped: camera raw needs the vendors' SDKs (ProRes RAW, ARRIRAW, R3D, Canon and Sony raw); ffmpeg can't decode them, so there's nothing to color manage)*
-- [ ] 411. **Wide Gamut (Tone Mapped)** color setup
-- [ ] 412. Working Color Space choice: Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG, ACEScct
-- [~] 413. **Output Tone Mapping** with algorithm choice — *(A1Edit: the algorithm choice is on media tone mapping (Sequence Settings) and on export; no separate sequence Output Tone Mapping stage yet)*
+- [x] 411. **Wide Gamut (Tone Mapped)** — Rec. 2100 PQ working space and Rec. 709 default delivery
+- [x] 412. Working Color Space choice — Rec. 709, Rec. 2100 PQ, Rec. 2100 HLG and ACEScct with SDR delivery
+- [x] 413. **Output Tone Mapping** — separate output curve with media inheritance and export override
 - [x] 414. Tone mapping algorithm: Hue Preservation — *(A1Edit: Hue Preservation: luminance roll-off, then the least desaturation that fits (CPU and shader))*
 - [x] 415. Tone mapping algorithm: By Channel — *(A1Edit: By Channel: per-channel roll-off)*
 - [x] 416. Tone mapping algorithm: Max RGB — *(A1Edit: Max RGB (the existing neutral curve, renamed as Premiere names it))*
-- [ ] 417. **Apply Inverse Tone Mapping and Gamut Compression** so SDR graphics are not darkened in wide-gamut sequences
-- [ ] 418. **Output Gamut Compression**
+- [x] 417. Inverse tone mapping for SDR graphics in tone-mapped sequences, with output gamut compression
+- [x] 418. **Output Gamut Compression** for HDR sequences converted to SDR
 - [x] 419. **Graphics White Override** per sequence — *(A1Edit: Graphics White in Color Management (Sequence) and the New Sequence dialog: Same as Project, 100, 203 or 300 nits; titles and export use it)*
 - [x] 420. Color Space Aware Effects setting per sequence ("Same as Project") — *(A1Edit: Color Space Aware Effects per sequence: Same as Project, On or Off)*
 - [x] 421. List of color-space-aware effects with their awareness level — *(A1Edit: Color Management > Color Space Aware Effects lists each video effect: Lumetri partially aware (Exposure in linear light), the rest not aware, with how many clips use each)*
 - [x] 422. Save and reuse custom color setup presets — *(A1Edit: Color setup presets (color space, tone mapping, graphics white, aware effects) saved in Preferences; apply from the Color Management panel or the New Sequence dialog)*
 - [x] 423. Color setup chosen in the New Sequence dialog's Color Management tab — *(A1Edit: New Sequence and Sequence Settings have a Color Management tab: color setup, graphics white, aware effects, preset)*
 - [x] 424. Turn color management off entirely (passthrough of original values) — *(A1Edit: Project Settings > Color and Color Management > Project: Color Management Off passes every file's values through as they are (Preserve RGB on all of them: no HDR or log conversion, no tone mapping, aware effects off))*
-- [ ] 425. Look LUTs applied in a color-space-aware way
-- [ ] 426. Lumetri working in the sequence working space (Lumetri color space note)
+- [x] 425. Display Look LUTs — apply the Rec. 709 look delta in the wide-gamut grade and preserve highlights
+- [x] 426. Lumetri uses sequence primaries and displays the working color space
 - [-] 427. Premiere and After Effects shared color management settings for round trips — *(A1Edit: dropped: there's no After Effects to share settings with)*
 
 ### P4.2 Masks: tools and drawing (26.0 redesign)
@@ -1244,7 +1244,7 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [x] 936. **HEIF/HEIC** in the folder import and media browser lists (the Import dialog already lists .heic) — HEIF/HEIC in the folder import, Media Browser, Import dialog and watch folders lists (decoded where the system libav reads HEIF)
 - [x] 937. **AVIF** stills — AVIF stills (libdav1d), in every import list
 - [x] 938. **JPEG XL** stills — JPEG XL stills (libjxl), in every import list
-- [~] 939. 16-bit PNG decoded at full depth — 16-bit PNG imports and decodes, but frames reach the compositor at 8 bits a channel: VideoFrame has no 16-bit RGB format yet
+- [x] 939. 16-bit RGB and RGBA PNG decode — RGBA64 frames retain all 512 adjacent levels in the ramp test
 - [x] 940. Targa (.tga) and ICO import — Targa and ICO: single-file image2 stills decode now (the probe's queued packet is read before any seek), ICO counts as a still
 - [x] 941. DV and HDV (.dv, .m2t) streams — .dv and .m2t listed and imported (libav DV and MPEG-TS)
 - [x] 942. DVD VOB import — .vob listed and imported (MPEG-2 PS)
@@ -1271,7 +1271,7 @@ Camera raw formats, still and legacy formats, and platform or GPU work.
 - [ ] 958. DirectX HDR on Windows: HDR in the Source and Program Monitors
 - [ ] 959. Extended Dynamic Range monitoring on macOS (EDR)
 - [x] 960. HDR sequence working spaces (Rec. 2100 PQ, Rec. 2100 HLG) for sequences, not only for media — already built (72ed629): Sequence Settings and the Color Management panel set a sequence's working color space to Rec. 709, Rec. 2100 PQ or Rec. 2100 HLG, and exports follow it
-- [~] 961. Lumetri HDR White, HDR Specular and HDR Range in an HDR sequence — HDR Range on the color wheels is already built (96e1eca). HDR White and HDR Specular aren't: Lumetri bakes into an 8-bit 33³ LUT over display-encoded values, and highlights above white need a float grading path first
+- [x] 961. Lumetri HDR White, HDR Specular and HDR Range — HDR controls and highlight grading verified by hdrTimelineExport and lumetriWheelHdrRange
 
 ## P11. Projects, timeline, touch and accessibility (42)
 

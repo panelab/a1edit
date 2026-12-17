@@ -2937,6 +2937,7 @@ Item {
                     hoverEnabled: true
                     property string hover: ""
                     property real hoverTurn: 0
+                    MoveCursor {}
                     cursorShape: hover === "insert" ? Qt.CrossCursor : hover === "rotate" ? Qt.BlankCursor : hover === "move" ? Qt.SizeAllCursor
                                : hover === "h0" ? Qt.SizeHorCursor : hover === "h90" ? Qt.SizeVerCursor
                                : hover === "h45" ? Qt.SizeFDiagCursor : hover === "h135" ? Qt.SizeBDiagCursor : undefined
@@ -3286,7 +3287,7 @@ Item {
                     readonly property point at: maskOverlay.viewCenter
                     x: at.x - 6; y: at.y - 6; width: 12; height: 12; radius: 6
                     color: "transparent"; border.color: "#f5c518"; border.width: 2
-                    MouseArea { anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; acceptedButtons: Qt.NoButton; cursorShape: Qt.SizeAllCursor }
+                    MouseArea { anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; acceptedButtons: Qt.NoButton; cursorShape: Qt.SizeAllCursor; MoveCursor {} }
                 }
                 // Expansion (square) and feather (circle) handles on a line
                 // up from the mask's top, as in Premiere.
@@ -4121,6 +4122,20 @@ Item {
                     checked: session.sourcePath === modelData
                     onTriggered: session.loadSource(modelData)
                 }
+            }
+            Repeater {
+                model: monitor.isSource ? session.linkedSources : []
+                PMenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    onTriggered: session.openLinkedSource(modelData.id)
+                }
+            }
+            PMenuItem {
+                visible: monitor.isSource && session.linkedSources.length > 1
+                height: visible ? implicitHeight : 0
+                text: qsTr("Apply In and Out to Linked Clips")
+                onTriggered: session.trimLinkedSource()
             }
             PMenuItem {
                 objectName: "sourceClose"

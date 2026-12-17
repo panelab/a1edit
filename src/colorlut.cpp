@@ -44,11 +44,11 @@ void ColorLut::apply(float &r, float &g, float &b) const
     const int r0 = int(fr), g0 = int(fg), b0 = int(fb);
     const int r1 = std::min(r0 + 1, n - 1), g1 = std::min(g0 + 1, n - 1), b1 = std::min(b0 + 1, n - 1);
     const float dr = fr - r0, dg = fg - g0, db = fb - b0;
-    // The image's bytes once (constScanLine was an out-of-line call per texel).
-    const uchar *const bits = image.constBits();
-    const qsizetype stride = image.bytesPerLine();
+    // The image's samples once (constScanLine was an out-of-line call per texel).
+    const auto *const bits = reinterpret_cast<const quint16 *>(image.constBits());
+    const qsizetype stride = image.bytesPerLine() / qsizetype(sizeof(quint16));
     auto texel = [&](int ri, int gi, int bi, int channel) {
-        return bits[gi * stride + (bi * n + ri) * 4 + channel] / 255.0f;
+        return bits[gi * stride + (bi * n + ri) * 4 + channel] * (1.0f / 65535.0f);
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -76,10 +76,10 @@ void ColorLut::applyTetrahedral(float &r, float &g, float &b) const
                 fb = std::clamp(b, 0.0f, 1.0f) * scale;
     const int r0 = std::min(int(fr), n - 2), g0 = std::min(int(fg), n - 2), b0 = std::min(int(fb), n - 2);
     const float x = fr - r0, y = fg - g0, z = fb - b0;
-    const uchar *const bits = image.constBits();
-    const qsizetype stride = image.bytesPerLine();
+    const auto *const bits = reinterpret_cast<const quint16 *>(image.constBits());
+    const qsizetype stride = image.bytesPerLine() / qsizetype(sizeof(quint16));
     auto at = [&](int dr, int dg, int db, int channel) {
-        return bits[(g0 + dg) * stride + ((b0 + db) * n + r0 + dr) * 4 + channel] / 255.0f;
+        return bits[(g0 + dg) * stride + ((b0 + db) * n + r0 + dr) * 4 + channel] * (1.0f / 65535.0f);
     };
     float out[3];
     for (int c = 0; c < 3; ++c) {
@@ -590,11 +590,11 @@ std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *
                                 && domainMax[2] == 1;
     auto lut = std::make_shared<ColorLut>();
     lut->size = size;
-    lut->image = QImage(size * size, size, QImage::Format_RGBA8888);
+    lut->image = ColorLut::make(size);
     for (int bi = 0; bi < size; ++bi)
         for (int gi = 0; gi < size; ++gi)
             for (int ri = 0; ri < size; ++ri) {
-                uchar *px = lut->image.scanLine(gi) + (bi * size + ri) * 4;
+                quint16 *px = reinterpret_cast<quint16 *>(lut->image.scanLine(gi)) + (bi * size + ri) * 4;
                 // DOMAIN_MIN/MAX are the lattice's *input* range: the table
                 // here spans input 0..1, so each of its points samples the
                 // file's lattice where that input falls (outputs as written).
@@ -621,9 +621,7 @@ std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *
                         v[c] = (c00 * (1 - t[1]) + c10 * t[1]) * (1 - t[2]) + (c01 * (1 - t[1]) + c11 * t[1]) * t[2];
                     }
                 }
-                for (int c = 0; c < 3; ++c)
-                    px[c] = uchar(std::lround(std::clamp(v[c], 0.0f, 1.0f) * 255));
-                px[3] = 255;
+                ColorLut::put(px, v[0], v[1], v[2]);
             }
     cubeCache().put(key, lut);
     return lut;
@@ -1571,11 +1569,11 @@ std::shared_ptr<const ColorLut> bakeOps(const QVector<ColorOp> &ops)
 {
     auto lut = std::make_shared<ColorLut>();
     lut->size = kLutSize;
-    lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
+    lut->image = ColorLut::make(kLutSize);
     const float step = 1.0f / (kLutSize - 1);
     // The 33 green slices side by side (a keyframed grade bakes a new LUT
     // every frame, on the render thread).
-    uchar *const bits = lut->image.bits();
+    uchar *const bits = lut->image.bits(); // detached here, once, not in the threads
     const qsizetype stride = lut->image.bytesPerLine();
     parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * qMax<qsizetype>(1, ops.size()) * 8, [&](int from, int to) {
         for (int gi = from; gi < to; ++gi) {
@@ -1585,11 +1583,7 @@ std::shared_ptr<const ColorLut> bakeOps(const QVector<ColorOp> &ops)
                     float r = ri * step, g = gi * step, b = bi * step;
                     for (const ColorOp &op : ops)
                         op.apply(r, g, b);
-                    uchar *px = line + (bi * kLutSize + ri) * 4;
-                    px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
-                    px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
-                    px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
-                    px[3] = 255;
+                    ColorLut::put(reinterpret_cast<quint16 *>(line) + (bi * kLutSize + ri) * 4, r, g, b);
                 }
         }
     });
@@ -2039,10 +2033,10 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
         return cached;
     auto lut = std::make_shared<ColorLut>();
     lut->size = kLutSize;
-    lut->image = QImage(kLutSize * kLutSize, kLutSize, QImage::Format_RGBA8888);
+    lut->image = ColorLut::make(kLutSize);
     const float step = 1.0f / (kLutSize - 1);
     // Green slices side by side, as bakeOps does.
-    uchar *const bits = lut->image.bits();
+    uchar *const bits = lut->image.bits(); // detached here, once, not in the threads
     const qsizetype stride = lut->image.bytesPerLine();
     parallelFor(kLutSize, qint64(kLutSize) * kLutSize * kLutSize * 16, [&](int from, int to) {
     for (int gi = from; gi < to; ++gi) {
@@ -2058,11 +2052,7 @@ std::shared_ptr<const ColorLut> lumetri::bakeWithInput(const QString &inputPath,
                 b = std::clamp(b, 0.0f, 1.0f);
                 if (after)
                     tetra ? after->applyTetrahedral(r, g, b) : after->apply(r, g, b);
-                uchar *px = line + (bi * kLutSize + ri) * 4;
-                px[0] = uchar(std::lround(std::clamp(r, 0.0f, 1.0f) * 255));
-                px[1] = uchar(std::lround(std::clamp(g, 0.0f, 1.0f) * 255));
-                px[2] = uchar(std::lround(std::clamp(b, 0.0f, 1.0f) * 255));
-                px[3] = 255;
+                ColorLut::put(reinterpret_cast<quint16 *>(line) + (bi * kLutSize + ri) * 4, r, g, b);
             }
     }
     });

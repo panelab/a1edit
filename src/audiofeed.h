@@ -5,6 +5,7 @@
 #include "compositor.h"
 
 #include <QIODevice>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -25,6 +26,7 @@ struct AudioOutputOptions {
     int channels = 2;         // device channels; L and R go where mapped
     int mapLeft = 0;
     int mapRight = 1;
+    std::array<int, 6> extraMap{2, 3, 4, 5, 6, 7};
     bool deviceClock = false; // playhead follows the sound card, not a timer
     bool shuttlePitch = true; // Maintain pitch while shuttling
     bool monoSum = false;     // Source Monitor: multichannel summed to mono
@@ -75,7 +77,7 @@ public:
     void setLoop(qint64 from, qint64 to);
     // One chunk's worth of the seam: the mix from `at` for `count` samples,
     // wrapping at the loop. Public for tests.
-    static void loopFades(float *stereo, int count, qint64 at, qint64 from, qint64 to);
+    static void loopFades(float *stereo, int count, qint64 at, qint64 from, qint64 to, int stride = 2);
     void stop();
     float takePeak(int channel);
     // Mean square of each channel since the last call (0 when nothing played).
@@ -130,7 +132,8 @@ protected:
     qint64 writeData(const char *, qint64) override { return -1; }
 
 private:
-    qint64 available() const { return qint64(m_buffer.size() / 2) - m_read; }
+    int width() const { return qBound(2, m_options.channels, 8); }
+    qint64 available() const { return qint64(m_buffer.size() / width()) - m_read; }
     void produce();
     void resample(std::vector<float> &chunk, int mixRate);
     int m_swrIn = 0; // the rate m_swr converts from
@@ -153,9 +156,9 @@ private:
     qint64 m_next = 0;
     qint64 m_loopFrom = 0, m_loopTo = -1;
     double m_speed = 1;
-    std::vector<float> m_buffer; // stereo at the device's rate
+    std::vector<float> m_buffer; // interleaved at the device's rate
     // readData's own buffers (the device thread only), kept between calls.
-    std::vector<float> m_deviceOut, m_deviceMapped;
+    std::vector<float> m_deviceOut, m_deviceMapped, m_wide;
     qint64 m_read = 0;
     // After start(): the device may ask before the first mix is ready. It
     // gets silence, and the same span of sound is skipped once it arrives,

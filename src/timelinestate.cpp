@@ -1861,6 +1861,21 @@ bool TimelineState::trim(int id, bool head, qint64 delta, bool ripple)
     const QList<int> group = withLinked({id});
     const QSet<int> members(group.begin(), group.end());
 
+    // A merged clip can start with picture only, or end with sound only.
+    // Trim its outer edge through the gaps before cutting into an inset
+    // component. An explicit trim on an inset edge remains a relative edit.
+    const qint64 point = head ? find(id)->start : find(id)->end();
+    bool outer = true;
+    QSet<int> componentTracks;
+    for (int part : group) {
+        const Clip &c = *find(part);
+        if ((head ? c.start < point : c.end() > point) || componentTracks.contains(c.track))
+            outer = false;
+        componentTracks.insert(c.track);
+    }
+    auto gap = [&](const Clip &c) -> qint64 {
+        return !outer ? 0 : head ? c.start - point : point - c.end();
+    };
     qint64 low = -kHuge, high = kHuge;
     for (const int memberId : group) {
         const Clip &clip = *find(memberId);
@@ -1876,14 +1891,20 @@ bool TimelineState::trim(int id, bool head, qint64 delta, bool ripple)
                 nextStart = qMin(nextStart, other.start);
         }
         if (head) {
-            low = qMax(low, -roomBefore(clip));
-            high = qMin(high, clip.duration - 1);
-            if (!ripple)
+            if (!gap(clip))
+                low = qMax(low, -roomBefore(clip));
+            high = qMin(high, gap(clip) + clip.duration - 1);
+            if (ripple && gap(clip) && previousEnd > point)
+                high = qMin(high, clip.start - previousEnd);
+            if (!ripple && !gap(clip))
                 low = qMax(low, previousEnd - clip.start);
         } else {
-            low = qMax(low, 1 - clip.duration);
-            high = qMin(high, roomAfter(clip));
-            if (!ripple)
+            low = qMax(low, 1 - clip.duration - gap(clip));
+            if (!gap(clip))
+                high = qMin(high, roomAfter(clip));
+            if (ripple && gap(clip) && nextStart < point)
+                low = qMax(low, clip.end() - nextStart);
+            if (!ripple && !gap(clip))
                 high = qMin(high, nextStart - clip.end());
         }
     }
@@ -1891,7 +1912,6 @@ bool TimelineState::trim(int id, bool head, qint64 delta, bool ripple)
     // after the trim point moves with it. Without Trim's "add edits", a
     // shortening can't pull their clips into the ones before.
     const EditOptions &options = editOptions();
-    const qint64 point = head ? find(id)->start : find(id)->end();
     QVector<int> followers;
     if (ripple) {
         QSet<int> own;
@@ -1955,16 +1975,16 @@ bool TimelineState::trim(int id, bool head, qint64 delta, bool ripple)
 
     for (const int memberId : group) {
         Clip &clip = *find(memberId);
-        const qint64 oldStart = clip.start, oldEnd = clip.end();
+        const qint64 oldEnd = clip.end(), inset = gap(clip);
         qint64 shift = 0;
         if (head) {
-            applyRange(clip, clip.start + d, clip.end());
+            applyRange(clip, clip.start + (inset ? qMax<qint64>(0, d - inset) : d), clip.end());
             if (ripple) {
-                clip.start = oldStart;
+                clip.start -= d;
                 shift = -d;
             }
         } else {
-            applyRange(clip, clip.start, clip.end() + d);
+            applyRange(clip, clip.start, clip.end() + (inset ? qMin<qint64>(0, d + inset) : d));
             shift = d;
         }
         if (ripple && shift)
