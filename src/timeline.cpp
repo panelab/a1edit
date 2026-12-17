@@ -10065,6 +10065,91 @@ bool Timeline::trackMask(int id, qint64 frame, int direction, bool all, int meth
         return false;
     if (method == masktrack::kShape)
         return trackShape(id, index, mask, frame, back, forward);
+    // #106: Perspective (4-corner planar homography) mask tracking.
+    if (method == masktrack::kPerspective) {
+        QVector<QPointF> startCorners;
+        QVector<QPointF> handles;
+        effects::maskShapeAt(op, mask, startTime, &startCorners, &handles);
+        if (startCorners.size() != 4) {
+            const double hw = start.width * 0.5, hh = start.height * 0.5;
+            startCorners = {{start.x - hw, start.y - hh}, {start.x + hw, start.y - hh},
+                            {start.x + hw, start.y + hh}, {start.x - hw, start.y + hh}};
+        }
+        QVector<double> backTimes, forwardTimes;
+        for (const qint64 f : back) backTimes.append(keyTime(*clip, f));
+        for (const qint64 f : forward) forwardTimes.append(keyTime(*clip, f));
+        const QString path = clip->path;
+        const double usPerFrame = 1e6 * m_state.fpsDen / m_state.fpsNum * MediaInfo::interpretation(path);
+        m_maskTracking = true;
+        m_maskProgress = 0;
+        m_maskFrame = frame;
+        m_maskCancel = std::make_shared<std::atomic<bool>>(false);
+        emit maskTrackingChanged();
+        QPointer<Timeline> self(this);
+        const auto cancel = m_maskCancel;
+        const int sequence = m_active;
+        const QString effectType = clip->effects[index].type;
+        backgroundPool()->start([self, cancel, id, index, mask, path, usPerFrame, startTime, startCorners, back, forward, backTimes, forwardTimes, sequence, effectType] {
+            VideoDecoder decoder(path, false);
+            const QSize size(480, 480);
+            const QImage first = decoder.isOpen() ? decoder.frameAt(qint64(startTime * usPerFrame), size) : QImage();
+            QVector<QPair<double, masktrack::PlanarFrame>> found;
+            const double total = std::max<double>(1.0, back.size() + forward.size());
+            auto run = [&](const QVector<qint64> &frames, const QVector<double> &times, double done) {
+                const auto got = masktrack::trackPerspective(
+                    first, startCorners, [&](int i) { return decoder.frameAt(qint64(times[i] * usPerFrame), size); }, int(times.size()),
+                    [self, cancel, frames, done, total](double value) {
+                        const qint64 reached = frames[qBound(0, int(std::lround(value * frames.size())) - 1, int(frames.size()) - 1)];
+                        const double overall = (done + value * frames.size()) / total;
+                        QMetaObject::invokeMethod(qApp, [self, overall, reached] {
+                            if (self) {
+                                self->m_maskProgress = overall;
+                                self->m_maskFrame = reached;
+                                emit self->maskTrackingChanged();
+                            }
+                        }, Qt::QueuedConnection);
+                        return !cancel->load();
+                    });
+                for (int i = 0; i < got.size(); ++i)
+                    found.append({times[i], got[i]});
+            };
+            if (!first.isNull()) {
+                if (!back.isEmpty()) run(back, backTimes, 0);
+                if (!forward.isEmpty() && !cancel->load()) run(forward, forwardTimes, back.size());
+            }
+            QMetaObject::invokeMethod(qApp, [self, id, index, mask, startTime, startCorners, found, sequence, effectType] {
+                if (!self) return;
+                self->m_maskTracking = false;
+                emit self->maskTrackingChanged();
+                const Clip *now = self->m_state.find(id);
+                if (found.isEmpty() || !now || self->m_active != sequence || index >= now->effects.size()
+                    || now->effects[index].type != effectType)
+                    return;
+                auto encodePts = [](const QVector<QPointF> &pts) {
+                    QStringList s;
+                    for (const QPointF &p : pts)
+                        s.append(QStringLiteral("%1,%2").arg(p.x(), 0, 'f', 5).arg(p.y(), 0, 'f', 5));
+                    return s.join(';');
+                };
+                int uncertainCount = 0;
+                self->edit(tr("Perspective Track Mask"), [&](TimelineState &state) {
+                    Clip *c = state.find(id);
+                    if (!c || index >= c->effects.size()) return;
+                    Effect &fx = c->effects[index];
+                    fx.params[effects::maskKey(mask, QLatin1StringView("Shape"))].value = 3; // vector polygon mask
+                    effects::setMaskShape(fx, mask, startTime, encodePts(startCorners));
+                    for (const auto &[time, pf] : found) {
+                        if (pf.uncertain) ++uncertainCount;
+                        effects::setMaskShape(fx, mask, time, encodePts(pf.corners));
+                    }
+                });
+                if (uncertainCount > 0)
+                    emit self->message(tr("Perspective track finished with %1 uncertain frame(s) — refine corners and resume.").arg(uncertainCount));
+                emit self->maskTracked(id, int(found.size()));
+            }, Qt::QueuedConnection);
+        });
+        return true;
+    }
     QVector<double> backTimes, forwardTimes;
     for (const qint64 f : back)
         backTimes.append(keyTime(*clip, f));

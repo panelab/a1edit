@@ -3210,6 +3210,17 @@ Item {
                                     onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
                                 }
                             }
+                            // #106: Perspective (4-Corner planar homography tracking).
+                            PMenuItem {
+                                objectName: "maskTrack_Perspective"
+                                text: qsTr("Perspective (4-Corner)")
+                                checkable: true
+                                checked: trackOptions.method === 32
+                                onTriggered: {
+                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 32)
+                                    prefs.set("maskTrackMethod", 32)
+                                }
+                            }
                             PMenuSeparator {}
                             // AI Shape (masktrack::kShape): MobileSAM finds the
                             // object again each frame and the mask takes its

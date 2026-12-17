@@ -24,6 +24,8 @@ constexpr int kFlagged = 8;
 // takes its outline (position, size and shape), not a box moved along
 // (Timeline::trackMask runs it; this file's track() doesn't).
 constexpr int kShape = 16;
+// #106: Perspective (4-corner planar homography tracking).
+constexpr int kPerspective = 32;
 // What a method tracks, as Track bits (never 0).
 int flagsOf(int method);
 // The method for a set of Track bits: the plain method when there is one.
@@ -36,9 +38,21 @@ struct Mask {
     double rotation = 0;              // degrees
 };
 
+// #106: One frame of 4-corner planar perspective tracking (normalized 0..1 corners).
+struct PlanarFrame {
+    QVector<QPointF> corners; // 4 points in [0..1] x [0..1]
+    double confidence = 1.0;  // NCC similarity in [-1..1]
+    bool uncertain = false;   // true when confidence drops (e.g. occlusion)
+};
+
 // Follows `start` (as it sits on `first`) through `pictures`, one result per
 // picture. Stops early when `cancel` turns true or `progress` returns false.
 QVector<Mask> track(const QImage &first, const Mask &start, const std::function<QImage(int)> &picture, int count, int method,
                     const std::function<bool(double)> &progress = {});
+
+// #106: Tracks a 4-corner planar mask via corner NCC + projective homography fit.
+QVector<PlanarFrame> trackPerspective(const QImage &first, const QVector<QPointF> &startCorners,
+                                      const std::function<QImage(int)> &picture, int count,
+                                      const std::function<bool(double)> &progress = {});
 
 }
