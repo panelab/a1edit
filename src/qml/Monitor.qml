@@ -107,6 +107,28 @@ Item {
     }
     Shortcut { sequences: ["Return", "Enter"]; enabled: monitor.penPoints.length > 1; onActivated: monitor.finishPen(false) }
     Shortcut { sequence: "Escape"; enabled: monitor.penPoints.length > 0; onActivated: monitor.cancelPen() }
+    // #75: Graphics -> Insert Emoji... opens the emoji picker on the active or new text layer.
+    function openEmojiPicker() {
+        if (isSource)
+            return
+        if (textEditor.clipId === 0) {
+            const top = timeline.topVideoClipAt(program.position)
+            const layers = top > 0 ? timeline.graphicLayers(top, program.position) : []
+            const txt = layers.find(l => l.type === "text")
+            if (txt) {
+                textEditor.begin(top, txt)
+            } else {
+                const cid = timeline.addTitle(program.position, "")
+                if (cid > 0) {
+                    const nl = timeline.graphicLayers(cid, program.position).find(l => l.type === "text")
+                    if (nl)
+                        textEditor.begin(cid, nl)
+                }
+            }
+        }
+        if (textEditor.clipId !== 0)
+            textEditor.openEmojiPicker(Qt.point(textEditor.width * 0.5 - 120, Math.max(20, textEditor.height * 0.25)))
+    }
     function frameRectForTest() { return view.frameRect }
     // Source clip menu: Close shows the clip opened before; Close All empties it.
     function closeSource() {

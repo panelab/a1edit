@@ -48,6 +48,7 @@
 #include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QRawFont>
+#include <QVarLengthArray>
 #include <QTextLayout>
 #include <QElapsedTimer>
 #include <QScopeGuard>
@@ -911,19 +912,25 @@ QFont graphicsFont(const QString &family)
     const effects::GraphicsOptions o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
     QFont font(fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
-    if (!o.emojiFont.isEmpty()) {
-        // Qt takes the first installed family in the list for the whole
-        // text, so when the font isn't installed either (Noto Sans on a
-        // Linux that has only Noto Color Emoji) the text would be set and
-        // measured in the emoji font. The family Qt would put in its place
-        // goes ahead of the emoji font instead.
-        QStringList families{font.family()};
-        if (!fontInstalled(font.family()))
-            if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
-                families.append(stand);
-        families.append(o.emojiFont);
+    // #75: Prioritize vector COLRv1 emoji families before bitmap fallback so scaled emoji stay razor-sharp.
+    QStringList families{font.family()};
+    if (!fontInstalled(font.family()))
+        if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
+            families.append(stand);
+    // Letters the chosen font lacks come from the system's text font, not
+    // the first emoji font: Segoe UI Emoji (Windows) and Apple Color Emoji
+    // have Latin glyphs too and would otherwise take them.
+    if (const QString system = QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
+        !system.isEmpty() && !families.contains(system))
+        families.append(system);
+    const QStringList emojiChain = {o.emojiFont, QStringLiteral("Noto Color Emoji"), QStringLiteral("Twemoji Mozilla"),
+                                    QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji")};
+    for (const QString &ef : emojiChain)
+        if (!ef.isEmpty() && !families.contains(ef) && fontInstalled(ef))
+            families.append(ef);
+    if (families.size() > 1)
         font.setFamilies(families);
-    }
+    font.setStyleStrategy(QFont::StyleStrategy(font.styleStrategy() | QFont::PreferOutline));
     if (!o.ligatures) {
         font.setFeature(QFont::Tag("liga"), 0);
         font.setFeature(QFont::Tag("clig"), 0);
@@ -1093,17 +1100,26 @@ bool isColorFont(const QRawFont &font)
     return color;
 }
 
+bool hasOutlines(const QRawFont &font)
+{
+    return !font.fontTable("glyf").isEmpty() || !font.fontTable("CFF ").isEmpty() || !font.fontTable("CFF2").isEmpty();
+}
+
 // Text that may draw from a color font: anything outside the Basic
 // Multilingual Plane (most emoji), the BMP's symbol and dingbat blocks,
 // and the emoji presentation selector. Plain text skips the glyph runs.
+bool mayBeColorChar(QChar c)
+{
+    const ushort u = c.unicode();
+    return c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
+           || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299;
+}
+
 bool mayHaveColorGlyphs(const QString &text)
 {
-    for (const QChar c : text) {
-        const ushort u = c.unicode();
-        if (c.isSurrogate() || (u >= 0x2190 && u <= 0x2BFF) || u == 0xFE0F || u == 0x00A9 || u == 0x00AE || u == 0x203C
-            || u == 0x2049 || u == 0x2122 || u == 0x2139 || (u >= 0x3030 && u <= 0x303D) || u == 0x3297 || u == 0x3299)
+    for (const QChar c : text)
+        if (mayBeColorChar(c))
             return true;
-    }
     return false;
 }
 
@@ -1128,16 +1144,54 @@ void addLayerText(QPainterPath &path, double x, double baseline, const QFont &fo
     line.setPosition(QPointF(0, 0));
     layout.endLayout();
     const QPointF origin(x, baseline - line.ascent());
-    for (const QGlyphRun &run : line.glyphRuns()) {
-        const QRawFont raw = run.rawFont();
-        if (isColorFont(raw)) {
-            t_colorGlyphs->append({origin, run});
-            continue;
+    // Decided per character, not per font: Segoe UI Emoji and Apple Color
+    // Emoji carry Latin letters too, and a letter one of them supplies (no
+    // text font in the chain has it) still fills in the layer's color.
+    // Joiners, variation selectors and keycap marks stay with their emoji,
+    // and so does a digit a keycap or emoji selector follows.
+    const int n = text.size();
+    QVarLengthArray<bool, 64> color(n);
+    for (int i = 0; i < n; ++i) {
+        const ushort u = text.at(i).unicode();
+        const ushort next = i + 1 < n ? text.at(i + 1).unicode() : 0;
+        color[i] = mayBeColorChar(text.at(i)) || u == 0x200D || u == 0x20E3 || (u >= 0xFE00 && u <= 0xFE0F)
+                   || next == 0xFE0F || next == 0x20E3;
+    }
+    for (int start = 0; start < n;) {
+        int end = start + 1;
+        while (end < n && color[end] == color[start])
+            ++end;
+        for (const QGlyphRun &run : line.glyphRuns(start, end - start)) {
+            const QRawFont raw = run.rawFont();
+            // Plain letters from a bitmap color font (CBDT, sbix) have no
+            // outline to fill and keep drawing as glyphs (in the text color).
+            const bool colorFont = isColorFont(raw);
+            if (colorFont && (color[start] || !hasOutlines(raw))) {
+                t_colorGlyphs->append({origin, run});
+                continue;
+            }
+            const QVector<quint32> glyphs = run.glyphIndexes();
+            const QVector<QPointF> positions = run.positions();
+            if (!colorFont) {
+                for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
+                    path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+                continue;
+            }
+            // Some font engines (Core Text) give no outline for any glyph of
+            // a color font: those letters draw as glyphs too, not vanish.
+            QPainterPath letters;
+            bool outlined = true;
+            for (int i = 0; i < glyphs.size() && i < positions.size() && outlined; ++i) {
+                const QPainterPath glyph = raw.pathForGlyph(glyphs[i]);
+                outlined = !glyph.isEmpty() || raw.boundingRect(glyphs[i]).isEmpty();
+                letters.addPath(glyph.translated(origin + positions[i]));
+            }
+            if (outlined)
+                path.addPath(letters);
+            else
+                t_colorGlyphs->append({origin, run});
         }
-        const QVector<quint32> glyphs = run.glyphIndexes();
-        const QVector<QPointF> positions = run.positions();
-        for (int i = 0; i < glyphs.size() && i < positions.size(); ++i)
-            path.addPath(raw.pathForGlyph(glyphs[i]).translated(origin + positions[i]));
+        start = end;
     }
 }
 
@@ -1760,10 +1814,15 @@ QImage Compositor::renderGraphic(const QVector<Effect> &unpinned, double time, d
             colorBox = colorBox.united(italic.mapRect(g.run.boundingRect().translated(g.origin)));
         const auto drawColorGlyphs = [&](QPainter &p) {
             const QTransform base = p.transform();
+            const QPen pen = p.pen();
+            // Glyphs without colors of their own (a letter an emoji font
+            // sets, a COLR layer in the foreground color) take the text's.
+            p.setPen(QColor(e.strings.value("color", "#ffffff").toString()));
             p.setTransform(italic * base);
             for (const ColorGlyphs &g : std::as_const(colorGlyphs))
                 p.drawGlyphRun(g.origin, g.run);
             p.setTransform(base);
+            p.setPen(pen);
         };
         QTransform transform;
         transform.scale(scale, scale);
