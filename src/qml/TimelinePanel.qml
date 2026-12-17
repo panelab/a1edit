@@ -1057,9 +1057,11 @@ Item {
                     }
                 }
                 RowLayout {
-                spacing: 4
+                Layout.fillWidth: true
+                spacing: tl.width < 560 ? 2 : 4
                 IconButton {
                     objectName: "nestSequencesButton"
+                    visible: tl.width >= 540
                     chip: true; icon: "insertNest"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
                     tip: timeline.nestSequences ? qsTr("Insert and overwrite sequences as nests (click for individual clips)")
                                                 : qsTr("Insert and overwrite sequences as individual clips (click for nests)")
@@ -1081,6 +1083,7 @@ Item {
                 // Caption track options: show them, pick the active track, add one.
                 IconButton {
                     objectName: "captionOptionsButton"
+                    visible: tl.width >= 520
                     text: "CC"; tint: Style.textDim; implicitHeight: 22
                     tip: qsTr("Caption Track Options")
                     onClicked: captionOptionsMenu.popup(this, 0, height)
@@ -1120,21 +1123,23 @@ Item {
                 }
                 Item { Layout.fillWidth: true }
                 Text {
+                    visible: tl.width >= 660
                     text: timeline.formatText
                     color: Style.textFaint
                     font.pixelSize: Style.small
                 }
-                Item { width: 10; height: 1 }
-                IconButton { text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
+                Item { visible: tl.width >= 660; width: 10; height: 1 }
+                IconButton { objectName: "timelineZoomOut"; text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
-                    Layout.preferredWidth: 120
+                    objectName: "timelineZoomSlider"
+                    Layout.preferredWidth: tl.width < 540 ? 32 : tl.width < 600 ? 48 : tl.width < 700 ? 84 : 120
                     from: Math.log(tl.minPpf)
                     to: Math.log(80)
                     value: Math.log(Ui.pxPerFrame)
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
-                IconButton { text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
-                IconButton { text: qsTr("Fit"); tip: qsTr("Zoom to Sequence"); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
+                IconButton { objectName: "timelineZoomIn"; text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { objectName: "timelineZoomFit"; text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (%1)").arg(timeline.formatText); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
         }
