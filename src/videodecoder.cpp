@@ -1409,7 +1409,11 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
     // HDR goes through 16-bit R'G'B' so tone mapping starts from the full
     // precision, then down to 8 bits after it.
     const bool toneMap = !signal && transfer != Sdr && format != RGBA && format != RGBA64;
-    const bool deepOut = toneMap || signal;
+    // An 8-bit source's signal goes out at 8 bits and is widened after:
+    // nothing to keep below that, and swscale's 8-bit 4:2:0 to RGBA64 is
+    // wrong on Apple Silicon (bright green came out near black).
+    const bool narrow = format == RGBA || format == YUV420P || format == NV12;
+    const bool deepOut = toneMap || (signal && !narrow);
     // One scaler per thread, reused while the sizes and formats stay
     // (making one builds its filter tables, about a millisecond, per frame).
     struct SwsFree { void operator()(SwsContext *c) const { sws_freeContext(c); } };
@@ -1451,6 +1455,8 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
         });
         image = sdr;
     }
+    if (signal && !deepOut)
+        image = image.convertToFormat(QImage::Format_RGBA64);
     if (rotation)
         image = image.transformed(QTransform().rotate(rotation));
     return image;
