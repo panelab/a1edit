@@ -195,6 +195,9 @@ public:
     // 3 mono played as stereo.
     Q_INVOKABLE void setAudioFormat(const QStringList &paths, int format);
     Q_INVOKABLE int audioFormat(const QString &path) const { return m_audioFormats.value(path, -1); }
+    // #105: Custom source audio channel maps [{kind: "stereo"|"mono", left: int, right: int}] per file.
+    Q_INVOKABLE QVariantList audioChannelMap(const QString &path) const { return m_channelMaps.value(path); }
+    Q_INVOKABLE QVariantMap setAudioChannelMap(const QStringList &paths, const QVariantList &map);
     // Speed/Duration on master clips: the speed (1 normal) and direction new
     // instances of the media get when placed; ones already placed keep theirs.
     Q_INVOKABLE void setMasterSpeed(const QStringList &paths, double speed, bool reverse);
@@ -352,6 +355,7 @@ private:
     QHash<QString, QVariantList> m_markers;
     int m_markersRevision = 0;
     QHash<QString, int> m_audioFormats;
+    QHash<QString, QVariantList> m_channelMaps;
     QHash<QString, QPair<double, bool>> m_masterSpeeds;
     QHash<QString, QPair<int, int>> m_interpreted;
     QHash<QString, double> m_aspects;      // Interpret Footage pixel aspect
