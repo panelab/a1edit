@@ -1,0 +1,7 @@
+[
+ {"wait": 1500},
+ {"check": "Qt.fontFamilies().indexOf(Style.font) >= 0", "note": "the interface font is an installed family (fontconfig's own pick when the preferred one is missing)"},
+ {"eval": "Style.font"},
+ {"warnings": "Context2D: The font families specified are invalid", "max": 0, "note": "canvases draw text in it without warnings"},
+ {"quit": 0}
+]

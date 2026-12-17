@@ -22,20 +22,13 @@ Item {
     readonly property int clipId: visible && timeline.selection.length > 0 ? timeline.selection[0] : 0
     // Handed on only when what the panel shows (file, kind, name, colour
     // settings) changed, so its own bindings don't all re-run per undo step.
-    readonly property var clipData: {
-        timeline.historyIndex
-        if (clipId <= 0)
-            return noClip
-        const c = timeline.clipColorInfo(clipId)
-        const key = JSON.stringify([c.path, c.kind, c.name, c.colorClip || null])
-        if (key === clipKey && clipMemo)
-            return clipMemo
-        clipKey = key
-        clipMemo = c
-        return c
-    }
-    property string clipKey: ""
-    property var clipMemo: null
+    // The binding only reads; the handler keeps what was handed on (a
+    // binding that wrote its own memo looped).
+    readonly property var clipInfo: { timeline.historyIndex; return clipId > 0 ? timeline.clipColorInfo(clipId) : noClip }
+    readonly property string clipKey: clipId > 0 ? JSON.stringify([clipInfo.path, clipInfo.kind, clipInfo.name, clipInfo.colorClip || null]) : ""
+    property string shownKey: ""
+    property var clipData: noClip
+    onClipKeyChanged: if (clipKey !== shownKey) { shownKey = clipKey; clipData = clipKey !== "" ? clipInfo : noClip }
     readonly property var noClip: ({})
     readonly property string sourcePath: {
         const picked = (Ui.projectSelection || []).filter(p => p && !p.startsWith("bin:") && !p.startsWith("sequence://") && !p.startsWith("search:"))
@@ -134,13 +127,21 @@ Item {
         border.width: activeFocus ? 1 : 0
         border.color: Style.accent
     }
-    component Row2: RowLayout {
+    // A narrow dock puts each label over its control, so neither is cut.
+    readonly property bool narrow: width < 300
+    component Row2: GridLayout {
         property string label
         default property alias content: holder.data
         Layout.fillWidth: true
         Layout.leftMargin: 14
-        spacing: 8
-        Text { Layout.preferredWidth: Math.min(220, panel.width * 0.42); text: parent.label; color: parent.enabled ? Style.text : Style.textFaint; font.pixelSize: Style.body; elide: Text.ElideRight }
+        columns: panel.narrow ? 1 : 2
+        columnSpacing: 8
+        rowSpacing: 3
+        Text {
+            Layout.preferredWidth: panel.narrow ? -1 : Math.min(220, panel.width * 0.42)
+            Layout.fillWidth: panel.narrow
+            text: parent.label; color: parent.enabled ? Style.text : Style.textFaint; font.pixelSize: Style.body; elide: Text.ElideRight
+        }
         Item { id: holder; Layout.fillWidth: true; implicitHeight: childrenRect.height; height: implicitHeight }
     }
 
@@ -164,12 +165,13 @@ Item {
                 Layout.fillWidth: true
                 PCheckBox {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     objectName: "cmDisplayColor"
                     text: qsTr("Display Color Management")
                     checked: prefs.colorDisplayManagement === true
                     onToggled: prefs.set("colorDisplayManagement", checked)
                 }
-                PCheckBox { Layout.leftMargin: 14; text: qsTr("Extended Dynamic Range Monitoring"); enabled: false; checked: false }
+                PCheckBox { Layout.leftMargin: 14; Layout.fillWidth: true; text: qsTr("Extended Dynamic Range Monitoring"); enabled: false; checked: false }
             }
 
             // ---- Project ----
@@ -210,6 +212,7 @@ Item {
                 }
                 PCheckBox {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     objectName: "cmAutoLog"
                     text: qsTr("Color Manage Auto Detected Log and Raw Media")
                     checked: project.settings.colorManageLogRaw === true
@@ -217,6 +220,7 @@ Item {
                 }
                 PCheckBox {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     text: qsTr("Enable Color Space Aware Effects")
                     enabled: project.settings.colorManagementOff !== true
                     checked: project.settings.colorSpaceAwareEffects === true
@@ -226,6 +230,7 @@ Item {
                 // through untouched (Preserve RGB on all of them).
                 PCheckBox {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     objectName: "cmOff"
                     text: qsTr("Color Management Off (pass original values through)")
                     checked: project.settings.colorManagementOff === true
@@ -259,7 +264,7 @@ Item {
                         enabled: panel.override !== 99
                         onClicked: mediaPool.setColorOverride([panel.sourcePath], -1)
                     }
-                    Text { text: panel.mediaSpace; color: Style.text; font.pixelSize: Style.body }
+                    Text { Layout.fillWidth: true; text: panel.mediaSpace; color: Style.text; font.pixelSize: Style.body; elide: Text.ElideRight }
                 }
                 RowLayout {
                     Layout.leftMargin: 14
@@ -285,6 +290,7 @@ Item {
                 }
                 PCheckBox {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     objectName: "cmPreserveRgb"
                     text: qsTr("Preserve RGB (disable input color management for this item)")
                     checked: panel.override === 99
@@ -421,6 +427,7 @@ Item {
                     Layout.fillWidth: true
                     PCheckBox {
                         Layout.leftMargin: 28
+                        Layout.fillWidth: true
                         objectName: "cmAutoToneMap"
                         text: qsTr("Auto Tone Map Media")
                         checked: panel.seq.autoToneMap !== false
@@ -451,7 +458,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Text {
-                                    Layout.preferredWidth: 150
+                                    Layout.preferredWidth: Math.min(150, panel.width * 0.4)
                                     text: modelData.name + (modelData.used > 0 ? "  ·" + modelData.used : "")
                                     color: Style.text; font.pixelSize: Style.small; elide: Text.ElideRight
                                 }
@@ -517,6 +524,7 @@ Item {
                     enabled: panel.sourceIsHdr
                     PCheckBox {
                         objectName: "cmGamutCompress"
+                        width: parent.width
                         text: qsTr("Compress out-of-gamut colors")
                         checked: panel.clipColor.gamutCompress === true
                         onToggled: panel.setClipColor("gamutCompress", checked)
@@ -557,13 +565,14 @@ Item {
                 }
                 RowLayout {
                     Layout.leftMargin: 14
+                    Layout.fillWidth: true
                     PCheckBox {
                         objectName: "cmAllInstances"
+                        Layout.fillWidth: true
                         text: qsTr("Apply to all clip instances")
                         checked: panel.allInstances
                         onToggled: panel.allInstances = checked
                     }
-                    Item { Layout.fillWidth: true }
                     PButton {
                         text: qsTr("Reset")
                         enabled: Object.keys(panel.clipColor).length > 0

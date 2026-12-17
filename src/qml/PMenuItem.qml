@@ -52,6 +52,8 @@ MenuItem {
     readonly property real labelX: checkColumn ? 28 : edge
     implicitWidth: visuals.implicitWidth + (arrowColumn && !shortcut ? 18 : 0) + trail
     readonly property real rowSpacing: 24
+    // The menu's window for the icons, when the menu knows it.
+    readonly property var hostWindow: menu && menu.hostWindow !== undefined ? menu.hostWindow : undefined
     // The menu measures its rows again while it's open.
     function remeasure() { if (menu && menu.opened && menu.rowChanged) menu.rowChanged(menuEntry) }
     onImplicitWidthChanged: remeasure()
@@ -71,6 +73,7 @@ MenuItem {
             implicitWidth: Math.ceil(labelText.implicitWidth) + (shortcutText.text !== ""
                            ? menuEntry.rowSpacing + Math.ceil(shortcutText.implicitWidth) : 0)
             Icon {
+                hostWindow: menuEntry.hostWindow
                 // Its glyph sits 4 px inside the icon, so its tip is `trail` from
                 // the highlight's right.
                 x: menuEntry.width - width - menuEntry.trail + 4
@@ -81,6 +84,7 @@ MenuItem {
                 color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.menuSecondary
             }
             Icon {
+                hostWindow: menuEntry.hostWindow
                 x: 9
                 anchors.verticalCenter: parent.verticalCenter
                 visible: menuEntry.checkable && menuEntry.checked
@@ -89,6 +93,7 @@ MenuItem {
                 color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.strong
             }
             Icon {
+                hostWindow: menuEntry.hostWindow
                 visible: menuEntry.iconName !== ""
                 x: menuEntry.labelX
                 anchors.verticalCenter: parent.verticalCenter
