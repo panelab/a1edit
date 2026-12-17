@@ -15616,6 +15616,70 @@ private slots:
         clip->effect("motion")->params["scale"] = Param{percent, {}};
     }
 
+    // A 16-bit export keeps a 16-bit gradient's 1,920 steps, on the CPU and
+    // on the GPU, plain and through a Lumetri grade. A grade sent the CPU's
+    // layer through the 8-bit compositor (248 steps left), its 3D table was
+    // 8 bits a channel (about 300 through Apple's texture filter), and half
+    // floats on the GPU kept about 1,700.
+    void deepGpuExportLevels()
+    {
+        const QString ramp = m_media.filePath("ramp16.png");
+        {
+            QImage image(1920, 1080, QImage::Format_RGBA64);
+            for (int y = 0; y < image.height(); ++y) {
+                auto *line = reinterpret_cast<QRgba64 *>(image.scanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    const quint16 v = quint16(std::lround(x * 65535.0 / (image.width() - 1)));
+                    line[x] = QRgba64::fromRgba64(v, v, v, 65535);
+                }
+            }
+            QVERIFY(image.save(ramp));
+        }
+        const MediaInfo info = MediaInfo::probe(ramp);
+        auto levels = [&](bool graded, bool gpu, QString *renderer) {
+            TimelineState state = TimelineState::makeDefault();
+            state.width = 1920;
+            state.height = 1080;
+            const int id = state.place(info, -1, -1, 0, 0, 3, false).first();
+            if (graded) {
+                state.addEffect(id, "lumetri");
+                state.find(id)->effect("lumetri")->params["fadedFilm"] = Param{10, {}};
+            }
+            qputenv("A1EDIT_GPU", gpu ? "on" : "off");
+            auto restore = qScopeGuard([] { qunsetenv("A1EDIT_GPU"); });
+            const QString name = QString("deep-%1-%2.png").arg(graded).arg(gpu);
+            const QString out = m_media.filePath(name);
+            QString error;
+            if (!Exporter::run(single(state), 0, 1, out, "png", [](double) { return true; }, &error, gpu, {}, renderer,
+                               Exporter::Settings::fromMap({{"maxDepth", true}}))) {
+                qWarning("%s", qPrintable(error));
+                return -1;
+            }
+            const QString base = QFileInfo(name).completeBaseName();
+            const QImage file(QDir(m_media.filePath(base)).filePath(base + "_00001.png"));
+            if (file.isNull() || file.depth() <= 32)
+                return -2;
+            const QImage image = file.convertToFormat(QImage::Format_RGBA64);
+            QSet<quint16> seen;
+            const auto *line = reinterpret_cast<const QRgba64 *>(image.constScanLine(540));
+            for (int x = 0; x < image.width(); ++x)
+                seen.insert(line[x].green());
+            return int(seen.size());
+        };
+        int cpu[2], gpu[2];
+        QString renderer;
+        for (bool graded : {false, true}) {
+            cpu[graded] = levels(graded, false, nullptr);
+            gpu[graded] = levels(graded, true, &renderer);
+            qInfo("%s: CPU %d levels, %s %d", graded ? "graded" : "plain", cpu[graded], qPrintable(renderer), gpu[graded]);
+        }
+        for (bool graded : {false, true}) {
+            QVERIFY2(cpu[graded] > 1800, qPrintable(QString::number(cpu[graded])));
+            if (renderer == "GPU")
+                QVERIFY2(gpu[graded] > cpu[graded] * 9 / 10, qPrintable(QString("%1 of %2").arg(gpu[graded]).arg(cpu[graded])));
+        }
+    }
+
     void hdrSignalMath()
     {
         // A1 HDR timelines: SDR white lands on HDR Graphics White (203 nits:
@@ -21513,7 +21577,7 @@ private slots:
             QVERIFY(hdrsoft::toOutput(restored, w, 0, map).pixelColor(0, 0).red() >= 253);
             auto lut = std::make_shared<ColorLut>();
             lut->size = 2;
-            lut->image = QImage(4, 2, QImage::Format_RGBA8888);
+            lut->image = ColorLut::make(2);
             lut->image.fill(Qt::red);
             ColorParams grade;
             grade.lut = lut;

@@ -310,6 +310,7 @@ qint64 GpuRenderer::bytesOf(const Texture *texture)
     case QRhiTexture::R8: bpp = 1; break;
     case QRhiTexture::RG8: case QRhiTexture::R16: bpp = 2; break;
     case QRhiTexture::RGBA16F: bpp = 8; break;
+    case QRhiTexture::RGBA32F: bpp = 16; break;
     default: break;
     }
     return qint64(texture->size.width()) * texture->size.height() * bpp;
@@ -358,6 +359,48 @@ GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, 
     m_uploads.insert(key, upload);
     m_uploadBytesKept += bytes;
     return texture;
+}
+
+bool GpuRenderer::floatTargets()
+{
+    if (m_floatProbed)
+        return m_floatTargets;
+    m_floatProbed = true;
+    // Made once, as the half-float probe in ensureBase() does. Not on
+    // OpenGL ES, where blending and filtering 32-bit floats are extensions.
+    bool gles = false;
+#if QT_CONFIG(opengl)
+    if (m_rhi->backend() == QRhi::OpenGLES2) {
+        const auto *handles = static_cast<const QRhiGles2NativeHandles *>(m_rhi->nativeHandles());
+        gles = !handles || !handles->context || handles->context->isOpenGLES();
+    }
+#endif
+    if (!gles && m_rhi->isTextureFormatSupported(QRhiTexture::RGBA32F) && !failSwitch("float")) {
+        std::unique_ptr<QRhiTexture> probe(m_rhi->newTexture(QRhiTexture::RGBA32F, QSize(16, 16), 1, QRhiTexture::RenderTarget));
+        if (probe->create()) {
+            std::unique_ptr<QRhiTextureRenderTarget> target(m_rhi->newTextureRenderTarget({QRhiColorAttachment(probe.get())}));
+            std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+            target->setRenderPassDescriptor(pass.get());
+            m_floatTargets = target->create();
+        }
+    }
+    return m_floatTargets;
+}
+
+QRhiTexture *GpuRenderer::lutTexture(QRhiResourceUpdateBatch *updates, const std::shared_ptr<const ColorLut> &lut)
+{
+    // The bake cache hands out the same table while the grade stands.
+    const UploadKey key{4, quint64(quintptr(lut.get())), 0};
+    Texture *texture = keptUpload(key);
+    if (!texture) {
+        // Half floats (the table is 16-bit): an 8-bit one, through the GPU's
+        // filter, left a 16-bit export's 1,920-step ramp with about 300 steps.
+        if (m_rhi->isTextureFormatSupported(QRhiTexture::RGBA16F))
+            texture = keepUpload(updates, key, lut->image.convertToFormat(QImage::Format_RGBA16FPx4), QRhiTexture::RGBA16F, lut);
+        else
+            texture = keepUpload(updates, key, lut->image.convertToFormat(QImage::Format_RGBA8888), QRhiTexture::RGBA8, lut);
+    }
+    return texture ? texture->texture : nullptr;
 }
 
 GpuRenderer::Texture *GpuRenderer::keepUpload(QRhiResourceUpdateBatch *updates, const UploadKey &key, const QImage &image,
@@ -688,8 +731,10 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
                 texture = keepUpload(updates, key, deep.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied),
                                      QRhiTexture::RGBA16F, layer.frame);
             } else if (frame.format == VideoFrame::RGBA64 && m_halfFloatTargets) {
-                const QImage deep = stored.toSignal({}).convertToFormat(QImage::Format_RGBA16FPx4);
-                texture = keepUpload(updates, key, deep, QRhiTexture::RGBA16F, layer.frame);
+                // A 16-bit export's frames go up whole, in floats.
+                const bool full = deepFormat() == QRhiTexture::RGBA32F;
+                const QImage deep = stored.toSignal({}).convertToFormat(full ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA16FPx4);
+                texture = keepUpload(updates, key, deep, full ? QRhiTexture::RGBA32F : QRhiTexture::RGBA16F, layer.frame);
             } else {
                 QImage image = stored.toImage({}, map);
                 if (image.format() != QImage::Format_RGBA8888 && image.format() != QImage::Format_RGBA8888_Premultiplied)
@@ -767,10 +812,13 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // as BGRA8 with no swizzled copy.
         lifted = m_working && m_outputMap.inverseGraphics;
         const QImage picture = lifted ? hdrsoft::sdrToWorking(layer.image, m_working, true, m_outputMap) : layer.image;
-        const UploadKey key{1, quint64(picture.cacheKey()), 0};
+        const bool full = picture.depth() > 32 && deepFormat() == QRhiTexture::RGBA32F;
+        const UploadKey key{1, quint64(picture.cacheKey()), full ? 1u : 0u};
         Texture *texture = keptUpload(key);
         if (!texture) {
-            if (picture.depth() > 32 && m_halfFloatTargets)
+            if (full) // a 16-bit export's 16-bit stills, whole
+                texture = keepUpload(updates, key, picture.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied), QRhiTexture::RGBA32F);
+            else if (picture.depth() > 32 && m_halfFloatTargets)
                 texture = keepUpload(updates, key, picture.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied), QRhiTexture::RGBA16F);
             else if (layer.image.format() == QImage::Format_ARGB32_Premultiplied && QSysInfo::ByteOrder == QSysInfo::LittleEndian
                 && m_rhi->isTextureFormatSupported(QRhiTexture::BGRA8))
@@ -838,15 +886,8 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.c3, c.saturation, c.vibrance, c.bw, c.invert);
     put(u.tintBlack, c.tintBlack.redF(), c.tintBlack.greenF(), c.tintBlack.blueF(), c.tintAmount);
     QRhiTexture *lutTexture = nullptr;
-    if (c.lut && !c.lut->isNull()) {
-        // The bake cache hands out the same table while the grade stands.
-        const UploadKey key{4, quint64(quintptr(c.lut.get())), 0};
-        Texture *texture = keptUpload(key);
-        if (!texture)
-            texture = keepUpload(updates, key, c.lut->image, QRhiTexture::RGBA8, c.lut);
-        if (texture)
-            lutTexture = texture->texture;
-    }
+    if (c.lut && !c.lut->isNull())
+        lutTexture = this->lutTexture(updates, c.lut);
     put(u.tintWhite, c.tintWhite.redF(), c.tintWhite.greenF(), c.tintWhite.blueF(), lutTexture ? c.lut->size : 0);
     put(u.misc, mode, flip ? 1 : 0, 1, c.active ? 1 : 0);
     // A picture made in SDR is lifted into an HDR sequence's working space;
@@ -1200,7 +1241,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
     // Blend modes need the backdrop: accumulate into a texture; each
     // blended layer renders alone, then a shader pass mixes it in.
     const QRhiTexture::Format accumulation = (linear || m_working || m_deepOutput) && m_halfFloatTargets
-                                                 ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
+                                                 ? deepFormat() : QRhiTexture::RGBA8;
     Texture *accumulate = acquire(targetSize, accumulation, true);
     Texture *spare = acquire(targetSize, accumulation, true);
     Texture *single = acquire(targetSize, accumulation, true);

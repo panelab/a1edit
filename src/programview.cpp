@@ -293,14 +293,12 @@ static std::shared_ptr<const ColorLut> channelLut(int channel)
     if (!luts[channel]) {
         auto lut = std::make_shared<ColorLut>();
         lut->size = 2;
-        lut->image = QImage(4, 2, QImage::Format_RGBA8888);
+        lut->image = ColorLut::make(2);
         for (int g = 0; g < 2; ++g)
             for (int b = 0; b < 2; ++b)
                 for (int r = 0; r < 2; ++r) {
-                    const int v = (channel == 0 ? r : channel == 1 ? g : b) * 255;
-                    uchar *px = lut->image.scanLine(g) + (b * 2 + r) * 4;
-                    px[0] = px[1] = px[2] = uchar(v);
-                    px[3] = 255;
+                    const float v = channel == 0 ? r : channel == 1 ? g : b;
+                    ColorLut::put(reinterpret_cast<quint16 *>(lut->image.scanLine(g)) + (b * 2 + r) * 4, v, v, v);
                 }
         luts[channel] = lut;
     }
