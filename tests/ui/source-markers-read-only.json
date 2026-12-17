@@ -1,0 +1,20 @@
+[
+ { "eval": "Ui.transitionClipboard = { a: mediaPool.paths().find(p => p.endsWith('/a.mp4')) }; session.loadSource(Ui.transitionClipboard.a); true" },
+ { "wait": 300 },
+ { "eval": "Ui.activePanel = 'source'; source.seek(10); Ui.run('markers.add')" },
+ { "wait": 100 },
+ { "check": "mediaPool.markers(Ui.transitionClipboard.a).length === 1 && !mediaPool.markersReadOnly", "note": "a writable project takes a source marker" },
+ { "eval": "projectPanel.command('readOnly')" },
+ { "wait": 200 },
+ { "check": "projectPanel.readOnly && mediaPool.markersReadOnly", "note": "Project Read-Only locks the source clip markers too" },
+ { "eval": "source.seek(20); Ui.run('markers.add')" },
+ { "wait": 100 },
+ { "check": "mediaPool.markers(Ui.transitionClipboard.a).length === 1", "note": "no marker is added while read-only" },
+ { "check": "!session.removeSourceMarker(10) && mediaPool.markers(Ui.transitionClipboard.a).length === 1", "note": "nor removed" },
+ { "eval": "projectPanel.command('readOnly')" },
+ { "wait": 200 },
+ { "check": "!projectPanel.readOnly && !mediaPool.markersReadOnly", "note": "unlocked again" },
+ { "eval": "source.seek(20); Ui.run('markers.add')" },
+ { "wait": 100 },
+ { "check": "mediaPool.markers(Ui.transitionClipboard.a).length === 2", "note": "and markers change again" }
+]

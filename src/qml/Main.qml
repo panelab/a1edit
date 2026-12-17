@@ -1545,7 +1545,8 @@ ApplicationWindow {
             { id: "markers.add", label: qsTr("Add Marker"), category: qsTr("Markers"), keys: ["M"], run: () => {
                 // In the Source Monitor with loaded media, add a source marker.
                 if (Ui.activePanel === "source" && session.sourcePath !== "") {
-                    session.addSourceMarker()
+                    if (!session.addSourceMarker() && mediaPool.markersReadOnly)
+                        Ui.toast(qsTr("The project is read-only, so its clips' markers can't change."))
                     return
                 }
                 // A clip picked in the Timeline under the playhead takes the
@@ -3737,6 +3738,8 @@ ApplicationWindow {
         LumetriPanel { id: lumetriPanel }
         Monitor { id: programPanel; isSource: false }
         ProjectPanel { id: projectPanel }
+        // Source clip markers follow the project's read/write state.
+        Binding { target: mediaPool; property: "markersReadOnly"; value: projectPanel.readOnly }
         EffectsPanel { id: effectsPanel }
         EssentialGraphics { id: graphicsPanel }
         TextPanel { id: textPanel }
