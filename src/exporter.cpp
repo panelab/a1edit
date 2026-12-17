@@ -15,6 +15,7 @@
 #include "ffmpeg.h"
 
 #include "compositor.h"
+#include "bgremove.h"
 #include "audiodecoder.h"
 #include "audiodsp.h"
 #include "gpurenderer.h"
@@ -683,6 +684,7 @@ Exporter::Settings Exporter::Settings::fromMap(const QVariantMap &map)
         s.captionFormat = "srt";
     s.ftpPort = qBound(1, s.ftpPort, 65535);
     s.ftpRetries = qBound(0, s.ftpRetries, 10);
+    s.ignoreEffectProblems = map.value("ignoreEffectProblems").toBool();
     return s;
 }
 
@@ -2661,6 +2663,16 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
         return keep;
     };
     t_fellBack = false;
+    // An effect that isn't ready leaves its clip as it is: a cut-out
+    // exported as the full picture with solid alpha. Refused unless asked.
+    if (!settings.ignoreEffectProblems) {
+        if (const QStringList problems = bgremove::exportProblems(scene, from, to); !problems.isEmpty()) {
+            if (error)
+                *error = tr("Not exported: %1").arg(problems.join(QLatin1Char(' ')));
+            return false;
+        }
+    }
+    const int mattesMissed = bgremove::renderFailures();
     QString firstError;
     if (!encode(scene, from, to, path, presetId, watched, &firstError, preferGpu, options, rendererName, settings)) {
         // A GPU encoder fails for reasons the file has nothing to do with:
@@ -2686,6 +2698,16 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
         t_fellBack = true;
         if (rendererName)
             *rendererName = tr("%1; encoded on the CPU, the GPU encoder failed").arg(*rendererName);
+    }
+    // A cut-out that couldn't be made mid-render (its analysis failed, its
+    // files went missing and couldn't be made again): the file would show
+    // those frames uncut, so it's removed.
+    if (!settings.ignoreEffectProblems && bgremove::renderFailures() != mattesMissed) {
+        if (QFileInfo(path).isFile())
+            QFile::remove(path);
+        if (error)
+            *error = tr("Remove Background couldn't make the cut-out for some frames, so the export was stopped.");
+        return false;
     }
     // Signed once the file is complete, before it goes anywhere.
     // Image sequences, P2 cards and "no muxer" leave no file at `path` (their
@@ -4415,6 +4437,14 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     }
     progress(1.0);
     return true;
+}
+
+QStringList Exporter::preflight(bool useInOut, const QVariantMap &settings) const
+{
+    const TimelineState state = m_scene.find(m_scene.root) ? *m_scene.find(m_scene.root) : TimelineState::makeDefault();
+    qint64 from = 0, to = 0;
+    range(state, useInOut, settings, &from, &to);
+    return bgremove::exportProblems(m_scene, from, to);
 }
 
 void Exporter::start(const QString &path, const QString &presetId, bool useInOut, const QVariantMap &settingsMap)

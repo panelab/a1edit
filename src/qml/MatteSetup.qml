@@ -25,6 +25,18 @@ Column {
     readonly property var modelInfo: (aiModels.models || []).find(m => m.id === setup.model) || null
     readonly property bool modelReady: model === "" || (modelInfo !== null && modelInfo.installed && aiModels.runtimeReady)
     readonly property bool hasPlate: ((fx.strings || []).find(s => s.key === "plate") || {}).value ? true : false
+    // Where the cut-out stands: {state, text}, state "model", "subject",
+    // "plate" (what it still needs), "analyzing", "failed" or "ready". An
+    // Exclude stroke alone is "subject": it marks backdrop, not a subject.
+    // Read again when the effect, the analysis or the models change.
+    readonly property var status: {
+        setup.fx
+        matteTool.busy
+        matteTool.progress
+        setup.modelReady
+        return matteTool.status(clipId) || ({})
+    }
+    readonly property bool cutReady: status.state === "ready" || status.state === "analyzing"
     // The baked ProRes 4444 cut-out: none, baking, ready, stale or failed;
     // read again whenever the effect or the bake changes.
     // (Not on every progress tick: it looks at the disk.)
@@ -144,14 +156,12 @@ Column {
             objectName: "matteStatus"
             Layout.fillWidth: true
             Layout.rightMargin: 10
-            color: Style.textDim
             font.pixelSize: Style.small
             elide: Text.ElideRight
+            color: setup.status.state === "failed" || (setup.status.state === "subject" && setup.hasSubject) ? Style.warning : Style.textDim
             text: !setup.modelReady ? qsTr("Download the model to use this method")
-                : matteTool.busy ? qsTr("Analyzing in background (%1%)").arg(Math.round(matteTool.progress * 100))
-                : setup.picks ? (setup.hasSubject ? qsTr("Subject selected") : qsTr("Click the subject in the Program Monitor"))
-                : setup.method === 1 ? (setup.hasPlate ? qsTr("Clean plate set") : qsTr("Go to a frame without the subject and set it"))
-                : qsTr("Cut out by AI, analyzed in the background")
+                : matteTool.busy && setup.cutReady ? qsTr("Analyzing in background (%1%)").arg(Math.round(matteTool.progress * 100))
+                : setup.status.text || ""
         }
     }
 
@@ -174,8 +184,9 @@ Column {
             objectName: "matteBake"
             compact: true
             implicitHeight: 20
-            enabled: !matteTool.baking && setup.modelReady && (setup.picks ? setup.hasSubject : setup.method === 1 ? setup.hasPlate : true)
-                     && setup.bakeState !== "ready"
+            // Only a cut-out that can be made (a subject picked, not an
+            // Exclude stroke alone; its model there; no failed analysis).
+            enabled: !matteTool.baking && setup.modelReady && setup.cutReady && setup.bakeState !== "ready"
             text: setup.bakeState === "baking" ? qsTr("Baking %1%").arg(Math.round(matteTool.bakeProgress * 100))
                 : setup.bakeState === "ready" ? qsTr("Baked")
                 : setup.bakeState === "stale" ? qsTr("Bake Again")

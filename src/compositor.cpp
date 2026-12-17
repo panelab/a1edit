@@ -2922,6 +2922,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             // Appends an effect's pass over the layer, with `masked`'s mask;
             // points and sizes are in the clip's frame before Motion's
             // scale. Returns where its passes start.
+            QString fxNotice; // an effect still analyzing, or missing its model
             const auto addLayerPass = [&](const Effect &effect, const Effect &masked) {
                 layerfx::Context context;
                 context.time = time;
@@ -2934,6 +2935,7 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 context.fps = state->fps();
                 context.background = m_options.backgroundJobs;
                 context.layer = &layer;
+                context.notice = &fxNotice;
                 const int before = layer.fx.size();
                 layerfx::add(layer.fx, effect, context);
                 if (effects::hasMask(masked, time)) {
@@ -3568,6 +3570,14 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 Layer note;
                 note.kind = Layer::Image;
                 note.image = banner(QObject::tr("Analyzing in background"), (QSizeF(W, H) * scale).toSize());
+                note.size = QSizeF(W, H);
+                note.center = QPointF(W / 2, H / 2);
+                out->layers.append(note);
+            }
+            if (!fxNotice.isEmpty() && morphWaiting.isEmpty() && stabilizing.isEmpty() && m_options.backgroundJobs) {
+                Layer note;
+                note.kind = Layer::Image;
+                note.image = banner(fxNotice, (QSizeF(W, H) * scale).toSize());
                 note.size = QSizeF(W, H);
                 note.center = QPointF(W / 2, H / 2);
                 out->layers.append(note);

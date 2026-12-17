@@ -132,8 +132,29 @@ PDialog {
     }
     // The work area bar's stretch (the whole sequence where an end isn't set).
     readonly property var workRange: [Math.max(0, timeline.workIn), timeline.workOut >= 0 ? timeline.workOut : timeline.duration]
-    function start() { exporter.start(outputPath, presetId, rangeMode === "inout", settings()) }
-    function sendToQueue() { exporter.enqueue(outputPath, presetId, rangeMode === "inout", settings(), timeline.activeName + " · " + outputPath.split("/").pop()) }
+    function start() { exporter.start(outputPath, presetId, rangeMode === "inout", checkedSettings()) }
+    function sendToQueue() { exporter.enqueue(outputPath, presetId, rangeMode === "inout", checkedSettings(), timeline.activeName + " · " + outputPath.split("/").pop()) }
+    // Effects that would export wrong (Remove Background without its AI
+    // model or a subject leaves the clip uncut): asked before anything
+    // starts, then `go` runs. The export refuses them unless answered.
+    property bool exportAnyway: false
+    function checkedSettings() {
+        const s = settings()
+        if (exportAnyway)
+            s.ignoreEffectProblems = true
+        return s
+    }
+    function preflight(go) {
+        exportAnyway = false
+        const problems = exporter.preflight(rangeMode === "inout", settings())
+        if (problems.length === 0) {
+            go()
+            return
+        }
+        confirm.ask(qsTr("Export without the cut-out?"),
+                    problems.join("\n\n") + "\n\n" + qsTr("These clips would export as they are, with no transparency."),
+                    qsTr("Export Anyway"), () => { exportAnyway = true; Qt.callLater(go) })
+    }
 
     function suggestedPath() {
         const folder = Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation))
@@ -1598,24 +1619,26 @@ PDialog {
                 const path = dialog.outputPath
                 const queued = (exporter.queue || []).some(j => j.path === path && (j.status === "queued" || j.status === "running" || j.status === "waiting"))
                 const go = () => { dialog.sendToQueue(); toast.show(qsTr("Queued %1").arg(path.split("/").pop())) }
-                if (queued)
-                    confirm.ask(qsTr("Already in the queue"), qsTr("A queued export already writes %1. Queue another one to the same file?").arg(path), qsTr("Queue"), go)
-                else if (prefs.fileExists(path))
-                    confirm.ask(qsTr("Replace the existing file?"), path, qsTr("Queue"), go)
-                else
-                    go()
+                dialog.preflight(() => {
+                    if (queued)
+                        confirm.ask(qsTr("Already in the queue"), qsTr("A queued export already writes %1. Queue another one to the same file?").arg(path), qsTr("Queue"), go)
+                    else if (prefs.fileExists(path))
+                        confirm.ask(qsTr("Replace the existing file?"), path, qsTr("Queue"), go)
+                    else
+                        go()
+                })
             }
         },
         PButton {
             text: qsTr("Export")
             primary: true
             enabled: !exporter.running && timeline.duration > 0 && dialog.outputPath !== "" && dialog.presetId !== ""
-            onClicked: {
+            onClicked: dialog.preflight(() => {
                 if (prefs.fileExists(dialog.outputPath))
                     Ui.run("internal.confirmOverwrite")
                 else
                     dialog.start()
-            }
+            })
         }
     ]
 }
