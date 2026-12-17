@@ -1293,6 +1293,47 @@ private slots:
         }
     }
 
+    void visibleSlotsFollowEditsOnScatteredRows()
+    {
+        // Edits touching every other row announce many runs; the slot model
+        // syncs once after them and must match a full scan.
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        for (int i = 0; i < 400; ++i) {
+            Clip clip;
+            clip.id = i + 1;
+            clip.start = i * 100;
+            clip.duration = 10;
+            state.clips.append(clip);
+        }
+        Timeline tl;
+        tl.reset(state);
+        const Timeline::ViewRange view{15000, 25000, 1.0, 0};
+        tl.setViewRange(view.from, view.to, view.minFrames, view.wideFrames);
+        const auto check = [&] {
+            QSet<int> visible, actual;
+            for (const auto &clip : tl.state().clips)
+                if (view.contains(clip))
+                    visible.insert(clip.id);
+            auto *model = tl.visibleClips();
+            for (int slot = 0; slot < model->rowCount(); ++slot) {
+                const auto index = model->index(slot, 0);
+                if (model->data(index, Timeline::InViewRole).toBool())
+                    actual.insert(model->data(index, Timeline::IdRole).toInt());
+            }
+            QCOMPARE(actual, visible);
+        };
+        check();
+        QVariantList odd;
+        for (int i = 1; i < 400; i += 2)
+            odd << i + 1;
+        QVERIFY(tl.moveClips(odd, 20000, 0));
+        check();
+        tl.undo();
+        check();
+        tl.redo();
+        check();
+    }
+
     void sparseSelectionFollowsGroupsLinksAndReset()
     {
         TimelineState state = TimelineState::makeDefault(1, 1);
@@ -33589,6 +33630,31 @@ private slots:
         QCOMPARE(emptyAfter, int(tracks.size()));
         timeline.undo();
         QCOMPARE(timeline.tracks(), tracks);
+    }
+    // tracks() is made once while the tracks and clips are the same (each
+    // of its twenty-odd readers scanned every clip), and again once a clip
+    // lands on another track.
+    void tracksListKeptUntilTracksOrClipsChange()
+    {
+        TimelineState state = TimelineState::makeDefault();
+        const int a = state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false).first();
+        Timeline timeline;
+        timeline.reset(state);
+        const QVariantList first = timeline.tracks();
+        QCOMPARE(timeline.tracks().constData(), first.constData());
+        const int before = timeline.state().find(a)->track;
+        QVERIFY(timeline.moveClips({a}, 0, -1) || timeline.moveClips({a}, 0, 1));
+        const int after = timeline.state().find(a)->track;
+        QVERIFY(after != before);
+        const QVariantList moved = timeline.tracks();
+        QVERIFY(moved.constData() != first.constData());
+        for (const QVariant &t : moved) {
+            const QVariantMap m = t.toMap();
+            QCOMPARE(m.value("empty").toBool(), m.value("index").toInt() != after);
+        }
+        QCOMPARE(timeline.tracks().constData(), moved.constData());
+        timeline.undo();
+        QCOMPARE(timeline.tracks(), first);
     }
     // Neighbour/link/duplicate roles worked out only for the clips an edit
     // can reach match a full recompute (a fresh model of the same state).

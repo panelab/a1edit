@@ -1,0 +1,13 @@
+[
+ { "eval": "Ui.showPanel('project'); projectPanel.viewMode = 'list'; projectPanel.setView('columns', ['name', 'comment', 'good', 'mediaStart']); Ui.transitionClipboard = { boxes: (all) => { const out = []; (function f(o) { if (!o) return; if (o.checkState !== undefined && o.toggled !== undefined && (all || o.visible)) out.push(o); for (const c of Array.from(o.children || [])) f(c) })(projectPanel); return out } }; true" },
+ { "wait": 500 },
+ { "check": "(() => { const media = projectPanel.rows.filter(r => !r.item.isBin && !r.item.isSearchBin && !r.item.isSequence).length; return media > 0 && Ui.transitionClipboard.boxes().length >= media && Ui.transitionClipboard.boxes(true).length <= projectPanel.rows.filter(r => !r.item.isBin && !r.item.isSearchBin).length })()", "note": "one Good box a row, made only in the Good column" },
+ { "eval": "const F = Ui.transitionClipboard; F.path = mediaPool.paths().find(p => p.endsWith('/b.mp4')); const box = F.boxes().find(b => { let o = b; while (o && o.chosen === undefined) o = o.parent; return o && o.item && o.item.path === F.path }); const p = box.mapToItem(null, box.width / 2, box.height / 2); F.at = [Math.round(p.x), Math.round(p.y)]; F.at" },
+ { "click": "Ui.transitionClipboard.at" },
+ { "wait": 200 },
+ { "check": "projectPanel.cellValue(projectPanel.allItems.find(i => i.path === Ui.transitionClipboard.path), 'good') === true", "note": "ticking a row's Good box marks it Good" },
+ { "click": "Ui.transitionClipboard.at" },
+ { "wait": 200 },
+ { "check": "projectPanel.cellValue(projectPanel.allItems.find(i => i.path === Ui.transitionClipboard.path), 'good') !== true", "note": "and ticking it again clears it" },
+ { "quit": 0 }
+]

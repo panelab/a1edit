@@ -2587,12 +2587,16 @@ Item {
                                 readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
                                 width: modelData.width
                                 height: parent.height
-                                PCheckBox {
-                                    visible: field.modelData.check === true && field.usable
+                                // Made only in a check column: a CheckBox in every cell of
+                                // every row was most of making the rows a search brings in.
+                                Loader {
+                                    active: field.modelData.check === true && field.usable
                                     anchors.verticalCenter: parent.verticalCenter
                                     x: 4
-                                    checked: bin.cellValue(line.item, field.modelData.id) === true
-                                    onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                    sourceComponent: PCheckBox {
+                                        checked: bin.cellValue(line.item, field.modelData.id) === true
+                                        onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                    }
                                 }
                                 MouseArea {
                                     enabled: field.usable && field.modelData.edit === true && !field.editing
