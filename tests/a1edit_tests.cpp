@@ -18258,6 +18258,34 @@ private slots:
         QCOMPARE(shapelayer::operators(square, box, 48, 48), shapelayer::operators(square, box, 24, 24));
     }
 
+    // Wiggle Paths moves with no keys at all: the compositor's graphics
+    // cache kept such a graphic as a still, frozen in Program and exports.
+    void wigglePathsMovesOnTheTimeline()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QJsonObject shape{{"type", "shape"}, {"enabled", true},
+                                {"params", QJsonObject{{"width", 400}, {"height", 300}, {"wiggleSize", 40}, {"wiggleSpeed", 2}}}};
+        const int id = timeline.addGraphic(QJsonArray{shape}, 0, 60, "Wiggle");
+        QVERIFY(id > 0);
+        Compositor compositor(RenderOptions{false});
+        auto picture = [&](qint64 frame) {
+            for (const Layer &l : compositor.layers(timeline.scene(), frame, 0.5).layers)
+                if (l.kind == Layer::Image)
+                    return l.image;
+            return QImage();
+        };
+        const QImage first = picture(0);
+        QVERIFY(!first.isNull());
+        QVERIFY(picture(7) != first);
+        QVERIFY(picture(15) != picture(7));
+        // Back on a frame: the same picture (drawn again, or not, alike).
+        QCOMPARE(picture(15), picture(15));
+        // Wiggles/Second at 0 doesn't move: a still again.
+        QVERIFY(timeline.setParam(id, 0, "wiggleSpeed", 0, 0));
+        QCOMPARE(picture(7), picture(0));
+    }
+
     // A text animator keeps the underline: each letter carries its piece,
     // so a Typewriter underlines what it has typed and the finished title
     // matches the plain one.
