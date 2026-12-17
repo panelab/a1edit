@@ -111,8 +111,8 @@ RowLayout {
     readonly property var shownIds: layout.filter(id => id === "spacer" || allowed(find(id)))
     readonly property int fitCount: {
         // Reserve space for the direct-manipulation button (Program),
-        // the overflow chevron, the Button Editor "+" and inter-item spacing (#115).
-        const reserved = (manipulation.visible ? 26 + spacing : 0) + 26 + spacing + 26 + spacing + 8
+        // source V/A stream toggles (Source), overflow chevron, Button Editor "+" (#115, #79).
+        const reserved = (manipulation.visible ? 26 + spacing : 0) + (sourceStreamRow.visible ? sourceStreamRow.implicitWidth + spacing : 0) + 26 + spacing + 26 + spacing + 8
         const room = Math.max(0, width - reserved)
         let used = 0
         for (let i = 0; i < shownIds.length; ++i) {
@@ -126,6 +126,48 @@ RowLayout {
     }
     readonly property var overflow: shownIds.slice(fitCount).filter(id => id !== "spacer")
 
+    // #79: Source Monitor V / A stream patch buttons for Insert (,) and Overwrite (.).
+    Row {
+        id: sourceStreamRow
+        objectName: "sourceStreamButtons"
+        visible: transport.host.isSource
+        spacing: 2
+        readonly property bool vOn: Ui.sourceStreamMode !== 2
+        readonly property bool aOn: Ui.sourceStreamMode !== 1
+        function toggleStream(isVideo) {
+            if (isVideo) {
+                if (vOn && aOn) Ui.sourceStreamMode = 2       // audio only
+                else if (!vOn) Ui.sourceStreamMode = 0        // both
+                else Ui.sourceStreamMode = 0                  // keep at least one
+            } else {
+                if (vOn && aOn) Ui.sourceStreamMode = 1       // video only
+                else if (!aOn) Ui.sourceStreamMode = 0        // both
+                else Ui.sourceStreamMode = 0
+            }
+        }
+        IconButton {
+            objectName: "sourcePatchVideo"
+            chip: true
+            text: "V"
+            implicitWidth: 20
+            implicitHeight: 22
+            checked: sourceStreamRow.vOn
+            tip: sourceStreamRow.vOn ? qsTr("Include Video on Insert/Overwrite (click for Audio Only)")
+                                     : qsTr("Video Excluded (click to include Video)")
+            onClicked: sourceStreamRow.toggleStream(true)
+        }
+        IconButton {
+            objectName: "sourcePatchAudio"
+            chip: true
+            text: "A"
+            implicitWidth: 20
+            implicitHeight: 22
+            checked: sourceStreamRow.aOn
+            tip: sourceStreamRow.aOn ? qsTr("Include Audio on Insert/Overwrite (click for Video Only)")
+                                     : qsTr("Audio Excluded (click to include Audio)")
+            onClicked: sourceStreamRow.toggleStream(false)
+        }
+    }
     // Choose direct manipulation, as Premiere's Program Monitor has it at the
     // left of the row: what dragging the picked clip's picture does.
     IconButton {
