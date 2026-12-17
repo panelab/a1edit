@@ -1,0 +1,61 @@
+[
+ {
+  "eval": "project.save(); const base = project.path.replace(/[^/]*$/, ''); Ui.transitionClipboard = { prod: production.create(base, 'Folders Show') }; production.newFolder('Season 1'); production.newFolder('Season 2'); Ui.transitionClipboard.ep = production.newProject('Ep 01', 'Season 1')"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "production.active && production.folders.join('|') === 'Season 1|Season 2' && production.projects.find(p => p.name === 'Ep 01').folder === 'Season 1'",
+  "note": "folders are made on disk and the project in one says so"
+ },
+ {
+  "run": "window.production"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "const panel = Ui.ensurePanel('production'); Ui.transitionClipboard.panel = panel; Ui.transitionClipboard.rowAt = (i) => { const list = (function f(o) { if (!o) return null; if (o.objectName === 'productionList') return o; for (const c of Array.from(o.children || [])) { const r = f(c); if (r) return r } return null })(panel); list.forceLayout(); const it = list.itemAtIndex(i); const p = it.mapToItem(null, 60, 12); return [p.x, p.y] }"
+ },
+ {
+  "check": "Ui.transitionClipboard.panel.rows.map(r => r.kind + ':' + r.name).join('|') === 'project:Project 01|folder:Season 1|project:Ep 01|folder:Season 2'",
+  "note": "the panel lists the top projects, then each folder with its projects under it"
+ },
+ {
+  "press": "Ui.transitionClipboard.rowAt(2)"
+ },
+ {
+  "move": "(p => [p[0] + 10, p[1] + 10])(Ui.transitionClipboard.rowAt(2))"
+ },
+ {
+  "move": "(p => [p[0], p[1] + 6])(Ui.transitionClipboard.rowAt(3))"
+ },
+ {
+  "move": "Ui.transitionClipboard.rowAt(3)"
+ },
+ {
+  "release": "Ui.transitionClipboard.rowAt(3)"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "production.projects.find(p => p.name === 'Ep 01').folder === 'Season 2' && Ui.transitionClipboard.panel.rows.map(r => r.kind + ':' + r.name).join('|') === 'project:Project 01|folder:Season 1|folder:Season 2|project:Ep 01'",
+  "note": "dragging a project onto a folder moves its file there"
+ },
+ {
+  "eval": "Ui.transitionClipboard.panel.toggleFolder('Season 2')"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "check": "Ui.transitionClipboard.panel.rows.length === 3 && Ui.transitionClipboard.panel.rows[2].count === 1",
+  "note": "a folded folder hides its projects and still counts them"
+ },
+ {
+  "check": "production.renameFolder('Season 1', 'Specials') && production.removeFolder('Specials') && production.folders.join('|') === 'Season 2'",
+  "note": "an empty folder renames and goes"
+ }
+]
