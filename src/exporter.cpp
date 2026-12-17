@@ -604,7 +604,8 @@ Exporter::~Exporter()
     m_previewLatest->store(-1);
     if (m_previewPool) {
         m_previewPool->clear();
-        m_previewPool->waitForDone();
+        m_previewPool->clear();
+        m_previewPool->waitForDone(300);
         delete m_previewPool;
     }
     if (m_thread) {
