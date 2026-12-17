@@ -675,6 +675,8 @@ int main(int argc, char *argv[])
         audio.channels = prefs.get("audioOutputChannels").toInt();
         audio.mapLeft = prefs.get("audioMapLeft").toInt();
         audio.mapRight = prefs.get("audioMapRight").toInt();
+        for (int i = 0; i < 6; ++i)
+            audio.extraMap[i] = prefs.get(QStringLiteral("audioMap%1").arg(i + 3)).toInt();
         audio.deviceClock = prefs.get("audioClock").toString() == "device";
         audio.shuttlePitch = prefs.get("audioShuttlePitch").toBool();
         program.setAudioOutput(audio);
