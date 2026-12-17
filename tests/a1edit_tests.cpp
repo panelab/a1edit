@@ -224,6 +224,7 @@ QImage strandScene(int cx, bool subject = true)
 }
 struct StrandScore {
     double line = 0, gap = 0, disk = 0, far = 0;
+    QString strands; // each strand's share kept, top to bottom, for a failure's message
 };
 // Of the matte at 1920 x 1080: strand centers kept, gaps between them
 // filled, the disk kept, and the backdrop far from it kept (all at
@@ -236,11 +237,15 @@ StrandScore strandScore(const QImage &in, int cx)
     auto lit = [&](int x, int y) { return m.constScanLine(y)[x] >= 128 ? 1.0 : 0.0; };
     StrandScore s;
     double n = 0;
-    for (int y = 485; y < 605; y += 12)
+    for (int y = 485; y < 605; y += 12) {
+        double kept = 0;
         for (int x = cx + 160; x < cx + 220; ++x, ++n) {
-            s.line += lit(x, y);
+            kept += lit(x, y);
             s.gap += lit(x, y + 5);
         }
+        s.line += kept;
+        s.strands += QString::number(kept / 60, 'f', 2) + ' ';
+    }
     s.line /= n;
     s.gap /= n;
     n = 0;
@@ -27087,7 +27092,7 @@ private slots:
         for (const int f : {1, 3}) {
             const StrandScore s = strandScore(bgremove::finishedMatte(plate, plateEffect, f, f, 1080, true), 400 + 12 * f);
             QVERIFY2(s.line > 0.9 && s.gap < 0.1 && s.disk > 0.99 && s.far < 0.001,
-                     qPrintable(QString("frame %1: line %2 gap %3 disk %4 far %5").arg(f).arg(s.line).arg(s.gap).arg(s.disk).arg(s.far)));
+                     qPrintable(QString("frame %1: line %2 gap %3 disk %4 far %5; strands %6").arg(f).arg(s.line).arg(s.gap).arg(s.disk).arg(s.far).arg(s.strands)));
         }
     }
 
