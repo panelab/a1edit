@@ -1,5 +1,6 @@
 #include "layerfx.h"
 
+#include "colorlut.h"
 #include "compositor.h"
 #include "effects.h"
 #include "maskshape.h"
@@ -22,7 +23,7 @@ namespace {
 enum Kind {
     CornerPin = 1, Basic3D, Magnify, Offset, Spherize, Twirl, WaveWarp, Turbulent, Ramp, FourColor, LensFlare,
     Lightning, AlphaAdjust, ColorKey, LumaKey, Lighting, CameraBlur, Flicker, VrBlur, VrChroma, VrGradients,
-    VrDenoise, VrGlitch, VrFractal, VrGlow, VrPlaneToSphere, VrRotate, VrSharpen, RollingShutter, VrView
+    VrDenoise, VrGlitch, VrFractal, VrGlow, VrPlaneToSphere, VrRotate, VrSharpen, RollingShutter, VrView, ColorAdjust
 };
 
 // ---- A little GLSL in C++, so apply() reads like layerfx.frag ----------------
@@ -256,6 +257,44 @@ V2 localOf(V3 d)
     return {lon / (2 * PI) + 0.5f, 0.5f - lat / PI};
 }
 
+// Hue, saturation and value of a straight color, each 0..1 (hsvOf() in
+// layerfx.frag).
+V3 hsvOf(V3 c)
+{
+    const float mx = std::max(c.x, std::max(c.y, c.z)), mn = std::min(c.x, std::min(c.y, c.z)), d = mx - mn;
+    float h = 0;
+    if (d > 1e-6f) {
+        if (mx == c.x)
+            h = (c.y - c.z) / d;
+        else if (mx == c.y)
+            h = (c.z - c.x) / d + 2;
+        else
+            h = (c.x - c.y) / d + 4;
+        h = h / 6;
+        if (h < 0)
+            h += 1;
+    }
+    return {h, mx > 0 ? d / mx : 0.0f, mx};
+}
+
+// An HSL (kind 1) or Luminance (kind 2) mask's key on a straight color:
+// b is hue center, half width, saturation min and max; c luminance min and
+// max and softness, all 0..1.
+float rangeKey(V3 col, int kind, V4 b, V4 c)
+{
+    const float soft = std::max(c.z, 0.001f);
+    const float y = clampf(luma(col), 0, 1);
+    float k = smoothstep(c.x - soft, c.x, y) * (1 - smoothstep(c.y, c.y + soft, y));
+    if (kind == 1) {
+        const V3 hsv = hsvOf(clamp(col, 0, 1));
+        float d = std::abs(hsv.x - b.x);
+        d = std::min(d, 1 - d);
+        k *= 1 - smoothstep(b.y, b.y + soft * 0.5f, d);
+        k *= smoothstep(b.z - soft, b.z, hsv.y) * (1 - smoothstep(b.w, b.w + soft, hsv.y));
+    }
+    return k;
+}
+
 // One pass over the whole picture, the CPU twin of layerfx.frag's main().
 struct Runner {
     const Pass &pass;
@@ -264,6 +303,8 @@ struct Runner {
     const float *p;
     float aspect;
     V2 texel;
+    // ColorAdjust's shape masks, one to a channel (channelCoverage()).
+    const QImage *cover = nullptr;
 
     V4 src(V2 q) const { return in.sample(q); }
     V2 pv(int i) const { return {p[i * 4], p[i * 4 + 1]}; }
@@ -779,6 +820,56 @@ struct Runner {
                 const V3 c = straight(here) + (straight(here) - straight(blurred)) * pf(0, 1);
                 outc = v4(clamp(c, 0, 1) * here.w, here.w);
             }
+        } else if (kind == ColorAdjust) {
+            // A Color Mode Adjustment: Sharpness and Texture (unsharp masks
+            // one and three pixels wide), the grade's table, then its masks
+            // in order, each mixed in by its blend mode.
+            V4 c = here;
+            const float sharp = pf(0, 0), texture = pf(0, 1);
+            if (sharp != 0 || texture != 0) {
+                const V2 tx{texel.x, 0}, ty{0, texel.y};
+                const V4 n1 = (src(uv + tx) + src(uv - tx) + src(uv + ty) + src(uv - ty)) * 0.25f;
+                const V4 n3 = (src(uv + tx * 3.0f) + src(uv - tx * 3.0f) + src(uv + ty * 3.0f) + src(uv - ty * 3.0f)) * 0.25f;
+                c = here + (here - n1) * sharp + (here - n3) * texture;
+                c = v4(clamp(c.rgb(), 0, here.w), here.w);
+            }
+            V3 col = straight(c);
+            if (pass.lut && pf(1, 0) > 1.5f)
+                pass.lut->apply(col.x, col.y, col.z);
+            const V4 graded = v4(clamp(col, 0, 1) * here.w, here.w);
+            const int count = int(pf(0, 2) + 0.5f);
+            float m = 1;
+            if (count > 0) {
+                const V3 input = straight(here);
+                const int x = std::clamp(int(uv.x * in.w), 0, in.w - 1), y = std::clamp(int(uv.y * in.h), 0, in.h - 1);
+                const uchar *shapes = cover && !cover->isNull() ? cover->constScanLine(y) + x * 4 : nullptr;
+                for (int k = 0; k < count; ++k) {
+                    const V4 a{pf(2 + 3 * k, 0), pf(2 + 3 * k, 1), pf(2 + 3 * k, 2), pf(2 + 3 * k, 3)};
+                    const V4 b{pf(3 + 3 * k, 0), pf(3 + 3 * k, 1), pf(3 + 3 * k, 2), pf(3 + 3 * k, 3)};
+                    const V4 r{pf(4 + 3 * k, 0), pf(4 + 3 * k, 1), pf(4 + 3 * k, 2), pf(4 + 3 * k, 3)};
+                    const int maskKind = int(a.x + 0.5f), mode = int(a.y + 0.5f);
+                    float cover1;
+                    if (maskKind == 0) {
+                        cover1 = shapes ? shapes[std::clamp(int(r.w + 0.5f), 0, 3)] / 255.0f : 0.0f;
+                    } else {
+                        cover1 = rangeKey(input, maskKind, b, r);
+                        if (a.z > 0.5f)
+                            cover1 = 1 - cover1;
+                        cover1 *= a.w;
+                    }
+                    if (k == 0)
+                        m = mode == 1 ? 1 - cover1 : cover1;
+                    else if (mode == 0)
+                        m = std::max(m, cover1);
+                    else if (mode == 1)
+                        m = m * (1 - cover1);
+                    else if (mode == 2)
+                        m = std::min(m, cover1);
+                    else
+                        m = std::abs(m - cover1);
+                }
+            }
+            outc = mix(here, graded, m);
         } else if (kind == VrView) {
             V3 d{(uv.x * 2 - 1) * pf(4, 0), (1 - uv.y * 2) * pf(4, 1), 1};
             d = d * (1 / std::sqrt(dot(d, d)));
@@ -1343,6 +1434,80 @@ QImage maskCoverage(const Pass::Mask &mask, QSize size)
     return cover;
 }
 
+QImage channelCoverage(const Pass &pass, QSize size)
+{
+    QImage out(size, QImage::Format_RGBA8888);
+    out.fill(0);
+    for (int k = 0; k < std::min<int>(4, pass.channels.size()); ++k) {
+        if (pass.channels[k].shape <= 0)
+            continue;
+        const QImage cover = maskCoverage(pass.channels[k], size);
+        for (int y = 0; y < size.height(); ++y) {
+            const uchar *c = cover.constScanLine(y);
+            uchar *d = out.scanLine(y) + k;
+            for (int x = 0; x < size.width(); ++x, d += 4)
+                *d = c[x];
+        }
+    }
+    return out;
+}
+
+void addColorAdjust(QVector<Pass> &passes, const Effect &adjust, const QVector<const Effect *> &masks, double time,
+                    QSizeF layerSize)
+{
+    Pass pass;
+    pass.kind = ColorAdjust;
+    const bool detail = adjust.param("detailOn", time) >= 0.5;
+    const float sharpness = detail ? float(adjust.param("sharpness", time)) : 0;
+    const float texture = detail ? float(adjust.param("texture", time)) : 0;
+    // Positive values sharpen past the picture; negative ones soften
+    // toward the neighbors' average, all the way at -1.
+    const float sharp = sharpness > 0 ? sharpness * 1.5f : sharpness;
+    const float coarse = texture > 0 ? texture : texture * 0.8f;
+    pass.lut = lumetri::bakeStack({&adjust}, time);
+    if (!pass.lut && sharp == 0 && coarse == 0)
+        return;
+    int count = 0;
+    auto addShape = [&](const Pass::Mask &mask, int blend) {
+        if (count >= kMaxAdjustMasks || pass.channels.size() >= kMaxAdjustShapes)
+            return;
+        put(pass, 2 + 3 * count, 0, float(blend), 0, 1);
+        put(pass, 4 + 3 * count, 0, 0, 0, float(pass.channels.size()));
+        pass.channels.append(mask);
+        ++count;
+    };
+    // The Adjustment's own mask parameters (Effect Controls' mask tools).
+    if (adjust.param("maskShape", time) >= 1) {
+        Pass::Mask own;
+        readMask(adjust, time, layerSize, &own);
+        addShape(own, 0);
+    }
+    for (const Effect *mask : masks) {
+        if (!mask->enabled || count >= kMaxAdjustMasks)
+            continue;
+        const int kind = int(mask->param("maskKind", time));
+        const int blend = std::clamp(int(mask->param("blend", time)), 0, 3);
+        if (kind == 0) {
+            Pass::Mask shape;
+            readMask(*mask, time, layerSize, &shape);
+            // A Pen mask not drawn yet covers nothing: its channel stays 0.
+            addShape(shape, blend);
+            continue;
+        }
+        const float softness = float(std::clamp(mask->param("softness", time) / 100, 0.0, 1.0));
+        const float opacity = float(std::clamp(mask->param("maskOpacity", time) / 100, 0.0, 1.0));
+        put(pass, 2 + 3 * count, kind == 1 ? 1 : 2, float(blend), mask->param("maskInvert", time) >= 0.5 ? 1 : 0, opacity);
+        put(pass, 3 + 3 * count, float(std::fmod(mask->param("hueCenter", time) + 360, 360.0) / 360),
+            float(std::clamp(mask->param("hueRange", time), 1.0, 360.0) / 720), float(mask->param("satMin", time) / 100),
+            float(mask->param("satMax", time) / 100));
+        put(pass, 4 + 3 * count, float(mask->param("lumMin", time) / 100), float(mask->param("lumMax", time) / 100), softness, 0);
+        ++count;
+    }
+    put(pass, 0, sharp, coarse, float(count), colorpipe::options().tetrahedral ? 1 : 0);
+    put(pass, 1, pass.lut ? float(pass.lut->size) : 0);
+    passes.append(pass);
+}
+
 void readMask(const Effect &effect, double time, QSizeF layerSize, Pass::Mask *mask)
 {
     *mask = {};
@@ -1379,8 +1544,9 @@ void apply(QImage &image, const QVector<Pass> &passes)
         next.w = current.w;
         next.h = current.h;
         next.px.resize(current.px.size());
+        const QImage cover = pass.channels.isEmpty() ? QImage() : channelCoverage(pass, QSize(current.w, current.h));
         const Runner runner{pass, current, picture.isNull() ? nullptr : &overlay, pass.p,
-                            float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h}};
+                            float(current.w) / std::max(1, current.h), {1.0f / current.w, 1.0f / current.h}, &cover};
         parallelFor(current.h, qint64(current.w) * current.h, [&](int first, int last) {
             for (int y = first; y < last; ++y)
                 for (int x = 0; x < current.w; ++x)

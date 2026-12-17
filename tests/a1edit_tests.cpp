@@ -9732,6 +9732,180 @@ private slots:
         rhi.reset();
     }
 
+    // The Color panel's Adjustments: a Color Mode effect with masks of its
+    // own grades as a layer pass, the same on the CPU and (when this
+    // machine has one) the GPU; masks combine in order; the Sequence Style
+    // grades every track; projects keep both.
+    void colorAdjustmentsOnBothRenderers()
+    {
+        // A hue sweep across, darker toward the bottom, on a gray band.
+        QImage picture(192, 108, QImage::Format_ARGB32_Premultiplied);
+        for (int y = 0; y < 108; ++y)
+            for (int x = 0; x < 192; ++x)
+                picture.setPixelColor(x, y, y >= 90 ? QColor(128, 128, 128)
+                                                    : QColor::fromHsvF(x / 192.0, 0.8, 1.0 - y / 180.0));
+        Effect adjust = effects::make("colorMode");
+        adjust.params["exposure"] = Param{1, {}};
+        adjust.params["saturation"] = Param{0.3, {}};
+        adjust.params["hueShift1"] = Param{40, {}};
+        adjust.params["sharpness"] = Param{0.5, {}};
+        Effect ellipse = effects::make("colorMask");
+        ellipse.params["maskShape"] = Param{1, {}};
+        ellipse.params["maskX"] = Param{30, {}};
+        ellipse.params["maskWidth"] = Param{40, {}};
+        ellipse.params["maskHeight"] = Param{60, {}};
+        ellipse.params["maskFeather"] = Param{0, {}};
+        Effect hsl = effects::make("colorMask");
+        hsl.params["maskKind"] = Param{1, {}};
+        hsl.params["hueCenter"] = Param{240, {}};
+        hsl.params["hueRange"] = Param{60, {}};
+        Effect rect = effects::make("colorMask");
+        rect.params["maskShape"] = Param{2, {}};
+        rect.params["maskX"] = Param{30, {}};
+        rect.params["maskY"] = Param{20, {}};
+        rect.params["maskWidth"] = Param{20, {}};
+        rect.params["maskHeight"] = Param{20, {}};
+        rect.params["maskFeather"] = Param{0, {}};
+        rect.params["blend"] = Param{1, {}}; // Subtract
+        auto frameWith = [&](const QVector<const Effect *> &masks) {
+            FrameLayers frame;
+            frame.width = 192;
+            frame.height = 108;
+            Layer layer;
+            layer.kind = Layer::Image;
+            layer.image = picture;
+            layer.size = QSizeF(192, 108);
+            layer.center = QPointF(96, 54);
+            layerfx::addColorAdjust(layer.fx, adjust, masks, 0, layer.size);
+            frame.layers.append(layer);
+            return frame;
+        };
+        const QSize size(192, 108);
+        const FrameLayers masked = frameWith({&ellipse, &hsl, &rect});
+        QCOMPARE(masked.layers.first().fx.size(), 1);
+        QCOMPARE(masked.layers.first().fx.first().channels.size(), 2);
+        const QImage cpu = Compositor::flatten(masked, size);
+        const QImage plain = picture.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        auto changed = [&](const QImage &image, int x, int y) {
+            const QRgb a = image.pixel(x, y), b = plain.pixel(x, y);
+            return std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 30;
+        };
+        // Inside the ellipse (left), graded; the subtracted square in it
+        // (its top) is not; the blues (hue 240, two thirds across) are by
+        // the HSL key; the reds on the right outside every mask are not.
+        QVERIFY(changed(cpu, 57, 60));
+        QVERIFY(!changed(cpu, 57, 22));
+        QVERIFY(changed(cpu, 128, 40));
+        QVERIFY(!changed(cpu, 185, 40));
+        // Without masks the whole picture grades.
+        const QImage everywhere = Compositor::flatten(frameWith({}), size);
+        QVERIFY(changed(everywhere, 185, 40) && changed(everywhere, 57, 22));
+
+        // The GPU, offscreen, when there is one (as videoTransitionsOnBothRenderers).
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+        std::unique_ptr<QVulkanInstance> vulkan;
+#endif
+        std::unique_ptr<QRhi> rhi;
+#if QT_CONFIG(vulkan) && defined(Q_OS_LINUX)
+        if (QGuiApplication::platformName() != "offscreen") {
+            vulkan = std::make_unique<QVulkanInstance>();
+            vulkan->setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+            if (vulkan->create()) {
+                QRhiVulkanInitParams params;
+                params.inst = vulkan.get();
+                rhi.reset(QRhi::create(QRhi::Vulkan, &params));
+            }
+        }
+#endif
+        if (rhi) {
+            auto gpu = std::make_unique<GpuRenderer>(rhi.get());
+            QVERIFY(gpu->isValid());
+            std::unique_ptr<QRhiTexture> texture(rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+            texture->create();
+            std::unique_ptr<QRhiTextureRenderTarget> target(rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+            std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+            target->setRenderPassDescriptor(pass.get());
+            target->create();
+            auto onGpu = [&](const FrameLayers &frame) {
+                QRhiCommandBuffer *cb = nullptr;
+                if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                    return QImage();
+                gpu->render(cb, target.get(), frame, QRectF(QPointF(0, 0), QSizeF(size)), Qt::black);
+                QRhiReadbackResult result;
+                QRhiResourceUpdateBatch *readback = rhi->nextResourceUpdateBatch();
+                readback->readBackTexture({texture.get()}, &result);
+                cb->resourceUpdate(readback);
+                rhi->endOffscreenFrame();
+                QImage image(reinterpret_cast<const uchar *>(result.data.constData()), size.width(), size.height(),
+                             QImage::Format_RGBA8888_Premultiplied);
+                image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                return rhi->isYUpInFramebuffer() ? image.flipped(Qt::Vertical) : image;
+            };
+            auto differing = [](const QImage &a, const QImage &b, int tolerance) {
+                int count = 0;
+                for (int y = 0; y < a.height(); ++y)
+                    for (int x = 0; x < a.width(); ++x) {
+                        const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+                        if (std::abs(qRed(p) - qRed(q)) > tolerance || std::abs(qGreen(p) - qGreen(q)) > tolerance
+                            || std::abs(qBlue(p) - qBlue(q)) > tolerance)
+                            ++count;
+                    }
+                return double(count) / (a.width() * a.height());
+            };
+            const QString dump = qEnvironmentVariable("A1EDIT_DUMP");
+            for (const bool withMasks : {true, false}) {
+                const FrameLayers frame = withMasks ? masked : frameWith({});
+                const QImage soft = Compositor::flatten(frame, size), card = onGpu(frame);
+                QVERIFY(!card.isNull());
+                if (!dump.isEmpty()) {
+                    soft.save(dump + QString("/adjust-%1-cpu.png").arg(withMasks));
+                    card.save(dump + QString("/adjust-%1-gpu.png").arg(withMasks));
+                }
+                const double share = differing(soft, card, 12);
+                QVERIFY2(share < 0.02, qPrintable(QString("masks %1: %2 of the pixels differ").arg(withMasks).arg(share)));
+            }
+            target.reset();
+            pass.reset();
+            texture.reset();
+            gpu.reset();
+            rhi.reset();
+        }
+
+        // The model: an Adjustment with a mask on a clip becomes that pass;
+        // without its mask it goes into the clip's own table.
+        TimelineState state = TimelineState::makeDefault();
+        const int id = state.placeSynthetic("bars", 0, 0, -1, 30).value(0);
+        QVERIFY(id > 0);
+        state.find(id)->effects.append(adjust);
+        state.find(id)->effects.append(ellipse);
+        QCOMPARE(effects::adjustmentMasks(state.find(id)->effects, int(state.find(id)->effects.size()) - 2).size(), 1);
+        Compositor compositor(RenderOptions{false});
+        FrameLayers built = compositor.layers(state, 5, 1.0);
+        QVERIFY(!built.layers.isEmpty());
+        QCOMPARE(built.layers.last().fx.size(), 1);
+        state.find(id)->effects.removeLast();
+        built = compositor.layers(state, 5, 1.0);
+        QCOMPARE(built.layers.last().fx.size(), 0);
+        QVERIFY(built.layers.last().color.lut != nullptr);
+
+        // The Sequence Style: an adjustment layer over the tracks, kept by
+        // the project file, edited through the same calls as a clip.
+        state.find(id)->effects.removeLast();
+        QVERIFY(state.find(TimelineState::kStyleClip) == &state.style);
+        QVERIFY(state.addEffect(TimelineState::kStyleClip, "colorMode"));
+        QVERIFY(state.setParam(TimelineState::kStyleClip, 0, "saturation", 0, 0));
+        const FrameLayers styledFrame = compositor.layers(state, 5, 1.0);
+        QVERIFY(styledFrame.layers.size() >= 2);
+        QCOMPARE(styledFrame.layers.last().kind, Layer::Nested);
+        const QImage gray = Compositor::flatten(styledFrame, QSize(64, 36));
+        const QColor middle(gray.pixel(32, 18));
+        QVERIFY2(std::abs(middle.red() - middle.blue()) < 6 && std::abs(middle.red() - middle.green()) < 6, qPrintable(middle.name()));
+        const TimelineState loaded = TimelineState::fromJson(state.toJson());
+        QCOMPARE(loaded.style.effects.size(), 1);
+        QCOMPARE(loaded.style.effects.first().param("saturation", 0), 0.0);
+        QVERIFY(loaded.style == state.style);
+    }
+
     // The dissolves' promises, from two solid pictures: Non-Additive never
     // brightens past the brighter side, Additive adds and clips, Film mixes
     // in linear light.

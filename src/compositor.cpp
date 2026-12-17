@@ -1390,6 +1390,14 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
     const TimelineState *state = set.find(sequenceId);
     if (!state || depth > 6)
         return;
+    // Sequence Style: an adjustment clip on a track of its own over all the
+    // others (TimelineState::styled()); not on a track drawn as a matte.
+    if (onlyTrack < 0 && !matteSource && state->hasStyle()) {
+        SequenceSet styled = set;
+        styled.sequences[sequenceId] = state->styled();
+        build(styled, sequenceId, frame, scale, depth, out, onlyTrack, matteSource);
+        return;
+    }
     out->width = state->width;
     out->height = state->height;
     out->frame = frame;
@@ -1659,9 +1667,28 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             QVector<const Effect *> colorStack; // baked into one table after the loop
             std::deque<Effect> measured;        // the auto corrections' curves (fx_auto.cpp)
             std::deque<Effect> sectioned;       // Lumetri with its turned-off sections neutral
+            // Color Mode Adjustments with masks of their own (colorMask
+            // effects after them) grade as layer passes, each kept to its
+            // masks; every Adjustment after the first of those does too, so
+            // they stay in order.
+            QVector<bool> adjustPass(clip.effects.size(), false);
+            for (int i = 0, routed = 0; i < clip.effects.size(); ++i)
+                if (clip.effects[i].type == "colorMode" && clip.effects[i].enabled) {
+                    if (!routed)
+                        for (const int m : effects::adjustmentMasks(clip.effects, i))
+                            routed |= clip.effects[m].enabled;
+                    adjustPass[i] = routed;
+                }
             for (const Effect &stored : clip.effects) {
-                if (!stored.enabled)
+                if (!stored.enabled || stored.type == "colorMask")
                     continue;
+                if (const int at = int(&stored - clip.effects.constData()); adjustPass.value(at)) {
+                    QVector<const Effect *> masks;
+                    for (const int m : effects::adjustmentMasks(clip.effects, at))
+                        masks.append(&clip.effects[m]);
+                    layerfx::addColorAdjust(layer.fx, stored, masks, time, layer.size);
+                    continue;
+                }
                 const Effect &effect = stored.type == "lumetri" ? sectioned.emplace_back(lumetri::withSections(stored)) : stored;
                 ColorParams &c = layer.color;
                 SourceParams &src = layer.source;
@@ -1909,9 +1936,11 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 break;
             }
             // A masked Lumetri or color effect keeps the grade to its mask
-            // (the first one masked: the stack is graded as one).
+            // (the first one masked: the stack is graded as one). Adjustments
+            // drawn as passes keep to their own masks.
             for (const Effect &effect : clip.effects)
-                if (effects::gradesColor(effect.type) && effect.enabled && effect.param("maskShape", time) >= 1) {
+                if (effects::gradesColor(effect.type) && effect.enabled && effect.param("maskShape", time) >= 1
+                    && !adjustPass.value(int(&effect - clip.effects.constData()))) {
                     Layer::ColorMask &m = layer.colorMask;
                     m.shape = int(effect.param("maskShape", time));
                     const double w = effect.param("maskWidth", time) / 100, h = effect.param("maskHeight", time) / 100;

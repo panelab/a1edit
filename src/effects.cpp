@@ -875,21 +875,77 @@ static QVector<EffectDef> builtinCatalog()
                        {"wireframe", tr("Draw Preview Wireframe"), 0, 0, 1, 1, 0, "", {}, false}}, {}});
         }
         // Premiere 26's Color Mode: quick Luminance, Chroma and Detail
-        // controls, each section with its own switch.
-        d.append({"colorMode", tr("Color Mode"), "Video Effects/Color Correction", true, false,
-                  {{"lumOn", tr("Luminance"), 1, 0, 1, 1, 0, ""},
-                   {"contrast", tr("Contrast"), 1, 0, 2, 0.01, 2, ""},
-                   {"pivot", tr("Pivot"), 0, -1, 1, 0.01, 2, ""},
-                   {"exposure", tr("Exposure"), 0, -4, 4, 0.01, 2, ""},
-                   {"black", tr("Black"), 0, -1, 1, 0.01, 2, ""},
-                   {"chromaOn", tr("Chroma"), 1, 0, 1, 1, 0, ""},
-                   {"temperature", tr("Temperature"), 0, -1, 1, 0.01, 2, ""},
-                   {"tint", tr("Tint"), 0, -1, 1, 0.01, 2, ""},
-                   {"saturation", tr("Saturation"), 1, 0, 2, 0.01, 2, ""},
-                   {"detailOn", tr("Detail"), 1, 0, 1, 1, 0, ""},
-                   {"texture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
-                   {"sharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""}},
-                  {}});
+        // controls, each section with its own switch. The Color panel adds
+        // one per Adjustment (Adjust 1, Adjust 2...) with the Balance
+        // wheel, Shadows, Midtones and Highlights ranges and Color Shift;
+        // its masks are the colorMask effects that follow it.
+        {
+            QVector<ParamDef> params{{"lumOn", tr("Luminance"), 1, 0, 1, 1, 0, ""},
+                                     {"contrast", tr("Contrast"), 1, 0, 2, 0.01, 2, ""},
+                                     {"pivot", tr("Pivot"), 0, -1, 1, 0.01, 2, ""},
+                                     {"exposure", tr("Exposure"), 0, -4, 4, 0.01, 2, ""},
+                                     {"black", tr("Black"), 0, -1, 1, 0.01, 2, ""},
+                                     {"chromaOn", tr("Chroma"), 1, 0, 1, 1, 0, ""},
+                                     {"temperature", tr("Temperature"), 0, -1, 1, 0.01, 2, ""},
+                                     {"tint", tr("Tint"), 0, -1, 1, 0.01, 2, ""},
+                                     {"saturation", tr("Saturation"), 1, 0, 2, 0.01, 2, ""},
+                                     {"balanceX", tr("Balance X"), 0, -1, 1, 0.01, 2, ""},
+                                     {"balanceY", tr("Balance Y"), 0, -1, 1, 0.01, 2, ""}};
+            const QStringList ranges{tr("Shadows"), tr("Midtones"), tr("Highlights")};
+            const char *suffixes[] = {"S", "M", "H"};
+            for (int k = 0; k < 3; ++k) {
+                const QString s = QString::fromLatin1(suffixes[k]), name = ranges[k];
+                params += QVector<ParamDef>{{"contrast" + s, tr("%1 Contrast").arg(name), 1, 0, 2, 0.01, 2, ""},
+                                            {"exposure" + s, tr("%1 Exposure").arg(name), 0, -2, 2, 0.01, 2, ""},
+                                            {"temperature" + s, tr("%1 Temperature").arg(name), 0, -1, 1, 0.01, 2, ""},
+                                            {"balanceX" + s, tr("%1 Balance X").arg(name), 0, -1, 1, 0.01, 2, ""},
+                                            {"balanceY" + s, tr("%1 Balance Y").arg(name), 0, -1, 1, 0.01, 2, ""},
+                                            {"saturation" + s, tr("%1 Saturation").arg(name), 1, 0, 2, 0.01, 2, ""}};
+            }
+            params += QVector<ParamDef>{{"detailOn", tr("Detail"), 1, 0, 1, 1, 0, ""},
+                                        {"texture", tr("Texture"), 0, -1, 1, 0.01, 2, ""},
+                                        {"sharpness", tr("Sharpness"), 0, -1, 1, 0.01, 2, ""},
+                                        {"shiftOn", tr("Color Shift"), 1, 0, 1, 1, 0, "", {}, false},
+                                        {"shiftCount", tr("Shift Colors"), 5, 1, 8, 1, 0, "", {}, false}};
+            // Color Shift's swatches: red, orange, blue, purple and pink,
+            // then three more the + button or the eyedropper adds.
+            const double centers[] = {0, 30, 225, 270, 330, 120, 60, 180};
+            for (int i = 1; i <= 8; ++i) {
+                const QString n = QString::number(i);
+                params += QVector<ParamDef>{{"shiftHue" + n, tr("Color %1 Hue").arg(i), centers[i - 1], 0, 360, 1, 0, "°", {}, false},
+                                            {"hueShift" + n, tr("Color %1 Hue Shift").arg(i), 0, -90, 90, 0.5, 1, "°"},
+                                            {"satShift" + n, tr("Color %1 Sat Shift").arg(i), 0, -1, 1, 0.01, 2, ""},
+                                            {"lumShift" + n, tr("Color %1 Lum Shift").arg(i), 0, -1, 1, 0.01, 2, ""}};
+            }
+            d.append({"colorMode", tr("Color Mode"), "Video Effects/Color Correction", true, false, params, {}});
+        }
+        // A mask of a Color Mode Adjustment (the colorMode before it): a
+        // shape (Ellipse, Rectangle, a polygon from the Object Mask Tool, a
+        // Pen path) or a key on hue and saturation (HSL) or brightness
+        // (Luminance). The Adjustment's masks combine in order by their
+        // Blend Mode. Made by the Color panel's mask tools, so it is not
+        // in the Effects panel.
+        d.append({"colorMask", tr("Mask"), "", true, false,
+                  {{"maskKind", tr("Kind"), 0, 0, 2, 1, 0, "", {tr("Shape"), tr("HSL"), tr("Luminance")}, false},
+                   {"maskShape", tr("Mask"), 1, 0, 4, 1, 0, "", {tr("None"), tr("Ellipse"), tr("Rectangle"), tr("4-Point Polygon"), tr("Free Draw Bezier")}, false},
+                   {"maskX", tr("Center X"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskY", tr("Center Y"), 50, -100, 200, 0.2, 1, " %"},
+                   {"maskWidth", tr("Width"), 40, 0, 300, 0.2, 1, " %"},
+                   {"maskHeight", tr("Height"), 50, 0, 300, 0.2, 1, " %"},
+                   {"maskRotation", tr("Rotation"), 0, -36000, 36000, 0.5, 1, "°"},
+                   {"hueCenter", tr("Hue"), 0, 0, 360, 1, 0, "°"},
+                   {"hueRange", tr("Hue Range"), 40, 1, 360, 1, 0, "°"},
+                   {"satMin", tr("Saturation Min"), 10, 0, 100, 0.5, 1, " %"},
+                   {"satMax", tr("Saturation Max"), 100, 0, 100, 0.5, 1, " %"},
+                   {"lumMin", tr("Luminance Min"), 0, 0, 100, 0.5, 1, " %"},
+                   {"lumMax", tr("Luminance Max"), 100, 0, 100, 0.5, 1, " %"},
+                   {"softness", tr("Softness"), 10, 0, 100, 0.5, 1, " %"},
+                   {"maskFeather", tr("Feather"), 10, 0, 1000, 0.5, 1, ""},
+                   {"maskOpacity", tr("Opacity"), 100, 0, 100, 0.5, 1, " %"},
+                   {"maskExpansion", tr("Expansion"), 0, -1000, 1000, 0.5, 1, ""},
+                   {"maskInvert", tr("Inverted"), 0, 0, 1, 1, 0, "", {}, false},
+                   {"blend", tr("Blend Mode"), 0, 0, 3, 1, 0, "", {tr("Add"), tr("Subtract"), tr("Intersect"), tr("Difference")}, false}},
+                  {{"maskPoints", tr("Mask Points"), "", "hidden"}}});
         d.append({"crop", tr("Crop"), "Video Effects/Transform", true, false,
                   {{"left", tr("Left"), 0, 0, 100, 0.2, 1, " %"},
                    {"top", tr("Top"), 0, 0, 100, 0.2, 1, " %"},
@@ -2179,6 +2235,17 @@ bool gradesColor(const QString &type)
     return lumetri::isColorEffect(type) || simple.contains(type);
 }
 
+QVector<int> adjustmentMasks(const QVector<Effect> &list, int index)
+{
+    QVector<int> out;
+    if (index < 0 || index >= list.size() || list[index].type != QLatin1String("colorMode"))
+        return out;
+    for (int i = index + 1; i < list.size() && list[i].type != QLatin1String("colorMode"); ++i)
+        if (list[i].type == QLatin1String("colorMask"))
+            out.append(i);
+    return out;
+}
+
 const EffectDef *find(const QString &type)
 {
     for (const EffectDef &def : catalog())
@@ -2304,7 +2371,7 @@ QVariantList catalogForQml()
 {
     QVariantList list;
     for (const EffectDef &def : catalog())
-        if (!def.intrinsic && !def.layer)
+        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask"))
             list.append(defForQml(def.type));
     for (const transitions::Info &info : transitions::all())
         if (info.listed)

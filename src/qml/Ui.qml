@@ -46,6 +46,8 @@ QtObject {
     // in Effect Controls on that clip; otherwise the clip's Opacity.
     property int maskClip: 0
     property int maskEffect: -1
+    // The Color panel (Main makes it), for the Program Monitor's mask tools.
+    property var colorPanel: null
     // The templates a Browse list shows: by source (0 all, 1 built in, 2 my
     // templates, 3 local folders) and a search of names and descriptions.
     function filterTemplates(all, query, source) {
@@ -121,10 +123,13 @@ QtObject {
           frames: { A: ["project", "markers"], B: ["source", "effectControls", "mixer"], C: ["program"],
                     D: ["effects", "graphics", "history", "lumetri", "scopes"] },
           sizes: { a: 0.36, c: 0.34, d: 0.22, top: 0.55 } },
+        // Premiere 26's Color mode: the Program Monitor over the Color
+        // panel (Main puts it where the timeline goes), the clip's panels
+        // on the right.
         { id: "color", name: qsTr("Color"),
-          frames: { A: ["scopes", "source", "effectControls", "colorManagement"], B: ["program"], C: ["lumetri"],
-                    D: ["project", "effects", "markers", "history", "mixer", "graphics"] },
-          sizes: { a: 0.3, c: 0.24, d: 0.24, top: 0.58 } },
+          frames: { A: [], B: ["program"], C: ["properties", "effectControls", "lumetri", "scopes", "project", "colorManagement"],
+                    D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
+          sizes: { a: 0, c: 0.25, d: 0.24, top: 0.68 } },
         { id: "effects", name: qsTr("Effects"),
           frames: { A: ["effectControls", "source", "mixer", "lumetri", "scopes"], B: ["program"], C: ["effects", "graphics"],
                     D: ["project", "markers", "history"] },

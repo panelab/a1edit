@@ -23,6 +23,8 @@ layout(std140, binding = 0) uniform LayerFx {
 layout(binding = 1) uniform sampler2D t0; // the layer so far (premultiplied)
 layout(binding = 2) uniform sampler2D t1; // a picture drawn on the CPU (Lightning) or another track (Bump Layer)
 layout(binding = 3) uniform sampler2D t2; // the effect's mask coverage in red, when info2.w is set
+                                          // (a Color Mode Adjustment: four shape masks, one to a channel)
+layout(binding = 4) uniform sampler2D t3; // a Color Mode Adjustment's grade, a 3D table laid out flat
 
 const float PI = 3.14159265358979;
 
@@ -40,6 +42,81 @@ vec4 src1(vec2 q)
 }
 vec3 straight(vec4 c) { return c.a > 0.0 ? c.rgb / c.a : vec3(0.0); }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+// The Adjustment's table, read as fx.frag reads the layer's (trilinear, or
+// tetrahedral by Project Settings); ColorLut::apply() is the CPU twin.
+vec3 applyLut(vec3 c, float n)
+{
+    c = clamp(c, 0.0, 1.0) * (n - 1.0);
+    float slice = floor(c.b);
+    float next = min(slice + 1.0, n - 1.0);
+    float f = c.b - slice;
+    vec2 inSlice = vec2((c.r + 0.5) / (n * n), (c.g + 0.5) / n);
+    vec3 a = texture(t3, inSlice + vec2(slice / n, 0.0)).rgb;
+    vec3 b = texture(t3, inSlice + vec2(next / n, 0.0)).rgb;
+    return mix(a, b, f);
+}
+vec3 lutAt(vec3 i, float n)
+{
+    return texture(t3, vec2((i.b * n + i.r + 0.5) / (n * n), (i.g + 0.5) / n)).rgb;
+}
+vec3 applyLutTetra(vec3 c, float n)
+{
+    c = clamp(c, 0.0, 1.0) * (n - 1.0);
+    vec3 b = min(floor(c), vec3(n - 2.0));
+    vec3 f = c - b;
+    vec3 c000 = lutAt(b, n);
+    vec3 c111 = lutAt(b + vec3(1.0), n);
+    if (f.r > f.g) {
+        if (f.g > f.b)
+            return (1.0 - f.r) * c000 + (f.r - f.g) * lutAt(b + vec3(1, 0, 0), n) + (f.g - f.b) * lutAt(b + vec3(1, 1, 0), n) + f.b * c111;
+        if (f.r > f.b)
+            return (1.0 - f.r) * c000 + (f.r - f.b) * lutAt(b + vec3(1, 0, 0), n) + (f.b - f.g) * lutAt(b + vec3(1, 0, 1), n) + f.g * c111;
+        return (1.0 - f.b) * c000 + (f.b - f.r) * lutAt(b + vec3(0, 0, 1), n) + (f.r - f.g) * lutAt(b + vec3(1, 0, 1), n) + f.g * c111;
+    }
+    if (f.b > f.g)
+        return (1.0 - f.b) * c000 + (f.b - f.g) * lutAt(b + vec3(0, 0, 1), n) + (f.g - f.r) * lutAt(b + vec3(0, 1, 1), n) + f.r * c111;
+    if (f.b > f.r)
+        return (1.0 - f.g) * c000 + (f.g - f.b) * lutAt(b + vec3(0, 1, 0), n) + (f.b - f.r) * lutAt(b + vec3(0, 1, 1), n) + f.r * c111;
+    return (1.0 - f.g) * c000 + (f.g - f.r) * lutAt(b + vec3(0, 1, 0), n) + (f.r - f.b) * lutAt(b + vec3(1, 1, 0), n) + f.b * c111;
+}
+
+// Hue, saturation and value, each 0..1.
+vec3 hsvOf(vec3 c)
+{
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
+    float h = 0.0;
+    if (d > 1e-6) {
+        if (mx == c.r)
+            h = (c.g - c.b) / d;
+        else if (mx == c.g)
+            h = (c.b - c.r) / d + 2.0;
+        else
+            h = (c.r - c.g) / d + 4.0;
+        h = h / 6.0;
+        if (h < 0.0)
+            h += 1.0;
+    }
+    return vec3(h, mx > 0.0 ? d / mx : 0.0, mx);
+}
+
+// An HSL (kind 1) or Luminance (kind 2) mask's key on a straight color:
+// b is hue center, half width, saturation min and max; c luminance min and
+// max and softness, all 0..1.
+float rangeKey(vec3 col, int kind, vec4 b, vec4 c)
+{
+    float soft = max(c.z, 0.001);
+    float y = clamp(luma(col), 0.0, 1.0);
+    float k = smoothstep(c.x - soft, c.x, y) * (1.0 - smoothstep(c.y, c.y + soft, y));
+    if (kind == 1) {
+        vec3 hsv = hsvOf(clamp(col, 0.0, 1.0));
+        float d = abs(hsv.x - b.x);
+        d = min(d, 1.0 - d);
+        k *= 1.0 - smoothstep(b.y, b.y + soft * 0.5, d);
+        k *= smoothstep(b.z - soft, b.z, hsv.y) * (1.0 - smoothstep(b.w, b.w + soft, hsv.y));
+    }
+    return k;
+}
 
 // Hash without sine (Dave Hoskins), the same in float on GPU and CPU.
 float hash13(vec3 p3)
@@ -721,6 +798,57 @@ void main()
             vec3 c = straight(here) + (straight(here) - straight(blurred)) * p[0].y;
             outc = vec4(clamp(c, 0.0, 1.0) * here.a, here.a);
         }
+    } else if (kind == 31) {
+        // A Color Mode Adjustment: Sharpness and Texture (unsharp masks one
+        // and three pixels wide), the grade's table, then its masks in
+        // order, each mixed in by its blend mode (0 add, 1 subtract, 2
+        // intersect, 3 difference).
+        vec4 c = here;
+        float sharp = p[0].x, texture1 = p[0].y;
+        if (sharp != 0.0 || texture1 != 0.0) {
+            vec2 tx = vec2(info.z, 0.0), ty = vec2(0.0, info.w);
+            vec4 n1 = (src(uv + tx) + src(uv - tx) + src(uv + ty) + src(uv - ty)) * 0.25;
+            vec4 n3 = (src(uv + tx * 3.0) + src(uv - tx * 3.0) + src(uv + ty * 3.0) + src(uv - ty * 3.0)) * 0.25;
+            c = here + (here - n1) * sharp + (here - n3) * texture1;
+            c = vec4(clamp(c.rgb, vec3(0.0), vec3(here.a)), here.a);
+        }
+        vec3 col = straight(c);
+        if (p[1].x > 1.5)
+            col = p[0].w > 0.5 ? applyLutTetra(col, p[1].x) : applyLut(col, p[1].x);
+        vec4 graded = vec4(clamp(col, 0.0, 1.0) * here.a, here.a);
+        int count = int(p[0].z + 0.5);
+        float m = 1.0;
+        if (count > 0) {
+            vec3 inputColor = straight(here);
+            vec4 shapes = texture(t2, vUv);
+            for (int k = 0; k < 7; ++k) {
+                if (k >= count)
+                    break;
+                vec4 a = p[2 + 3 * k], b = p[3 + 3 * k], r = p[4 + 3 * k];
+                int maskKind = int(a.x + 0.5), mode = int(a.y + 0.5);
+                float cover;
+                if (maskKind == 0) {
+                    int ch = int(r.w + 0.5);
+                    cover = ch == 0 ? shapes.r : ch == 1 ? shapes.g : ch == 2 ? shapes.b : shapes.a;
+                } else {
+                    cover = rangeKey(inputColor, maskKind, b, r);
+                    if (a.z > 0.5)
+                        cover = 1.0 - cover;
+                    cover *= a.w;
+                }
+                if (k == 0)
+                    m = mode == 1 ? 1.0 - cover : cover;
+                else if (mode == 0)
+                    m = max(m, cover);
+                else if (mode == 1)
+                    m = m * (1.0 - cover);
+                else if (mode == 2)
+                    m = min(m, cover);
+                else
+                    m = abs(m - cover);
+            }
+        }
+        outc = mix(here, graded, m);
     } else if (kind == 30) {
         // The monitors' VR view: a flat camera at the sphere's center,
         // turned by the rows p[1..3], tan of half its field of view across

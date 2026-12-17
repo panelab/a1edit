@@ -49,6 +49,9 @@ class Timeline : public QAbstractListModel {
     Q_PROPERTY(QString audioDisplayFormat READ audioDisplayFormat NOTIFY displayFormatChanged)
     Q_PROPERTY(int frameWidth READ frameWidth NOTIFY formatChanged)
     Q_PROPERTY(int frameHeight READ frameHeight NOTIFY formatChanged)
+    // The Sequence Style's clip id (TimelineState::kStyleClip): the effect,
+    // key and mask calls take it like a clip's.
+    Q_PROPERTY(int styleClipId READ styleClipId CONSTANT)
     Q_PROPERTY(QString formatText READ formatText NOTIFY formatChanged)
     Q_PROPERTY(qint64 duration READ duration NOTIFY changed)
     Q_PROPERTY(QVariantList tracks READ tracks NOTIFY tracksChanged)
@@ -559,6 +562,20 @@ public:
     // The clip the tool works on at `frame`: a selected video clip there,
     // else the topmost one. 0 if none.
     Q_INVOKABLE int objectMaskTarget(qint64 frame) const;
+    // The Color panel. An Adjustment is a Color Mode effect named Adjust 1,
+    // Adjust 2... (Sequence Style 1... on the style clip); its masks are the
+    // colorMask effects after it. Each call is one undo step and returns
+    // the new effect's index, or -1.
+    Q_INVOKABLE int addColorAdjustment(int id);
+    Q_INVOKABLE bool removeColorAdjustment(int id, int index);
+    // A mask on the Adjustment at `adjustment`: kind 1 Ellipse, 2
+    // Rectangle (in `box` {x, y, w, h}, layer fractions, when given), 4 Pen
+    // (an empty path for the Program Monitor to draw), 5 Object (the
+    // object under fx, fy, fractions of the frame), 6 HSL and 7 Luminance
+    // (keyed on the color under fx, fy, or a default range without one).
+    Q_INVOKABLE int addColorMask(int id, int adjustment, int kind, qint64 frame, double fx = -1, double fy = -1,
+                                 const QVariantMap &box = {});
+    int styleClipId() const { return TimelineState::kStyleClip; }
     Q_INVOKABLE QVariantList sharedProperties(const QVariantList &ids, qint64 frame) const;
     // Sets one of them on every clip in `ids`, as one undo step.
     Q_INVOKABLE bool setSharedProperty(const QVariantList &ids, const QString &type, const QString &key, double value, qint64 frame);
@@ -809,6 +826,10 @@ signals:
 
 private:
     const Clip *holdTarget(qint64 frame) const;
+    // The Object Mask's outline of what is under (fx, fy) in clip `id` at
+    // `frame`, as mask values ({maskShape, maskX, ..., maskPoints}); empty
+    // (with a message) when nothing stands out.
+    QVariantMap objectOutline(int id, qint64 frame, double fx, double fy);
     template <typename Edit>
     bool edit(const QString &label, Edit &&apply, const QString &mergeKey = {});
     bool editLibrary(const QString &label, const QVector<SequenceEntry> &next, int active);

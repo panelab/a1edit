@@ -285,6 +285,19 @@ struct TimelineState {
     // `stored` with its media's master effects after its fixed ones, in
     // `scratch`; `stored` itself when there are none.
     const Clip &withMasterEffects(const Clip &stored, Clip &scratch) const;
+    // Sequence Style (the Color panel's Sequence tab): a look over the whole
+    // sequence. It is an adjustment clip on no track that spans any length;
+    // find(kStyleClip) returns it, so effect edits, keyframes (on sequence
+    // frames) and undo work on it as on any clip, and the compositor draws
+    // it as an adjustment layer over every track (styled()).
+    static constexpr int kStyleClip = 1 << 30;
+    static constexpr int kStyleTrack = -100;
+    static Clip makeStyleClip();
+    Clip style = makeStyleClip();
+    bool hasStyle() const;
+    // A copy with the style placed as an adjustment clip on a new top video
+    // track, so rendering needs nothing else to draw it.
+    TimelineState styled() const;
     // The style a caption burns in with: its own, its track's, or the default.
     CaptionStyle captionStyleFor(const Caption &caption) const;
     const CaptionStyle *findCaptionStyle(int id) const;
@@ -393,7 +406,7 @@ struct TimelineState {
     int trackNumber(int track) const;
     int trackOfKind(bool video, int number) const;
     bool validTrack(int track) const { return track >= 0 && track < tracks.size(); }
-    bool editable(int track) const { return validTrack(track) && !tracks[track].locked; }
+    bool editable(int track) const { return track == kStyleTrack || (validTrack(track) && !tracks[track].locked); }
 
     // Edits. Each returns whether it changed anything.
     void adoptFormat(const MediaInfo &info);
