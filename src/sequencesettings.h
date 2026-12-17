@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -42,6 +43,14 @@ struct SequenceSettings {
     // the power, split the difference, or keep the sum (linear).
     QString panLaw = "balance";
     int audioChannels = 2;
+    // The mix's channel layout, as Request Layout picks it: "" by the mix
+    // (mono, stereo, 5.1, or numbered), "quad", "7.1", "ambix1" (first
+    // order Ambisonics, ACN order W Y Z X) or "custom" with its own labels.
+    QString channelLayout;
+    QStringList channelLabels;          // "custom": one short label per channel
+    // Each channel's short name (L, R, C, LFE, ...), audioChannels of them.
+    QStringList channelNames() const;
+    static QStringList layoutNames(const QString &layout, int channels);
     QString vrProjection = "none";      // none, equirectangular
     QString vrLayout = "mono";          // mono, overUnder, sideBySide
     double vrHorizontal = 360;          // captured view, degrees

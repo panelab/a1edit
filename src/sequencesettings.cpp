@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -28,7 +29,8 @@ QJsonObject SequenceSettings::toJson() const
             {"vrHorizontal", vrHorizontal},     {"vrVertical", vrVertical},
             {"shutterAngle", shutterAngle},     {"shutterPhase", shutterPhase},
             {"blurSamples", blurSamples},       {"blurSampleLimit", blurSampleLimit},
-            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip}};
+            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip},
+            {"channelLayout", channelLayout},   {"channelLabels", QJsonArray::fromStringList(channelLabels)}};
 }
 
 SequenceSettings SequenceSettings::fromMap(const QVariantMap &map)
@@ -54,7 +56,31 @@ QVariantMap SequenceSettings::toMap() const
             {"vrHorizontal", vrHorizontal},     {"vrVertical", vrVertical},
             {"shutterAngle", shutterAngle},     {"shutterPhase", shutterPhase},
             {"blurSamples", blurSamples},       {"blurSampleLimit", blurSampleLimit},
-            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip}};
+            {"formatTemplate", formatTemplate}, {"colorFromClip", colorFromClip},
+            {"channelLayout", channelLayout},   {"channelLabels", channelLabels},
+            {"channelNames", channelNames()}};
+}
+
+QStringList SequenceSettings::layoutNames(const QString &layout, int channels)
+{
+    static const QHash<QString, QStringList> named{
+        {"quad", {"L", "R", "Ls", "Rs"}},
+        {"7.1", {"L", "R", "C", "LFE", "Ls", "Rs", "Lrs", "Rrs"}},
+        {"ambix1", {"W", "Y", "Z", "X"}}};
+    QStringList names = named.value(layout);
+    if (names.isEmpty())
+        names = channels == 1 ? QStringList{"M"} : channels == 2 ? QStringList{"L", "R"}
+              : channels == 6 ? QStringList{"L", "R", "C", "LFE", "Ls", "Rs"} : QStringList{};
+    for (int i = int(names.size()); i < channels; ++i)
+        names.append(QString::number(i + 1));
+    return names.mid(0, channels);
+}
+
+QStringList SequenceSettings::channelNames() const
+{
+    if (channelLayout == "custom" && channelLabels.size() == audioChannels)
+        return channelLabels;
+    return layoutNames(channelLayout, audioChannels);
 }
 
 SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const SequenceSettings &base)
@@ -101,6 +127,24 @@ SequenceSettings SequenceSettings::fromMap(const QVariantMap &map, const Sequenc
         s.audioChannels = 2;
     else if (s.audioMix == "5.1")
         s.audioChannels = 6;
+    // A named layout only holds with a multichannel mix of its size; a
+    // custom one with a label per channel.
+    if (map.contains("channelLayout")) {
+        const QString layout = map.value("channelLayout").toString();
+        s.channelLayout = QStringList{"", "quad", "7.1", "ambix1", "custom"}.contains(layout) ? layout : QString();
+    }
+    if (map.contains("channelLabels")) {
+        s.channelLabels.clear();
+        for (const QVariant &v : map.value("channelLabels").toList())
+            if (s.channelLabels.size() < 32)
+                s.channelLabels.append(v.toString().trimmed().left(12).trimmed());
+    }
+    const int layoutSize = s.channelLayout == "7.1" ? 8 : s.channelLayout == "quad" || s.channelLayout == "ambix1" ? 4 : 0;
+    if (s.audioMix != "multichannel" || (layoutSize > 0 && s.audioChannels != layoutSize)
+        || (s.channelLayout == "custom" && s.channelLabels.size() != s.audioChannels))
+        s.channelLayout.clear();
+    if (s.channelLayout != "custom")
+        s.channelLabels.clear();
     text("vrProjection", s.vrProjection, {"none", "equirectangular"});
     text("vrLayout", s.vrLayout, {"mono", "overUnder", "sideBySide"});
     if (map.contains("vrHorizontal"))
