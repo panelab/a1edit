@@ -16,7 +16,6 @@
 #include "colorlut.h"
 #include "transitions.h"
 #include "ladspahost.h"
-#include "vst3host.h"
 #include "ofxhost.h"
 
 #include <QCoreApplication>
@@ -819,11 +818,6 @@ static QVector<EffectDef> &mutableCatalog()
         QVector<EffectDef> all = builtinCatalog();
         all.reserve(all.size() + 4096);
         for (const EffectDef &def : ladspa::scan(ladspa::folders({})))
-            if (all.size() < all.capacity()) {
-                all.append(def);
-                addAudioRouting(all.last());
-            }
-        for (const EffectDef &def : vst3::scan(vst3::folders({})))
             if (all.size() < all.capacity()) {
                 all.append(def);
                 addAudioRouting(all.last());

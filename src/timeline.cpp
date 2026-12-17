@@ -8027,7 +8027,7 @@ QVariantList Timeline::audioEffectCatalog() const
 {
     QVariantList list;
     for (const EffectDef &def : effects::catalog())
-        if (!def.video && !def.intrinsic)
+        if (!def.video && !def.intrinsic && !vst3::isMissing(def.type))
             list.append(QVariantMap{{"type", def.type}, {"name", def.name},
                                     {"category", def.category.mid(QStringLiteral("Audio Effects/").size())}});
     return list;
@@ -12360,6 +12360,7 @@ QVariantList Timeline::effectCatalog() const
     // With each video effect's badges (Accelerated, 32-bit, YUV); video
     // transitions all draw on the GPU.
     QVariantList list = effects::catalogForQml();
+    list.removeIf([](const QVariant &row) { return vst3::isMissing(row.toMap().value("type").toString()); });
     for (QVariant &v : list) {
         QVariantMap e = v.toMap();
         if (e.value("video").toBool() == false) {

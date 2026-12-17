@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // Premiere's Audio Plug-in Manager: the folders searched for third-party
-// plug-ins (LADSPA, the Linux plug-in format; Premiere's are VST3 and AU),
+// VST3 and LADSPA plug-ins,
 // Add and Remove, Scan for Plug-ins, and every audio effect, built in or
 // found, with a switch. Turning one off takes it out of the Effects panel
 // and the mixer's effect slots, as in Premiere; clips that use it keep it.
@@ -18,6 +18,10 @@ PDialog {
     readonly property var folders: Array.from(prefs.audioPluginFolders || [])
     property string scanNote: ""
     // dlopen / VST3 probe runs on a worker; pluginsScanned reports.
+    function removeFolder(path) {
+        prefs.set("audioPluginFolders", folders.filter(f => f !== path))
+        scan()
+    }
     function scan() {
         scanNote = qsTr("Scanning…")
         timeline.scanAudioPluginsLater(folders)
@@ -25,8 +29,11 @@ PDialog {
     Connections {
         target: timeline
         function onPluginsScanned(added) {
-            if (manager.scanNote === "")
+            if (manager.scanNote === "") {
+                if (manager.visible)
+                    manager.reload()
                 return
+            }
             manager.scanFailures = timeline.audioPluginFailures()
             manager.scanNote = qsTr("Scanned: %n new plug-in(s), %1 total (%2 failed).", "", added).arg(timeline.audioPlugins().length).arg(manager.scanFailures.length)
             manager.reload()
@@ -81,7 +88,8 @@ PDialog {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: manager.folders.includes(modelData)
                         text: qsTr("Remove")
-                        onClicked: prefs.set("audioPluginFolders", manager.folders.filter(f => f !== modelData))
+                        enabled: !timeline.scanningPlugins
+                        onClicked: manager.removeFolder(modelData)
                     }
                 }
             }
@@ -89,6 +97,7 @@ PDialog {
         RowLayout {
             spacing: 8
             PButton {
+                enabled: !timeline.scanningPlugins
                 text: qsTr("Add…")
                 onClicked: win.chooseFolder(qsTr("Add Plug-in Folder"), (path) => {
                     if (!manager.folders.includes(path))
@@ -101,10 +110,28 @@ PDialog {
         }
         Text {
             Layout.fillWidth: true
-            text: qsTr("Effects turned off here leave the Effects panel and the Audio Track Mixer's effect slots. Plug-ins found are under Audio Effects > Plugins > LADSPA.")
+            text: qsTr("Find scanned effects under Audio Effects > Plugins, grouped by format and vendor. Turning one off hides it in Effects and the Audio Track Mixer.")
             color: Style.textDim
             font.pixelSize: Style.small
             wrapMode: Text.Wrap
+        }
+        ListView {
+            objectName: "pluginFailures"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, 84)
+            visible: count > 0
+            clip: true
+            model: manager.scanFailures
+            ScrollBar.vertical: PScrollBar {}
+            delegate: Text {
+                required property var modelData
+                width: ListView.view.width - 12
+                text: qsTr("%1 — %2").arg(modelData.bundle).arg(modelData.reason)
+                color: Style.text
+                font.pixelSize: Style.small
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+            }
         }
         Rectangle {
             Layout.fillWidth: true
