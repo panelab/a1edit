@@ -32450,6 +32450,51 @@ private slots:
             QVERIFY(c.duration > 0);
     }
 
+    // Ripple delete, delete, trim and Add Marker all work while playing (#63, #72).
+    void editsApplyDuringPlayback()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        const int vTrack = 0;
+        const int aTrack = 1;
+        const MediaInfo vid = fakeMedia(QStringLiteral("/media/v.mp4"), 2, true, false);
+        const MediaInfo aud = fakeMedia(QStringLiteral("/media/a.wav"), 2, false, true);
+        const int v1 = state.place(vid, -1, -1, 0, vTrack, -1, false).value(0);
+        const int v2 = state.place(vid, -1, -1, 90, vTrack, -1, false).value(0);
+        const int a1 = state.place(aud, -1, -1, 0, -1, aTrack, false).value(0);
+        const int a2 = state.place(aud, -1, -1, 90, -1, aTrack, false).value(0);
+        timeline.reset(state);
+
+        Player player;
+        QObject::connect(&timeline, &Timeline::changed, &player, [&] { player.setScene(timeline.scene()); });
+        player.setScene(timeline.scene());
+        player.seek(10);
+        player.play();
+        QVERIFY(player.playing());
+
+        // Add sequence marker while playing (#72).
+        QVERIFY(timeline.addMarker(player.position()));
+        QCOMPARE(timeline.markerIndexAt(player.position()), 0);
+
+        // Ripple delete gap while playing (#63).
+        QVERIFY(timeline.rippleDeleteGap(aTrack, 70));
+        QCOMPARE(timeline.state().find(a2)->start, 60);
+        QCOMPARE(timeline.state().find(v2)->start, 60);
+
+        // Trim clip while playing (#63).
+        QVERIFY(timeline.trimClip(v1, false, -10, false, false));
+        QCOMPARE(timeline.state().find(v1)->duration, 50);
+
+        // Delete selected clip while playing (#63).
+        timeline.select(a1, false);
+        QVERIFY(timeline.deleteSelection(false));
+        QVERIFY(!timeline.state().find(a1));
+
+        player.pause();
+        QVERIFY(!player.playing());
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
