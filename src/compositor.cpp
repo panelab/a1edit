@@ -5101,7 +5101,10 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
     const double sy = double(size.height()) / qMax(1, frame.height);
     for (const Layer &layer : frame.layers) {
         const QPainter::CompositionMode mode = blendModes().value(layer.blend, QPainter::CompositionMode_SourceOver);
-        if (!hdrNative(layer)) {
+        const bool deepSdr = !working && !layer.color.active &&
+            ((layer.kind == Layer::Frame && layer.frame && layer.frame->transfer == VideoFrame::Sdr)
+             || layer.kind == Layer::Image || layer.kind == Layer::Solid);
+        if (!hdrNative(layer) || (!working && !deepSdr)) {
             FrameLayers alone = frame;
             alone.layers = {layer};
             alone.layers.front().blend = 0;
@@ -5110,7 +5113,8 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
             alone.before.reset();
             painter.save();
             painter.setCompositionMode(layer.kind == Layer::Transition ? QPainter::CompositionMode_SourceOver : mode);
-            painter.drawImage(0, 0, hdrsoft::sdrToWorking(flatten(alone, size), working));
+            const QImage flat = flatten(alone, size);
+            painter.drawImage(0, 0, working ? hdrsoft::sdrToWorking(flat, working, false, frame.toneMap) : flat);
             painter.restore();
             continue;
         }
@@ -5125,16 +5129,19 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
         painter.translate(-layer.anchor);
         const QRectF rect(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height());
         if (layer.kind == Layer::Solid) {
-            painter.fillRect(rect, hdrsoft::colorToWorking(layer.solid, working, frame.toneMap));
+            painter.fillRect(rect, working ? hdrsoft::colorToWorking(layer.solid, working, frame.toneMap) : layer.solid);
             painter.restore();
             continue;
         }
         const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
         QImage source;
         if (layer.kind == Layer::Frame && layer.frame)
-            source = hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
+            source = !working ? layer.frame->toSignal(pixels)
+                     : frame.toneMap.inverseGraphics && layer.frame->transfer == VideoFrame::Sdr
+                         ? hdrsoft::sdrToWorking(layer.frame->toSignal(pixels), working, false, frame.toneMap)
+                         : hdrsoft::frameToWorking(*layer.frame, pixels, working, layer.toneMap);
         else if (layer.kind == Layer::Image && !layer.image.isNull())
-            source = hdrsoft::sdrToWorking(layer.image, working, true, frame.toneMap);
+            source = working ? hdrsoft::sdrToWorking(layer.image, working, true, frame.toneMap) : layer.image;
         else if (layer.kind == Layer::Nested && layer.nested) {
             FrameLayers nested = *layer.nested;
             nested.working = working;

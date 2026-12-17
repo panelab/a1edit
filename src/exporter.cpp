@@ -1720,6 +1720,7 @@ public:
         // A frame the renderer couldn't draw whole (a texture or pipeline
         // that failed) must not be exported with layers missing: false
         // sends this frame to the CPU compositor.
+        m_renderer->setDeepOutput(deep);
         const bool drawn = m_renderer->render(cb, m_target, frame, viewport, clear);
         if (!drawn) {
             m_rhi->endOffscreenFrame();
@@ -4099,6 +4100,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                         if (hdrComposite)
                             painter.drawImage(viewport, hdrsoft::toOutput(Compositor::flattenHdr(layers, pixels), layers.working,
                                                                           outputTransfer, layers.toneMap));
+                        else if (deep)
+                            painter.drawImage(viewport, Compositor::flattenHdr(layers, pixels));
                         else
                             painter.drawImage(viewport, Compositor::flatten(layers, pixels));
                     }

@@ -21,6 +21,10 @@ QtObject {
             next.outputToneMapMethod = "neutral"
             next.outputGamutCompression = true
             next.inverseGraphics = true
+        } else if (settings.toneMappedOutput) {
+            next.inverseGraphics = false
+            next.outputToneMapMethod = "inherit"
+            next.outputGamutCompression = false
         }
         return next
     }

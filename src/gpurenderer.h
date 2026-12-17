@@ -105,6 +105,7 @@ public:
     // code values, before any conversion for the screen) into an 8-bit
     // texture the size of the target; workingCopy() hands it out until the
     // next render, null otherwise. One extra full-frame pass.
+    void setDeepOutput(bool value) { m_deepOutput = value; }
     void setKeepWorking(bool on) { m_keepWorking = on; }
     QRhiTexture *workingCopy() const { return m_workingCopy; }
     int workingTransfer() const { return m_working; }
@@ -282,6 +283,7 @@ private:
     // HDR timelines: the frame's working space (0 when SDR or when this
     // backend has no half-float targets), the final pass's conversion
     // (fx.frag's wipe.z) and tone map, and the target that pass draws to.
+    bool m_deepOutput = false;
     int m_working = 0;
     int m_outputConversion = 0;
     hdr::ToneMap m_outputMap;
@@ -290,7 +292,7 @@ private:
     QRhiTexture *m_workingCopy = nullptr;
     // What layers, nests and effects render into: half floats in an HDR
     // sequence, so PQ's steps don't band.
-    QRhiTexture::Format targetFormat() const { return m_working && m_halfFloatTargets ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
+    QRhiTexture::Format targetFormat() const { return (m_working || m_deepOutput) && m_halfFloatTargets ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8; }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRhiRenderPassDescriptor *pass,
                    const FrameLayers &frame, const QRectF &viewport, const QColor &background, bool clearAll,
                    const QVector<Overlay> &overlays, QSize targetSize);

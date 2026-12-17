@@ -313,6 +313,8 @@ vec3 toSdr(vec3 e, int transfer)
         if (mn < 0.0 && y > 0.0)
             c = y + (c - y) * (0.92 * y / (y - mn));
     }
+    if (int(fx12.x + 0.5) == 3)
+        c -= min(0.0, min(c.r, min(c.g, c.b)));
     c = max(c, vec3(0.0)) * fx12.y;
     if (fx12.z != 0.0)
         c = 0.18 * pow(c / 0.18, vec3(1.0 + fx12.z));
@@ -337,14 +339,13 @@ vec3 toSdr(vec3 e, int transfer)
             vec3 mapped = knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u);
             c = mix(c, mapped, step(knee, c));
         } else {
-            float y = luma(c);
+            float y = dot(c, vec3(.2126, .7152, .0722));
+            float scale = 1.0 / max(1.0, max(c.r, max(c.g, c.b)));
             if (y > knee) {
                 float u = (y - knee) / (1.0 - knee);
-                c *= (knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u)) / y;
+                scale = min(scale, (knee + (1.0 - knee) * u * (1.0 + u / (white * white)) / (1.0 + u)) / y);
             }
-            float y2 = luma(c), m = max(c.r, max(c.g, c.b));
-            if (m > 1.0 && y2 < 1.0)
-                c = y2 + (c - y2) * ((1.0 - y2) / (m - y2));
+            c *= scale;
         }
     }
     if (fx13.x < 1.0 && method != 0) {
