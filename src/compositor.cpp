@@ -5163,10 +5163,16 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                     const QRgb *in = reinterpret_cast<const QRgb *>(before.constScanLine(y));
                     const uchar *c = cover.constScanLine(y);
                     for (int x = 0; x < w; ++x) {
-                        const double t = c[x] / 255.0;
-                        auto mix = [t](int a, int b) { return int(std::lround(a + (b - a) * t)); };
-                        out[x] = qRgba(mix(qRed(in[x]), qRed(out[x])), mix(qGreen(in[x]), qGreen(out[x])), mix(qBlue(in[x]), qBlue(out[x])),
-                                       qAlpha(in[x]));
+                        const int t = c[x];
+                        if (t == 0) {
+                            out[x] = in[x];
+                        } else if (t < 255) {
+                            const int inv = 255 - t;
+                            out[x] = qRgba((qRed(in[x]) * inv + qRed(out[x]) * t + 127) / 255,
+                                           (qGreen(in[x]) * inv + qGreen(out[x]) * t + 127) / 255,
+                                           (qBlue(in[x]) * inv + qBlue(out[x]) * t + 127) / 255,
+                                           qAlpha(in[x]));
+                        }
                     }
                 }
                 });
