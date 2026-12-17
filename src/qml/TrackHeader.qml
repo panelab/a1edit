@@ -212,6 +212,9 @@ Rectangle {
         id: trackMenu
         PMenuItem { text: qsTr("Rename"); onTriggered: nameField.edit() }
         PMenuSeparator {}
+        PMenuItem { text: qsTr("Select All on Track"); onTriggered: { Ui.selectedTransitions = []; Ui.selectedTransition = null; timeline.selectTrack(header.track.index) } }
+        PMenuItem { text: qsTr("Select Transitions on Track"); onTriggered: { const list = timeline.transitionsOnTrack(header.track.index); timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null } }
+        PMenuSeparator {}
         PMenuItem { text: qsTr("Add Track"); onTriggered: timeline.addTrack(header.track.video) }
         PMenuItem { command: "sequence.addTracks" }
         PMenuItem { text: qsTr("Delete Track"); onTriggered: timeline.deleteTracks([header.track.index]) }

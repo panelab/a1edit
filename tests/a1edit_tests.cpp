@@ -32875,6 +32875,36 @@ private slots:
         QCOMPARE(program.position(), dur + 240);
     }
 
+    // Select All on a track, all video, all audio, and a track's transitions,
+    // which can then be retimed or deleted together (#64).
+    void selectByTrackTypeAndTransitions()
+    {
+        MediaPool pool;
+        Timeline tl(&pool);
+        const MediaInfo m1 = fakeMedia("/tmp/select_a.mp4", 4, true, true);
+        const MediaInfo m2 = fakeMedia("/tmp/select_b.mp4", 4, true, true);
+        pool.addProbed(m1, 0);
+        pool.addProbed(m2, 0);
+        TimelineState st = TimelineState::makeDefault(2, 2);
+        const QList<int> c1 = st.place(m1, 0, 2'000'000, 0, 0, 2, false);
+        const QList<int> c2 = st.place(m2, 0, 2'000'000, 120, 0, 2, false);
+        QVERIFY(!c1.isEmpty() && !c2.isEmpty());
+        st.find(c1.first())->transOut = 15;
+        st.find(c1.first())->transOutType = "crossDissolve";
+        st.find(c2.first())->transIn = 15;
+        st.find(c2.first())->transInType = "crossDissolve";
+        tl.reset(st);
+
+        QCOMPARE(tl.selectAllVideo(), 2);
+        QCOMPARE(tl.selectAllAudio(), 2);
+        QCOMPARE(tl.selectTrack(0), 2);
+        const QVariantList trs = tl.transitionsOnTrack(0);
+        QCOMPARE(trs.size(), 2);
+        QCOMPARE(tl.setTransitionsDuration(trs, 20), 2);
+        QCOMPARE(tl.clearTransitions(trs), 2);
+        QVERIFY(tl.transitionsOnTrack(0).isEmpty());
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
