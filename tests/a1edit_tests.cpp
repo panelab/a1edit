@@ -33217,6 +33217,84 @@ private slots:
         QCOMPARE(tl.state().fpsNum, 60);
     }
 
+    // Sampling a 500-key Bezier/Auto Bezier curve in one sweep matches single
+    // samples and their slopes, and beats the old per-sample solve.
+    void keyframeSampleSpanMatchesAndIsFaster()
+    {
+        Param p;
+        for (int i = 0; i < 500; ++i) {
+            Keyframe k;
+            k.time = i * 4.0;
+            k.value = 100.0 * std::sin(i * 0.25);
+            k.interpolation = (i % 3 == 0) ? 5 : (i % 3 == 1 ? 6 : 2);
+            if (i % 3 == 2) {
+                k.inInfluence = 0.45;
+                k.outInfluence = 0.55;
+                k.inSpeed = 2.0;
+                k.outSpeed = -1.5;
+            }
+            p.keys.append(k);
+        }
+        const int S = 1000;
+        QVector<double> times(S), vals(S), vels(S);
+        for (int i = 0; i < S; ++i)
+            times[i] = double(i) / (S - 1) * 1996.0;
+        QElapsedTimer tFast;
+        tFast.start();
+        for (int r = 0; r < 50; ++r)
+            p.sampleSpan(times.constData(), S, vals.data(), vels.data());
+        const qint64 fastNs = tFast.nsecsElapsed() / 50;
+        // Verify accuracy against single-point Param::at & finite-difference slope.
+        for (int i = 1; i < S - 1; i += 37) {
+            QVERIFY(std::abs(vals[i] - p.at(times[i])) < 1e-9);
+            const double fd = (p.at(times[i] + 1e-4) - p.at(times[i] - 1e-4)) / 2e-4;
+            QVERIFY2(std::abs(vels[i] - fd) < 1e-2,
+                     qPrintable(QString("i=%1 vel=%2 fd=%3").arg(i).arg(vels[i]).arg(fd)));
+        }
+        // Baseline reference: old O(K) scan + 2x finite-difference 40-iter bisection.
+        auto oldBezier = [](double t, double y0, double x1, double y1, double x2, double y2, double y3) {
+            auto curve = [](double u, double a, double b, double c, double d) {
+                const double v = 1 - u;
+                return v * v * v * a + 3 * v * v * u * b + 3 * v * u * u * c + u * u * u * d;
+            };
+            double u = t;
+            if (std::abs(x1 - 1.0 / 3.0) > 1e-9 || std::abs(x2 - 2.0 / 3.0) > 1e-9) {
+                double lo = 0, hi = 1;
+                for (int k = 0; k < 40; ++k) {
+                    u = (lo + hi) / 2;
+                    (curve(u, 0, x1, x2, 1) < t ? lo : hi) = u;
+                }
+                u = (lo + hi) / 2;
+            }
+            return curve(u, y0, y1, y2, y3);
+        };
+        auto oldAt = [&](double time) {
+            const int after = int(std::lower_bound(p.keys.cbegin(), p.keys.cend(), time,
+                                                   [](const Keyframe &k, double x) { return k.time < x; }) - p.keys.cbegin());
+            const int i = std::clamp(after - 1, 0, int(p.keys.size()) - 2);
+            const Keyframe &a = p.keys[i], &b = p.keys[i + 1];
+            const double dt = b.time - a.time;
+            const Param::Handle out = p.outHandle(i), in = p.inHandle(i + 1);
+            return oldBezier((time - a.time) / dt, a.value, out.influence, a.value + out.speed * out.influence * dt,
+                             1 - in.influence, b.value - in.speed * in.influence * dt, b.value);
+        };
+        QElapsedTimer tOld;
+        tOld.start();
+        double sink = 0;
+        for (int i = 0; i < S; ++i) {
+            const double t = times[i];
+            for (int k = 0; k + 1 < p.keys.size(); ++k)
+                if (t >= p.keys[k].time && t < p.keys[k + 1].time && p.keys[k].interpolation == 1)
+                    break;
+            sink += oldAt(t) + (oldAt(std::min(1996.0, t + 0.01)) - oldAt(std::max(0.0, t - 0.01))) / 0.02;
+        }
+        const qint64 oldNs = tOld.nsecsElapsed();
+        QVERIFY(std::isfinite(sink));
+        qInfo("BENCH paramGraph (500 keys, 1000 samples): old=%.1f us, fast=%.1f us (%.1fx faster)",
+              oldNs / 1e3, fastNs / 1e3, double(oldNs) / std::max<qint64>(1, fastNs));
+        QVERIFY(fastNs * 5 < oldNs);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

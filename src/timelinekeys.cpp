@@ -38,12 +38,8 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
     const double rate = keyRate(*clip);
     const double fps = m_state.fps();
     samples = std::clamp(samples, 2, 2000);
-    // Plain lists of doubles: they reach the script as arrays without a
-    // QVariant boxed per sample (up to 2,000 x 3 per drag step).
-    QList<double> frames, values, velocities;
-    frames.reserve(samples);
-    values.reserve(samples);
-    velocities.reserve(samples);
+    QList<double> frames(samples), values(samples), velocities(samples);
+    QVector<double> times(samples);
     double lo = std::numeric_limits<double>::max(), hi = -lo, vlo = 0, vhi = 0;
     // The span drawn: the whole clip, or the zoomed view within it (a curve
     // sampled over the whole clip lost its detail zoomed in).
@@ -52,19 +48,33 @@ QVariantMap Timeline::paramGraph(int id, int index, const QString &key, int samp
         first = std::clamp(from, first, last);
         last = std::clamp(from + length - 1, first, last);
     }
+    const double step = (last - first) / double(samples - 1);
+    const bool simpleSource = !clip->remap();
+    const double clipEndMinus1 = double(clip->end() - 1);
     for (int i = 0; i < samples; ++i) {
-        const double frame = first + double(i) / (samples - 1) * (last - first);
-        const double t = clip->sourceAt(frame);
-        const double v = param->at(t), velocity = param->velocityAt(t) * rate * fps;
-        frames.append(frame);
-        values.append(v);
-        velocities.append(velocity);
+        const double frame = first + double(i) * step;
+        frames[i] = frame;
+        if (simpleSource) {
+            times[i] = clip->reverse
+                ? clip->in + std::max(0.0, clipEndMinus1 - frame) * clip->speed
+                : clip->in + (frame - clip->start) * clip->speed;
+        } else {
+            times[i] = clip->sourceAt(frame);
+        }
+    }
+    param->sampleSpan(times.constData(), samples, values.data(), velocities.data());
+    const double velScale = rate * fps;
+    for (int i = 0; i < samples; ++i) {
+        const double v = values[i];
+        const double velocity = velocities[i] * velScale;
+        velocities[i] = velocity;
         lo = std::min(lo, v);
         hi = std::max(hi, v);
         vlo = std::min(vlo, velocity);
         vhi = std::max(vhi, velocity);
     }
     QVariantList keys;
+    keys.reserve(param->keys.size());
     for (int i = 0; i < param->keys.size(); ++i) {
         const Keyframe &k = param->keys[i];
         Param::Handle in = param->inHandle(i), out = param->outHandle(i);
