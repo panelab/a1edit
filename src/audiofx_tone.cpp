@@ -24,8 +24,17 @@ double lfoShape(int shape, double p)
 
 // Shapes one sample for a Distortion type; `a` is Parameter 1 (0..1), `b`
 // Parameter 2 (0..1), `t` the threshold as a gain.
-inline double shape(int type, double x, double a, double b, double t)
+struct CurveDrive {
+    double amount;
+    double normalizer;
+
+    // The gain depends on the half-wave's drive, constant across the block.
+    CurveDrive(int type, double a) : amount(a), normalizer(type == 2 ? std::tanh(a * 20) : 1.0) {}
+};
+
+inline double shape(int type, double x, const CurveDrive &curve, double b, double t)
 {
+    const double a = curve.amount;
     const double s = x < 0 ? -1.0 : 1.0, m = std::abs(x);
     switch (type) {
     case 0: { // Hard Clipping: drive into a clip at the threshold, made up toward full scale
@@ -42,7 +51,7 @@ inline double shape(int type, double x, double a, double b, double t)
     }
     case 2: { // Soft Overdrive: tanh (Drive 0 is a straight line)
         const double k = a * 20;
-        return k < 1e-4 ? x : std::tanh(k * x) / std::tanh(k);
+        return k < 1e-4 ? x : std::tanh(k * x) / curve.normalizer;
     }
     case 3: { // Medium Overdrive: exponential saturation
         const double k = a * 15;
@@ -91,8 +100,8 @@ public:
         const double a = std::clamp(e.param(u"drive"_s, time) / 100, 0.0, 1.0);
         // Premiere's separate curves for the wave's two halves: Drive
         // scaled for the positive half and for the negative one.
-        const double aPos = a * std::clamp(e.param(u"positive"_s, time) / 100, 0.0, 1.0);
-        const double aNeg = a * std::clamp(e.param(u"negative"_s, time) / 100, 0.0, 1.0);
+        const CurveDrive aPos(type, a * std::clamp(e.param(u"positive"_s, time) / 100, 0.0, 1.0));
+        const CurveDrive aNeg(type, a * std::clamp(e.param(u"negative"_s, time) / 100, 0.0, 1.0));
         const double b = std::clamp(e.param(u"param2"_s, time) / 100, 0.0, 1.0);
         const double t = dbToGain(std::min(0.0, e.param(u"threshold"_s, time)));
         const double floor = dbToGain(e.param(u"noiseFloor"_s, time));
@@ -783,8 +792,8 @@ double distortionShape(const Effect &e, double x)
     // As DistortionNode shapes each (oversampled) sample, at time 0.
     const int type = std::clamp(int(e.param(u"type"_s, 0)), 0, 10);
     const double a = std::clamp(e.param(u"drive"_s, 0) / 100, 0.0, 1.0);
-    const double aPos = a * std::clamp(e.param(u"positive"_s, 0) / 100, 0.0, 1.0);
-    const double aNeg = a * std::clamp(e.param(u"negative"_s, 0) / 100, 0.0, 1.0);
+    const CurveDrive aPos(type, a * std::clamp(e.param(u"positive"_s, 0) / 100, 0.0, 1.0));
+    const CurveDrive aNeg(type, a * std::clamp(e.param(u"negative"_s, 0) / 100, 0.0, 1.0));
     const double b = std::clamp(e.param(u"param2"_s, 0) / 100, 0.0, 1.0);
     const double t = dbToGain(std::min(0.0, e.param(u"threshold"_s, 0)));
     const double floor = dbToGain(e.param(u"noiseFloor"_s, 0));
