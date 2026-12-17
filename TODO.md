@@ -574,7 +574,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 ### Audio channels and merged clips
 
-- [~] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live — partly: the waveform follows trim, ripple, rate stretch and slip live; the neighbour of a roll and the neighbours of a slide still update on release (gaps 629)
+- [x] 448. Waveform follows trim, roll, ripple, rate stretch, slip and slide live (gaps 629)
 - [ ] 449. Request Layout dialog: pick the input type (gaps 636)
 - [ ] 450. Custom channel layout: assign and edit channel labels, add or remove channels (gaps 637)
 - [ ] 451. Save a custom channel layout as a preset (gaps 638)
