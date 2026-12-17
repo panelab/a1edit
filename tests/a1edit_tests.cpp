@@ -32637,6 +32637,27 @@ private slots:
         QVERIFY(missing.value("detail").toString().contains(QStringLiteral("/Volumes/UnmountedDrive_XYZ_999/Cache")));
     }
 
+    // When the output rebuilds after a device change (#90).
+    void audioOutputFollowsDeviceChanges()
+    {
+        const QByteArray spk = QByteArrayLiteral("speakers");
+        const QByteArray bt = QByteArrayLiteral("airpods");
+        const QByteArray usb = QByteArrayLiteral("usb-dac");
+
+        // System Default follows OS default changes immediately.
+        QVERIFY(!Player::shouldRebuildOutput({}, spk, spk, {spk, bt}));
+        QVERIFY(Player::shouldRebuildOutput({}, spk, bt, {spk, bt}));
+
+        // Explicit device stays put when another device appears or becomes default.
+        QVERIFY(!Player::shouldRebuildOutput(usb, usb, bt, {spk, bt, usb}));
+        // Explicit device unplugged -> rebuild to fall back to default.
+        QVERIFY(Player::shouldRebuildOutput(usb, usb, spk, {spk, bt}));
+        // Explicit device re-plugged while running on fallback -> switch back!
+        QVERIFY(Player::shouldRebuildOutput(usb, spk, spk, {spk, usb}));
+        // Active device vanished even if configured is default -> rebuild.
+        QVERIFY(Player::shouldRebuildOutput({}, bt, spk, {spk}));
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

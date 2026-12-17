@@ -1583,8 +1583,63 @@ bool Player::ensureNativeAudio()
     return true;
 }
 
+void Player::shutdownAudio()
+{
+    pause();
+    stopAudio();
+}
+
+bool Player::shouldRebuildOutput(const QByteArray &configuredId, const QByteArray &activeId,
+                                 const QByteArray &defaultId, const QList<QByteArray> &availableIds)
+{
+    if (activeId.isEmpty())
+        return false;
+    // System default chosen: rebuild whenever the system default switched.
+    if (configuredId.isEmpty())
+        return !defaultId.isEmpty() && defaultId != activeId;
+    // Specific device chosen: rebuild if active device disappeared or configured device returned.
+    const bool activePresent = availableIds.contains(activeId);
+    const bool configuredPresent = availableIds.contains(configuredId);
+    if (!activePresent)
+        return true;
+    if (configuredPresent && activeId != configuredId)
+        return true;
+    return false;
+}
+
+void Player::handleAudioOutputsChanged()
+{
+    if (!m_sink && !m_native)
+        return;
+    if (m_audioOptions.deviceClass == QLatin1String("alsa") || m_audioOptions.deviceClass == QLatin1String("jack")) {
+        // Reopen native output on device change while keeping playback position.
+        const bool wasPlaying = m_playing;
+        stopAudio();
+        if (wasPlaying)
+            startAudio();
+        return;
+    }
+    const QList<QAudioDevice> outputs = QMediaDevices::audioOutputs();
+    QList<QByteArray> ids;
+    ids.reserve(outputs.size());
+    for (const QAudioDevice &d : outputs)
+        ids.append(d.id());
+    const QByteArray defId = QMediaDevices::defaultAudioOutput().id();
+    if (!shouldRebuildOutput(m_audioOptions.deviceId, m_activeDeviceId, defId, ids))
+        return;
+    const bool wasPlaying = m_playing;
+    // Tear down off the audio callback, then rebuild on the new output at the same position (#90).
+    stopAudio();
+    if (wasPlaying)
+        startAudio();
+}
+
 bool Player::ensureAudio()
 {
+    if (!m_mediaDevices) {
+        m_mediaDevices = new QMediaDevices(this);
+        connect(m_mediaDevices, &QMediaDevices::audioOutputsChanged, this, &Player::handleAudioOutputsChanged);
+    }
     if (m_audioOptions.deviceClass == QLatin1String("alsa") || m_audioOptions.deviceClass == QLatin1String("jack"))
         return ensureNativeAudio();
     if (!m_sink) {
@@ -1632,6 +1687,7 @@ bool Player::ensureAudio()
         // Extend buffer doubles the device's buffer as well as the mix ahead.
         const int bufferMs = options.bufferMs * (options.extendBuffer ? 2 : 1);
         m_sink = new AudioSinkThread(device, format, format.bytesForDuration(qint64(bufferMs) * 1000), m_feed);
+        m_activeDeviceId = device.id();
         setAudioError({});
     }
     return m_sink != nullptr;
