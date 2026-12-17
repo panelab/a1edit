@@ -543,7 +543,7 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [x] 423. Close one project while others stay open (gaps 969) — closing a tab asks to save, discard or cancel; the other tabs stay (#104)
 - [ ] 424. Folders inside the Production panel mirrored as folders on disk (gaps 782)
 - [~] 425. Production settings shared by every project (renderer, scratch disks, color) — partly: the media cache is shared by every project; renderer, scratch disks and color settings are still per project (gaps 784)
-- [ ] 426. Production scratch disk paths relative to the Production folder (gaps 785)
+- [x] 426. Production scratch disk paths relative to the Production folder (gaps 785) — in a Production, each scratch disk offers Same as Production, and a folder picked inside the Production is stored relative to it (production:<folder>), so the Production can move
 - [~] 427. Media referencing across projects: a sequence clip points to its source clip in another project — partly: a sequence of another project is referenced (plays, nests, follows its project) and media imports as the same file; a single clip doesn't point at a master clip in another project (gaps 786)
 - [x] 428. Markers on a source clip follow the read/write state of its owning project (gaps 788) — while a project is read-only (opened so, locked by another editor, or Project Read-Only) its source clip markers can't be added, removed or cleared; M says why
 - [~] 429. Move clips and sequences between projects by dragging onto a project name — partly: drag a bin onto a project name (or use its menu) to move it with its clips and sequences; single clips don't drag (gaps 789)
