@@ -33166,6 +33166,57 @@ private slots:
         QCOMPARE(buf2[0], 0.25f);
     }
 
+    // Two projects open in tabs keep their own sequences and playheads, get
+    // told apart by folder, and a changed one only closes when forced (#104).
+    void projectTabsKeepEachProjectSeparate()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir().mkpath(dir.filePath("Reel1"));
+        QDir().mkpath(dir.filePath("Reel2"));
+        const QString p1 = dir.filePath("Reel1/Show.a1edit");
+        const QString p2 = dir.filePath("Reel2/Show.a1edit");
+
+        MediaPool pool;
+        Timeline tl(&pool);
+        Project proj(&pool, &tl, dir.filePath("state"));
+        // Save two same-named projects with distinct frame rates.
+        TimelineState st1 = TimelineState::makeDefault(1, 1);
+        st1.fpsNum = 24; st1.fpsDen = 1;
+        tl.reset(st1);
+        QVERIFY(proj.save(p1));
+
+        TimelineState st2 = TimelineState::makeDefault(1, 1);
+        st2.fpsNum = 60; st2.fpsDen = 1;
+        tl.reset(st2);
+        QVERIFY(proj.save(p2));
+
+        // Reopen p1, then open p2 in a second tab.
+        QVERIFY(proj.open(p1));
+        QCOMPARE(tl.state().fpsNum, 24);
+        QVERIFY(proj.openInNewTab(p2, 42));
+        QCOMPARE(proj.openProjects().size(), 2);
+        QCOMPARE(proj.activeProjectTab(), 1);
+        QCOMPARE(tl.state().fpsNum, 60);
+        // Same-named projects are disambiguated by parent folder!
+        const QString d0 = proj.openProjects().at(0).toMap().value("displayName").toString();
+        const QString d1 = proj.openProjects().at(1).toMap().value("displayName").toString();
+        QVERIFY(d0.contains("Reel1"));
+        QVERIFY(d1.contains("Reel2"));
+
+        // Switch back to tab 0 -> restores 24 fps & playhead 42!
+        const qint64 restoredPh = proj.switchProjectTab(0, 99);
+        QCOMPARE(restoredPh, 42);
+        QCOMPARE(tl.state().fpsNum, 24);
+
+        // Make tab 0 dirty -> non-forced close refused, forced close succeeds & switches to tab 1!
+        proj.markChanged();
+        QVERIFY(!proj.closeProjectTab(0, false));
+        QVERIFY(proj.closeProjectTab(0, true));
+        QCOMPARE(proj.openProjects().size(), 1);
+        QCOMPARE(tl.state().fpsNum, 60);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
