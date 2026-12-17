@@ -655,8 +655,10 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     float transfer = 0, sampleScale = 1;
     bool turned = false;
 
+    const bool compensate = m_working && m_outputMap.inverseGraphics && layer.kind == Layer::Frame
+                            && layer.frame && layer.frame->transfer == VideoFrame::Sdr;
     const bool planesMissing = layer.kind == Layer::Frame && layer.frame
-        && ((layer.frame->format == VideoFrame::RGBA64 || (layer.frame->deep() && !m_deepTextures)) || (!m_rgTextures && layer.frame->format != VideoFrame::RGBA)
+        && (compensate || (layer.frame->format == VideoFrame::RGBA64 || (layer.frame->deep() && !m_deepTextures)) || (!m_rgTextures && layer.frame->format != VideoFrame::RGBA)
             || layer.frame->width > m_maxTextureSize || layer.frame->height > m_maxTextureSize);
     if (planesMissing) {
         // No 16-bit textures here (OpenGL ES 2, say), no R8/RG8 ones for
@@ -669,8 +671,11 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // Converted once per frame and tone map, and kept on the GPU while
         // the frame lives: a paused redraw doesn't convert it again.
         const hdr::ToneMap &map = layer.toneMap;
+        lifted = compensate;
+        premultiplied = compensate;
         const UploadKey key{3, quint64(quintptr(layer.frame.get())),
-                            quint64(qHashMulti(0, map.method, map.gain, map.contrast, map.knee, map.highlightSat, map.gamutCompress))};
+                            quint64(qHashMulti(0, map.method, map.gain, map.contrast, map.knee, map.highlightSat, map.gamutCompress,
+                                               compensate, m_working, m_outputMap.method, m_outputMap.knee, colorpipe::options().hdrWhite.load()))};
         Texture *texture = keptUpload(key);
         if (!texture) {
             // Converted as stored: the composite turns it, like the planes.
@@ -678,7 +683,11 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             stored.rotation = 0;
             if (turned)
                 stored.display = frame.display.transposed();
-            if (frame.format == VideoFrame::RGBA64 && m_halfFloatTargets) {
+            if (compensate) {
+                const QImage deep = hdrsoft::sdrToWorking(stored.toSignal({}), m_working, false, m_outputMap);
+                texture = keepUpload(updates, key, deep.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied),
+                                     QRhiTexture::RGBA16F, layer.frame);
+            } else if (frame.format == VideoFrame::RGBA64 && m_halfFloatTargets) {
                 const QImage deep = stored.toSignal({}).convertToFormat(QImage::Format_RGBA16FPx4);
                 texture = keepUpload(updates, key, deep, QRhiTexture::RGBA16F, layer.frame);
             } else {
@@ -1190,7 +1199,7 @@ void GpuRenderer::composite(QRhiCommandBuffer *cb, QRhiRenderTarget *target, QRh
 
     // Blend modes need the backdrop: accumulate into a texture; each
     // blended layer renders alone, then a shader pass mixes it in.
-    const QRhiTexture::Format accumulation = (linear || m_working) && m_halfFloatTargets
+    const QRhiTexture::Format accumulation = (linear || m_working || m_deepOutput) && m_halfFloatTargets
                                                  ? QRhiTexture::RGBA16F : QRhiTexture::RGBA8;
     Texture *accumulate = acquire(targetSize, accumulation, true);
     Texture *spare = acquire(targetSize, accumulation, true);

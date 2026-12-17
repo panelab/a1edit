@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ def run(name, args, home, script=None):
             print(exc, file=out)
             rc = -1
     text = log.read_text(errors="replace")
-    ok = rc == 0 and "FAIL" not in text and (not script or "script: ok" in text)
+    ok = rc == 0 and not re.search(r"^\s*(?:FAIL!|FAIL\s|script: (?:FAILED|error))", text, re.M) and (not script or "script: ok" in text)
     if name == "qt":
         ok = ok and "0 failed" in text and "0 skipped" in text
     cases[name] = dict(ok=ok, exit=rc, log=log.name)

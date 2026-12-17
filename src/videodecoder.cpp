@@ -1149,6 +1149,11 @@ void toSdrFromLight(float l[3], const ToneMap &map)
                 v = y + (v - y) * t;
         }
     }
+    // Shift negative primaries together so clipping cannot erase hue differences.
+    if (map.method == ToneMap::HuePreserve) {
+        const float floor = std::min({0.f, c[0], c[1], c[2]});
+        for (float &v : c) v -= floor;
+    }
     // SDR Conform: brightness as a gain, contrast as a power around mid grey.
     for (float &v : c) {
         v = std::max(v, 0.0f) * map.gain;
@@ -1188,21 +1193,11 @@ void toSdrFromLight(float l[3], const ToneMap &map)
             for (float &v : c)
                 v = roll(v);
         } else {
-            // Luminance rolls off and every channel follows it; what still
-            // passes white goes toward the color's own luminance.
-            const float y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-            if (y > knee) {
-                const float s = roll(y) / y;
-                for (float &v : c)
-                    v *= s;
-            }
-            const float y2 = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-            const float m = std::max({c[0], c[1], c[2]});
-            if (m > 1 && y2 < 1) {
-                const float t = (1 - y2) / (m - y2);
-                for (float &v : c)
-                    v = y2 + (v - y2) * t;
-            }
+            // Roll luminance and fit the peak with a common scale.
+            const float y = .2126f*c[0] + .7152f*c[1] + .0722f*c[2];
+            const float peak = std::max({c[0], c[1], c[2], 1.f});
+            const float scale = std::min(1.f/peak, y > knee ? roll(y)/y : 1.f);
+            for (float &v : c) v *= scale;
         }
     } // Clip: whatever passes white is cut there.
     if (map.highlightSat < 1 && map.method != ToneMap::Clip) {
