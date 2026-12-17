@@ -234,6 +234,10 @@ Item {
                     Keys.onRightPressed: showNeighbour(1)
                     Keys.onSpacePressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
                     Keys.onReturnPressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
+                    Keys.onEnterPressed: { Ui.setCurrent(frame.showSlot, tab.modelData); Ui.activePanel = tab.modelData }
+                    // Its keys before the app's shortcuts (Right steps, Space
+                    // plays, Enter renders), as a focused button's are.
+                    Keys.onShortcutOverride: (event) => event.accepted = Ui.isActivationKey(event, true)
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
