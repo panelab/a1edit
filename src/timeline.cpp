@@ -3294,6 +3294,11 @@ int Timeline::importSrt(const QString &path, qint64 at)
     return count;
 }
 
+bool Timeline::fileMissing(const QString &path) const
+{
+    return !path.isEmpty() && !QFileInfo::exists(path);
+}
+
 bool Timeline::exportSrt(const QString &path) const
 {
     QSaveFile file(path);

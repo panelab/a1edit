@@ -4163,14 +4163,27 @@ Item {
             property int clipId
             property int effectIndex
             readonly property string key: entry ? entry.key : ""
+            readonly property string file: entry && entry.value ? String(entry.value) : ""
+            // Set but gone from disk (moved, renamed, another computer's
+            // path): the render falls back (a sprite draws dots), so it's said
+            // here, with the path, and Browse relinks it.
+            readonly property bool missing: file !== "" && timeline.fileMissing(file)
             height: 22
             spacing: 6
             Text {
+                objectName: "effectFileName"
                 Layout.fillWidth: true
-                text: fileRoot.entry && fileRoot.entry.value ? String(fileRoot.entry.value).split("/").pop() : qsTr("None")
-                color: fileRoot.entry && fileRoot.entry.value ? Style.text : Style.textFaint
+                text: fileRoot.file === "" ? qsTr("None")
+                      : fileRoot.missing ? qsTr("%1 (missing)").arg(fileRoot.file.split("/").pop())
+                      : fileRoot.file.split("/").pop()
+                color: fileRoot.missing ? Style.danger : fileRoot.file !== "" ? Style.text : Style.textFaint
                 font.pixelSize: Style.body
                 elide: Text.ElideMiddle
+                HoverHandler { id: fileHover }
+                PTip {
+                    visible: fileHover.hovered && fileRoot.file !== ""
+                    text: fileRoot.missing ? qsTr("Not found: %1").arg(fileRoot.file) : fileRoot.file
+                }
             }
             PButton {
                 id: fromProject
@@ -4187,7 +4200,8 @@ Item {
             }
             PButton {
                 implicitHeight: 20
-                text: fileRoot.key === "path" ? qsTr("Replace…") : qsTr("Browse…")
+                objectName: "effectFileBrowse"
+                text: fileRoot.missing ? qsTr("Relink…") : fileRoot.key === "path" ? qsTr("Replace…") : qsTr("Browse…")
                 onClicked: {
                     if (fileRoot.key === "path") {
                         graphicsPanel.pendingReplace = { clipId: fileRoot.clipId, index: fileRoot.effectIndex }

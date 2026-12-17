@@ -282,6 +282,9 @@ public:
     // reaches; returns how many.
     Q_INVOKABLE int addClipCaptions(int id, const QString &srt, const QString &kind = QString());
     Q_INVOKABLE bool exportSrt(const QString &path) const;
+    // An effect's file (a particle sprite, an image layer, an impulse) set
+    // but gone from disk: Effect Controls says so and offers to relink it.
+    Q_INVOKABLE bool fileMissing(const QString &path) const;
     // Text panel caption edits (Premiere's Captions tab menu), one undo
     // step each, on the active caption track:
     // Split Caption at `frame`: two captions, the words shared out by time.
