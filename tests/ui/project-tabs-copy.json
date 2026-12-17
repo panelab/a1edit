@@ -1,0 +1,19 @@
+[
+ { "eval": "Ui.transitionClipboard = { a: mediaPool.paths().find(p => p.endsWith('/a.mp4')), b: mediaPool.paths().find(p => p.endsWith('/b.mp4')), seq: timeline.activeSequence }; true" },
+ { "check": "!!Ui.transitionClipboard.a && !!Ui.transitionClipboard.b", "note": "the first project has a.mp4 and b.mp4" },
+ { "eval": "project.newProjectTab(0)" },
+ { "wait": 300 },
+ { "check": "project.openProjects.length === 2 && project.activeProjectTab === 1 && mediaPool.paths().length === 0", "note": "a second, empty project in its own tab" },
+ { "check": "(function f(o) { if (!o) return false; if (o.objectName === 'projectTabDrop0' && o.enabled) return true; for (const c of Array.from(o.children || [])) if (f(c)) return true; return false })(projectPanel)", "note": "the other project's tab takes drops" },
+ { "eval": "program.seek(0); project.switchProjectTab(0, 0)" },
+ { "wait": 300 },
+ { "check": "project.activeProjectTab === 0 && mediaPool.paths().length >= 2", "note": "back on the first project" },
+ { "eval": "const t = Ui.transitionClipboard; projectPanel.setSelection([t.a, 'sequence://' + t.seq]); Ui.dragMedia = { path: t.a }; projectPanel.copyToTab(1); Ui.dragMedia = null; true" },
+ { "wait": 300 },
+ { "check": "project.activeProjectTab === 1 && project.dirty", "note": "dropping on the tab brings that project forward, changed" },
+ { "check": "mediaPool.paths().includes(Ui.transitionClipboard.a)", "note": "the dragged media came along" },
+ { "check": "timeline.sequences.length >= 2 && timeline.sequences.some(s => s.durationFrames > 0)", "note": "and the sequence, with its clips" },
+ { "eval": "project.switchProjectTab(0, 0)" },
+ { "wait": 300 },
+ { "check": "project.activeProjectTab === 0 && mediaPool.paths().includes(Ui.transitionClipboard.a)", "note": "the first project keeps its items (a copy, not a move)" }
+]
