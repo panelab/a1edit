@@ -7,6 +7,7 @@
 #include "compositor.h"
 
 #include "mediapool.h"
+#include "production.h"
 #include "timeline.h"
 
 #include <QClipboard>
@@ -612,18 +613,11 @@ QString Project::scratchFolder(const QString &kind) const
 
 QString Project::productionFolder() const
 {
-    // A project of a Production sits in its folder, next to production.json
-    // (read once per project path).
+    // A project of a Production sits in its folder, next to production.json,
+    // or in one of its folders (read once per project path).
     if (m_productionFor != m_path || m_path.isEmpty()) {
         m_productionFor = m_path;
-        m_productionFolder.clear();
-        if (!m_path.isEmpty()) {
-            const QString folder = QFileInfo(m_path).absolutePath();
-            QFile manifest(QDir(folder).filePath("production.json"));
-            if (manifest.open(QIODevice::ReadOnly)
-                && QJsonDocument::fromJson(manifest.readAll()).object().value("app").toString() == "a1edit-production")
-                m_productionFolder = folder;
-        }
+        m_productionFolder = m_path.isEmpty() ? QString() : Production::rootOf(QFileInfo(m_path).absolutePath());
     }
     return m_productionFolder;
 }
