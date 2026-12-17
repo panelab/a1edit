@@ -511,13 +511,17 @@ void Production::refresh()
         watch.append(QDir(m_folder).filePath(folder));
     const QStringList now = m_watcher.directories();
     QStringList stale;
-    for (const QString &dir : now)
-        if (dir != m_folder && !dir.endsWith("/.inuse") && !watch.contains(dir))
+    for (const QString &dir : now) {
+        if (watch.contains(dir))
+            m_lostWatches.remove(dir); // back on disk: removable again
+        else if (dir != m_folder && !dir.endsWith("/.inuse") && !m_lostWatches.contains(dir))
             stale.append(dir);
+    }
     for (const QString &dir : std::as_const(stale))
         m_entries.remove(dir);
     if (!stale.isEmpty())
-        m_watcher.removePaths(stale);
+        for (const QString &dir : m_watcher.removePaths(stale))
+            m_lostWatches.insert(dir);
     QStringList fresh;
     for (const QString &dir : std::as_const(watch))
         if (!now.contains(dir))

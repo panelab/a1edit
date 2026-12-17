@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -172,6 +173,10 @@ private:
     QJsonObject m_references; // local id -> {project (path relative to the production), id, name}
     QString m_inUseFile;
     QFileSystemWatcher m_watcher;
+    // Watched folders deleted from disk that the watcher won't drop: on macOS
+    // FSEvents resolves the path first, so removing a gone folder fails and
+    // every attempt restarts its stream (~100 ms). Not retried each refresh.
+    QSet<QString> m_lostWatches;
     QTimer m_poll;
     QHash<QString, QDateTime> m_seen; // referenced project files by modification time
     bool m_referencesBusy = false;    // updateReferences' worker is out
