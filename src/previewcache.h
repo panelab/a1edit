@@ -11,6 +11,7 @@
 #include <atomic>
 
 class QThread;
+class QThreadPool;
 class QTimer;
 
 // Render previews, as Premiere's Render In to Out: a stretch of the sequence
@@ -34,7 +35,7 @@ public:
 
     // The current scene, from the main thread on every edit.
     void setScene(const SequenceSet &scene);
-    QVariantList renderBar() const; // [{from, to, state: "rendered" | "heavy" | "live"}]
+    QVariantList renderBar() const; // [{from, to, state: "rendered" | "heavy" | "live" | "smart"}]
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
 
@@ -104,6 +105,9 @@ private:
     // The render bar from the scene and valid previews; emits changed()
     // when `announce` and it moved.
     void updateBar(bool announce);
+    // Which stretches a ProRes or DNxHR preview render would smart render
+    // (copy from the source), worked out on m_smartPool for the bar.
+    void startSmartForecast();
     QString directory() const;
     void loadIndex();
     void saveIndex() const;
@@ -142,6 +146,9 @@ private:
     QElapsedTimer m_sweepClock, m_mtimesClock;
     QHash<QString, qint64> m_mtimes; // media modification times, kept two seconds
     QTimer *m_barTimer = nullptr;
+    QThreadPool *m_smartPool = nullptr;
+    QVector<QPair<qint64, qint64>> m_smart; // sorted, apart
+    quint64 m_smartGeneration = 0;
     QThread *m_thread = nullptr;
     std::atomic<bool> m_cancel{false};
     bool m_busy = false;
