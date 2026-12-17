@@ -98,6 +98,11 @@ private:
     std::atomic<qint64> m_lastGuiFrameNs{0};
     std::atomic<qint64> m_guiFrameSumNs{0};
     std::atomic<int> m_guiFrames{0};
+    // GUI frame times in 0.5 ms buckets up to 100 ms (the last bucket holds
+    // everything slower), for percentiles: written on the render thread.
+    static constexpr int kGuiFrameBuckets = 201;
+    std::atomic<int> m_guiFrameHist[kGuiFrameBuckets] = {};
+    double guiFramePercentileMs(double fraction) const;
     // Playback pacing: when a new picture reaches the screen. A frame that
     // arrived before a sync is on screen at that frame's swap; the gaps
     // between those swaps, in refreshes, show judder (30 fps on 60 Hz
