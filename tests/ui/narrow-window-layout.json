@@ -1,0 +1,23 @@
+[
+ {"wait": 800},
+ {"eval": "Ui.transitionClipboard = { all: (f) => { const a = []; (function w(o) { if (!o || !o.visible) return; if (f(o)) a.push(o); for (const i of Array.from(o.children || [])) w(i) })(win.contentItem); return a }, rect: (i) => { const p = i.mapToItem(null, 0, 0); return { x: p.x, y: p.y, r: p.x + i.width, b: p.y + i.height } }, inside: (i, o) => { const a = Ui.transitionClipboard.rect(i), b = Ui.transitionClipboard.rect(o); return a.x >= b.x - 0.5 && a.r <= b.r + 0.5 && a.y >= b.y - 0.5 && a.b <= b.b + 0.5 } }; true"},
+ {"eval": "Ui.transitionClipboard.view = (i) => { let p = i.parent; while (p && !(p.contentY !== undefined && p.contentHeight !== undefined && p.flickableDirection !== undefined)) p = p.parent; return p }; true"},
+ {"eval": "win.showNormal(); win.width = 1280; win.height = 720; true"},
+ {"wait": 800},
+ {"key": "T"},
+ {"wait": 300},
+ {"check": "Ui.tool === 'type'", "note": "T picks the Type tool"},
+ {"check": "(T => { const s = T.all(i => String(i.objectName).startsWith('tool-') && i.active === true)[0]; const p = T.all(i => i.objectName === 'toolsPanel')[0]; return s && p && T.inside(s, p) && T.rect(s).b <= win.height })(Ui.transitionClipboard)", "note": "the active tool's button is on screen in a short window"},
+ {"key": "V"},
+ {"wait": 300},
+ {"check": "(T => { const s = T.all(i => String(i.objectName).startsWith('tool-') && i.active === true)[0]; const p = T.all(i => i.objectName === 'toolsPanel')[0]; return s && p && T.inside(s, p) })(Ui.transitionClipboard)", "note": "...and so is Selection's, after scrolling back"},
+ {"run": "workspace.effects"},
+ {"wait": 800},
+ {"check": "(T => { const s = T.all(i => i.objectName === 'effectSearch')[0]; let v = s && s.parent; while (v && v.panelId !== 'effects') v = v.parent; return s && v && s.width >= 120 && T.inside(s, v) })(Ui.transitionClipboard)", "note": "the Effects search keeps room to type in"},
+ {"eval": "(T => { const s = T.all(i => i.objectName === 'effectSearch')[0]; return s ? T.rect(s).x + ',' + s.width : 'none' })(Ui.transitionClipboard)"},
+ {"run": "workspace.color"},
+ {"wait": 800},
+ {"eval": "(T => T.all(i => String(i.objectName).startsWith('cm')).map(i => i.objectName + ' ' + Math.round(T.rect(i).x) + '-' + Math.round(T.rect(i).r) + ' in ' + Math.round(T.rect(T.view(i)).r)).join(' / '))(Ui.transitionClipboard)"},
+ {"check": "(T => { const a = T.all(i => String(i.objectName).startsWith('cm')); return a.length > 3 && a.every(i => T.rect(i).r <= T.rect(T.view(i)).r + 0.5) })(Ui.transitionClipboard)", "note": "Color Management's controls fit inside its view"},
+ {"quit": 0}
+]

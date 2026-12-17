@@ -445,8 +445,13 @@ Item {
         anchors.fill: parent
         anchors.margins: 6
         spacing: 6
-        RowLayout {
+        // The search and its buttons share a row while the search keeps
+        // room to type in; a narrower panel puts the buttons below it.
+        GridLayout {
             Layout.fillWidth: true
+            columns: panel.width - 12 >= effectButtons.implicitWidth + columnSpacing + 160 ? 2 : 1
+            columnSpacing: 5
+            rowSpacing: 6
             PSearchField {
                 id: effectSearch
                 objectName: "effectSearch"
@@ -488,75 +493,78 @@ Item {
                 }
                 onEscaped: text = ""
             }
-            // Preview from Source: the hover preview on the selected clip.
-            IconButton {
-                objectName: "effectsPreviewSource"
-                icon: "film"
-                checked: panel.previewSource
-                tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
-                onClicked: panel.previewSource = !panel.previewSource
-            }
-            IconButton {
-                objectName: "effectsThumbnails"
-                icon: "grid"
-                checked: panel.thumbnails
-                tip: qsTr("Show a thumbnail of each effect and transition")
-                onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
-            }
-            IconButton {
-                objectName: "effectsByTask"
-                icon: "list"
-                checked: panel.byTask
-                tip: qsTr("Group video effects by task")
-                onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
-            }
-            // Show only effects that are accelerated, 32-bit or YUV.
-            Repeater {
-                model: [
-                    { key: "effectsFilterAccelerated", label: "", tip: qsTr("Accelerated Effects") },
-                    { key: "effectsFilter32", label: "32", tip: qsTr("32-bit Color Effects") },
-                    { key: "effectsFilterYuv", label: "YUV", tip: qsTr("YUV Effects") }
-                ]
-                Rectangle {
-                    required property var modelData
-                    objectName: modelData.key
-                    readonly property bool on: prefs[modelData.key] === true
-                    implicitWidth: Math.max(22, badgeText.implicitWidth + 10)
-                    implicitHeight: 22
-                    radius: 3
-                    color: on ? Qt.alpha(Style.accent, 0.35) : badgeMouse.containsMouse ? Style.hover : "transparent"
-                    border.color: on ? Style.accent : Style.border
-                    Icon { visible: modelData.label === ""; anchors.centerIn: parent; name: "accelerated"; size: 13; color: parent.on ? Style.text : Style.textDim }
-                    Text {
-                        id: badgeText
-                        visible: modelData.label !== ""
-                        anchors.centerIn: parent
-                        text: modelData.label
-                        color: parent.on ? Style.text : Style.textDim
-                        font.family: Style.font
-                        font.pixelSize: Style.small
-                        font.bold: true
-                    }
-                    MouseArea {
-                        id: badgeMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: prefs.set(modelData.key, !parent.on)
-                    }
-                    PTip { visible: badgeMouse.containsMouse; text: modelData.tip }
-                    // A check box to the keyboard and screen readers.
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.CheckBox
-                    Accessible.name: modelData.tip
-                    Accessible.checked: on
-                    Accessible.onToggleAction: prefs.set(modelData.key, !on)
-                    Accessible.onPressAction: prefs.set(modelData.key, !on)
-                    Keys.onSpacePressed: prefs.set(modelData.key, !on)
-                    border.width: activeFocus ? 2 : 1
+            RowLayout {
+                id: effectButtons
+                // Preview from Source: the hover preview on the selected clip.
+                IconButton {
+                    objectName: "effectsPreviewSource"
+                    icon: "film"
+                    checked: panel.previewSource
+                    tip: qsTr("Preview from Source: show effects on the selected clip at the playhead")
+                    onClicked: panel.previewSource = !panel.previewSource
                 }
+                IconButton {
+                    objectName: "effectsThumbnails"
+                    icon: "grid"
+                    checked: panel.thumbnails
+                    tip: qsTr("Show a thumbnail of each effect and transition")
+                    onClicked: prefs.set("effectsPanelThumbnails", !panel.thumbnails)
+                }
+                IconButton {
+                    objectName: "effectsByTask"
+                    icon: "list"
+                    checked: panel.byTask
+                    tip: qsTr("Group video effects by task")
+                    onClicked: prefs.set("effectsPanelByTask", !panel.byTask)
+                }
+                // Show only effects that are accelerated, 32-bit or YUV.
+                Repeater {
+                    model: [
+                        { key: "effectsFilterAccelerated", label: "", tip: qsTr("Accelerated Effects") },
+                        { key: "effectsFilter32", label: "32", tip: qsTr("32-bit Color Effects") },
+                        { key: "effectsFilterYuv", label: "YUV", tip: qsTr("YUV Effects") }
+                    ]
+                    Rectangle {
+                        required property var modelData
+                        objectName: modelData.key
+                        readonly property bool on: prefs[modelData.key] === true
+                        implicitWidth: Math.max(22, badgeText.implicitWidth + 10)
+                        implicitHeight: 22
+                        radius: 3
+                        color: on ? Qt.alpha(Style.accent, 0.35) : badgeMouse.containsMouse ? Style.hover : "transparent"
+                        border.color: on ? Style.accent : Style.border
+                        Icon { visible: modelData.label === ""; anchors.centerIn: parent; name: "accelerated"; size: 13; color: parent.on ? Style.text : Style.textDim }
+                        Text {
+                            id: badgeText
+                            visible: modelData.label !== ""
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: parent.on ? Style.text : Style.textDim
+                            font.family: Style.font
+                            font.pixelSize: Style.small
+                            font.bold: true
+                        }
+                        MouseArea {
+                            id: badgeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: prefs.set(modelData.key, !parent.on)
+                        }
+                        PTip { visible: badgeMouse.containsMouse; text: modelData.tip }
+                        // A check box to the keyboard and screen readers.
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: modelData.tip
+                        Accessible.checked: on
+                        Accessible.onToggleAction: prefs.set(modelData.key, !on)
+                        Accessible.onPressAction: prefs.set(modelData.key, !on)
+                        Keys.onSpacePressed: prefs.set(modelData.key, !on)
+                        border.width: activeFocus ? 2 : 1
+                    }
+                }
+                IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
+                IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
             }
-            IconButton { icon: "folder"; tip: qsTr("Import Premiere Pro presets (.prfpst)"); onClicked: Ui.run("effects.importPremiere") }
-            IconButton { icon: "plus"; tip: qsTr("New Custom Bin (Ctrl+/)"); onClicked: panel.newCustomBin() }
         }
         ListView {
             id: effectsList
