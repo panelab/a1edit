@@ -58,7 +58,7 @@ int GpuRenderer::fxBands(QSize size, int readsPerPixel)
     return int(std::clamp<qint64>((reads + budget - 1) / budget, 1, most));
 }
 
-GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer)
+GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layerTexture, const Layer &layer, int first, int last)
 {
     static_assert(sizeof(FxUniforms) <= sizeof(Uniforms), "the per-draw buffers hold the main uniforms");
     if (!layerTexture)
@@ -81,7 +81,7 @@ GpuRenderer::Texture *GpuRenderer::applyFx(QRhiCommandBuffer *cb, Texture *layer
 
     Texture *current = layerTexture;
     Texture *previous = nullptr; // what came into the pass before (Glow's second pass reads it)
-    for (int i = 0; i < layer.fx.size(); ++i) {
+    for (int i = std::max(0, first); i < std::min(last, int(layer.fx.size())); ++i) {
         const layerfx::Pass &pass = layer.fx[i];
         Texture *target = acquire(size, targetFormat(), true);
         if (!target)
