@@ -4,6 +4,7 @@
 
 #include "compositor.h"
 #include "player.h"
+#include "recorder.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -300,13 +301,19 @@ QStringList SrtStream::arguments(const Settings &s, QSize size, double fps, cons
     const bool video = s.video && !videoInput.isEmpty();
     const bool audio = s.audio && !audioInput.isEmpty();
     QStringList args{"-hide_banner", "-loglevel", "info", "-nostdin"};
-    if (video)
-        args << "-thread_queue_size" << "64" << "-use_wallclock_as_timestamps" << "1" << "-f" << "rawvideo" << "-pix_fmt"
-         << kPipeFormat << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
-         << videoInput;
-    if (audio)
-        args << "-thread_queue_size" << "512" << "-use_wallclock_as_timestamps" << "1" << "-f" << "f32le" << "-ar"
+    if (video) {
+        if (Recorder::inputQueueOption())
+            args << "-thread_queue_size" << "64";
+        args << "-use_wallclock_as_timestamps" << "1" << "-f" << "rawvideo" << "-pix_fmt"
+             << kPipeFormat << "-s" << QString("%1x%2").arg(size.width()).arg(size.height()) << "-framerate" << rate << "-i"
+             << videoInput;
+    }
+    if (audio) {
+        if (Recorder::inputQueueOption())
+            args << "-thread_queue_size" << "512";
+        args << "-use_wallclock_as_timestamps" << "1" << "-f" << "f32le" << "-ar"
              << QString::number(kRate) << "-ac" << "2" << "-i" << audioInput;
+    }
     if (video)
         args << "-map" << "0:v";
     if (audio)
