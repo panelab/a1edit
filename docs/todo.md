@@ -24,6 +24,7 @@ section is roughly the order I'm building it in.
 - [x] Proxies: build in background, toggle per monitor, export uses originals
 - [x] Proxies: Attach Proxy (link a file made elsewhere), ingest format (H.264 or ProRes 422 Proxy) and size in Preferences
 - [x] Camera RAW through the vendor SDKs: Blackmagic RAW (.braw) and RED R3D (.r3d), each bridge built when its SDK is given (BRAW_SDK_DIR, R3DSDK_DIR) and its decoder library loaded with dlopen from the folder in Preferences > Media; probe, frames at full/half/quarter/eighth resolution, RGBA to the GPU (tested end to end against stand-in SDKs). [-] Testing against the real SDKs: Blackmagic and RED hand them out only through registered developer accounts, which this build can't use; RAW audio and RAW controls wait on the same.
+- [x] Export: with Smart Render on, a forecast strip marks which stretches of the range will be copied and which re-encoded, with the reason in a tooltip (an estimate; it doesn't probe every source) (#107)
 
 ## Project and sequences
 
@@ -45,6 +46,10 @@ section is roughly the order I'm building it in.
 - [x] Interpret Footage: pixel aspect ratio (Square, D1/DV NTSC and PAL, widescreen, anamorphic 2:1, HD anamorphic, DVCPRO HD, or from the file) changes the fitted picture on both renderers; field order (from file, none, upper, lower) is kept and shown; saved with the project
 - [x] Media Browser panel (Shift+8): places, folders, preview in Source without importing, import files and folders, open projects
 - [x] Import Folder (Ctrl+Alt+I) and dropped folders become bins, with a bin per subfolder; imports land in the open bin
+- [x] File > Open in New Project Tab: several projects open at once, each tab with its own sequences, bins and playhead (#104)
+- [x] Project panel: sort by Date Imported, Date Modified and Type; Ctrl+scroll and pinch zoom the thumbnails (#84, #85)
+- [x] Media Browser: quick places (Downloads, Desktop, Movies, Music, Pictures, Home), favourite folders, newest-first sort, and a tab next to Project in the Editing workspace (#73)
+- [x] Paste files and images from the system clipboard (images saved as PNGs in a Pasted folder, placed at the playhead in the timeline); Edit > Copy Frame (#82)
 
 ## Timeline
 
@@ -71,6 +76,13 @@ section is roughly the order I'm building it in.
 - [x] Captions: caption track (move, trim, double-click to edit), Text panel, burn-in, SubRip import/export, sidecar .srt on export
 - [x] Adjustment layers
 - [x] Go to Next/Previous Gap, Close Gap (keeps tracks in sync, honors In/Out and locks)
+- [x] Select All on a track, All Video, All Audio and All Transitions (#64)
+- [x] Close All Gaps and Close Gaps on Track (#68)
+- [x] Selection Follows Playhead picks the gap under the playhead, ready for Ripple Delete (#83)
+- [x] The playhead and the view go past the sequence end (#66, #67); Reveal Playhead brings it into view and focuses the timeline (#80)
+- [x] macOS: go to sequence start and end without Home and End keys (#70)
+- [x] High-Contrast Audio Waveforms (light grey or a pale label tint, white when selected) (#69)
+- [x] Large sequences: only clips in view get items, selection answers are cached, `bin/timeline-bench` measures #61's 2,000-clip budgets (p95 frames, 50-clip drag, ripple undo, memory over 10 open/close cycles)
 
 ## Effects and keyframes
 
@@ -105,6 +117,7 @@ section is roughly the order I'm building it in.
 - [x] Appearance: fill, stroke, shadow (opacity, angle, distance, blur), vector motion
 - [x] Roll and Crawl for graphics (Essential Graphics > Responsive Design: Time, or the Roll/Crawl effect): start/end off screen, preroll, postroll, ease in/out
 - [x] Text editing directly in the Program Monitor: the Type tool starts typing in a new title or an existing one, double-click a title's text to edit, caret and selection over the rendered text
+- [x] Text: a background box behind titles (#86); No Color for fill and stroke and an HSV picker in the swatch (#74); sharper vector emoji and Graphics > Insert Emoji (#75)
 
 ## Audio
 
@@ -121,6 +134,8 @@ section is roughly the order I'm building it in.
 - [x] Essential Sound panel: Dialogue/Music/SFX/Ambience, Loudness Auto-Match (LUFS), Repair, Clarity, Creative reverb, Ducking keyframes, Stereo Width, Pan, Clip Volume
 - [x] Scrub audio while dragging the playhead in the ruler or a monitor scrubber (Preferences > Audio)
 - [x] Audio Channels (stereo, left, right, mono, swap) and Breakout to Mono
+- [x] Audio Channels: map a file's source channels to stereo and mono clips by hand, stored per media item, with presets (#105)
+- [~] VST3 effects: the Audio Plug-in Manager finds VST3 bundles, shows vendor and scan failures, and survives broken ones; running the plug-ins' own DSP is still to come (#108)
 
 ## Monitors
 
@@ -131,6 +146,7 @@ section is roughly the order I'm building it in.
 - [x] Comparison View, Reference Monitor (gang to Program), audio waveform in the Source Monitor for sound files
 - [x] Drop-frame timecode for 29.97/59.94 (HH:MM:SS;FF), typed timecodes read the same way, Display Format in Sequence Settings
 - [x] Rulers and guides in the Program Monitor: Show Rulers, Show Guides (Ctrl+;), Add Guide…, Lock Guides, Clear Guides, Snap in Program Monitor (guides and the transform handles snap to guides and the frame's edges and center); drag guides out of the rulers and off the picture to remove; saved per sequence with the project
+- [x] Mask tracking: Perspective (4-Corner) follows signs and screens as they turn (#106)
 
 ## Interface
 
@@ -149,6 +165,7 @@ section is roughly the order I'm building it in.
 - [x] Info, Metadata, Events and Progress panels
 - [x] Keyboard layout view in Keyboard Shortcuts (keys colored by application or tool command, modifier toggles, click a key to see and assign, drop a command on a key), named presets (Save As, Delete), export/import .json
 - [x] Translations: bin/i18n-extract collects every qsTr/tr string; menus, panels, dialogs and common controls in German, Spanish, French, Japanese and Nepali; Language in Preferences > General; missing strings fall back to English
+- [x] Docks squeezed below 110 px collapse to a rail with a label per panel; clicking one shows it maximized; monitors never collapse (#81)
 
 ## Platform and packaging
 
