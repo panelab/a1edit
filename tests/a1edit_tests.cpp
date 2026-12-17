@@ -33868,6 +33868,16 @@ private slots:
         float buf2[4] = {0.25f, -0.25f, 0.5f, -0.5f};
         node->process(fx, 0.0, buf2, 2, 48000);
         QCOMPARE(buf2[0], 0.25f);
+
+        QCOMPARE(vst3::scan({dir.path(), dir.path()}).size(), 1);
+        QCOMPARE(vst3::failures().size(), 1);
+        QVERIFY(vst3::scan({}).isEmpty());
+        QVERIFY(vst3::isMissing(type));
+        QVERIFY(!vst3::makeNode(type));
+        QVERIFY(vst3::failures().isEmpty());
+        QCOMPARE(vst3::scan({dir.path()}).first().type, type);
+        QVERIFY(!vst3::isMissing(type));
+        vst3::scan(vst3::folders({}));
     }
 
     // Project items dropped on another project's tab are copied into it:

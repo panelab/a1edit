@@ -5,6 +5,7 @@
 #define A1EDIT_VERSION "0.0.0-dev"
 #endif
 
+#include <QLibrary>
 #include "hdroutput.h"
 #include "keyedlistmodel.h"
 #include "sequenceindex.h"
@@ -259,6 +260,11 @@ static bool g_fontsReady = false;
 
 int main(int argc, char *argv[])
 {
+    if (argc == 3 && QByteArrayView(argv[1]) == "--probe-vst3") {
+        QCoreApplication probe(argc, argv);
+        QLibrary module(probe.arguments().at(2));
+        return module.load() && module.resolve("GetPluginFactory") ? 0 : 1;
+    }
     // Startup time to the first frame, for the log.
     QElapsedTimer sinceStart;
     sinceStart.start();
@@ -1209,8 +1215,7 @@ int main(int argc, char *argv[])
     // OpenFX plug-ins: scanned on a worker, not before the first frame.
     timeline.scanVideoPluginsLater();
     // Audio plug-ins in the folders added in Audio Plug-in Manager.
-    if (const QStringList folders = prefs.get("audioPluginFolders").toStringList(); !folders.isEmpty())
-        timeline.scanAudioPluginsLater(folders);
+    timeline.scanAudioPluginsLater(prefs.get("audioPluginFolders").toStringList());
     // A mouse press to its release is one undo step (see gesturewatch.h).
     auto *gestureWatch = new GestureWatch(&timeline, &app);
     windowFilters->add(gestureWatch);
