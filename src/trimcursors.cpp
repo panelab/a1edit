@@ -107,9 +107,20 @@ void inkLayers(QPainter &p, QList<Layer> layers, qreal s)
     }
 }
 
+qreal cursorScale()
+{
+    // A cursor follows the pointer across displays. The primary screen may
+    // be a 1x external panel while the window is on the built-in Retina one.
+#ifdef Q_OS_MACOS
+    return std::max<qreal>(2, qGuiApp->devicePixelRatio());
+#else
+    return qGuiApp->devicePixelRatio();
+#endif
+}
+
 QCursor make(const QString &kind, bool head)
 {
-    const qreal dpr = qGuiApp->primaryScreen() ? qGuiApp->primaryScreen()->devicePixelRatio() : 1;
+    const qreal dpr = cursorScale();
     // 32 pixels across at the usual desktop cursor size of 24 (the system's
     // 24 is the arrow's box; these are wider shapes), and in step with it.
     const int size = int(std::lround(sizePixels * 32 / 24.0));
@@ -438,7 +449,7 @@ void TrimCursors::apply(QQuickItem *item, const QString &kind, bool head) const
         cache.clear();
         generation = cacheGeneration;
     }
-    const QString key = kind + (head ? "/head" : "/tail");
+    const QString key = kind + (head ? "/head/" : "/tail/") + QString::number(cursorScale());
     auto it = cache.find(key);
     if (it == cache.end())
         it = cache.insert(key, make(kind, head));

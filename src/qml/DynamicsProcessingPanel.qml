@@ -275,6 +275,7 @@ ColumnLayout {
                                     return i
                             return -1
                         }
+                        MoveCursor {}
                         cursorShape: hit(mouseX, mouseY) >= 0 ? Qt.SizeAllCursor : Qt.CrossCursor
                         onPressed: (m) => {
                             moved = false

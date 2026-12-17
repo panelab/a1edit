@@ -81,8 +81,8 @@
   "wait": 100
  },
  {
-  "check": "Ui.transitionClipboard.e.cursorShape === Qt.SizeAllCursor && Ui.transitionClipboard.all(Ui.transitionClipboard.e, 'maskRotateCursor', []).length === 0",
-  "note": "inside the mask the move arrow"
+  "check": "Ui.transitionClipboard.e.hover === 'move' && Ui.transitionClipboard.e.cursorShape === Qt.BitmapCursor && Ui.transitionClipboard.all(Ui.transitionClipboard.e, 'maskRotateCursor', []).length === 0",
+  "note": "inside the mask the drawn move arrow, sharp on Retina"
  },
  {
   "eval": "const p = Ui.transitionClipboard.o.mapToItem(null, 4, 4); Ui.transitionClipboard.far = [p.x, p.y]; true"
