@@ -885,36 +885,53 @@ void gaussianBlur(QImage &image, double sigma)
     const int w = image.width(), h = image.height();
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
-    auto pass = [&](bool horizontal) {
-        const int count = horizontal ? h : w, length = horizontal ? w : h;
-        parallelFor(count, qint64(w) * h * reach, [&](int first, int last) {
-            std::vector<quint32> line(static_cast<size_t>(length));
-            for (int i = first; i < last; ++i) {
-                auto at = [&](int j) -> quint32 & {
-                    return horizontal ? reinterpret_cast<quint32 *>(bits + i * stride)[j]
-                                      : reinterpret_cast<quint32 *>(bits + j * stride)[i];
-                };
-                for (int j = 0; j < length; ++j)
-                    line[size_t(j)] = at(j);
-                for (int j = 0; j < length; ++j) {
-                    float sum[4] = {0, 0, 0, 0};
-                    for (int k = -reach; k <= reach; ++k) {
-                        // Edges repeat, as the GPU's clamped sampler does.
-                        const quint32 p = line[size_t(qBound(0, j + k, length - 1))];
-                        const float weight = kernel[size_t(k + reach)];
-                        for (int c = 0; c < 4; ++c)
-                            sum[c] += weight * float((p >> (c * 8)) & 0xff);
-                    }
-                    quint32 out = 0;
-                    for (int c = 0; c < 4; ++c)
-                        out |= quint32(qBound(0, int(sum[c] + 0.5f), 255)) << (c * 8);
-                    at(j) = out;
-                }
+    const int taps = reach * 2 + 1;
+    // Across: each row as floats once, its ends repeated reach times (the
+    // GPU's clamped sampler), so the taps need no bounds and vectorize.
+    parallelFor(h, qint64(w) * h * reach, [&](int first, int last) {
+        std::vector<float> line(size_t(w + 2 * reach) * 4), sum(size_t(w) * 4);
+        for (int y = first; y < last; ++y) {
+            uchar *row = bits + y * stride;
+            for (int j = -reach; j < w + reach; ++j) {
+                const uchar *p = row + std::clamp(j, 0, w - 1) * 4;
+                float *o = line.data() + size_t(j + reach) * 4;
+                o[0] = p[0]; o[1] = p[1]; o[2] = p[2]; o[3] = p[3];
             }
-        });
-    };
-    pass(true);
-    pass(false);
+            // Tap by tap over the whole row (each value's taps still added
+            // in order): long runs of the same multiply-add.
+            std::fill(sum.begin(), sum.end(), 0.0f);
+            for (int k = 0; k < taps; ++k) {
+                const float weight = kernel[size_t(k)];
+                const float *in = line.data() + size_t(k) * 4;
+                float *s = sum.data();
+                for (int i = 0; i < w * 4; ++i)
+                    s[i] += weight * in[i];
+            }
+            for (int i = 0; i < w * 4; ++i)
+                row[i] = uchar(std::clamp(int(sum[size_t(i)] + 0.5f), 0, 255));
+        }
+    });
+    // Down: whole rows at a time from a copy (columns read one byte per
+    // cache line), the same taps in the same order.
+    const QImage across = image.copy();
+    const uchar *src = across.constBits();
+    const qsizetype srcStride = across.bytesPerLine();
+    parallelFor(h, qint64(w) * h * reach, [&](int first, int last) {
+        std::vector<float> sum(size_t(w) * 4);
+        for (int y = first; y < last; ++y) {
+            std::fill(sum.begin(), sum.end(), 0.0f);
+            for (int k = 0; k < taps; ++k) {
+                const uchar *in = src + std::clamp(y + k - reach, 0, h - 1) * srcStride;
+                const float weight = kernel[size_t(k)];
+                float *s = sum.data();
+                for (int i = 0; i < w * 4; ++i)
+                    s[i] += weight * float(in[i]);
+            }
+            uchar *row = bits + y * stride;
+            for (int i = 0; i < w * 4; ++i)
+                row[i] = uchar(std::clamp(int(sum[size_t(i)] + 0.5f), 0, 255));
+        }
+    });
 }
 
 // A text layer's font as Preferences > Graphics has it: missing families
