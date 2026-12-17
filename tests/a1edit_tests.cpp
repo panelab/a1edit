@@ -32495,6 +32495,43 @@ private slots:
         QVERIFY(!player.playing());
     }
 
+    // Fit drops any pan left from a zoom, and fits again after a resize (#87).
+    void programViewFitClearsPanAndFollowsResize()
+    {
+        Player player;
+        TimelineState s = TimelineState::makeDefault(1, 1);
+        s.width = 1920;
+        s.height = 1080;
+        SequenceSet scene;
+        scene.root = 1;
+        scene.sequences.insert(1, s);
+        player.setScene(scene);
+
+        ProgramView view;
+        view.setPlayer(&player);
+        view.setSize(QSizeF(800, 600));
+        view.setZoom(2.0);
+        view.setPan(QPointF(150, -90));
+        QCOMPARE(view.pan(), QPointF(150, -90));
+
+        // Return to Fit: pan clears and frameRect fits inside 800x600.
+        view.setZoom(0.0);
+        QCOMPARE(view.pan(), QPointF(0, 0));
+        QRectF r1 = view.frameRect();
+        QVERIFY(r1.width() <= 800.1 && r1.height() <= 600.1);
+        QVERIFY(std::abs(r1.center().x() - 400.0) < 0.5);
+        QVERIFY(std::abs(r1.center().y() - 300.0) < 0.5);
+
+        // Resize sharply (e.g. maximize/unmaximize): Fit still fits and emits frameRectChanged.
+        QSignalSpy spy(&view, &ProgramView::frameRectChanged);
+        view.setSize(QSizeF(400, 300));
+        QVERIFY(spy.count() >= 1);
+        QRectF r2 = view.frameRect();
+        QVERIFY(r2.width() <= 400.1 && r2.height() <= 300.1);
+        QVERIFY(std::abs(r2.center().x() - 200.0) < 0.5);
+        QVERIFY(std::abs(r2.center().y() - 150.0) < 0.5);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {
