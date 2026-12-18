@@ -9,7 +9,18 @@ ListView {
     // Keyed on each step's serial: a new undo step adds its row only, a
     // merged step (a drag's) updates its row in place, and the 500-step cap
     // dropping the oldest removes one row instead of changing every text.
-    model: KeyedListModel { keyProperty: "serial"; values: timeline.historyEntries }
+    // Read while shown, and once on showing: hidden, every edit and each
+    // step of a drag rebuilt the list (3 ms a step with 400 steps).
+    model: KeyedListModel { keyProperty: "serial"; values: list.entries }
+    property var entries: []
+    function syncEntries() { entries = timeline.historyEntries }
+    Connections {
+        target: timeline
+        enabled: list.visible
+        function onHistoryChanged() { list.syncEntries() }
+    }
+    onVisibleChanged: if (visible) syncEntries()
+    Component.onCompleted: syncEntries()
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: PScrollBar {}
     onCountChanged: positionViewAtEnd()
