@@ -12,7 +12,7 @@
  {"wait": 300},
  {"check": "program.position > 20 && program.position < 50", "note": "the ruler drag moved the playhead"},
  {"check": "Ui.transitionClipboard.shown('blurriness') === Ui.transitionClipboard.real('blurriness') && Ui.transitionClipboard.shown('blurriness') > 0 && Ui.transitionClipboard.shown('scale') === Ui.transitionClipboard.real('scale') && Ui.transitionClipboard.shown('scale') > 100", "note": "after a ruler scrub the keyed values are those at the new frame"},
- {"check": "(() => { const T = Ui.transitionClipboard; const row = T.find(effectControlsPanel, o => o.rowData !== undefined && o.rowData && o.rowData.param && o.rowData.param.key === 'blurriness' && o.visible); return row && row.rowData.param.value === T.real('blurriness') })()", "note": "and the row shows it"},
+ {"check": "(() => { const T = Ui.transitionClipboard; const row = T.find(effectControlsPanel, o => o.rowData !== undefined && o.rowData && o.rowData.param && o.rowData.param.key === 'blurriness' && o.visible); const hot = row && T.find(row, o => o.decimals !== undefined && o.shownValue !== undefined && o.visible); return !!hot && hot.value === T.real('blurriness') })()", "note": "and the row's number shows it"},
  {"eval": "Ui.transitionClipboard.at = program.position; true"},
  {"press": "[Ui.transitionClipboard.m[0] + Math.round(Ui.transitionClipboard.m[2] * 0.02), Ui.transitionClipboard.m[1]]"},
  {"move": "[Ui.transitionClipboard.m[0] + Math.round(Ui.transitionClipboard.m[2] * 0.05), Ui.transitionClipboard.m[1]]"},

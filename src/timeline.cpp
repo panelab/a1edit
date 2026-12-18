@@ -13626,6 +13626,21 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
         return {{"count", 0}, {"at", QVariantList()}, {"texts", QStringList()}};
     QVariantList at;
     QStringList texts;
+    // Beside each changed text: its new value when the value alone moved
+    // (a param's text as before up to its last field, "value"), else null.
+    // A playhead step over keyframes changes only those, and JS then
+    // doesn't compare and parse the texts again (Ui.readParam).
+    QVariantList moved;
+    const auto valueMove = [](const QString &before, const QString &now) -> QVariant {
+        constexpr QStringView marker = u",\"value\":";
+        const qsizetype pos = now.lastIndexOf(marker);
+        if (pos < 0 || before.lastIndexOf(marker) != pos || !now.endsWith(u'}')
+            || QStringView(before).left(pos) != QStringView(now).left(pos))
+            return {};
+        bool ok = false;
+        const double value = QStringView(now).sliced(pos + marker.size()).chopped(1).toDouble(&ok);
+        return ok && std::isfinite(value) ? QVariant(value) : QVariant();
+    };
     if (known.isEmpty()) {
         // First visit: share the memoized strings, including large mask stacks.
         texts = all;
@@ -13637,9 +13652,10 @@ QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) 
             if (i >= known.size() || known.at(i) != all.at(i)) {
                 at.append(i);
                 texts.append(all.at(i));
+                moved.append(i < known.size() ? valueMove(known.at(i), all.at(i)) : QVariant());
             }
     }
-    return {{"count", int(all.size())}, {"at", at}, {"texts", texts}};
+    return {{"count", int(all.size())}, {"at", at}, {"texts", texts}, {"moved", moved}};
 }
 
 bool Timeline::keyedPartsAt(int id, qint64 frame, QStringList &texts) const
