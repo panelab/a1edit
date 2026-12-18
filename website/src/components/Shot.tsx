@@ -1,10 +1,9 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-/** A screenshot set on the brushed silver backdrop, the way sql.studio frames its app. */
-export function Shot({ children, className = "" }: { children: ReactNode; className?: string }) {
+/** A screenshot on a white mat with a soft shadow. */
+export function Shot({ children, className = "", style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
-    <div className={`frame ${className}`}>
-      <div className="frame-bg" aria-hidden="true" />
+    <div className={`frame ${className}`} style={style}>
       <div className="frame-shot">{children}</div>
     </div>
   );
