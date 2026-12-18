@@ -13,6 +13,7 @@ set -u
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 W="${PERF_DIR:-$(mktemp -d)}"
 APP="${APP:-$ROOT/build-cmake/a1edit.app/Contents/MacOS/a1edit}"
+[ -x "$APP" ] || APP="$ROOT/build-cmake/a1edit"
 [ -x "$APP" ] || APP="$ROOT/build/a1edit"
 # A fresh profile each run: the panels a run left shown would stay shown.
 rm -rf "$W/home"
