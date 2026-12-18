@@ -1773,6 +1773,8 @@ private:
     class VisibleClipsModel;
     VisibleClipsModel *m_visibleModel = nullptr;
     QString m_rowsShown;
+    QSet<int> m_hiddenTrackUids; // setRowsShown
+    bool m_rowsShownByUid = false;
     QSet<int> m_pinnedClipIds;
     QSet<int> m_drawnClips;
     bool m_spreadView = false;

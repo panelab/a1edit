@@ -126,12 +126,15 @@ Item {
     // track from its row's object, which changes only when that track
     // does. Read from the whole list, a fader step re-ran the lookup (and
     // all that follows it) in every clip near the view.
-    Instantiator { id: rowTracks; model: trackModel; QtObject { required property var modelData } }
+    // `info` is the track as a JS object, made once per change: read from
+    // modelData (a map from C++), every clip made its own copy each time,
+    // twice per clip on an Add Track (7 ms of it).
+    Instantiator { id: rowTracks; model: trackModel; QtObject { required property var modelData; readonly property var info: Object.assign({}, modelData) } }
     function trackOfRow(row) {
         if (rowTracks.count <= row)
             return undefined
         const o = rowTracks.objectAt(row)
-        return o ? o.modelData : undefined
+        return o ? o.info : undefined
     }
     // Marker lines filtered to the cull span (as captionBlockModel does), so zooming
     // or scrolling with 150+ markers only moves the few markers in view.

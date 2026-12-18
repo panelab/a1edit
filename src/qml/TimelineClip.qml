@@ -152,9 +152,12 @@ Item {
     // or trimmed checks its shown place itself.
     // Keep dragged/trimmed clips parented even if playback scrolls or a drag
     // crosses the cull margin, so the mouse grab is never cancelled mid-edit.
-    readonly property bool near: clipId > 0 && (inGroup || trimming
-                                 ? true
-                                 : inView && panel.rowsShown.charAt(row) !== "0")
+    // inView already leaves out the rows scrolled away (the model reads the
+    // panel's rowsShown, by track). Read here too, by row, it disagreed for
+    // an instant whenever a track was added or removed (the rows moved before
+    // the string did), and the clips on the rows next to the hidden ones
+    // were dropped from view and put back, their keyframe dots made again.
+    readonly property bool near: clipId > 0 && (inGroup || trimming ? true : inView)
     x: near ? shownStart * panel.layoutPpf : 0
     // Dragged over the blank space past the top (or bottom) track: on the
     // new track the drop makes.
