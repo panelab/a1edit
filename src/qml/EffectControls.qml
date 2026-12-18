@@ -522,13 +522,29 @@ Item {
         // 30-50 ms step after a heavy clip's select).
         property int rowCap: controls.allRows
         active: made
-        width: parent ? parent.width : 0
+        // Within a screen of the shown part of the list. Off it, the block
+        // keeps the width and lane it had: a splitter drag or a window
+        // resize re-laid every row, key and dot of every block, about
+        // 1,000 key positions a step on a heavy clip.
+        readonly property bool near: {
+            const top = column.y + y - propertyFlick.contentY
+            return top + height > -propertyFlick.height && top < 2 * propertyFlick.height
+        }
+        property real shownWidth: 0
+        property real leftW: 0
+        property real laneW: 0
+        Binding on shownWidth { when: slot.near; value: slot.parent ? slot.parent.width : 0; restoreMode: Binding.RestoreNone }
+        Binding on leftW { when: slot.near; value: controls.leftWidth; restoreMode: Binding.RestoreNone }
+        Binding on laneW { when: slot.near; value: controls.laneWidth; restoreMode: Binding.RestoreNone }
+        width: shownWidth
         height: item ? (item.included ? item.implicitHeight : 0) : estimatedHeight
         // Loader follows its item's implicit height once loaded.
         sourceComponent: EffectBlock {
             clipId: slot.clipId
             fxIn: slot.effect
             rowCap: slot.rowCap
+            leftW: slot.leftW
+            laneW: slot.laneW
         }
         function prepare(dataClip) {
             initialized = true
@@ -700,7 +716,8 @@ Item {
     // The first and last frame the lanes show.
     readonly property real viewFirst: clipStart + viewStart * clipLength
     readonly property real viewFrames: viewSpan * clipLength
-    function laneX(frame) { return ((frame - clipStart) / clipLength - viewStart) / viewSpan * laneWidth }
+    function laneX(frame) { return laneXAt(frame, laneWidth) }
+    function laneXAt(frame, width) { return ((frame - clipStart) / clipLength - viewStart) / viewSpan * width }
     readonly property real lanePxPerFrame: laneWidth / viewFrames
 
     // Keyframe drag: picked keys preview at frame + keyDrag until release,
@@ -2101,6 +2118,11 @@ Item {
 
     component BlockHeader: Rectangle {
         id: blockHeader
+        // The lane geometry it lays out with: the panel's, or for a block
+        // its slot's, which stops following while the block is off screen.
+        property real leftW: controls.leftWidth
+        property real laneW: controls.laneWidth
+        function laneX(frame) { return controls.laneXAt(frame, laneW) }
         objectName: "effectBlockHeader"
         property string title
         property int indent: 0
@@ -2272,9 +2294,9 @@ Item {
         // double-click goes there.
         // A Behavior's block (BehaviorBlock.qml): drag to move or trim it.
         Loader {
-            x: controls.leftWidth
+            x: blockHeader.leftW
             z: 2
-            width: controls.laneWidth
+            width: blockHeader.laneW
             height: parent.height
             clip: true
             active: controls.lanesShown && !!blockHeader.effectData && String(blockHeader.effectData.type).startsWith("behavior")
@@ -2287,8 +2309,8 @@ Item {
         Item {
             id: summaryLane
             objectName: "summaryLane"
-            x: controls.leftWidth
-            width: controls.laneWidth
+            x: blockHeader.leftW
+            width: blockHeader.laneW
             height: parent.height
             clip: true
             visible: blockHeader.summaryKeys.length > 0
@@ -2303,7 +2325,7 @@ Item {
                     readonly property var modelData: blockHeader.summaryKeys[index] || ({ frame: 0, entries: [] })
                     readonly property bool picked: blockHeader.hasPickedKeys && (Ui.selectedKeys, modelData.entries.every(e => Ui.isKeySelected(e.clipId, e.index, e.key, e.frame)))
                     readonly property real shownFrame: modelData.frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
-                    x: controls.laneX(shownFrame) - width / 2
+                    x: blockHeader.laneX(shownFrame) - width / 2
                     width: 12
                     height: parent.height
                     // Premiere's summary mark: a small dot.
@@ -2346,7 +2368,7 @@ Item {
             }
         }
         Row {
-            x: controls.leftWidth - width - 4
+            x: blockHeader.leftW - width - 4
             anchors.verticalCenter: parent.verticalCenter
             // Surprise Me on the modern effects: a random new look per click.
             IconButton { hostWindow: controls.hostWindow;
@@ -2363,6 +2385,11 @@ Item {
 
     component EffectBlock: Column {
         id: block
+        // The lane geometry it lays out with: the panel's, or for a block
+        // its slot's, which stops following while the block is off screen.
+        property real leftW: controls.leftWidth
+        property real laneW: controls.laneWidth
+        function laneX(frame) { return controls.laneXAt(frame, laneW) }
         property int clipId
         // The most main rows made (EffectSlot.rowCap); the rest wait under
         // a spacer of their height.
@@ -2511,6 +2538,8 @@ Item {
         }
 
         BlockHeader {
+            leftW: block.leftW
+            laneW: block.laneW
             title: block.fx.name || ""
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.isEffectPicked(block.clipId, block.fx.index)
@@ -2577,6 +2606,8 @@ Item {
                 width: parent.width
                 sourceComponent: Column {
                     PropertyRow {
+                        leftW: block.leftW
+                        laneW: block.laneW
                         objectName: "ecBypass"
                         visible: block.bypassParam !== null && (!controls.onlyKeyframed || block.bypassParam.animated)
                         height: visible ? 26 : 0
@@ -2588,7 +2619,7 @@ Item {
                     }
                     Item {
                         visible: !controls.onlyKeyframed
-                        width: controls.leftWidth
+                        width: block.leftW
                         height: visible ? 26 : 0
                         Text { x: 52; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Custom Setup"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body + 1 }
                         PButton {
@@ -2603,7 +2634,7 @@ Item {
                     }
                     Item {
                         visible: !controls.onlyKeyframed
-                        width: controls.leftWidth
+                        width: block.leftW
                         height: visible ? 26 : 0
                         Text { x: 52; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Channel Map"); color: Style.text; font.family: Style.font; font.pixelSize: Style.body + 1 }
                         PButton {
@@ -2620,7 +2651,7 @@ Item {
                     Item {
                         objectName: "individualParams"
                         visible: !controls.onlyKeyframed
-                        width: controls.leftWidth
+                        width: block.leftW
                         height: visible ? 26 : 0
                         readonly property bool open: block.individualOpen
                         function toggle() { controls.toggleExpanded(block.individualKey) }
@@ -2666,7 +2697,7 @@ Item {
                             readonly property var db: audioFx ? audioTap.response(block.fx.type, values, hz) : []
                             objectName: "fxResponse"
                             visible: db.length > 0
-                            width: controls.leftWidth
+                            width: block.leftW
                             height: visible ? 78 : 0
                             onDbChanged: curve.requestPaint()
                             Rectangle {
@@ -2718,7 +2749,7 @@ Item {
                             id: presetRow
                             readonly property var list: block.clipId === controls.audioId && block.fx.intrinsic === false ? audioTap.presets(block.fx.type) : []
                             visible: list.length > 0
-                            width: controls.leftWidth
+                            width: block.leftW
                             height: 26
                             spacing: 6
                             Item { Layout.preferredWidth: 46 }
@@ -2749,12 +2780,12 @@ Item {
                 Loader {
                     active: block.fx.type === "bgRemove"
                     visible: active
-                    width: controls.leftWidth
+                    width: block.leftW
                     sourceComponent: MatteSetup {
                         clipId: block.clipId
                         effectIndex: block.fx.index
                         fx: block.fx
-                        leftWidth: controls.leftWidth
+                        leftWidth: block.leftW
                     }
                 }
 
@@ -2763,7 +2794,7 @@ Item {
                 Loader {
                     active: block.fx.type === "pixelMotionBlur"
                     visible: active
-                    width: controls.leftWidth
+                    width: block.leftW
                     sourceComponent: RowLayout {
                         objectName: "pixelBlurStatus"
                         // Read again as the effect changes and as the render moves.
@@ -2775,7 +2806,7 @@ Item {
                             return timeline.pixelBlurStatus(block.clipId)
                         }
                         readonly property string state: status.state || "off"
-                        width: controls.leftWidth
+                        width: block.leftW
                         height: 26
                         spacing: 6
                         Item { Layout.preferredWidth: 46 }
@@ -2835,17 +2866,17 @@ Item {
                                 property var entry: ({})
                                 Component.onCompleted: entry = stringRows.shown[index] || ({})
                                 readonly property bool tall: entry.kind === "text" || entry.kind === "curve" || entry.kind === "gradient"
-                                width: controls.leftWidth + controls.laneWidth
+                                width: block.leftW + block.laneW
                                 height: entry.kind === "text" ? Math.max(40, (stringEditor.item ? stringEditor.item.implicitHeight : 34) + 6) : entry.kind === "curve" ? 150 : entry.kind === "gradient" ? 58 : 28
                                 // A keyframed color's keys in the lane, as a number's:
                                 // its stopwatch used to key it with nothing to see,
                                 // pick or drag on the right.
                                 // Ruled as the properties are.
-                                Rectangle { anchors.bottom: parent.bottom; width: controls.leftWidth; height: 1; color: Style.line; opacity: 0.55 }
+                                Rectangle { anchors.bottom: parent.bottom; width: block.leftW; height: 1; color: Style.line; opacity: 0.55 }
                                 ColorKeyLane {
                                     visible: stringRow.entry.kind === "color" && stringRow.entry.animated === true && controls.lanesShown
-                                    x: controls.leftWidth
-                                    width: controls.laneWidth
+                                    x: block.leftW
+                                    width: block.laneW
                                     height: parent.height
                                     clipId: block.clipId
                                     effectIndex: block.fx.index
@@ -2853,7 +2884,7 @@ Item {
                                     entry: stringRow.entry
                                 }
                             RowLayout {
-                                width: controls.leftWidth
+                                width: block.leftW
                                 height: parent.height
                                 spacing: 6
                                 Item {
@@ -2941,6 +2972,8 @@ Item {
                         width: parent ? parent.width : 0
                         PropertyRow {
                             id: propertyRow
+                            leftW: block.leftW
+                            laneW: block.laneW
                             row: rowColumn.rowData
                             live: propertyRow.animated ? block.live : null
                             clipId: block.clipId
@@ -2952,14 +2985,14 @@ Item {
                         Loader {
                             active: propertyRow.open && !propertyRow.animated
                             visible: active
-                            width: controls.leftWidth
+                            width: block.leftW
                             height: active ? 28 : 0
                             sourceComponent: Item {
                                 readonly property var p: propertyRow.params[0]
                                 PSlider {
                                     objectName: "ecSlider"
                                     x: 164
-                                    width: Math.max(60, controls.leftWidth - 164 - 40)
+                                    width: Math.max(60, block.leftW - 164 - 40)
                                     anchors.verticalCenter: parent.verticalCenter
                                     from: parent.p ? parent.p.min : 0
                                     to: parent.p ? parent.p.max : 1
@@ -2979,8 +3012,8 @@ Item {
                                 clipId: block.clipId
                                 effectIndex: rowColumn.fxIndex
                                 paramKeys: propertyRow.params.filter(p => p && p.animated).map(p => p.key)
-                                laneLeft: controls.leftWidth
-                                laneWidth: controls.laneWidth
+                                laneLeft: block.leftW
+                                laneWidth: block.laneW
                                 clipStart: controls.viewFirst
                                 clipLength: controls.viewFrames
                                 keyFirst: controls.clipStart
@@ -3045,6 +3078,11 @@ Item {
     // its keyframes on the lane.
     component PropertyRow: Item {
         id: propertyRow
+        // The lane geometry it lays out with: the panel's, or for a block
+        // its slot's, which stops following while the block is off screen.
+        property real leftW: controls.leftWidth
+        property real laneW: controls.laneWidth
+        function laneX(frame) { return controls.laneXAt(frame, laneW) }
         property var row: ({})
         property int clipId
         property int effectIndex
@@ -3106,7 +3144,7 @@ Item {
         height: 26
         // A hairline under every property, across the names and values, as
         // Premiere rules its Effect Controls (the lanes rule their own side).
-        Rectangle { anchors.bottom: parent.bottom; width: controls.leftWidth; height: 1; color: Style.line; opacity: 0.55 }
+        Rectangle { anchors.bottom: parent.bottom; width: propertyRow.leftW; height: 1; color: Style.line; opacity: 0.55 }
 
         // Twirl a property open: its graphs when keyframed, else a slider.
         IconButton { hostWindow: controls.hostWindow;
@@ -3267,7 +3305,7 @@ Item {
         Text {
             objectName: "expressionError"
             x: 164
-            width: Math.max(40, controls.leftWidth - 92 - 164 - 4)
+            width: Math.max(40, propertyRow.leftW - 92 - 164 - 4)
             anchors.verticalCenter: parent.verticalCenter
             visible: propertyRow.modError !== ""
             text: propertyRow.modError
@@ -3296,7 +3334,7 @@ Item {
                 readonly property bool renaming: controls.renameMaskClip === propertyRow.clipId
                                                  && controls.renameMaskEffect === propertyRow.effectIndex && controls.renameMaskSlot === slot
                 readonly property bool inverted: !!propertyRow.row.invert && propertyRow.row.invert.value >= 0.5
-                width: Math.max(80, controls.leftWidth - 64)
+                width: Math.max(80, propertyRow.leftW - 64)
                 height: 20
                 radius: 4
                 color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.gray(0.2)
@@ -3683,7 +3721,7 @@ Item {
                 sourceComponent: PComboBox {
                     // To the reset (or the keyframe navigator): "Normal" and
                     // "Subject (click)" whole at the narrowest pane, not "Nor…".
-                    width: Math.min(180, controls.leftWidth - 164 - (propertyRow.animated ? 96 : 36))
+                    width: Math.min(180, propertyRow.leftW - 164 - (propertyRow.animated ? 96 : 36))
                     sections: propertyRow.row.param && propertyRow.row.param.key === "blend" ? [2, 7, 12, 19, 23] : []
                     model: propertyRow.row.param ? propertyRow.row.param.choices : []
                     currentIndex: propertyRow.row.param ? Math.round(propertyRow.row.param.value) : 0
@@ -3732,7 +3770,7 @@ Item {
                 }
                 Row {
                     objectName: "maskPathKeyNavigator"
-                    x: controls.leftWidth - 92
+                    x: propertyRow.leftW - 92
                     anchors.verticalCenter: parent.verticalCenter
                     visible: pathKeys.animated
                     NavButton {
@@ -3765,8 +3803,8 @@ Item {
                 // are drawn as one strip of ticks past 200 rather than an
                 // item each.
                 Item {
-                    x: controls.leftWidth
-                    width: controls.laneWidth
+                    x: propertyRow.leftW
+                    width: propertyRow.laneW
                     height: parent.height
                     clip: true
                     visible: controls.lanesShown && pathKeys.animated
@@ -3775,7 +3813,7 @@ Item {
                         visible: pathKeys.frames.length > 200
                         renderStrategy: Canvas.Cooperative
                         // Painted again when the keys or the lane's view change.
-                        readonly property var view: visible ? [pathKeys.frames, controls.viewStart, controls.viewSpan, controls.laneWidth,
+                        readonly property var view: visible ? [pathKeys.frames, controls.viewStart, controls.viewSpan, propertyRow.laneW,
                                                                controls.clipStart, controls.clipLength] : []
                         onViewChanged: if (visible) requestPaint()
                         onPaint: {
@@ -3784,7 +3822,7 @@ Item {
                             ctx.fillStyle = Style.gray(0.86)
                             let last = -1
                             for (const f of pathKeys.frames) {
-                                const x = Math.round(controls.laneX(f))
+                                const x = Math.round(propertyRow.laneX(f))
                                 if (x === last || x < 0 || x > width)
                                     continue
                                 ctx.fillRect(x, height / 2 - 4, 1, 8)
@@ -3801,7 +3839,7 @@ Item {
                             readonly property real frame: pathKeys.frames[index] !== undefined ? pathKeys.frames[index] : 0
                             readonly property bool picked: pathKeys.picked === index
                             readonly property real shownFrame: frame + (picked ? pathKeys.dragFrames : 0)
-                            x: controls.laneX(shownFrame) - width / 2
+                            x: propertyRow.laneX(shownFrame) - width / 2
                             width: 18
                             height: parent.height
                             Icon { hostWindow: controls.hostWindow; anchors.centerIn: parent; name: "kfLinearEdge"; size: 19; color: Style.keyEdge }
@@ -3867,7 +3905,7 @@ Item {
         // keyframe), next; the arrows dim when there's no key that way.
         // Made while the property is keyframed.
         Loader {
-            x: controls.leftWidth - 92
+            x: propertyRow.leftW - 92
             anchors.verticalCenter: parent.verticalCenter
             active: propertyRow.animated
             visible: active
@@ -3910,7 +3948,7 @@ Item {
         }
         }
         IconButton { hostWindow: controls.hostWindow;
-            x: controls.leftWidth - 30
+            x: propertyRow.leftW - 30
             anchors.verticalCenter: parent.verticalCenter
             width: 26
             visible: propertyRow.row.kind !== "maskTools" && propertyRow.row.kind !== "maskPath" && propertyRow.row.kind !== "heading" && propertyRow.row.kind !== "maskHeader"
@@ -3927,8 +3965,8 @@ Item {
         // to change interpolation.
         Item {
             id: lane
-            x: controls.leftWidth
-            width: controls.laneWidth
+            x: propertyRow.leftW
+            width: propertyRow.laneW
             height: parent.height
             clip: true
             // A hairline between rows, as Premiere draws its lanes.
@@ -3957,7 +3995,7 @@ Item {
                         return list
                     }
                     readonly property real shownFrame: modelData.frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
-                    x: controls.laneX(shownFrame) - width / 2
+                    x: propertyRow.laneX(shownFrame) - width / 2
                     width: 18
                     height: propertyRow.height
                     z: picked ? 2 : 1
