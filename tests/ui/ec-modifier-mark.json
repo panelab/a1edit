@@ -1,0 +1,18 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.topVideoClipAt(10); for (const t of ['blur', 'twirl']) timeline.addEffect([a], t); Ui.showPanel('effectControls'); timeline.selectIds([a]); const T = Ui.transitionClipboard = { a: a, fx: (type) => timeline.clip(a).effects.find(e => e.type === type).index, marks: () => { const all = []; (function f(o, d) { if (!o || d > 90) return; if (o.objectName === 'expressionMark' && o.visible) all.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(effectControlsPanel, 0); return all }, markedType: () => { const m = T.marks(); if (m.length !== 1) return 'count ' + m.length; let o = m[0]; while (o && o.effectType === undefined) o = o.parent; return o ? o.effectType : 'none' } }; true"},
+ {"wait": 600},
+ {"eval": "effectControlsPanel.makeAll(); const T = Ui.transitionClipboard; motionTools.setWiggle(T.a, T.fx('twirl'), 'angle', 2, 30)"},
+ {"wait": 600},
+ {"check": "Ui.transitionClipboard.markedType() === 'twirl'", "note": "a wiggle marks its property with ="},
+ {"eval": "const T = Ui.transitionClipboard; timeline.removeEffect(T.a, T.fx('blur')); true"},
+ {"wait": 600},
+ {"check": "Ui.transitionClipboard.markedType() === 'twirl'", "note": "with the effect above it removed, the mark stays on the same property"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 600},
+ {"check": "Ui.transitionClipboard.markedType() === 'twirl'", "note": "and with it put back"},
+ {"eval": "timeline.undo(); true"},
+ {"wait": 600},
+ {"check": "Ui.transitionClipboard.marks().length === 0", "note": "undoing the wiggle takes the mark away"},
+ {"quit": 0}
+]
