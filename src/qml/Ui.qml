@@ -130,7 +130,31 @@ QtObject {
         }
         return JSON.parse(text)
     }
+    // The last few clips shared, by id: clicking back to a clip starts from
+    // what it showed (its parts are compared, only changed ones parsed)
+    // instead of reading every effect's every value again.
+    property var sharedClips: ({})
+    property var sharedOrder: []
     function shareClip(id, frame, previous) {
+        if (id > 0 && (!previous || previous.__id !== id)) {
+            const held = sharedClips[id]
+            if (held)
+                previous = held
+        }
+        const next = shareParts(id, frame, previous)
+        if (id > 0 && next && next.__parts && sharedClips[id] !== next) {
+            if (next.__id === undefined)
+                Object.defineProperty(next, "__id", { value: id, enumerable: false })
+            if (sharedClips[id] === undefined) {
+                sharedOrder.push(id)
+                if (sharedOrder.length > 8)
+                    delete sharedClips[sharedOrder.shift()]
+            }
+            sharedClips[id] = next
+        }
+        return next
+    }
+    function shareParts(id, frame, previous) {
         const was = previous && previous.__parts
         const got = timeline.clipParts(id || 0, frame, was || [])
         const count = got.count
