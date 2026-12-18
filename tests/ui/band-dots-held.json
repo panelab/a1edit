@@ -1,0 +1,12 @@
+[
+ {"wait": 800},
+ {"eval": "const C = Ui.transitionClipboard = {}; const c = timeline.clipSummaries().find(c => !c.video && c.start === 0); C.id = c.id; timeline.setTrackHeight(c.track, 90); timeline.setBand(c.id, 0.8, 30, true); timeline.setBand(c.id, 0.5, 90, true); C.dots = () => { const d = []; (function w(o) { if (!o) return; if (o.objectName === 'bandKey' && o.visible) { let p = o; while (p && p.clipId === undefined) p = p.parent; if (p && p.clipId === C.id) { d.push(o); C.clip = p } } for (const ch of Array.from(o.children || [])) w(ch) })(win.contentItem); return d.sort((a, b) => a.modelData.frame - b.modelData.frame) }; true"},
+ {"wait": 400},
+ {"eval": "const C = Ui.transitionClipboard; C.first = C.dots(); C.clip.visible = false; true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.clip.contentActive && Ui.transitionClipboard.dots().length === 0", "note": "the clip left the view: its dots hide, its content is held"},
+ {"eval": "Ui.transitionClipboard.clip.visible = true; true"},
+ {"wait": 200},
+ {"check": "Ui.transitionClipboard.first.length === 2 && Ui.transitionClipboard.dots().length === 2", "note": "the dots show again"},
+ {"check": "Ui.transitionClipboard.dots().every((o, i) => o === Ui.transitionClipboard.first[i])", "note": "the same dots come back: none made again"}
+]
