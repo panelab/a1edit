@@ -1119,7 +1119,7 @@ Item {
             }
             // A nest opens in the timeline; with Ctrl, in the Source monitor.
             if (clipItem.kind === "sequence" && !(mouse.modifiers & Qt.ControlModifier)) {
-                timeline.openSequence(parseInt(String(clipItem.path).substring(11)))
+                win.openNested(clipItem.clipId)
                 return
             }
             win.openClipInSource(clipItem.clipId)
