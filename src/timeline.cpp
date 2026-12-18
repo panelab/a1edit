@@ -450,7 +450,11 @@ public:
             return true;
         if (!m_tl->m_view.contains(c))
             return false;
-        if (!m_tl->m_rowsShown.isEmpty()) {
+        if (m_tl->m_rowsShownByUid) {
+            // By the track, not its row: see setRowsShown.
+            if (c.track >= 0 && c.track < m_tl->m_state.tracks.size() && m_tl->m_hiddenTrackUids.contains(m_tl->m_state.tracks[c.track].uid))
+                return false;
+        } else if (!m_tl->m_rowsShown.isEmpty()) {
             const int r = m_tl->rowOfTrack(c.track);
             if (r >= 0 && r < m_tl->m_rowsShown.size() && m_tl->m_rowsShown.at(r) == QLatin1Char('0'))
                 return false;
@@ -943,6 +947,24 @@ void Timeline::setRowsShown(const QString &rowsShown)
     if (m_rowsShown == rowsShown)
         return;
     m_rowsShown = rowsShown;
+    // Kept as the tracks scrolled out, by uid, when every track has its own:
+    // adding or removing a track moves the rows after it at once, and the
+    // panel's new string follows only after. Read by row in between, the
+    // clips on the rows next to the scrolled-out ones left the pool and
+    // came back (a few dozen per Add Track, each made again).
+    m_hiddenTrackUids.clear();
+    QSet<int> uids;
+    m_rowsShownByUid = true;
+    for (int t = 0; t < m_state.tracks.size() && m_rowsShownByUid; ++t) {
+        const int uid = m_state.tracks[t].uid;
+        m_rowsShownByUid = uid != 0 && !uids.contains(uid);
+        uids.insert(uid);
+        const int r = rowOfTrack(t);
+        if (r >= 0 && r < rowsShown.size() && rowsShown.at(r) == QLatin1Char('0'))
+            m_hiddenTrackUids.insert(uid);
+    }
+    if (!m_rowsShownByUid)
+        m_hiddenTrackUids.clear();
     if (m_visibleModel)
         m_visibleModel->sync();
 }

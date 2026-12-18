@@ -36003,6 +36003,58 @@ private slots:
         QVERIFY(fastNs * 5 < oldNs);
     }
 
+    // Adding a track moves the rows after it before the panel's rowsShown
+    // follows: the clips in view stay in view, by track, rather than the
+    // ones beside a scrolled-out row leaving the pool and coming back.
+    void addTrackKeepsClipsInViewByTrack()
+    {
+        TimelineState st = TimelineState::makeDefault(4, 4);
+        int id = 1;
+        for (int tr = 0; tr < st.tracks.size(); ++tr)
+            for (int k = 0; k < 5; ++k) {
+                Clip c;
+                c.id = id++;
+                c.video = st.tracks[tr].video;
+                c.track = tr;
+                c.start = k * 30;
+                c.duration = 25;
+                c.path = "/tmp/a.mp4";
+                st.clips.append(c);
+            }
+        st.nextId = id;
+        Timeline tl;
+        tl.reset(st);
+        tl.setViewRange(0, 900, 1, 2);
+        // The top video row and the bottom audio row scrolled away.
+        const int rows = int(tl.state().tracks.size());
+        QString shown(rows, QLatin1Char('1'));
+        shown[0] = QLatin1Char('0');
+        shown[rows - 1] = QLatin1Char('0');
+        tl.setRowsShown(shown);
+        QAbstractItemModel *vis = tl.visibleClips();
+        auto inView = [&] {
+            QSet<int> ids;
+            for (int r = 0; r < vis->rowCount(); ++r)
+                if (vis->index(r, 0).data(Timeline::InViewRole).toBool())
+                    ids.insert(vis->index(r, 0).data(Timeline::IdRole).toInt());
+            return ids;
+        };
+        const QSet<int> before = inView();
+        QCOMPARE(before.size(), 30); // 40 clips, two rows of 5 away
+        int flips = 0;
+        connect(vis, &QAbstractItemModel::dataChanged, this, [&](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+            flips += roles.isEmpty() || roles.contains(Timeline::InViewRole) || roles.contains(Timeline::IdRole);
+        });
+        QVERIFY(tl.addTrack(true));
+        QCOMPARE(inView(), before);
+        tl.undo();
+        QCOMPARE(inView(), before);
+        QCOMPARE(flips, 0);
+        // The string still decides: the panel scrolling a row back in shows it.
+        tl.setRowsShown(QString(rows, QLatin1Char('1')));
+        QCOMPARE(inView().size(), 40);
+    }
+
     // Switching to a sequence with other clips (every row removed, the new
     // ones inserted) hands each clip item its new clip directly: parked
     // first (clip 0), every item dropped its edges, handles and keyframe
