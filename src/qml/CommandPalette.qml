@@ -51,7 +51,7 @@ Popup {
                         run: () => registry.run(c.id), enabled: () => registry.enabled(c.id) })
         }
         const ids = () => timeline.selection
-        for (const e of timeline.effectCatalog()) {
+        for (const e of timeline.effectList()) {
             if (e.transition)
                 continue
             list.push({ key: "e:" + e.type, label: e.name, detail: qsTr("Effect") + " · " + (e.category || "").split("/").slice(1).join(" / "),

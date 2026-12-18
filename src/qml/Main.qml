@@ -48,7 +48,12 @@ ApplicationWindow {
     // The Audio Effects menu's folders, in Audition's order with the rest
     // after: [{name, items}], each folder's entries by name. From the
     // Effects panel's own list, so the two never disagree.
+    // Made in their own idle step after the Effects panel's list (or when
+    // the Clip menu opens first): together they held the GUI for 40 ms.
+    property bool audioFxWanted: false
     readonly property var audioFxFolders: {
+        if (!audioFxWanted)
+            return []
         const order = ["Amplitude and Compression", "Delay and Echo", "Diagnostics", "Filter and EQ", "Modulation", "Noise Reduction/Restoration",
                        "Reverb", "Special", "Stereo Imagery", "Time and Pitch", "Generate"]
         const by = {}
@@ -2718,6 +2723,10 @@ ApplicationWindow {
         Ui.restoreWorkspaces()
         Qt.callLater(applySizes)
         Ui.whenIdle(warmMenuGlyphs)
+        // The Effects panel's list (and the Audio Effects menu's folders made
+        // from it), before the menus build their rows.
+        Ui.whenIdle(() => { effectsPanel.catalogWanted = true })
+        Ui.whenIdle(() => { win.audioFxWanted = true })
         Ui.whenIdle(warmMenus)
         program.resolution = prefs.playbackResolution
         batteryTimer.check()
@@ -3017,6 +3026,9 @@ ApplicationWindow {
         AppMenu {
             id: clipMenu // its checkmarks read the selection only while it's open
             title: qsTr("&Clip")
+            // Audio Effects' folders come from the Effects panel's list,
+            // built on first use; before the rows, so the search finds them.
+            onAboutToShow: { effectsPanel.catalogWanted = true; win.audioFxWanted = true }
             Cmd { command: "clip.rename" }
             Cmd { command: "clip.makeSubclip" }
             Cmd { command: "clip.editSubclip" }

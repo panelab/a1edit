@@ -37,7 +37,6 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="For Premiere Pro editors"
       title="A free alternative to Premiere Pro"
       lede="It has dockable panels and custom keyboard shortcuts, it runs on Linux as well as Windows and macOS, and it costs nothing."
       shot={{
