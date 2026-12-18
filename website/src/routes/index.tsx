@@ -22,9 +22,9 @@ export const Route = createFileRoute("/")({
       {
         rel: "preload",
         as: "image",
-        href: "/shots/hero-1200.webp",
-        imageSrcSet: "/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w",
-        imageSizes: "(max-width: 940px) 100vw, 900px",
+        href: "/shots/hero-1200.webp?v=3",
+        imageSrcSet: "/shots/hero-1200.webp?v=3 1200w, /shots/hero.webp?v=3 2000w",
+        imageSizes: "(max-width: 1020px) 100vw, 980px",
       },
     ],
     scripts: [ldJson([faqPage("/", FAQ)])],

@@ -1,31 +1,46 @@
 import { VERSION_TAG } from "~/lib/version";
 
-type Stage = { key: string; title: string; when?: string; tone: "now" | "next" | "later"; items: React.ReactNode[] };
+type Stage = { key: string; title: string; when?: string; tone: "done" | "now" | "next" | "later"; items: React.ReactNode[] };
 
 const STAGES: Stage[] = [
   {
     key: "released",
     title: "Released",
-    when: `${VERSION_TAG} · Dec 2026`,
+    when: `${VERSION_TAG} · Dec 13`,
+    tone: "done",
+    items: [
+      "Multitrack editing and trimming",
+      "Color grading with scopes",
+      "Audio mixer and titles",
+      "GPU decoding and export",
+      "One-line installs, Homebrew, Scoop and AUR",
+    ],
+  },
+  {
+    key: "now",
+    title: "In the next release",
+    when: "Ready on master",
     tone: "now",
-    items: ["Multitrack editing and trimming", "Color grading with scopes", "Audio mixer", "Titles", "GPU decoding and export"],
+    items: [
+      "5.1 tracks and up to 8 output channels",
+      "VST3 audio plug-ins",
+      "A faster timeline: sequence switching 5×, selecting a heavy clip 10×",
+      "Nested sequences open on the matching frame",
+      "16-bit exports on the GPU",
+      "Sharper tracking and Remove Background",
+    ],
   },
   {
     key: "next",
     title: "Next",
     tone: "next",
-    items: [
-      "AI object masking and tracking",
-      "AI models on NVIDIA GPUs",
-      "Smoother timeline dragging",
-      "Signed Windows and macOS builds",
-    ],
+    items: ["AI models on NVIDIA GPUs", "Signed and notarized Windows and macOS builds", "Better AI object masking"],
   },
   {
     key: "later",
     title: "Later",
     tone: "later",
-    items: ["5.1 and multichannel audio mixing", "More install options"],
+    items: ["More install options, such as Flathub and winget", "More of Premiere’s effects and panels"],
   },
 ];
 
@@ -36,7 +51,7 @@ export function Roadmap() {
         <h2 id="road-title" className="h2">
           What comes next?
         </h2>
-        <p className="lede">What it does today, and what comes next.</p>
+        <p className="lede">What shipped, what is finished and waiting for the next release, and what comes after.</p>
         <ol className="road">
           {STAGES.map((s) => (
             <li key={s.key} className={`road-card ${s.tone}`}>
