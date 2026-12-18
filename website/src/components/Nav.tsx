@@ -8,7 +8,7 @@ export function Nav() {
     <header className="nav">
       <div className="nav-inner">
         <a href="/" className="nav-brand" aria-label="A1Edit home">
-          <Mark size={26} />
+          <Mark size={30} />
         </a>
         <nav className="nav-links" aria-label="Site">
           <ThemeToggle />
