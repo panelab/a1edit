@@ -38,7 +38,6 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="Free, no catch"
       title="A free video editor with no watermark"
       lede="A1Edit is a complete video editor that costs nothing, for Linux, Windows and macOS. No account, no subscription, no trial period, no export limits and no watermark on what you make."
       shot={{

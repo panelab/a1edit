@@ -52,7 +52,7 @@ export function Stickers() {
           style={{ left: `${s.x}%`, top: `${s.y}%`, width: `${s.size}%`, "--tilt": `${s.tilt}deg`, "--i": i } as CSSProperties}
         >
           <svg viewBox="0 0 100 100">
-            <path d={s.shape} fill={s.tone ? "#ececeb" : "#e4e4e2"} />
+            <path d={s.shape} className={s.tone ? "sticker-shape alt" : "sticker-shape"} />
           </svg>
           <Icon icon={s.icon} size={48} stroke={2} className="sticker-icon" />
         </span>

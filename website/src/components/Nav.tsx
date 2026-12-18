@@ -2,6 +2,7 @@ import { FavouriteIcon, GithubIcon } from "@hugeicons/core-free-icons";
 import { Mark } from "./Logo";
 import { GITHUB_URL, SPONSOR_URL } from "~/lib/links";
 import { Icon } from "./Icon";
+import { ThemeToggle } from "./ThemeToggle";
 
 export function Nav() {
   return (
@@ -21,6 +22,7 @@ export function Nav() {
           <a className="nav-icon" href={SPONSOR_URL} aria-label="Sponsor A1Edit">
             <Icon icon={FavouriteIcon} size={17} className="text-rose" />
           </a>
+          <ThemeToggle />
           <a className="btn btn-primary btn-sm" href="/#download">
             Download
           </a>
