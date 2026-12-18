@@ -27927,6 +27927,53 @@ private slots:
         QVERIFY(bgremove::exportProblems(single(timeline.state()), 0, 2).isEmpty());
     }
 
+    void missingEffectFileStopsExport()
+    {
+        // A particle sprite set on another computer (or moved since): the
+        // render would draw dots, so the export says which file is gone
+        // instead, unless asked to go on anyway.
+        const QString still = m_media.filePath("sprite-host.png");
+        QImage host(64, 36, QImage::Format_RGB32);
+        host.fill(Qt::darkGray);
+        QVERIFY(host.save(still));
+        MediaPool pool;
+        pool.load({still}, {});
+        Timeline timeline(&pool);
+        const int id = timeline.placeMedia(still, 0).first().toInt();
+        QVERIFY(timeline.addEffect({id}, "particles"));
+        const int fx = int(timeline.state().find(id)->effects.size()) - 1;
+        const QString sprite = m_media.filePath("sprite-here.png");
+        QVERIFY(host.save(sprite));
+        QVERIFY(timeline.setString(id, fx, "sprite", sprite));
+        QVERIFY(Exporter::effectProblems(single(timeline.state()), 0, 2).isEmpty());
+        const QString gone = m_media.filePath("elsewhere/sprite-gone.png");
+        QVERIFY(timeline.setString(id, fx, "sprite", gone));
+        const QStringList problems = Exporter::effectProblems(single(timeline.state()), 0, 2);
+        QCOMPARE(problems.size(), 1);
+        QVERIFY2(problems.first().contains("sprite-gone.png") && problems.first().contains("missing"), qPrintable(problems.first()));
+        // Outside the clip's frames, or with the effect off: nothing to say.
+        QVERIFY(Exporter::effectProblems(single(timeline.state()), 5000, 5002).isEmpty());
+        // An empty audio track's insert isn't heard, so it isn't asked for.
+        const int audio = timeline.state().trackOfKind(false, 1);
+        if (audio >= 0 && timeline.setTrackEffect(audio, 0, "convolutionReverb")) {
+            QVERIFY(timeline.setTrackEffectString(audio, 0, "impulseFile", m_media.filePath("elsewhere/hall.wav")));
+            QCOMPARE(Exporter::effectProblems(single(timeline.state()), 0, 2).size(), 1);
+        }
+        if (!m_colors.isEmpty()) {
+            QString error;
+            const QString out = m_media.filePath("sprite-gone.png");
+            QVERIFY(!Exporter::run(single(timeline.state()), 0, 1, out, "png", [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap({})));
+            QVERIFY2(error.contains("sprite-gone.png"), qPrintable(error));
+            QVERIFY(!QFileInfo::exists(out));
+            QVERIFY2(Exporter::run(single(timeline.state()), 0, 1, out, "png", [](double) { return true; }, &error, false, {}, nullptr,
+                                   Exporter::Settings::fromMap({{"ignoreEffectProblems", true}})),
+                     qPrintable(error));
+        }
+        QVERIFY(timeline.setEffectEnabled(id, fx, false));
+        QVERIFY(Exporter::effectProblems(single(timeline.state()), 0, 2).isEmpty());
+    }
+
     void removeBackgroundMissingModelStopsExport()
     {
         // A project from another computer asks for an AI model this one
