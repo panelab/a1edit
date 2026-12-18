@@ -1533,6 +1533,10 @@ public:
     Q_INVOKABLE QString clipKind(int id) const { const Clip *c = m_state.find(id); return c ? c->kind : QString(); }
     Q_INVOKABLE QString clipPath(int id) const { const Clip *c = m_state.find(id); return c ? c->path : QString(); }
     Q_INVOKABLE QVariantList effectCatalog() const;
+    // effectCatalog() without each effect's params, strings and settings
+    // (about a quarter of the cost to build and hand to script): the
+    // Effects panel's list.
+    Q_INVOKABLE QVariantList effectList() const;
     // Every transition, in the Effects panel's order: {type, name, video,
     // category, listed}. Lighter than effectCatalog() for name lookups.
     Q_INVOKABLE QVariantList transitionCatalog() const;
@@ -1669,6 +1673,7 @@ signals:
     void colorMaskAdded(int id, int kind, int index);
 
 private:
+    static QVariantList withBadges(QVariantList list);
     // markers() as last built: QML reads the property again on every element
     // access (a loop over 100 markers built the list 200 times), so it is
     // kept until the markers (shared data, detached by any change) or the

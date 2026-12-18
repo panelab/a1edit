@@ -517,6 +517,10 @@ Item {
         property bool initialized: false
         property int estimatedHeight: 0
         property bool made: false
+        // Rows the block makes for now: a deferred block grows by a few
+        // rows per makeSoon step, not all at once (a 96-row block took one
+        // 30-50 ms step after a heavy clip's select).
+        property int rowCap: controls.allRows
         active: made
         width: parent ? parent.width : 0
         height: item ? (item.included ? item.implicitHeight : 0) : estimatedHeight
@@ -524,13 +528,25 @@ Item {
         sourceComponent: EffectBlock {
             clipId: slot.clipId
             fxIn: slot.effect
+            rowCap: slot.rowCap
         }
         function prepare(dataClip) {
             initialized = true
-            const count = controls.rowsFor(effect, dataClip.effects).length
             const open = !controls.collapsed[clipId + ":" + effect.index]
+            // Below the first screen, the space held is guessed from the
+            // parameter count: its rows are worked out when it is made.
+            const count = controls.rowBudget > 0 ? controls.rowsFor(effect, dataClip.effects).length
+                                                 : (effect.params || []).length
             const units = 1 + (open ? count : 0)
             if (controls.rowBudget > 0 && (units <= controls.rowBudget || controls.rowBudget === controls.firstBudget)) {
+                // A first block taller than the screen makes a screenful
+                // of rows now and the rest in makeSoon steps.
+                if (units > controls.rowBudget) {
+                    rowCap = Math.max(controls.rowChunk, controls.rowBudget)
+                    controls.unmadeBlocks.push(slot)
+                    if (!makeTimer.running)
+                        makeTimer.start()
+                }
                 controls.rowBudget -= units
                 made = true
             } else {
@@ -542,12 +558,27 @@ Item {
             }
         }
     }
+    readonly property int allRows: 1000000
+    readonly property int rowChunk: 4
+    // A block stays queued until all its rows are made.
     function makeSoon() {
         const started = Date.now()
         while (unmadeBlocks.length > 0 && Date.now() - started < 6) {
-            const block = unmadeBlocks.shift()
-            if (block && block.index >= 0 && !block.made)
+            const block = unmadeBlocks[0]
+            if (!block || block.index < 0) {
+                unmadeBlocks.shift()
+                continue
+            }
+            if (!block.made) {
+                block.rowCap = rowChunk
                 block.made = true
+            } else {
+                block.rowCap += rowChunk
+            }
+            if (!block.item || block.item.rowsWanted <= block.rowCap) {
+                block.rowCap = allRows
+                unmadeBlocks.shift()
+            }
         }
         if (unmadeBlocks.length > 0)
             makeTimer.start()
@@ -557,8 +588,10 @@ Item {
         makeTimer.stop()
         while (unmadeBlocks.length > 0) {
             const block = unmadeBlocks.shift()
-            if (block && block.index >= 0 && !block.made)
+            if (block && block.index >= 0) {
+                block.rowCap = allRows
                 block.made = true
+            }
         }
     }
     // A frame apart, so the panel shows its first screenful before the rest
@@ -1512,7 +1545,7 @@ Item {
                             Layout.preferredWidth: 240
                             boxed: true
                             readonly property var choices: controls.masterMode
-                                ? timeline.effectCatalog().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
+                                ? timeline.effectList().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
                                 : []
                             model: [qsTr("Add Effect…")].concat(choices.map(e => e.name))
                             onActivated: (i) => {
@@ -2331,6 +2364,10 @@ Item {
     component EffectBlock: Column {
         id: block
         property int clipId
+        // The most main rows made (EffectSlot.rowCap); the rest wait under
+        // a spacer of their height.
+        property int rowCap: controls.allRows
+        readonly property int rowsWanted: rowRepeater.needed
         // The clip's effect as Ui.shareClip hands it out: the same object
         // while it's unchanged. A var property notifies on every write, the
         // same object or not, so fx takes it only when it's another one: an
@@ -2963,8 +3000,13 @@ Item {
                     property int spare: 0
                     readonly property int needed: block.open ? Math.max(0, block.mid - block.lead) : 0
                     onNeededChanged: if (block.fxType === "opacity" && needed > spare) spare = Math.min(16, needed)
-                    model: CountModel { size: Math.max(rowRepeater.needed, rowRepeater.spare) }
+                    model: CountModel { size: Math.min(block.rowCap, Math.max(rowRepeater.needed, rowRepeater.spare)) }
                     delegate: rowDelegate
+                }
+                Item {
+                    width: 1
+                    height: Math.max(0, rowRepeater.needed - block.rowCap) * 26
+                    visible: height > 0
                 }
                 Loader {
                     active: block.fxType === "bgRemove"
