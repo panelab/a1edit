@@ -12595,9 +12595,18 @@ QVariantMap Timeline::motionPath(int id) const
 
 QVariantList Timeline::effectCatalog() const
 {
+    return withBadges(effects::catalogForQml());
+}
+
+QVariantList Timeline::effectList() const
+{
+    return withBadges(effects::listForQml());
+}
+
+QVariantList Timeline::withBadges(QVariantList list)
+{
     // With each video effect's badges (Accelerated, 32-bit, YUV); video
     // transitions all draw on the GPU.
-    QVariantList list = effects::catalogForQml();
     list.removeIf([](const QVariant &row) { return vst3::isMissing(row.toMap().value("type").toString()); });
     for (QVariant &v : list) {
         QVariantMap e = v.toMap();
