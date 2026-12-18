@@ -182,7 +182,7 @@ Item {
     }
     readonly property real audioStack: {
         let h = busHeight + mixHeight + 24
-        for (let i = videoRows; i < tracks.length; ++i)
+        for (let i = videoRows; i < rowShapes.length; ++i)
             h += heightOf(i)
         return h
     }
@@ -216,7 +216,7 @@ Item {
             y += heightOf(i)
         }
         y = splitY + dividerHeight - audioScroll
-        for (let i = videoRows; i < tracks.length; ++i) {
+        for (let i = videoRows; i < rowShapes.length; ++i) {
             out.push(y)
             y += heightOf(i)
         }
@@ -230,7 +230,7 @@ Item {
     readonly property string rowsShown: {
         const margin = 48
         let s = ""
-        for (let i = 0; i < tracks.length; ++i) {
+        for (let i = 0; i < rowShapes.length; ++i) {
             const top = rowOffsets[i], bottom = top + heightOf(i)
             s += (i < videoRows ? bottom > -margin && top < splitY + margin
                                 : bottom > splitY + dividerHeight - margin && top < lanes.height + margin) ? "1" : "0"
@@ -538,10 +538,16 @@ Item {
     // stored once on release (storing rebuilds the track list).
     property int resizingRow: -1
     property int resizingHeight: 0
+    // Each row's stored height and half ("36v,0a,..."): a string notifies
+    // only when it changes. heightOf() and rowOffsets read this, not the
+    // track list, which is new on every mute, solo or fader step: each of
+    // those re-placed every row, lane and clip near the view.
+    readonly property string rowShape: tracks.map(t => (t.height > 0 ? t.height : 0) + (t.video ? "v" : "a")).join(",")
+    readonly property var rowShapes: rowShape === "" ? [] : rowShape.split(",").map(p => ({ height: parseInt(p), video: p.endsWith("v") }))
     function heightOf(row) {
         if (row === resizingRow)
             return resizingHeight
-        const t = tracks[row]
+        const t = rowShapes[row]
         const h = t && t.height > 0 ? t.height : trackHeight
         const scaled = zoomScale !== 1 && t && (zoomVideo === undefined || t.video === zoomVideo)
         return scaled ? Math.max(22, Math.min(400, Math.round(h * zoomScale))) : h
