@@ -1,0 +1,23 @@
+[
+  {"eval": "Ui.showPanel('properties'); const vt = timeline.tracks.filter(t => t.video).map(t => t.index).find(i => timeline.clipAt(i, 10) > 0); const a = timeline.clipAt(vt, 10); const ca = timeline.clip(a); const b = timeline.clipAt(vt, ca.start + ca.length + 10); Ui.transitionClipboard = { a: a, b: b, P: Ui.ensurePanel('properties'), named: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; for (const c of Array.from(o.children || [])) { const r = f(c, n); if (r) return r } return null } }; Ui.transitionClipboard.P.tab = 'effects'; timeline.addEffect([a], 'blur'); timeline.addEffect([a], 'twirl'); timeline.addEffect([a], 'glow'); timeline.selectIds([a]); a > 0 && b > 0 && a !== b"},
+  {"wait": 400},
+  {"check": "['blur', 'twirl', 'glow'].every(t => Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_' + t) !== null)", "note": "the clip's effects show as cards"},
+  {"eval": "timeline.setParam(Ui.transitionClipboard.a, timeline.clip(Ui.transitionClipboard.a).effects.findIndex(e => e.type === 'blur'), 'blurriness', 21, program.position); timeline.selectIds([Ui.transitionClipboard.b]); true"},
+  {"wait": 400},
+  {"check": "['blur', 'twirl', 'glow'].every(t => Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_' + t) === null) && Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'cardValue_blurriness') === null", "note": "another clip without them: the cards kept for reuse are hidden and carry no names"},
+  {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+  {"wait": 400},
+  {"check": "(() => { const card = Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_blur'); const v = card && Ui.transitionClipboard.named(card, 'cardValue_blurriness'); return !!v && v.visible && v.value === 21 && card.visible })()", "note": "back on the clip, the reused card shows its effect's current values"},
+  {"eval": "timeline.removeEffect(Ui.transitionClipboard.a, timeline.clip(Ui.transitionClipboard.a).effects.findIndex(e => e.type === 'glow')); true"},
+  {"wait": 400},
+  {"check": "Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_glow') === null && Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_twirl') !== null", "note": "a removed effect's card goes, even though the card is kept for reuse"},
+  {"eval": "Ui.transitionClipboard.P.tab = 'video'; true"},
+  {"wait": 300},
+  {"eval": "timeline.selectIds([Ui.transitionClipboard.b]); true"},
+  {"wait": 300},
+  {"check": "Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_blur') === null && Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_motion') !== null", "note": "on Video, a clip with fewer sections parks the rest without their names"},
+  {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+  {"wait": 300},
+  {"check": "Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_blur') !== null && Ui.transitionClipboard.named(Ui.transitionClipboard.P, 'propertiesCard_twirl') !== null", "note": "and shows them again for the clip that has them"},
+  {"quit": 0}
+]

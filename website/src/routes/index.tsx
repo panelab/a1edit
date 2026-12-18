@@ -8,7 +8,9 @@ import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
 import { COMMANDS } from "~/lib/install";
 import { Roadmap } from "~/components/Roadmap";
-import { Features } from "~/components/Features";
+import { Announce } from "~/components/Announce";
+import { Story } from "~/components/Story";
+import { Chapters } from "~/components/Chapters";
 import { Gpus } from "~/components/Gpus";
 import { Pricing } from "~/components/Pricing";
 import { Faq } from "~/components/Faq";
@@ -22,9 +24,9 @@ export const Route = createFileRoute("/")({
       {
         rel: "preload",
         as: "image",
-        href: "/shots/hero-1200.webp",
-        imageSrcSet: "/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w",
-        imageSizes: "(max-width: 940px) 100vw, 900px",
+        href: "/shots/hero-1200.webp?v=3",
+        imageSrcSet: "/shots/hero-1200.webp?v=3 1200w, /shots/hero.webp?v=3 2000w",
+        imageSizes: "(max-width: 1020px) 100vw, 980px",
       },
     ],
     scripts: [ldJson([faqPage("/", FAQ)])],
@@ -57,10 +59,12 @@ function Home() {
       <a className="skip" href="#main">
         Skip to content
       </a>
+      <Announce tag={primary.tag} />
       <Nav />
       <main id="main">
         <Hero primary={primary} />
-        <Features />
+        <Story />
+        <Chapters />
         <Gpus />
         <Roadmap />
         <Download release={release} detected={detected} />
