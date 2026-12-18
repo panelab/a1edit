@@ -472,8 +472,37 @@ Item {
         syncBlocks(videoFxModel, videoBlocks, videoId, videoClip)
         syncBlocks(audioFxModel, audioBlocks, audioId, audioClip)
     }
-    onVideoClipChanged: syncFxModels()
-    onAudioClipChanged: syncFxModels()
+    onVideoClipChanged: { syncFxModels(); syncModifiedKeys() }
+    onAudioClipChanged: { syncFxModels(); syncModifiedKeys() }
+
+    // The shown effects' properties with an expression, loop or wiggle,
+    // by "clipId:effectIndex". Replaced only when that list changes.
+    property var modifiedKeys: ({})
+    property string modifiedText: ""
+    function syncModifiedKeys() {
+        const next = {}
+        let text = ""
+        for (const [id, clip] of [[videoId, videoClip], [audioId, audioClip]]) {
+            if (!id || masterMode)
+                continue
+            for (const e of clip.effects || []) {
+                const keys = motionTools.modifiedKeys(id, e.index)
+                if (keys.length > 0) {
+                    next[id + ":" + e.index] = keys
+                    text += id + ":" + e.index + "=" + keys.join(",") + ";"
+                }
+            }
+        }
+        if (text !== modifiedText) {
+            modifiedText = text
+            modifiedKeys = next
+        }
+    }
+    Connections {
+        target: timeline
+        enabled: controls.visible
+        function onHistoryChanged() { controls.syncModifiedKeys() }
+    }
 
     // Defer the whole block below the first screen, including its header,
     // key summary and audio controls. Reserve its space until it loads.
@@ -568,7 +597,7 @@ Item {
     // A frame apart, so the panel shows its first screenful before the rest
     // is made (at 0 ms the ticks ran ahead of the first frame).
     Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
-    onVisibleChanged: if (visible && stale) refresh()
+    onVisibleChanged: if (visible) { if (stale) refresh(); syncModifiedKeys() }
     // Linked video and audio change in the same selection notification.
     // Wait for both bindings to agree before building either section.
     function selectionChanged() {
@@ -1000,10 +1029,24 @@ Item {
         const held = fx.__rows
         if (held && held.size === size)
             return held.rows.slice()
+        // An effect that only moved (a reorder, or an effect above it
+        // removed) is a new object holding the same params and strings
+        // arrays: its rows are the same, found on the params array.
+        const moved = fx.params && fx.params.__rows
+        if (moved && moved.size === size && moved.type === fx.type && moved.strings === fx.strings) {
+            keepRows(fx, moved)
+            return moved.rows.slice()
+        }
         const rows = rowsMade(fx, all)
-        if (Object.isExtensible(fx))
-            Object.defineProperty(fx, "__rows", { value: { size: size, rows: rows.slice() }, enumerable: false, writable: true, configurable: true })
+        const note = { size: size, type: fx.type, strings: fx.strings, rows: rows.slice() }
+        keepRows(fx, note)
+        if (fx.params && Object.isExtensible(fx.params))
+            Object.defineProperty(fx.params, "__rows", { value: note, enumerable: false, writable: true, configurable: true })
         return rows
+    }
+    function keepRows(fx, note) {
+        if (Object.isExtensible(fx))
+            Object.defineProperty(fx, "__rows", { value: note, enumerable: false, writable: true, configurable: true })
     }
     function rowsMade(fx, all) {
         const rows = []
@@ -3132,13 +3175,14 @@ Item {
         // Expression, loop or wiggle on the property: "=" before the label
         // as in After Effects, red with the error in place of the values
         // when the expression fails.
+        // Read from the panel's map, which changes only when a modifier
+        // does: tied to the history, every row (200 on a heavy clip) ran
+        // this and a C++ call on every edit.
         readonly property bool modded: {
-            timeline.historyIndex
             if (row.kind !== "param" && row.kind !== "pair")
                 return false
-            // One memoised list per effect, not a call per property.
-            const keys = motionTools.modifiedKeys(clipId, effectIndex)
-            return keys.length > 0 && params.some(p => p && keys.includes(p.key))
+            const keys = controls.modifiedKeys[clipId + ":" + effectIndex]
+            return !!keys && params.some(p => p && keys.includes(p.key))
         }
         readonly property string modError: {
             if (!modded)

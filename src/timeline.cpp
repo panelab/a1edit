@@ -13832,6 +13832,18 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
                 return true;
         return false;
     };
+    // Effects whose parameter and string parts don't depend on the others'
+    // order: only their header (which names the index) changes when they
+    // shift. Pins, masks and retiming may read other effects.
+    const auto independent = [&](const Effect &e) {
+        return !linked(e) && e.type != QLatin1String("colorMask")
+               && !e.strings.contains("pinTo") && !e.strings.contains("textPathLayer");
+    };
+    const auto reindex = [&json](QString &header, int index) {
+        QVariantMap fields = QJsonDocument::fromJson(header.toUtf8()).object().toVariantMap();
+        fields.insert("index", index);
+        header = json(fields);
+    };
     // An effect added or removed: those before it keep their texts (each
     // names its index), the rest are made again. Most are added at the end.
     int common = effects.size();
@@ -13841,11 +13853,34 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
             ++common;
         for (int i = common; i < memo->effects.size() && !rebuildAll; ++i)
             rebuildAll = linked(memo->effects[i]);
-        for (int i = common; i < effects.size() && !rebuildAll; ++i) {
-            rebuildAll = linked(effects[i]);
-            changed.append(i);
+        // One added or removed in the middle at the same frame: the effects
+        // after it only shift by one. Their texts are kept and their
+        // headers renumbered (a middle removal re-made 12 effects' 600
+        // parts on a heavy clip).
+        const qsizetype was = memo->effects.size(), now = effects.size();
+        const bool added = now == was + 1, removed = was == now + 1;
+        bool shifted = !rebuildAll && !moved && (added || removed) && memo->texts.size() == was && common < now - (added ? 1 : 0);
+        for (qsizetype i = common + (added ? 1 : 0); shifted && i < now; ++i)
+            shifted = effects[i] == memo->effects[added ? i - 1 : i + 1] && independent(effects[i]);
+        if (shifted && added)
+            shifted = independent(effects[common]);
+        if (shifted) {
+            if (added) {
+                memo->texts.insert(common, QStringList());
+                changed.append(common);
+            } else {
+                memo->texts.remove(common);
+            }
+            for (qsizetype i = common + (added ? 1 : 0); i < now; ++i)
+                if (!memo->texts[i].isEmpty())
+                    reindex(memo->texts[i].first(), int(i));
+        } else {
+            for (int i = common; i < effects.size() && !rebuildAll; ++i) {
+                rebuildAll = linked(effects[i]);
+                changed.append(i);
+            }
+            memo->texts.resize(effects.size());
         }
-        memo->texts.resize(effects.size());
     }
     for (int i = 0; !rebuildAll && i < common; ++i) {
         // Unchanged effects share their data with the memo's copy: equal at
@@ -13870,10 +13905,6 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
     // depend on the order of other effects and need the full listing.
     if (rebuildAll && memo && !moved && memo->pluginRevision == m_pluginRevision && memo->head == head
         && memo->effects.size() == effects.size() && memo->texts.size() == effects.size()) {
-        const auto independent = [&](const Effect &e) {
-            return !linked(e) && e.type != QLatin1String("colorMask")
-                   && !e.strings.contains("pinTo") && !e.strings.contains("textPathLayer");
-        };
         int first = 0, last = effects.size() - 1;
         while (first <= last && effects[first] == memo->effects.at(first))
             ++first;
@@ -13887,12 +13918,8 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
                                && std::equal(old.cbegin() + first, old.cbegin() + last, effects.cbegin() + first + 1);
             if (left || right) {
                 memo->texts.move(left ? first : last, left ? last : first);
-                for (int i = first; i <= last; ++i) {
-                    QString &header = memo->texts[i].first();
-                    QVariantMap fields = QJsonDocument::fromJson(header.toUtf8()).object().toVariantMap();
-                    fields.insert("index", i);
-                    header = json(fields);
-                }
+                for (int i = first; i <= last; ++i)
+                    reindex(memo->texts[i].first(), i);
                 changed.clear();
                 rebuildAll = false;
             }

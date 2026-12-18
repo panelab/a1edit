@@ -2142,6 +2142,14 @@ private slots:
         same("undone");
         QVERIFY(timeline.addEffect({id}, "vignette"));
         same("added");
+        // The effects after a middle one shift by one: their texts are
+        // kept and renumbered.
+        timeline.removeEffect(id, indexOf("lumetri"));
+        same("removed with five after it");
+        timeline.undo();
+        same("put back with five after it");
+        timeline.redo();
+        same("removed again");
     }
 
     // A scrub step over an unchanged clip remakes only its keyed values
