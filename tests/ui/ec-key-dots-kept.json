@@ -1,0 +1,13 @@
+[
+ {"wait": 1500},
+ {"eval": "const id = timeline.topVideoClipAt(10); program.seek(0); timeline.selectIds([id]); timeline.addEffect([id], 'blur'); const c = timeline.clip(id); const b = c.effects.find(e => e.type === 'blur').index; timeline.setAnimated(id, b, 'blurriness', true, c.start); timeline.setParam(id, b, 'blurriness', 40, c.start + 30); timeline.setParam(id, b, 'blurriness', 10, c.start + 60); Ui.showPanel('effectControls'); const T = Ui.transitionClipboard = { id: id, b: b, start: c.start, find: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 90) return; if (pred(o)) out.push(o); for (const ch of Array.from(o.children || [])) f(ch, d + 1) })(root, 0); return out } }; true"},
+ {"wait": 600},
+ {"eval": "const T = Ui.transitionClipboard; T.dots = T.find(effectControlsPanel, o => o.objectName === 'summaryKey' && o.modelData && o.modelData.entries && o.modelData.entries.some(e => e.index === T.b)); T.first = T.dots[0]; T.count = T.dots.length; T.count"},
+ {"check": "Ui.transitionClipboard.count >= 3", "note": "the blur's summary lane shows its keys"},
+ {"wait": 400},
+ {"eval": "const T = Ui.transitionClipboard; T.lane = T.find(effectControlsPanel, o => o.objectName === 'ecKey' && o.visible); T.key = T.lane[0]; T.keyCount = T.lane.length; timeline.setParam(T.id, T.b, 'blurriness', 25, T.start + 45); true"},
+ {"wait": 400},
+ {"check": "(() => { const T = Ui.transitionClipboard; const now = T.find(effectControlsPanel, o => o.objectName === 'summaryKey' && o.modelData && o.modelData.entries && o.modelData.entries.some(e => e.index === T.b)); return now.length === T.count + 1 && now.indexOf(T.first) >= 0 })()", "note": "a key added keeps the summary dots that were there (a count change remade them all)"},
+ {"check": "(() => { const T = Ui.transitionClipboard; const now = T.find(effectControlsPanel, o => o.objectName === 'ecKey' && o.visible); return T.keyCount >= 3 && now.length === T.keyCount + 1 && now.indexOf(T.key) >= 0 })()", "note": "and the property lane's dots"},
+ {"quit": 0}
+]
