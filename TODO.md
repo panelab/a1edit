@@ -635,9 +635,15 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 
 Budgets (perf-guard): an edit under 16 ms, a drag step under 4 ms, a frame under 8.3 ms at 120 Hz. Numbers are from `tests/perf/effects-bench.json` and the layout, scroll and resize audit scripts on Linux, offscreen.
 
-- [ ] 489. **Select a heavy clip.** 14 effects, 30 keyed params and 2 masks: re-select 52 → 40 ms; first select about 76 ms. Target 16 ms. Most of what is left is making the rows: about 170 IconButtons, their Icons and the text fields per select. Options: keep the effect blocks in a pool across clips instead of destroying them, make IconButton's tip and label on demand instead of holding a Loader each, and make Icon one Image instead of an Item around an Image.
-- [ ] 490. **Project panel list view.** Switching to the list view takes about 76 ms; a list scroll step about 26 ms. Profile the delegate creation and the column bindings.
-- [ ] 491. **Sequence switch.** About 38 ms. Profile what is rebuilt per switch (track headers, clip delegates, Effect Controls).
-- [ ] 492. **Panel splitter drag, the rest.** After #234 the drag is QQuickSplitView and GridLayout layout and about 27% V4 garbage collection. Find what allocates per step.
-- [ ] 493. **Window resize, the rest.** After #233 (SafeArea walks gone), GUI time is about 400 ms per audit run with 7–14 steps over 50 ms. Profile the remaining layout work.
-- [ ] 494. **Check this run's speed work on the Mac.** #229–#235 (Add Track, Effect Controls playhead step, keyframe move, fader, resize, band dots, heavy-clip select): repeat the timings on the MacBook Pro at 120 Hz with Retina scaling.
+The paired Linux run below used the same executable settings before and after each change. Items 490–493 used a 1600×940 window, 503 Project rows and two sequences of 2,004 short clips with different IDs. Times are medians unless marked as averages. The earlier audit used a different fixture.
+
+- [x] 489. **Select a heavy clip.** The effects benchmark with 14 added effects and two masks went from 35 to 3 ms synchronously (median) and from 90 to 10 ms to the first frame. Offscreen blocks load in batches, Opacity keeps up to 16 reusable property rows, and unused mask rows are parked hidden instead of destroyed. Effect reorder went from 28 to 14 ms: rows stay with their effect when it moves, and the parameter texts of a moved effect are reused when they match byte for byte.
+- [x] 490. **Project panel list view.** Switching took 45 → 12 ms and scrolling 216 px took 7 → about 1 ms. Rows now recycle as they leave the viewport. The list only creates input controls for editable columns.
+- [x] 491. **Sequence switch.** Ten switches took 15-23 → 7-15 ms each across two paired runs. Contiguous clip removals notify the view once per run, and inserted clips bind once, after the new state is applied.
+- [~] 492. **Panel splitter drag.** Mean GUI frame work fell from 5.02 to 4.45 ms across 24 width changes. Time to the next frame is still 18-28 ms offscreen, about the same as before. Check the remaining scene graph traversal and layout cost against the 4 ms budget.
+- [~] 493. **Window resize.** Mean GUI frame work fell from 5.18 to 4.57 ms across 24 resizes. Time to the next frame went from about 18 to about 16 ms offscreen. Check frame pacing on a hardware-accelerated display.
+- [ ] 494. **Check this run's speed work on the Mac.** #229-#235 (Add Track, Effect Controls playhead step, keyframe move, fader, resize, band dots, heavy-clip select) and items 489-493: repeat the timings on the MacBook Pro at 120 Hz with Retina scaling.
+- [ ] 495. **Cold heavy-clip select.** The first select after load still takes up to 28 ms (median 3). Profile what the first block creation compiles or allocates.
+- [ ] 496. **Properties panel, heavy clip.** Selecting the heavy clip takes 42-45 ms and a slider drag step 7-8 ms, unchanged by this run. Apply the Effect Controls row reuse to its effect and mask cards.
+- [ ] 497. **Effect remove.** Removing one of 17 effects takes about 10 ms, now the slowest Effect Controls edit. Keep the remaining blocks in place instead of rebinding them.
+- [ ] 498. **Long-timeline playback test.** `tests/ui/timeline-scale.json` fails `measuredFps > fps * 0.8` on unchanged master too. Find whether the playback or the test is at fault under Xvfb.

@@ -277,14 +277,15 @@ Item {
         rowBudget = firstBudget
         // Each assignment is skipped when nothing changed (Ui.shareClip
         // hands back the same object).
-        videoClip = Ui.shareClip(videoId, program.position, videoClip)
-        audioClip = Ui.shareClip(audioId, program.position, audioClip)
+        const video = Ui.shareClip(videoId, program.position, videoClip)
+        const audio = Ui.shareClip(audioId, program.position, audioClip)
+        if (video !== videoClip)
+            videoClip = video
+        if (audio !== audioClip)
+            audioClip = audio
         videoKey = "loaded"
         audioKey = "loaded"
     }
-    // The rows each block showed last, by clip and effect: a row equal to
-    // last time's (same kind and label, the same value objects) is reused.
-    property var rowMemo: ({})
     // Compared without Object.keys() or closures: this runs for the edited
     // effect on every drag step, and each array it made was garbage.
     function sameRow(a, b) {
@@ -308,8 +309,8 @@ Item {
     }
     // Last time's array itself when every row is the same, so the rows'
     // bindings don't fire at all.
-    function reuseRows(key, rows) {
-        const was = rowMemo[key] || []
+    function reuseRows(memo, rows) {
+        const was = memo.last || []
         let same = was.length === rows.length
         for (let i = 0; i < rows.length; ++i) {
             if (sameRow(was[i], rows[i]))
@@ -319,7 +320,7 @@ Item {
         }
         if (same)
             return was
-        rowMemo[key] = rows
+        memo.last = rows
         return rows
     }
     // The blocks, one row per effect in a ListModel kept in step with the
@@ -449,39 +450,74 @@ Item {
         for (let i = 0; i < come; ++i)
             model.insert(head + i, { k: keys[head + i] })
     }
+    // Publish values after all inserts, removals and moves. Binding each
+    // slot directly to effects[index] would briefly give every shifted
+    // block its neighbour's rows, then rebuild them again at the new index.
+    function syncBlocks(model, repeater, id, clip) {
+        syncFxModel(model, fxKeys(id, clip))
+        for (let i = 0; i < repeater.count; ++i) {
+            const slot = repeater.itemAt(i)
+            if (!slot)
+                continue
+            const fx = (clip.effects || [])[i] || noFx
+            if (slot.effect !== fx)
+                slot.effect = fx
+            if (!slot.initialized)
+                slot.prepare(clip)
+            else if (slot.item && rowBudget > 0 && slot.item.included)
+                rowBudget -= 1 + (slot.item.open ? slot.item.rows.length : 0)
+        }
+    }
     function syncFxModels() {
-        syncFxModel(videoFxModel, fxKeys(videoId, videoClip))
-        syncFxModel(audioFxModel, fxKeys(audioId, audioClip))
+        syncBlocks(videoFxModel, videoBlocks, videoId, videoClip)
+        syncBlocks(audioFxModel, audioBlocks, audioId, audioClip)
     }
     onVideoClipChanged: syncFxModels()
     onAudioClipChanged: syncFxModels()
 
-    // A block makes its rows when it may be seen: the first screenful at
-    // once, the rest a few at a time on the ticks after (each under about
-    // 6 ms), so a clip with many effects shows in a frame or two instead
-    // of building every row of every effect first. Blocks not made yet
-    // hold their rows' height, so the scroll range stays right.
+    // Defer the whole block below the first screen, including its header,
+    // key summary and audio controls. Reserve its space until it loads.
     property int rowBudget: 0
     readonly property int firstBudget: Math.max(12, Math.ceil(height / 26) + 2)
     property var unmadeBlocks: []
-    function takeRows(block, count) {
-        // A block that doesn't fit what's left waits, and so do the ones
-        // after it (further down); the first one is always made.
-        if (rowBudget > 0 && (count <= rowBudget || unmadeBlocks.length === 0 && rowBudget === firstBudget)) {
-            rowBudget -= Math.max(1, count)
-            return true
+    component EffectSlot: Loader {
+        id: slot
+        required property int index
+        required property int clipId
+        property var effect: controls.noFx
+        property bool initialized: false
+        property int estimatedHeight: 0
+        property bool made: false
+        active: made
+        width: parent ? parent.width : 0
+        height: item ? (item.included ? item.implicitHeight : 0) : estimatedHeight
+        // Loader follows its item's implicit height once loaded.
+        sourceComponent: EffectBlock {
+            clipId: slot.clipId
+            fxIn: slot.effect
         }
-        rowBudget = 0
-        unmadeBlocks.push(block)
-        if (!makeTimer.running)
-            makeTimer.start()
-        return false
+        function prepare(dataClip) {
+            initialized = true
+            const count = controls.rowsFor(effect, dataClip.effects).length
+            const open = !controls.collapsed[clipId + ":" + effect.index]
+            const units = 1 + (open ? count : 0)
+            if (controls.rowBudget > 0 && (units <= controls.rowBudget || controls.rowBudget === controls.firstBudget)) {
+                controls.rowBudget -= units
+                made = true
+            } else {
+                controls.rowBudget = 0
+                estimatedHeight = units * 26
+                controls.unmadeBlocks.push(slot)
+                if (!makeTimer.running)
+                    makeTimer.start()
+            }
+        }
     }
     function makeSoon() {
         const started = Date.now()
         while (unmadeBlocks.length > 0 && Date.now() - started < 6) {
             const block = unmadeBlocks.shift()
-            if (block && !block.made)
+            if (block && block.index >= 0 && !block.made)
                 block.made = true
         }
         if (unmadeBlocks.length > 0)
@@ -492,7 +528,7 @@ Item {
         makeTimer.stop()
         while (unmadeBlocks.length > 0) {
             const block = unmadeBlocks.shift()
-            if (block && !block.made)
+            if (block && block.index >= 0 && !block.made)
                 block.made = true
         }
     }
@@ -500,8 +536,16 @@ Item {
     // is made (at 0 ms the ticks ran ahead of the first frame).
     Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
     onVisibleChanged: if (visible && stale) refresh()
-    onVideoIdChanged: { resetView(); refresh() }
-    onAudioIdChanged: { resetView(); refresh() }
+    // Linked video and audio change in the same selection notification.
+    // Wait for both bindings to agree before building either section.
+    function selectionChanged() {
+        if (videoId === timeline.firstSelectedVideo && audioId === timeline.firstSelectedAudio) {
+            resetView()
+            refresh()
+        }
+    }
+    onVideoIdChanged: selectionChanged()
+    onAudioIdChanged: selectionChanged()
     Connections { target: timeline; function onChanged() { controls.refresh() } }
     // A property's expression, loop and wiggle (ExpressionDialog.qml).
     ExpressionDialog { id: expressionDialog }
@@ -1452,13 +1496,15 @@ Item {
 
                 SectionHeader { visible: controls.videoId !== 0 && !controls.masterMode; text: qsTr("Video"); clipData: controls.videoId ? controls.videoClip : null }
                 Repeater {
+                    id: videoBlocks
                     model: videoFxModel
-                    EffectBlock { required property int index; clipId: controls.videoId; fxIn: (controls.videoClip.effects || [])[index] || controls.noFx }
+                    EffectSlot { clipId: controls.videoId }
                 }
                 SectionHeader { visible: controls.audioId !== 0 && !controls.masterMode; text: qsTr("Audio"); audio: true; clipData: controls.videoId ? null : controls.audioClip }
                 Repeater {
+                    id: audioBlocks
                     model: audioFxModel
-                    EffectBlock { required property int index; clipId: controls.audioId; fxIn: (controls.audioClip.effects || [])[index] || controls.noFx }
+                    EffectSlot { clipId: controls.audioId }
                 }
                 Item { width: 1; height: 24 }
             }
@@ -1990,9 +2036,6 @@ Item {
         property bool picked: false
         // The effect's keyframes, for the summary on the heading's lane.
         property var effectData: null
-        // The block's rows are made (EffectBlock.made): till then the lane
-        // shows no keys either, as the rows show none.
-        property bool made: true
         readonly property bool collapsedNow: controls.collapsed[clipId + ":" + blockKey] === true
         property var laneEffect: null
         // Whether a key of this effect is picked: only then do its summary
@@ -2007,7 +2050,7 @@ Item {
         // One entry per time any property has a key: {frame, entries}.
         readonly property var summaryKeys: {
             const fx = laneEffect
-            if (!made || !fx || !fx.params)
+            if (!fx || !fx.params)
                 return []
             const byFrame = {}
             for (const p of fx.params)
@@ -2279,6 +2322,9 @@ Item {
         // its own parameters under Individual Parameters, as Premiere does.
         readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.missing !== true && fx.video !== true
         readonly property var bypassParam: audioFx && fx.params ? (fx.params.find(p => p.key === "bypass") || null) : null
+        // Follow the block when it moves. An index-based cache would
+        // compare every shifted row to the neighbouring effect instead.
+        readonly property var rowMemo: ({})
         readonly property var rows: {
             // Only a Color panel Adjustment or mask reads the clip's other
             // effects: any other block doesn't depend on clipData, so an
@@ -2294,8 +2340,8 @@ Item {
             if (controls.needle !== "" && !nameMatches)
                 all = all.filter(r => r.kind !== "heading" && controls.rowName(r).indexOf(controls.needle) >= 0)
             if (!controls.onlyKeyframed)
-                return controls.reuseRows(clipId + ":" + fx.index + (controls.needle !== "" ? ":found" : ""), all)
-            return controls.reuseRows(clipId + ":" + fx.index + ":keyed", all.filter(r => (r.kind === "param" || r.kind === "pair" || r.kind === "check")
+                return controls.reuseRows(rowMemo, all)
+            return controls.reuseRows(rowMemo, all.filter(r => (r.kind === "param" || r.kind === "pair" || r.kind === "check")
                                    && (r.kind === "pair" ? r.params : [r.param]).some(p => p && p.animated)))
         }
         readonly property string individualKey: clipId + ":" + fx.index + ":individual"
@@ -2325,40 +2371,42 @@ Item {
             return n
         }
         function midOf(list) {
+            // Keep Opacity and Blend Mode in their own two rows as masks
+            // appear and disappear above them. Filters may omit either.
+            if (fxType === "opacity" && list.length >= 2
+                    && list[list.length - 2].param?.key === "opacity"
+                    && list[list.length - 1].param?.key === "blend")
+                return list.length - 2
             if (fxType !== "bgRemove")
                 return list.length
             const at = list.findIndex(r => r.param && r.param.key === "background")
             return at < 0 ? list.length : Math.max(leadOf(list), at + 1)
         }
         function syncRows() {
-            const sync = (repeater, offset) => {
+            const sync = (repeater, offset, end) => {
                 for (let i = 0; i < repeater.count; ++i) {
                     const item = repeater.itemAt(i)
-                    const next = rows[offset + i] || ({})
-                    if (item && item.rowData !== next)
-                        item.rowData = next
+                    if (item)
+                        item.assignRow(offset + i < end ? rows[offset + i] : null)
                 }
             }
             // Worked out here, not read from lead and mid: their bindings
             // may not have caught up with rows yet.
-            sync(leadRepeater, 0)
-            sync(rowRepeater, leadOf(rows))
-            sync(tailRepeater, midOf(rows))
+            const first = leadOf(rows), last = midOf(rows)
+            sync(leadRepeater, 0, first)
+            sync(rowRepeater, first, last)
+            sync(tailRepeater, last, rows.length)
         }
         onRowsChanged: syncRows()
-        // Rows made yet (controls.takeRows): then for good.
-        property bool made: false
-        Component.onCompleted: {
-            fx = fxIn
-            made = controls.takeRows(block, rows.length)
-        }
+        Component.onCompleted: fx = fxIn
         // The Color panel's Adjustments sit under a Color Mode Effect >
         // Clip heading, each mask under its Adjustment.
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
         readonly property bool firstAdjustment: adjustment && (clipData.effects || []).findIndex(e => e.type === "colorMode" && !!e.instance) === fx.index
         width: parent ? parent.width : 0
         // The unassigned Masks holder shows only while it holds a mask.
-        visible: (!controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
+        visible: included
+        readonly property bool included: (!controls.onlyKeyframed || rows.length > 0 || (bypassParam !== null && bypassParam.animated)) && !(fx.type === "colorMask" && controls.collapsed[clipId + ":" + fx.adjustment])
                  && (controls.needle === "" || nameMatches || rows.length > 0)
                  && (fx.type !== "masks" || rows.some(r => r.kind === "maskHeader"))
 
@@ -2384,7 +2432,6 @@ Item {
 
         BlockHeader {
             title: block.fx.name || ""
-            made: block.made
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.isEffectPicked(block.clipId, block.fx.index)
             onPickedRequested: (modifiers) => {
@@ -2614,7 +2661,7 @@ Item {
                     width: parent.width
                     Repeater {
                         id: leadRepeater
-                        model: block.made && block.open ? block.lead : 0
+                        model: block.open ? block.lead : 0
                         delegate: rowDelegate
                     }
                 }
@@ -2795,9 +2842,21 @@ Item {
                         // changed (block.syncRows): bound to block.rows, every
                         // row re-ran its bindings on each edit of any one value
                         // (46 rows of a text layer, most of a graphic edit).
+                        property bool parked: true
+                        visible: !parked
+                        enabled: !parked
                         property var rowData: ({})
-                        Component.onCompleted: rowData = block.rows[at] || ({})
-                        onAtChanged: rowData = block.rows[at] || ({})
+                        function assignRow(next) {
+                            if (next && rowData !== next)
+                                rowData = next
+                            parked = !next
+                        }
+                        function bindRow() {
+                            assignRow(parent === tailHost || parent === leadHost || at < block.mid
+                                      ? block.rows[at] : null)
+                        }
+                        Component.onCompleted: bindRow()
+                        onAtChanged: bindRow()
                         readonly property int fxIndex: rowData.fxIndex !== undefined ? rowData.fxIndex : block.fxIndex
                         width: parent ? parent.width : 0
                         PropertyRow {
@@ -2854,7 +2913,14 @@ Item {
                 }
                 Repeater {
                     id: rowRepeater
-                    model: block.made && block.open ? block.mid - block.lead : 0
+                    // Opacity stays on every video clip. Keep a bounded set
+                    // of row shells for its masks across clip selections.
+                    // Park unused controls hidden and disabled so their
+                    // loaders survive the trip through an unmasked clip.
+                    property int spare: 0
+                    readonly property int needed: block.open ? Math.max(0, block.mid - block.lead) : 0
+                    onNeededChanged: if (block.fxType === "opacity" && needed > spare) spare = Math.min(16, needed)
+                    model: CountModel { size: Math.max(rowRepeater.needed, rowRepeater.spare) }
                     delegate: rowDelegate
                 }
                 Loader {
@@ -2868,12 +2934,10 @@ Item {
                     width: parent.width
                     Repeater {
                         id: tailRepeater
-                        model: block.made && block.open ? block.rows.length - block.mid : 0
+                        model: block.open ? block.rows.length - block.midOf(block.rows) : 0
                         delegate: rowDelegate
                     }
                 }
-                // The rows' room until they're made.
-                Item { width: 1; height: visible ? block.rows.length * 26 : 0; visible: !block.made }
             }
             // Premiere's footer: how many channels the effect takes in and
             // gives out on this clip (its layout and Channel Map).
