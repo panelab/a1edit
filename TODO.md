@@ -630,3 +630,14 @@ What `docs/premiere-gaps.md` still lacks after the 2026-12-06 run: 709 of its 10
 - [ ] 486. **Audio and masks.** Measure gain edits and waveform scrubbing during playback on real audio devices. Check for dropouts. Profile animated mask drags and feathering with multiple masks and compare output pixels and temporary memory use.
 - [ ] 487. **Playback and GPU export.** Compare isolated and combined redraw timings, sustained playback, frame drops and export throughput on integrated and discrete GPUs. Verify repeated-frame output, changing timecode, preview cancellation and CPU fallback.
 - [ ] 488. **Panel responsiveness.** Measure first-open and first-search latency in Preferences, Project and Effects. Check search clearing, keyboard focus, empty results and small control targets on Linux at fractional display scaling.
+
+### Speed follow-ups (18 December 2026)
+
+Budgets (perf-guard): an edit under 16 ms, a drag step under 4 ms, a frame under 8.3 ms at 120 Hz. Numbers are from `tests/perf/effects-bench.json` and the layout, scroll and resize audit scripts on Linux, offscreen.
+
+- [ ] 489. **Select a heavy clip.** 14 effects, 30 keyed params and 2 masks: re-select 52 → 40 ms; first select about 76 ms. Target 16 ms. Most of what is left is making the rows: about 170 IconButtons, their Icons and the text fields per select. Options: keep the effect blocks in a pool across clips instead of destroying them, make IconButton's tip and label on demand instead of holding a Loader each, and make Icon one Image instead of an Item around an Image.
+- [ ] 490. **Project panel list view.** Switching to the list view takes about 76 ms; a list scroll step about 26 ms. Profile the delegate creation and the column bindings.
+- [ ] 491. **Sequence switch.** About 38 ms. Profile what is rebuilt per switch (track headers, clip delegates, Effect Controls).
+- [ ] 492. **Panel splitter drag, the rest.** After #234 the drag is QQuickSplitView and GridLayout layout and about 27% V4 garbage collection. Find what allocates per step.
+- [ ] 493. **Window resize, the rest.** After #233 (SafeArea walks gone), GUI time is about 400 ms per audit run with 7–14 steps over 50 ms. Profile the remaining layout work.
+- [ ] 494. **Check this run's speed work on the Mac.** #229–#235 (Add Track, Effect Controls playhead step, keyframe move, fader, resize, band dots, heavy-clip select): repeat the timings on the MacBook Pro at 120 Hz with Retina scaling.

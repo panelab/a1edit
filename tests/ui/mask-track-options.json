@@ -19,7 +19,7 @@
   "wait": 300
  },
  {
-  "eval": "const b = Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackOptions'); const m = Array.from(b.data).find(x => x.objectName === 'maskTrackMenu'); Ui.transitionClipboard.menu = m; Ui.transitionClipboard.item = (n) => { const all = function f(o) { if (!o) return null; if (o.objectName === 'maskTrack_' + n) return o; for (const c of Array.from(o.children || []).concat(o.contentItem ? [o.contentItem] : [])) { const r = f(c); if (r) return r } return null }; return all(m.contentItem) }; true"
+  "eval": "const b = Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackOptions'); const m = Array.from(b.data).find(x => x.objectName === 'maskTrackMenuLoader').item; Ui.transitionClipboard.menu = m; Ui.transitionClipboard.item = (n) => { const all = function f(o) { if (!o) return null; if (o.objectName === 'maskTrack_' + n) return o; for (const c of Array.from(o.children || []).concat(o.contentItem ? [o.contentItem] : [])) { const r = f(c); if (r) return r } return null }; return all(m.contentItem) }; true"
  },
  {
   "check": "Ui.transitionClipboard.item('Position').checked && !Ui.transitionClipboard.item('Scale').checked && !Ui.transitionClipboard.item('Rotation').checked && !Ui.transitionClipboard.item('Position').enabled",
