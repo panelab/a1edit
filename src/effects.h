@@ -216,6 +216,9 @@ bool modernize(const Effect &effect, Effect *modern);
 // rest.
 QString taskFolder(const EffectDef &def);
 QVariantList catalogForQml();
+// The same rows without each effect's params, strings and transition
+// settings: for lists that show and apply effects by name and type.
+QVariantList listForQml();
 QVariantMap defForQml(const QString &type);
 QStringList searchAliases(const QString &type);
 // Drawn by the GPU renderer's own shaders (the Effects panel's Accelerated

@@ -1502,7 +1502,7 @@ Item {
                             Layout.preferredWidth: 240
                             boxed: true
                             readonly property var choices: controls.masterMode
-                                ? timeline.effectCatalog().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
+                                ? timeline.effectList().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
                                 : []
                             model: [qsTr("Add Effect…")].concat(choices.map(e => e.name))
                             onActivated: (i) => {

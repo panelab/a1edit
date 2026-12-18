@@ -1,6 +1,7 @@
 #include "keyedlistmodel.h"
 
 #include <QHash>
+#include <QJSEngine>
 #include <QSet>
 
 #include <algorithm>
@@ -56,7 +57,19 @@ void KeyedListModel::setValues(const QJSValue &values)
     // A JS array, or a list from C++ (a QVariantList property reads as a
     // sequence, which isn't an Array but has a length and indexes).
     const QJSValue lengthValue = values.isObject() ? values.property("length") : QJSValue();
-    if (values.isArray() || lengthValue.isNumber()) {
+    QJSEngine *engine = values.isArray() ? nullptr : qjsEngine(this);
+    if (engine && lengthValue.isNumber()) {
+        // A QVariantList property read from QML is a sequence that reads
+        // the property again for each index: n rows built the whole list
+        // n times (the History panel's 400 steps took 96 ms on every edit,
+        // shown or not). Read once, then hand each row to script.
+        const QVariantList list = values.toVariant().toList();
+        next.reserve(list.size());
+        for (const QVariant &item : list) {
+            const QJSValue v = engine->toScriptValue(item);
+            next.append({keyOf(v), v, {}, false});
+        }
+    } else if (values.isArray() || lengthValue.isNumber()) {
         const int length = lengthValue.toInt();
         next.reserve(length);
         for (int i = 0; i < length; ++i) {
