@@ -41,7 +41,7 @@ function Page() {
       title="A free alternative to Premiere Pro"
       lede="It has dockable panels and custom keyboard shortcuts, it runs on Linux as well as Windows and macOS, and it costs nothing."
       shot={{
-        src: "/shots/graphics.webp",
+        src: "/shots/graphics.webp?v=3",
         width: 1600,
         height: 975,
         alt: "A1Edit's Graphics workspace: Graphics Studio templates beside the Program Monitor and the timeline.",

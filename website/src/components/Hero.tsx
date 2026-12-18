@@ -8,6 +8,7 @@ export type PrimaryDownload = { label: string; href: string; note: string; tag: 
 
 export function Hero({ primary }: { primary: PrimaryDownload }) {
   return (
+    <div className="hero-wrap">
     <section id="top" className="hero" aria-labelledby="hero-title">
       <p className="hero-badge rise">
         <i aria-hidden="true" />
@@ -37,18 +38,17 @@ export function Hero({ primary }: { primary: PrimaryDownload }) {
         </>
       )}
       <Shot className="hero-frame rise" style={{ "--i": 4 } as React.CSSProperties}>
-        <picture>
-          <source type="image/webp" srcSet="/shots/hero-1200.webp 1200w, /shots/hero.webp 2000w" sizes="(max-width: 940px) 100vw, 900px" />
-          <img
-            src="/shots/hero.webp"
+        <img
+            src="/shots/hero-1200.webp?v=3"
+            srcSet="/shots/hero-1200.webp?v=3 1200w, /shots/hero.webp?v=3 2000w"
+            sizes="(max-width: 1020px) 100vw, 980px"
             width={2000}
             height={1255}
             alt="A1Edit editing a sequence: the Source and Program monitors, Effect Controls with Motion and Opacity, the Project panel and a timeline with one video and one audio clip."
             fetchPriority="high"
-            decoding="async"
           />
-        </picture>
       </Shot>
     </section>
+    </div>
   );
 }
