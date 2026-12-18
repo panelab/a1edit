@@ -1876,6 +1876,20 @@ Item {
     }
 
     // The keyframe navigator's buttons: a bare glyph, as in Premiere.
+    // A Repeater's model of `size` rows that grows and shrinks at its end:
+    // given a plain count, a change of one remade every delegate (a key
+    // move that split or joined a frame remade the whole lane's dots).
+    component CountModel: ListModel {
+        property int size: 0
+        onSizeChanged: sync()
+        Component.onCompleted: sync()
+        function sync() {
+            while (count < size)
+                append({ slot: count })
+            while (count > size)
+                remove(count - 1)
+        }
+    }
     component NavButton: Item {
         id: nav
         property string icon
@@ -1965,6 +1979,9 @@ Item {
         property bool made: true
         readonly property bool collapsedNow: controls.collapsed[clipId + ":" + blockKey] === true
         property var laneEffect: null
+        // Whether a key of this effect is picked: only then do its summary
+        // dots look at the selection.
+        readonly property bool hasPickedKeys: !!laneEffect && Ui.hasSelectedKeys(clipId, laneEffect.index)
         onEffectDataChanged: {
             const fx = effectData
             if (!fx || !laneEffect || fx.type !== laneEffect.type || fx.index !== laneEffect.index
@@ -2143,13 +2160,13 @@ Item {
             // Keyed by count: a new list on every edit or playhead step
             // remade every dot; now they take their new entry.
             Repeater {
-                model: blockHeader.summaryKeys.length
+                model: CountModel { size: blockHeader.summaryKeys.length }
                 Item {
                     id: summaryKey
                     objectName: "summaryKey"
                     required property int index
                     readonly property var modelData: blockHeader.summaryKeys[index] || ({ frame: 0, entries: [] })
-                    readonly property bool picked: { Ui.selectedKeys; return modelData.entries.every(e => Ui.isKeySelected(e.clipId, e.index, e.key, e.frame)) }
+                    readonly property bool picked: blockHeader.hasPickedKeys && (Ui.selectedKeys, modelData.entries.every(e => Ui.isKeySelected(e.clipId, e.index, e.key, e.frame)))
                     readonly property real shownFrame: modelData.frame + (picked && controls.keyDragging ? controls.keyDrag : 0)
                     x: controls.laneX(shownFrame) - width / 2
                     width: 12
@@ -2883,6 +2900,9 @@ Item {
             return p ? p.value : 0
         }
         property var laneParams: []
+        // Whether a key of this row is picked: only then do its key dots
+        // look at the selection.
+        readonly property bool hasPickedKeys: laneParams.some(p => p && Ui.hasSelectedKeys(clipId, effectIndex, p.key))
         onParamsChanged: {
             if (!params.some(p => p && p.keys && p.keys.length)) {
                 if (laneParams.length)
@@ -3743,13 +3763,13 @@ Item {
             MarqueeArea { anchors.fill: parent }
             // Keyed by count, as the heading's dots.
             Repeater {
-                model: propertyRow.keyFrames.length
+                model: CountModel { size: propertyRow.keyFrames.length }
                 Item {
                     id: keyItem
                     objectName: "ecKey"
                     required property int index
                     readonly property var modelData: propertyRow.keyFrames[index] || ({ frame: 0, interpolation: 0, rove: false })
-                    readonly property bool picked: { Ui.selectedKeys; return propertyRow.laneParams.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)) }
+                    readonly property bool picked: propertyRow.hasPickedKeys && (Ui.selectedKeys, propertyRow.laneParams.some(p => p && Ui.isKeySelected(propertyRow.clipId, propertyRow.effectIndex, p.key, modelData.frame)))
                     // This keyframe as selection entries, one per parameter keyed here.
                     function entries() {
                         const list = []
