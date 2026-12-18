@@ -1,0 +1,15 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.topVideoClipAt(10); for (const t of ['lumetri', 'blur', 'twirl', 'vignette', 'glow', 'sharpen']) timeline.addEffect([a], t); const last = timeline.clip(a).effects[timeline.clip(a).effects.length - 1]; const p = last.params.find(q => q.max > q.min); timeline.setAnimated(a, last.index, p.key, true, 0); timeline.setParam(a, last.index, p.key, p.min, 0); timeline.setParam(a, last.index, p.key, p.max, 20); Ui.showPanel('effectControls'); timeline.selectIds([a]); const T = Ui.transitionClipboard = { a: a, all: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 90) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out } }; T.slots = () => T.all(effectControlsPanel, o => o.near !== undefined && o.shownWidth !== undefined && o.made !== undefined); T.flick = () => T.all(effectControlsPanel, o => o.contentY !== undefined && o.interactive === false && o.contentHeight > o.height)[0]; true"},
+ {"wait": 1500},
+ {"eval": "effectControlsPanel.makeAll(); true"},
+ {"wait": 500},
+ {"eval": "const T = Ui.transitionClipboard; const s = T.slots(); T.far = s.find(o => o.effect && o.effect.type === 'sharpen'); T.w0 = T.far.shownWidth; T.lane0 = T.far.laneW; frameA.SplitView.preferredWidth = frameA.width + 120; JSON.stringify([s.length, T.far.near, T.w0])"},
+ {"wait": 500},
+ {"check": "(() => { const T = Ui.transitionClipboard; const s = T.slots(); return s.length > 2 && !T.far.near && s[0].near && s[0].shownWidth > T.w0 + 60 && T.far.shownWidth === T.w0 && T.far.laneW === T.lane0 })()", "note": "a splitter drag re-lays the blocks near the shown part, not the one far below it"},
+ {"eval": "const T = Ui.transitionClipboard; const f = T.flick(); f.contentY = f.contentHeight - f.height; true"},
+ {"wait": 500},
+ {"check": "(() => { const T = Ui.transitionClipboard; const s = T.slots(); return T.far.near && T.far.shownWidth === s[0].shownWidth && T.far.laneW === effectControlsPanel.laneWidth })()", "note": "scrolled to, it takes the panel's width and lane"},
+ {"check": "(() => { const T = Ui.transitionClipboard; const keys = T.all(T.far, o => o.objectName === 'ecKey' && o.visible); return keys.length >= 2 && keys.every(k => Math.abs(k.x + k.width / 2 - effectControlsPanel.laneX(k.shownFrame)) < 0.5) })()", "note": "and its keyframes sit where the lane puts them"},
+ {"quit": 0}
+]

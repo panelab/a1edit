@@ -61,7 +61,9 @@ Item {
         if (key === groupsKey)
             return
         groupsKey = key
-        groups = ids.length ? timeline.sharedProperties(ids, program.position) : []
+        const nextGroups = ids.length ? shareGroups(groups, timeline.sharedProperties(ids, program.position)) : []
+        if (nextGroups !== groups)
+            groups = nextGroups
         // As Effect Controls reads them (Ui.shareClip): what an edit didn't
         // change keeps its object, so only the changed effect's card
         // rebinds (timeline.clip() turned every effect into new objects).
@@ -73,9 +75,75 @@ Item {
                   : audioId !== undefined ? Ui.shareClip(audioId, program.position, audioData.clipId === audioId ? audioData : null) : ({})
         const video = videoIds()
         maskClip = video.length === 1 ? video[0] : 0
-        masks = maskClip ? timeline.maskCards(maskClip, program.position) : []
+        const nextMasks = maskClip ? shareList(masks, timeline.maskCards(maskClip, program.position)) : []
+        if (nextMasks !== masks)
+            masks = nextMasks
         speedInfo = speedOf(ids)
     }
+    // What a refresh didn't change keeps its object, as Ui.shareClip does
+    // for Effect Controls: a slider step on one value rebinds that value's
+    // row, where every section and row used to take fresh objects (and
+    // re-ran all their bindings) on each step.
+    function sameValue(a, b) {
+        if (a === b)
+            return true
+        if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b))
+            return false
+        const keys = Object.keys(a)
+        if (keys.length !== Object.keys(b).length)
+            return false
+        for (const k of keys)
+            if (!sameValue(a[k], b[k]))
+                return false
+        return true
+    }
+    // The old list itself when nothing in it changed.
+    function shareList(old, fresh) {
+        let same = old.length === fresh.length
+        const out = fresh.map((item, i) => {
+            const kept = i < old.length && sameValue(old[i], item) ? old[i] : item
+            if (kept !== old[i])
+                same = false
+            return kept
+        })
+        return same ? old : out
+    }
+    // Compared as text, each old object's text kept on it: walking the
+    // values key by key cost more than reading them from C++.
+    function textOf(o) {
+        if (o.__text === undefined)
+            Object.defineProperty(o, "__text", { value: JSON.stringify(o), enumerable: false })
+        return o.__text
+    }
+    function shareGroups(old, fresh) {
+        const byType = {}
+        for (const g of old)
+            byType[g.type + (g.video ? ":v" : ":a")] = g
+        let same = old.length === fresh.length
+        const out = fresh.map((g, i) => {
+            const o = byType[g.type + (g.video ? ":v" : ":a")]
+            if (!o) {
+                same = false
+                return g
+            }
+            if (textOf(g) === textOf(o)) {
+                if (o !== old[i])
+                    same = false
+                return o
+            }
+            same = false
+            const before = o.params || []
+            const params = (g.params || []).map((q, j) => j < before.length && JSON.stringify(q) === JSON.stringify(before[j]) ? before[j] : q)
+            const next = Object.assign({}, g, { params: params })
+            return next
+        })
+        return same ? old : out
+    }
+    // Stand-ins for a parked section, row or mask card: one object each,
+    // so parking twice changes nothing.
+    readonly property var noGroup: ({ type: "", params: [] })
+    readonly property var noParam: ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1 })
+    readonly property var noMask: ({ effect: -1, slot: 1, name: "", effectName: "" })
     // Hidden, a new selection waits for the panel to show: its rows are
     // thousands of items, rebuilt on every click in the timeline otherwise.
     onIdsChanged: if (visible) refresh(); else stale = true
@@ -576,12 +644,25 @@ Item {
                 // Keyed by count, sections reading their entry: a fresh
                 // array on every value change (each step of a drag) rebuilt
                 // every section and dropped the control being dragged.
+                // Sections past the shown count are parked hidden rather than
+                // destroyed (up to 32): going between a plain clip and one
+                // with 14 effects made and destroyed 13 sections each time.
                 Repeater {
-                    model: panel.shownGroups.length
+                    id: groupRepeater
+                    property int spare: 0
+                    readonly property int needed: panel.shownGroups.length
+                    onNeededChanged: if (needed > spare) spare = Math.min(32, needed)
+                    model: Math.max(needed, spare)
                     delegate: Column {
                         id: group
                         required property int index
-                        readonly property var modelData: panel.shownGroups[index] || ({ type: "", params: [] })
+                        visible: index < groupRepeater.needed
+                        // Taken only when it's another object (shareGroups
+                        // keeps unchanged ones).
+                        readonly property var source: panel.shownGroups[index] || panel.noGroup
+                        property var modelData: panel.noGroup
+                        onSourceChanged: if (source !== modelData) modelData = source
+                        Component.onCompleted: modelData = source
                         width: column.width
                         spacing: 2
                         // Applied effects' cards start folded: a clip with several
@@ -620,30 +701,36 @@ Item {
                                 onClicked: timeline.resetSharedProperties(panel.ids, group.modelData.type)
                             }
                         }
-                        // Transform's Fill and Fit.
-                        Row {
-                            visible: group.open && group.modelData.type === "motion"
-                            spacing: 6
-                            leftPadding: 4
-                            IconButton {
-                                objectName: "propertiesFill"
-                                icon: "fillFrame"; text: qsTr("Fill"); chip: true
-                                tip: qsTr("Scale to fill the frame, edges cropped")
-                                onClicked: timeline.fitToFrame(panel.videoIds(), true)
-                            }
-                            IconButton {
-                                objectName: "propertiesFit"
-                                icon: "fitFrame"; text: qsTr("Fit"); chip: true
-                                tip: qsTr("Scale so the whole picture shows")
-                                onClicked: timeline.fitToFrame(panel.videoIds(), false)
-                            }
+                        // Transform's Fill and Fit, made for Transform alone.
+                        Loader {
+                            active: group.modelData.type === "motion"
+                            visible: active && group.open
+                            sourceComponent: Row {
+                                spacing: 6
+                                leftPadding: 4
+                                IconButton {
+                                    objectName: "propertiesFill"
+                                    icon: "fillFrame"; text: qsTr("Fill"); chip: true
+                                    tip: qsTr("Scale to fill the frame, edges cropped")
+                                    onClicked: timeline.fitToFrame(panel.videoIds(), true)
+                                }
+                                IconButton {
+                                    objectName: "propertiesFit"
+                                    icon: "fitFrame"; text: qsTr("Fit"); chip: true
+                                    tip: qsTr("Scale so the whole picture shows")
+                                    onClicked: timeline.fitToFrame(panel.videoIds(), false)
+                                }
+                                }
                         }
                         Repeater {
                             model: group.open ? (group.modelData.params || []).length : 0
                             delegate: RowLayout {
                                 id: prop
                                 required property int index
-                                readonly property var modelData: (group.modelData.params || [])[index] || ({ key: "", label: "", value: 0, min: 0, max: 1, step: 1 })
+                                readonly property var source: (group.modelData.params || [])[index] || panel.noParam
+                                property var modelData: panel.noParam
+                                onSourceChanged: if (source !== modelData) modelData = source
+                                Component.onCompleted: modelData = source
                                 width: group.width
                                 height: 24
                                 spacing: 8
@@ -737,11 +824,14 @@ Item {
                                 }
                             }
                         }
-                        PButton {
-                            visible: group.open && group.modelData.type === "colorMode"
-                            text: qsTr("Color Controls")
-                            iconName: "colorControls"
-                            onClicked: Ui.showPanel("lumetri")
+                        Loader {
+                            active: group.modelData.type === "colorMode"
+                            visible: active && group.open
+                            sourceComponent: PButton {
+                                text: qsTr("Color Controls")
+                                iconName: "colorControls"
+                                onClicked: Ui.showPanel("lumetri")
+                            }
                         }
                     }
                 }
@@ -749,12 +839,21 @@ Item {
                 // ---- Masks: a card per mask (Premiere 26), on any effect or
                 // unassigned. Keyed by count: a drag on Feather updates the
                 // card in place rather than rebuilding it under the pointer.
+                // Parked past the shown count as the sections are (up to 8).
                 Repeater {
-                    model: panel.mode === "clip" && panel.shownTab === "video" ? panel.masks.length : 0
+                    id: maskRepeater
+                    property int spare: 0
+                    readonly property int needed: panel.mode === "clip" && panel.shownTab === "video" ? panel.masks.length : 0
+                    onNeededChanged: if (needed > spare) spare = Math.min(8, needed)
+                    model: Math.max(needed, spare)
                     delegate: Column {
                         id: maskCard
                         required property int index
-                        readonly property var m: panel.masks[index] || ({ effect: -1, slot: 1, name: "", effectName: "" })
+                        visible: index < maskRepeater.needed
+                        readonly property var source: index < maskRepeater.needed ? panel.masks[index] || panel.noMask : panel.noMask
+                        property var m: panel.noMask
+                        onSourceChanged: if (source !== m) m = source
+                        Component.onCompleted: m = source
                         readonly property string key: "mask:" + m.effect + ":" + m.slot
                         readonly property bool open: panel.collapsed[key] !== true
                         readonly property int clipId: panel.maskClip
@@ -922,9 +1021,10 @@ Item {
                         spacing: 4
                         visible: cards.opacityMasks.length > 0
                         SectionTitle { text: qsTr("Masks") }
+                        // Keyed by count, as an effect card's masks.
                         Repeater {
-                            model: cards.opacityMasks
-                            MaskCard { required property var modelData; clipId: panel.clipData.clipId; fx: cards.opacityFx; effectIndex: -1; slot: modelData }
+                            model: cards.opacityMasks.length
+                            MaskCard { required property int index; clipId: panel.clipData.clipId; fx: cards.opacityFx; effectIndex: -1; slot: cards.opacityMasks[index] || 1 }
                         }
                     }
                     Flow {
@@ -1151,12 +1251,23 @@ Item {
             id: cardRepeater
             // Keyed by count, as the shared-property groups: a scrub on a card
             // replaces the list every step, which rebuilt every card (and
-            // dropped the HotNumber being dragged after one step).
-            model: section.list.length
+            // dropped the HotNumber being dragged after one step). Cards
+            // past the count are parked hidden with their rows (up to 32),
+            // not destroyed: going between a plain clip and one with 17
+            // effects made every card and row again (165 ms).
+            property int spare: 0
+            readonly property int needed: section.list.length
+            onNeededChanged: if (needed > spare) spare = Math.min(32, needed)
+            model: Math.max(needed, spare)
             EffectCard {
                 required property int index
+                parked: index >= cardRepeater.needed
                 clipId: section.clipId
-                fx: section.list[index] || ({})
+                // Taken only when it's another object (Ui.shareClip keeps
+                // an unchanged effect's); a parked card keeps its last.
+                readonly property var source: section.list[index]
+                onSourceChanged: if (source && source !== fx) fx = source
+                Component.onCompleted: if (source) fx = source
                 position: index
                 owner: section
             }
@@ -1164,7 +1275,7 @@ Item {
         // The slot a card dragged to `y` (in this column) lands in.
         function slotAt(y) {
             let slot = 0
-            for (let i = 0; i < cardRepeater.count; ++i) {
+            for (let i = 0; i < cardRepeater.needed; ++i) {
                 const card = cardRepeater.itemAt(i)
                 if (card && y > card.y + card.height / 2)
                     slot = i + 1
@@ -1183,13 +1294,17 @@ Item {
         property var fx: ({})
         property int position
         property var owner
-        objectName: "propertiesCard_" + fx.type
+        // Parked past its section's count: hidden, nameless (so a search
+        // by name finds only shown cards) and reading nothing.
+        property bool parked: false
+        visible: !parked
+        objectName: parked ? "" : "propertiesCard_" + fx.type
         readonly property string key: clipId + ":" + fx.index + ":card"
         readonly property bool open: panel.collapsed[key] !== true
         readonly property bool missing: fx.missing === true
         // Mask rows go on their own cards; an effect's own mask-like
         // settings (Radial Blur's Mask Shape...) stay with it.
-        readonly property var maskSlots: open && !missing ? timeline.masksOf(clipId, fx.index) : []
+        readonly property var maskSlots: open && !missing && !parked ? timeline.masksOf(clipId, fx.index) : []
         readonly property var rows: open ? (fx.params || []).filter(p => !/^mask\d*(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert)$/.test(p.key)) : []
         width: parent ? parent.width : 0
         height: body.height
@@ -1278,7 +1393,7 @@ Item {
                     anchors.rightMargin: 2
                     anchors.verticalCenter: parent.verticalCenter
                     IconButton {
-                        objectName: "propertiesEffectOn_" + card.fx.type
+                        objectName: card.parked ? "" : "propertiesEffectOn_" + card.fx.type
                         visible: !card.missing
                         icon: card.fx.enabled ? "power" : "eyeOff"; iconSize: 13
                         tip: card.fx.enabled ? qsTr("Turn off") : qsTr("Turn on")
@@ -1286,13 +1401,13 @@ Item {
                         onClicked: timeline.setEffectEnabled(card.clipId, card.fx.index, !card.fx.enabled)
                     }
                     IconButton {
-                        objectName: "propertiesEffectReset_" + card.fx.type
+                        objectName: card.parked ? "" : "propertiesEffectReset_" + card.fx.type
                         visible: !card.missing
                         icon: "resetArrow"; iconSize: 13; tip: qsTr("Reset")
                         onClicked: timeline.resetEffect(card.clipId, card.fx.index)
                     }
                     IconButton {
-                        objectName: "propertiesEffectRemove_" + card.fx.type
+                        objectName: card.parked ? "" : "propertiesEffectRemove_" + card.fx.type
                         icon: "trash"; iconSize: 13; tip: qsTr("Remove")
                         onClicked: timeline.removeEffect(card.clipId, card.fx.index)
                     }
@@ -1310,11 +1425,13 @@ Item {
             }
             Repeater {
                 model: card.rows.length
-                CardValue { required property int index; clipId: card.clipId; effectIndex: card.fx.index; param: card.rows[index] || ({}); width: card.width }
+                CardValue { required property int index; parked: card.parked; clipId: card.clipId; effectIndex: card.fx.index; source: card.rows[index] || panel.noParam; width: card.width }
             }
+            // Keyed by count: the list is new on every change of the effect
+            // (each step of a drag), which made its mask cards again.
             Repeater {
-                model: card.maskSlots
-                MaskCard { required property var modelData; clipId: card.clipId; fx: card.fx; effectIndex: card.fx.index; slot: modelData; x: 8; width: card.width - 16 }
+                model: card.maskSlots.length
+                MaskCard { required property int index; parked: card.parked; clipId: card.clipId; fx: card.fx; effectIndex: card.fx.index; slot: card.maskSlots[index] || 1; x: 8; width: card.width - 16 }
             }
             Text {
                 visible: card.open && !card.missing && ((card.fx.strings || []).some(s => s.kind !== "hidden") || card.rows.length === 0)
@@ -1331,10 +1448,16 @@ Item {
     }
     // One value on a card: a number, a menu or a switch, at the playhead.
     component CardValue: RowLayout {
-        id: value
+        id: row
         property int clipId
         property int effectIndex
-        property var param: ({})
+        property bool parked: false
+        // What the card hands it; taken as `param` only when it's another
+        // object, so a step on one value rebinds that row alone.
+        property var source: panel.noParam
+        property var param: panel.noParam
+        onSourceChanged: if (source !== param) param = source
+        Component.onCompleted: param = source
         height: 24
         spacing: 8
         readonly property bool isChoice: (param.choices || []).length > 0
@@ -1342,38 +1465,46 @@ Item {
         function commit(v) { timeline.setParam(clipId, effectIndex, param.key, v, program.position) }
         Text {
             Layout.leftMargin: 10
-            Layout.preferredWidth: Math.min(130, value.width * 0.45)
-            text: (value.param.label || "") + (value.param.animated ? " ◆" : "")
+            Layout.preferredWidth: Math.min(130, row.width * 0.45)
+            text: (row.param.label || "") + (row.param.animated ? " ◆" : "")
             color: Style.textDim
             font.pixelSize: Style.small
             elide: Text.ElideRight
         }
-        HotNumber {
-            objectName: "cardValue_" + value.param.key
-            visible: !value.isChoice && !value.isSwitch
+        // Only the control the value needs: a number, a menu or a switch
+        // (each row made all three, two of them hidden).
+        Loader {
             Layout.fillWidth: true
-            Layout.rightMargin: 8
-            value: value.param.value || 0
-            from: value.param.min
-            to: value.param.max
-            step: value.param.step
-            decimals: value.param.decimals
-            suffix: value.param.suffix || ""
-            onEdited: (v) => value.commit(v)
+            Layout.rightMargin: row.isSwitch ? 0 : 8
+            sourceComponent: row.isChoice ? choiceControl : row.isSwitch ? switchControl : numberControl
         }
-        PComboBox {
-            visible: value.isChoice
-            Layout.fillWidth: true
-            Layout.rightMargin: 8
-            model: value.isChoice ? value.param.choices : []
-            currentIndex: Math.round(value.param.value || 0)
-            onActivated: (index) => value.commit(index)
+        Component {
+            id: numberControl
+            HotNumber {
+                objectName: row.parked ? "" : "cardValue_" + row.param.key
+                value: row.param.value || 0
+                from: row.param.min
+                to: row.param.max
+                step: row.param.step
+                decimals: row.param.decimals
+                suffix: row.param.suffix || ""
+                onEdited: (v) => row.commit(v)
+            }
         }
-        PCheckBox {
-            visible: value.isSwitch
-            Layout.fillWidth: true
-            checked: (value.param.value || 0) >= 0.5
-            onToggled: value.commit(checked ? 1 : 0)
+        Component {
+            id: choiceControl
+            PComboBox {
+                model: row.isChoice ? row.param.choices : []
+                currentIndex: Math.round(row.param.value || 0)
+                onActivated: (index) => row.commit(index)
+            }
+        }
+        Component {
+            id: switchControl
+            PCheckBox {
+                checked: (row.param.value || 0) >= 0.5
+                onToggled: row.commit(checked ? 1 : 0)
+            }
         }
     }
     // A mask as a card: its name, then Feather, Opacity, Expansion and
@@ -1384,9 +1515,10 @@ Item {
         property var fx: ({})
         property int effectIndex: -1
         property int slot: 1
+        property bool parked: false
         readonly property string prefix: slot <= 1 ? "mask" : "mask" + slot
         readonly property var rows: (fx && fx.params ? fx.params : []).filter(p => [prefix + "Feather", prefix + "Opacity", prefix + "Expansion", prefix + "Invert"].includes(p.key))
-        objectName: "propertiesMask_" + slot
+        objectName: parked ? "" : "propertiesMask_" + slot
         width: parent ? parent.width : 0
         height: maskBody.height
         radius: 4
@@ -1411,7 +1543,7 @@ Item {
                 }
                 IconButton {
                     id: maskRemove
-                    objectName: "propertiesMaskRemove_" + maskCard.slot
+                    objectName: maskCard.parked ? "" : "propertiesMaskRemove_" + maskCard.slot
                     anchors.right: parent.right
                     anchors.rightMargin: 2
                     anchors.verticalCenter: parent.verticalCenter
@@ -1423,9 +1555,10 @@ Item {
                 model: maskCard.rows
                 CardValue {
                     required property var modelData
+                    parked: maskCard.parked
                     clipId: maskCard.clipId
                     effectIndex: maskCard.effectIndex < 0 && maskCard.fx ? maskCard.fx.index : maskCard.effectIndex
-                    param: Object.assign({}, modelData, { label: modelData.label.replace(/^Mask /, "") })
+                    source: Object.assign({}, modelData, { label: modelData.label.replace(/^Mask /, "") })
                     width: maskCard.width
                 }
             }

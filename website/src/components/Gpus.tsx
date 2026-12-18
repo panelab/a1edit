@@ -18,7 +18,7 @@ const APIS: { name: string; where: string; role: Role }[] = [
 
 export function Gpus() {
   return (
-    <section id="gpus" className="section" aria-labelledby="gpu-title">
+    <section id="gpus" className="section wide" aria-labelledby="gpu-title">
       <p className="eyebrow eyebrow-green">Hardware</p>
       <h2 id="gpu-title" className="h2">
         Which GPUs are supported?

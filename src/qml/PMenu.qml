@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 import QtQuick.Window
 
 // A menu drawn as macOS draws its own: an opaque rounded sheet with a
 // hairline rim and a soft shadow, rows inset with a rounded blue highlight,
 // a check column at the left, shortcut glyphs right-aligned in grey.
-Menu {
+// On the template itself: every part the style's Menu sets is set here.
+T.Menu {
     id: menu
     // As wide as its longest row (label, shortcut, submenu arrow), within
     // reason: a one-row menu stays a small sheet, a long label doesn't run
@@ -186,7 +188,15 @@ Menu {
         boundsBehavior: Flickable.StopAtBounds
         // Arrow keys onto a row past the cut bring it into view.
         onCurrentIndexChanged: if (interactive && currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
-        WheelScroller { enabled: rows.interactive }
+        // The wheel, the scroll arrows, the search results and the sheet
+        // are made at the first opening: the window holds about 180 menus
+        // that mostly never open, and these were most of each one's start.
+        Loader {
+            active: menu.measured
+            // In an Item: the handler moves itself onto the list, which
+            // then owns it (as the Loader's own item it was deleted twice).
+            sourceComponent: Item { WheelScroller { enabled: rows.interactive } }
+        }
         header: menu.searchable ? searchHeader : null
         Component {
             id: searchHeader
@@ -266,7 +276,8 @@ Menu {
                         }
                         if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
                             menu.resultIndex = Math.max(0, Math.min(menu.results.length - 1, menu.resultIndex + (event.key === Qt.Key_Down ? 1 : -1)))
-                            resultList.positionViewAtIndex(menu.resultIndex, ListView.Contain)
+                            if (resultsLoader.item)
+                                resultsLoader.item.list.positionViewAtIndex(menu.resultIndex, ListView.Contain)
                             event.accepted = true
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             menu.runResult(menu.resultIndex)
@@ -287,78 +298,94 @@ Menu {
             }
         }
         // The matches, over the rows while something is typed.
-        Rectangle {
-            objectName: "menuResults"
+        Loader {
+            id: resultsLoader
             parent: rows
-            visible: menu.needle !== ""
-            y: menu.searchable ? menu.searchHeight : 0
+            active: menu.measured && menu.searchable
             z: 20
-            width: rows.width
-            height: Math.max(menu.results.length > 0 ? 0 : Style.menuRow, rows.height - y)
-            color: Style.menu
-            Text {
-                visible: menu.results.length === 0
-                x: Style.menuLabelInset
-                height: Style.menuRow
-                verticalAlignment: Text.AlignVCenter
-                text: qsTr("No matches")
-                color: Style.menuDisabled
-                font.pixelSize: Style.menuFont
-            }
-            ListView {
-                id: resultList
-                anchors.fill: parent
-                clip: true
-                model: menu.results.length
-                boundsBehavior: Flickable.StopAtBounds
-                delegate: Rectangle {
-                    required property int index
-                    readonly property var entry: menu.results[index] || ({ label: "", path: "" })
-                    readonly property bool lit: index === menu.resultIndex
-                    width: ListView.view.width
+            sourceComponent: resultsComponent
+        }
+        Component {
+            id: resultsComponent
+            Rectangle {
+                objectName: "menuResults"
+                readonly property alias list: resultList
+                visible: menu.needle !== ""
+                y: menu.searchable ? menu.searchHeight : 0
+                z: 20
+                width: rows.width
+                height: Math.max(menu.results.length > 0 ? 0 : Style.menuRow, rows.height - y)
+                color: Style.menu
+                Text {
+                    visible: menu.results.length === 0
+                    x: Style.menuLabelInset
                     height: Style.menuRow
-                    radius: Style.menuRowRadius
-                    color: lit ? Style.accent : "transparent"
-                    // The command, and the submenu it lives in, dim at the right
-                    // (where a shortcut sits).
-                    Text {
-                        id: pathText
-                        anchors.right: parent.right
-                        anchors.rightMargin: Style.menuTrailInset
-                        height: parent.height
-                        width: Math.min(implicitWidth, parent.width * 0.45)
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideLeft
-                        textFormat: Text.PlainText
-                        text: entry.path
-                        color: lit ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
-                        font.pixelSize: Style.menuFont
-                    }
-                    Text {
-                        x: Style.menuLabelInset
-                        width: pathText.x - x - 12
-                        height: parent.height
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                        text: entry.label
-                        color: lit ? "white" : Style.strong
-                        font.pixelSize: Style.menuFont
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onEntered: menu.resultIndex = index
-                        onClicked: menu.runResult(index)
+                    verticalAlignment: Text.AlignVCenter
+                    text: qsTr("No matches")
+                    color: Style.menuDisabled
+                    font.pixelSize: Style.menuFont
+                }
+                ListView {
+                    id: resultList
+                    anchors.fill: parent
+                    clip: true
+                    model: menu.results.length
+                    boundsBehavior: Flickable.StopAtBounds
+                    delegate: Rectangle {
+                        required property int index
+                        readonly property var entry: menu.results[index] || ({ label: "", path: "" })
+                        readonly property bool lit: index === menu.resultIndex
+                        width: ListView.view.width
+                        height: Style.menuRow
+                        radius: Style.menuRowRadius
+                        color: lit ? Style.accent : "transparent"
+                        // The command, and the submenu it lives in, dim at the right
+                        // (where a shortcut sits).
+                        Text {
+                            id: pathText
+                            anchors.right: parent.right
+                            anchors.rightMargin: Style.menuTrailInset
+                            height: parent.height
+                            width: Math.min(implicitWidth, parent.width * 0.45)
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideLeft
+                            textFormat: Text.PlainText
+                            text: entry.path
+                            color: lit ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
+                            font.pixelSize: Style.menuFont
+                        }
+                        Text {
+                            x: Style.menuLabelInset
+                            width: pathText.x - x - 12
+                            height: parent.height
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            text: entry.label
+                            color: lit ? "white" : Style.strong
+                            font.pixelSize: Style.menuFont
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onEntered: menu.resultIndex = index
+                            onClicked: menu.runResult(index)
+                        }
                     }
                 }
             }
         }
-        // Moved onto the view itself (not its scrolling content) so they
-        // stay put over the cut edges.
-        Component.onCompleted: { upArrow.parent = rows; downArrow.parent = rows }
-        MenuScrollArrow { id: upArrow; up: true; view: rows; hostWindow: menu.hostWindow }
-        MenuScrollArrow { id: downArrow; up: false; view: rows; hostWindow: menu.hostWindow }
+        // On the view itself (not its scrolling content) so they stay put
+        // over the cut edges.
+        Loader {
+            parent: rows
+            active: menu.measured
+            z: 10
+            sourceComponent: Item {
+                MenuScrollArrow { up: true; view: rows; hostWindow: menu.hostWindow }
+                MenuScrollArrow { up: false; view: rows; hostWindow: menu.hostWindow }
+            }
+        }
     }
     // While it is open the menu has the keyboard: Escape closes it rather
     // than reaching the app's Escape (deselect), arrows move in it.
@@ -385,31 +412,34 @@ Menu {
     Component.onDestruction: if (counted) Ui.openMenus = Math.max(0, Ui.openMenus - 1)
     // Opens at once, as a native menu does; only the close fades.
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Style.motion(60) } }
-    background: Item {
-        // A soft shadow, two layers wide, so a submenu reads as a layer
-        // above its parent; plain rectangles, no blur pass per opening.
-        Rectangle {
-            anchors { fill: parent; topMargin: 2; leftMargin: -4; rightMargin: -4; bottomMargin: -10 }
-            radius: Style.menuRadius + 6
-            color: Style.light ? "#0f000000" : "#26000000"
-        }
-        Rectangle {
-            anchors { fill: parent; topMargin: 1; leftMargin: -1; rightMargin: -1; bottomMargin: -4 }
-            radius: Style.menuRadius + 2
-            color: Style.light ? "#1a000000" : "#40000000"
-        }
-        // Dark outline, then the sheet with its light rim just inside.
-        Rectangle {
-            anchors { fill: parent; margins: -1 }
-            radius: Style.menuRadius + 1
-            color: Style.menuOutline
-        }
-        Rectangle {
-            anchors.fill: parent
-            color: Style.menu
-            border.color: Style.menuRim
-            border.width: 1
-            radius: Style.menuRadius
+    background: Loader {
+        active: menu.measured
+        sourceComponent: Item {
+            // A soft shadow, two layers wide, so a submenu reads as a layer
+            // above its parent; plain rectangles, no blur pass per opening.
+            Rectangle {
+                anchors { fill: parent; topMargin: 2; leftMargin: -4; rightMargin: -4; bottomMargin: -10 }
+                radius: Style.menuRadius + 6
+                color: Style.light ? "#0f000000" : "#26000000"
+            }
+            Rectangle {
+                anchors { fill: parent; topMargin: 1; leftMargin: -1; rightMargin: -1; bottomMargin: -4 }
+                radius: Style.menuRadius + 2
+                color: Style.light ? "#1a000000" : "#40000000"
+            }
+            // Dark outline, then the sheet with its light rim just inside.
+            Rectangle {
+                anchors { fill: parent; margins: -1 }
+                radius: Style.menuRadius + 1
+                color: Style.menuOutline
+            }
+            Rectangle {
+                anchors.fill: parent
+                color: Style.menu
+                border.color: Style.menuRim
+                border.width: 1
+                radius: Style.menuRadius
+            }
         }
     }
 }
