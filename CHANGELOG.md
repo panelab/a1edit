@@ -6,6 +6,78 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.3-beta] - 2026-12-18
+
+Several projects open at once, productions, mask path keyframes, color
+management and a long list of speed work on big timelines and heavy clips.
+
+### Added
+
+- Projects open in tabs. Drag items onto another project's tab to copy them,
+  and Reveal in Project finds a source in another open or production project.
+- Productions: folders in the Project panel are folders on disk, projects
+  share Color and Scratch Disks settings, and scratch disks can follow the
+  Production folder.
+- Masks: Mask Path keyframes with a stopwatch, navigator and lane; Perspective
+  (4-Corner) mask tracking; masks can be edited with the graphics Pen.
+- Color management and 16-bit exports, output gamut compression, and
+  8-channel audio.
+- Timeline: Close All Gaps and Close Gaps on Track, select all on a track or
+  of a kind, Selection Follows Playhead picks gaps, the playhead can go past
+  the sequence end, rectified and High-Contrast audio waveforms.
+- Source Monitor: Insert and Overwrite video only or audio only.
+- Export: the render bar shows which ranges will smart render, and why the
+  rest re-encode.
+- Audio: a Request Layout dialog, custom channel labels and layout presets,
+  custom source channel maps in Modify Clip, and devices that switch live.
+- Audio Plug-in Manager finds VST3 effects, each probed in its own process.
+- Paste images and files from the clipboard, Copy Frame, Insert Emoji, a
+  background box behind titles, "No Color" fills and strokes and an HSV
+  picker.
+- Project panel: sort by Date Imported, Date Modified and Type, and
+  Ctrl+scroll or pinch to zoom thumbnails. Media Browser: Downloads first,
+  favourite folders and newest-first sorting.
+- Docks collapse to a slim rail when squeezed narrow.
+- A new silver Shutter app icon.
+
+### Changed
+
+- Commands act on the focused, visible panel, panels take the keyboard when
+  activated, and hovering a monitor points the transport keys at it.
+- Gaussian Blur is 2.5-3.6x faster in software and software motion blur 4x
+  faster, with the same picture.
+
+### Performance
+
+- Startup: the first frame comes about 0.4 s sooner; the Effects catalog and
+  menu parts are made when first needed.
+- Effect Controls on a clip with many effects: selecting it 35 to 3 ms,
+  removing an effect from the middle 13 to 6 ms, a slider drag step and a
+  playhead step over keyframes about twice as fast, and blocks below the
+  first screen made a few rows at a time.
+- The Properties panel reuses its cards: selecting a heavy clip 44 to 9 ms.
+- An open History panel no longer costs about 100 ms per edit.
+- Timeline: switching sequences and Add Track about 5x faster, zooming
+  without stalls, only clips in view get items.
+- Splitter drags and window resizes do less layout per frame.
+
+### Fixed
+
+- Quitting no longer hangs or crashes on macOS.
+- Linux: Wayland no longer flags A1Edit as unresponsive at startup,
+  dropdowns open inside the window, and right-click menus stay open.
+- Timeline: edits made while playing aren't dropped mid-drag, Ripple Delete
+  on a gap closes it, and zoomed-out clips leave no stale marks.
+- Program Monitor: Fit keeps fitting after a resize, and masks and Pen
+  points stay on the picture when zooming.
+- Text fields keep Ctrl+A, copy, paste and Delete, and dragging selects text.
+- Projects stay writable after clearing Project Read-Only.
+- A missing sprite, image or impulse file is named in Effect Controls and
+  stops an export.
+- SRT streaming works with FFmpeg 8, short AV1 one-pass VBR exports keep
+  their bitrate, and Wiggle Paths moves in Program and in exports.
+- Motion tracking lands on its sequence and works under parented layers.
+
 ## [0.0.2-beta] - 2026-12-13
 
 A fix for macOS and easier ways to install.
@@ -104,6 +176,7 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...HEAD
+[0.0.3-beta]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...v0.0.3-beta
 [0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta
 [0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta
