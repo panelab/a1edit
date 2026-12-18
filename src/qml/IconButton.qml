@@ -48,7 +48,7 @@ Item {
     Keys.onShortcutOverride: (event) => event.accepted = enabled && Ui.isActivationKey(event, false)
 
     // A labelled button: 10 px each side, the glyph 5 px from its label.
-    implicitWidth: text ? label.implicitWidth + (icon ? iconSize + 5 : 0) + 20 : (chip ? 28 : 26)
+    implicitWidth: text ? labelWidth + (icon ? iconSize + 5 : 0) + 20 : (chip ? 28 : 26)
     implicitHeight: chip ? 28 : 24
     opacity: enabled ? 1 : 0.35
 
@@ -58,38 +58,54 @@ Item {
                                : checked ? Style.accent
                                : mouse.containsMouse ? Style.strong : tint
 
-    Rectangle {
+    // The face (hover, press, checked, the border of a push button, the
+    // focus ring) is made the first time it has something to show, and
+    // kept: a flat icon button at rest is its glyph alone. Every button
+    // made its face, a colour animation and a focus ring up front, about
+    // half the objects of a heavy Effect Controls selection.
+    readonly property bool faceShown: !flat || chip || selected || (segment && checked) || mouse.containsMouse || mouse.pressed || activeFocus
+    property bool faceMade: false
+    onFaceShownChanged: if (faceShown) faceMade = true
+    Component.onCompleted: if (faceShown) faceMade = true
+    Loader {
         anchors.fill: parent
-        radius: button.chip || button.selected ? 6 : button.segment ? 4 : Math.max(3, Style.radius)
-        color: button.selected ? (mouse.pressed ? Qt.darker(Style.accent, 1.15) : mouse.containsMouse ? Qt.lighter(Style.accent, 1.12) : Style.accent)
-               : button.segment && button.checked ? (mouse.pressed ? Style.gray(0.26) : mouse.containsMouse ? Style.gray(0.36) : Style.gray(0.32))
-               : button.chip
-               ? (button.checked ? (mouse.pressed ? Style.gray(0.30) : mouse.containsMouse ? Style.gray(0.40) : Style.gray(0.35))
-                                 : (mouse.pressed ? Style.pressed : mouse.containsMouse ? Style.hover : "transparent"))
-               : mouse.pressed ? Style.pressed
-               : mouse.containsMouse ? Style.hover
-               : button.flat ? "transparent" : Style.raised
-        border.width: button.flat || button.chip ? 0 : 1
-        border.color: Style.fieldBorder
-        Behavior on color { ColorAnimation { duration: Style.motion(80) } }
-    }
-    // On whole pixels, so glyphs stay crisp and line up from button to button.
-    Row {
-        x: Math.round((button.width - width) / 2)
-        y: Math.round((button.height - height) / 2)
-        spacing: 5
-        Icon {
-            hostWindow: button.hostWindow
-            visible: button.icon !== ""
-            anchors.verticalCenter: parent.verticalCenter
-            name: button.icon
-            size: button.iconSize
-            color: button.ink
+        active: button.faceMade
+        sourceComponent: Rectangle {
+            radius: button.chip || button.selected ? 6 : button.segment ? 4 : Math.max(3, Style.radius)
+            color: button.selected ? (mouse.pressed ? Qt.darker(Style.accent, 1.15) : mouse.containsMouse ? Qt.lighter(Style.accent, 1.12) : Style.accent)
+                   : button.segment && button.checked ? (mouse.pressed ? Style.gray(0.26) : mouse.containsMouse ? Style.gray(0.36) : Style.gray(0.32))
+                   : button.chip
+                   ? (button.checked ? (mouse.pressed ? Style.gray(0.30) : mouse.containsMouse ? Style.gray(0.40) : Style.gray(0.35))
+                                     : (mouse.pressed ? Style.pressed : mouse.containsMouse ? Style.hover : "transparent"))
+                   : mouse.pressed ? Style.pressed
+                   : mouse.containsMouse ? Style.hover
+                   : button.flat ? "transparent" : Style.raised
+            // The focus ring, else a push button's outline.
+            border.width: button.activeFocus || !(button.flat || button.chip) ? 1 : 0
+            border.color: button.activeFocus ? Style.accent : Style.fieldBorder
+            Behavior on color { ColorAnimation { duration: Style.motion(80) } }
         }
-        Text {
-            id: label
-            visible: button.text !== ""
-            anchors.verticalCenter: parent.verticalCenter
+    }
+    // On whole pixels, so glyphs stay crisp and line up from button to
+    // button: the glyph, then the label (made only for a labelled button).
+    readonly property real contentWidth: (icon !== "" ? glyph.width : 0) + (text !== "" ? labelWidth + (icon !== "" ? 5 : 0) : 0)
+    readonly property real labelWidth: labelLoader.item ? labelLoader.item.implicitWidth : 0
+    Icon {
+        id: glyph
+        hostWindow: button.hostWindow
+        visible: button.icon !== ""
+        x: Math.round((button.width - button.contentWidth) / 2)
+        y: Math.round((button.height - height) / 2)
+        name: button.icon
+        size: button.iconSize
+        color: button.ink
+    }
+    Loader {
+        id: labelLoader
+        active: button.text !== ""
+        x: Math.round((button.width - button.contentWidth) / 2) + (button.icon !== "" ? glyph.width + 5 : 0)
+        y: Math.round((button.height - height) / 2)
+        sourceComponent: Text {
             text: button.text
             color: button.ink
             font.family: Style.font
@@ -129,13 +145,5 @@ Item {
             visible: mouse.containsMouse && !mouse.pressed && (typeof prefs === "undefined" || prefs.generalTooltips)
             text: button.tip + (button.shortcut !== "" && typeof prefs !== "undefined" && prefs.generalRichTooltips ? " (" + button.shortcut + ")" : "")
         }
-    }
-    Rectangle {
-        anchors.fill: parent
-        visible: button.activeFocus
-        color: "transparent"
-        border.color: Style.accent
-        border.width: 1
-        radius: button.chip || button.selected ? 6 : Math.max(3, Style.radius)
     }
 }
