@@ -1,0 +1,14 @@
+[
+ {"wait": 1500},
+ {"eval": "const T = Ui.transitionClipboard = {}; T.audio = timeline.tracks.find(t => !t.video).index; T.offsets = timelinePanel.rowOffsets; T.y = timelinePanel.rowY(1); timeline.setTrackFlag(T.audio, 'volume', -6); true"},
+ {"wait": 100},
+ {"check": "timeline.tracks.find(t => t.index === Ui.transitionClipboard.audio).volume === -6", "note": "the fader step landed"},
+ {"check": "timelinePanel.rowOffsets === Ui.transitionClipboard.offsets", "note": "a fader step leaves the rows' places alone (every clip re-placed itself on each step)"},
+ {"eval": "const T = Ui.transitionClipboard; timeline.setTrackFlag(T.audio, 'muted', true); true"},
+ {"wait": 100},
+ {"check": "timelinePanel.rowOffsets === Ui.transitionClipboard.offsets", "note": "and so does a mute"},
+ {"eval": "const T = Ui.transitionClipboard; T.h = timelinePanel.heightOf(1); timeline.setTrackHeight(timeline.tracks[1].index, T.h + 30); true"},
+ {"wait": 150},
+ {"check": "timelinePanel.heightOf(1) === Ui.transitionClipboard.h + 30 && timelinePanel.rowOffsets !== Ui.transitionClipboard.offsets", "note": "a new height still moves the rows"},
+ {"quit": 0}
+]
