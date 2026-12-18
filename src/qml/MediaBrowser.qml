@@ -9,7 +9,10 @@ import Qt.labs.folderlistmodel
 // with a double-click, the Import button or a drag into the Project panel.
 Item {
     id: browser
-    property url folder: StandardPaths.writableLocation(StandardPaths.MoviesLocation)
+    // Movies, or home where there's no Movies folder (a missing folder
+    // showed the app's working directory instead).
+    property url folder: prefs.fileExists(Ui.localPath(StandardPaths.writableLocation(StandardPaths.MoviesLocation)))
+                         ? StandardPaths.writableLocation(StandardPaths.MoviesLocation) : StandardPaths.writableLocation(StandardPaths.HomeLocation)
     property var picked: []
     readonly property string folderPath: Ui.localPath(folder)
     // #73: Quick Places with Downloads first, plus user-pinned favourites & newest-first sort toggle.
@@ -60,7 +63,7 @@ Item {
     // plain pick), as the Project panel does.
     property int anchor: -1
     function pickRange(index) {
-        if (index < 0 || index >= files.count)
+        if (!files || index < 0 || index >= files.count)
             return
         if (anchor < 0)
             anchor = cursor >= 0 ? cursor : index
@@ -72,7 +75,7 @@ Item {
         list.positionViewAtIndex(index, ListView.Contain)
     }
     function pick(index) {
-        if (index < 0 || index >= files.count)
+        if (!files || index < 0 || index >= files.count)
             return
         cursor = index
         anchor = index
@@ -103,6 +106,8 @@ Item {
             const step = name === "down" ? 1 : -1
             if (focusList === "directory")
                 folder = places[Math.max(0, Math.min(places.length - 1, placeIndex < 0 ? 0 : placeIndex + step))].url
+            else if (!files)
+                break
             else if (keymap.keyboardModifiers() & Qt.ShiftModifier)
                 pickRange(Math.max(0, Math.min(files.count - 1, cursor < 0 ? 0 : cursor + step)))
             else
@@ -110,7 +115,7 @@ Item {
             break
         }
         case "open":
-            if (focusList === "media" && cursor >= 0) {
+            if (focusList === "media" && cursor >= 0 && files) {
                 const path = pathOf(files.get(cursor, "fileUrl"))
                 if (files.get(cursor, "fileIsDir"))
                     folder = files.get(cursor, "fileUrl")
@@ -134,21 +139,31 @@ Item {
     Keys.onShortcutOverride: (event) => keys.override(event)
     Keys.onPressed: (event) => keys.press(event)
 
-    FolderListModel {
-        id: files
-        folder: browser.folder
-        showDirsFirst: true
-        showDotAndDotDot: false
-        showHidden: false
-        sortField: browser.sortNewestFirst ? FolderListModel.Time : FolderListModel.Name
-        sortReversed: false
-        nameFilters: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts", "*.mpg", "*.wmv",
-                      "*.wav", "*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff",
-                      "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.a1edit",
-                      "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dng", "*.cine", "*.dv", "*.m2t", "*.vob", "*.wma", "*.caf", "*.bwf",
-                      "*.MP4", "*.MOV", "*.MKV", "*.WAV", "*.MP3", "*.PNG", "*.JPG", "*.JPEG"]
-        caseSensitive: false
+    // The folder's files, made only while the browser shows and its folder
+    // exists. A FolderListModel watches its folder, so the Import page,
+    // hidden but kept, redrew whenever a file came or went there (a project
+    // saved next to others: a frame each, no one looking). And given a
+    // missing folder it lists and watches the app's working directory,
+    // where "Folder not found." belongs.
+    Loader {
+        id: filesLoader
+        active: browser.visible && browser.folderPath !== "" && prefs.fileExists(browser.folderPath)
+        sourceComponent: FolderListModel {
+            folder: browser.folder
+            showDirsFirst: true
+            showDotAndDotDot: false
+            showHidden: false
+            sortField: browser.sortNewestFirst ? FolderListModel.Time : FolderListModel.Name
+            sortReversed: false
+            nameFilters: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts", "*.mpg", "*.wmv",
+                          "*.wav", "*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff",
+                          "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.a1edit",
+                          "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dng", "*.cine", "*.dv", "*.m2t", "*.vob", "*.wma", "*.caf", "*.bwf",
+                          "*.MP4", "*.MOV", "*.MKV", "*.WAV", "*.MP3", "*.PNG", "*.JPG", "*.JPEG"]
+            caseSensitive: false
+        }
     }
+    readonly property var files: filesLoader.item
 
     RowLayout {
         anchors.fill: parent
