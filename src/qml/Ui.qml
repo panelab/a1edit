@@ -578,6 +578,21 @@ QtObject {
             set[k.clipId + ":" + k.index + ":" + k.key + ":" + Math.round(k.frame)] = true
         return set
     }
+    // The properties ("clip:index:key") and effects ("clip:index") with a
+    // picked key, as one text each: a row or block whose answer stays the
+    // same doesn't notify, so its key dots don't ask again on every change
+    // of the selection (every dot of a heavy clip re-ran per key move).
+    readonly property var selectedKeyOwners: {
+        const set = {}
+        for (const k of selectedKeys) {
+            set[k.clipId + ":" + k.index + ":" + k.key] = true
+            set[k.clipId + ":" + k.index] = true
+        }
+        return set
+    }
+    function hasSelectedKeys(clipId, index, key) {
+        return selectedKeyOwners[key === undefined ? clipId + ":" + index : clipId + ":" + index + ":" + key] === true
+    }
     property var keyClipboard: []
     // Whether the key clipboard came from the Timeline's bands (Paste there).
     property bool keyClipboardBand: false
