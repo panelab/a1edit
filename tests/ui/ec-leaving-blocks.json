@@ -1,0 +1,20 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.topVideoClipAt(10); const b = timeline.topVideoClipAt(timeline.duration - 10); for (const t of ['lumetri', 'blur', 'twirl', 'vignette', 'glow']) timeline.addEffect([a], t); Ui.showPanel('effectControls'); timeline.selectIds([a]); const T = Ui.transitionClipboard = { a: a, b: b, all: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 90) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out } }; T.slots = () => T.all(effectControlsPanel, o => o.leaving !== undefined && o.rowCap !== undefined && o.made !== undefined); T.shown = () => T.slots().filter(s => !s.leaving).map(s => s.effect.type).join(','); true"},
+ {"wait": 1500},
+ {"eval": "const T = Ui.transitionClipboard; effectControlsPanel.makeAll(); T.before = T.shown(); T.count = T.slots().length; timeline.selectIds([T.b]); const left = T.slots().filter(s => s.leaving); T.leftOk = left.length === 5 && left.every(s => s.height === 0 && s.clip) && T.shown().indexOf('lumetri') < 0; T.back = Qt.createQmlObject('import QtQuick; Timer { interval: 8; repeat: true; running: true }', win); T.back.triggered.connect(() => { if (T.shownBack !== undefined || !T.slots().some(s => s.leaving && s.rowCap < effectControlsPanel.allRows)) return; T.back.stop(); T.trimmedBack = true; timeline.selectIds([T.a]); T.shownBack = T.shown(); T.countBack = T.slots().filter(s => !s.leaving).length; T.backOk = T.slots().some(s => s.leaving) }); JSON.stringify([T.before, T.count, T.leftOk])"},
+ {"check": "Ui.transitionClipboard.leftOk", "note": "another clip: the five added effects' blocks leave at once, taking no space and clipped away"},
+ {"wait": 1200},
+ {"check": "(() => { const T = Ui.transitionClipboard; return T.trimmedBack === true && T.shownBack === T.before && T.countBack === T.count && T.backOk })()", "note": "clicked back while they were being taken down, its blocks are made anew in front of them"},
+ {"check": "(() => { const T = Ui.transitionClipboard; return T.shown() === T.before && T.slots().length === T.count && T.slots().every(s => !s.leaving && s.height > 0) })()", "note": "and the leaving ones are then taken down"},
+ {"wait": 1500},
+ {"check": "(() => { const T = Ui.transitionClipboard; const s = T.slots().find(o => o.effect.type === 'lumetri'); return s.item && s.rowCap === effectControlsPanel.allRows && s.item.rowsMade === s.item.rowsWanted })()", "note": "with all their rows"},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.b]); true"},
+ {"wait": 2500},
+ {"check": "(() => { const T = Ui.transitionClipboard; return T.slots().length === T.count - 5 && T.slots().every(s => !s.leaving) })()", "note": "left alone, the leaving blocks are taken down"},
+ {"check": "Ui.transitionClipboard.shown().indexOf('lumetri') < 0 && effectControlsPanel.videoId === Ui.transitionClipboard.b", "note": "and the other clip's effects show"},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+ {"wait": 1500},
+ {"check": "(() => { const T = Ui.transitionClipboard; return T.shown() === T.before && T.slots().length === T.count })()", "note": "selected again after that, its blocks are made anew"},
+ {"quit": 0}
+]
