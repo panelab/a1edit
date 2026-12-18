@@ -37,7 +37,6 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="Linux"
       title="A professional video editor for Linux"
       lede="A1Edit is a free, open-source non-linear editor that treats Linux as a first-class platform: native builds for x86_64 and ARM64, GPU rendering through Vulkan, and hardware decoding through VA-API and NVDEC."
       shot={{

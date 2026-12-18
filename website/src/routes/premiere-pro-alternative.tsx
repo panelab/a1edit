@@ -37,7 +37,6 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="For Premiere Pro editors"
       title="A free alternative to Premiere Pro"
       lede="If you know Premiere Pro, you already know A1Edit. It has the same panels, tools, menus and keyboard shortcuts, it runs on Linux as well as Windows and macOS, and it costs nothing."
       shot={{

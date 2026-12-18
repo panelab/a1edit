@@ -8,7 +8,9 @@ import { Nav } from "~/components/Nav";
 import { Hero, type PrimaryDownload } from "~/components/Hero";
 import { COMMANDS } from "~/lib/install";
 import { Roadmap } from "~/components/Roadmap";
-import { Features } from "~/components/Features";
+import { Announce } from "~/components/Announce";
+import { Story } from "~/components/Story";
+import { Chapters } from "~/components/Chapters";
 import { Gpus } from "~/components/Gpus";
 import { Pricing } from "~/components/Pricing";
 import { Faq } from "~/components/Faq";
@@ -57,10 +59,12 @@ function Home() {
       <a className="skip" href="#main">
         Skip to content
       </a>
+      <Announce tag={primary.tag} />
       <Nav />
       <main id="main">
         <Hero primary={primary} />
-        <Features />
+        <Story />
+        <Chapters />
         <Gpus />
         <Roadmap />
         <Download release={release} detected={detected} />

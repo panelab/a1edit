@@ -1,0 +1,12 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.topVideoClipAt(10); for (const t of ['blur', 'twirl', 'vignette', 'lumetri']) timeline.addEffect([a], t); Ui.showPanel('effectControls'); const T = Ui.transitionClipboard = { a: a, all: (root, pred) => { const out = []; (function f(o, d) { if (!o || d > 90) return; if (pred(o)) out.push(o); for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return out } }; T.slot = () => T.all(effectControlsPanel, o => o.rowCap !== undefined && o.made !== undefined && o.effect && o.effect.type === 'lumetri')[0]; T.shown = () => { const s = T.slot(); return s && s.item ? T.all(s.item, o => typeof o.assignRow === 'function' && !o.parked).length : -1 }; true"},
+ {"wait": 400},
+ {"eval": "const T = Ui.transitionClipboard; timeline.selectIds([T.a]); const s = T.slot(); T.deferred = !!s && (!s.made || s.item.rowsWanted > s.rowCap); T.firstShown = T.shown(); JSON.stringify([T.deferred, T.firstShown])"},
+ {"check": "Ui.transitionClipboard.deferred", "note": "below the first screen, the big color block's rows aren't all made in the select"},
+ {"wait": 2000},
+ {"check": "(() => { const T = Ui.transitionClipboard; const s = T.slot(); return s.made && s.rowCap === effectControlsPanel.allRows && s.item.rows.length > 20 && T.shown() === s.item.rows.length })()", "note": "a few steps later every row of that block is made"},
+ {"check": "(() => { const T = Ui.transitionClipboard; const s = T.slot(); const last = s.item.rows[s.item.rows.length - 1]; return T.all(s.item, o => typeof o.assignRow === 'function' && !o.parked && o.rowData === last).length === 1 })()", "note": "its last row shows the last entry"},
+ {"check": "(() => { const s = Ui.transitionClipboard.slot(); return Ui.transitionClipboard.all(s.item, o => o.width === 1 && o.height > 0 && o.visible && o.children.length === 0 && o.rowsWanted === undefined && o.parent && o.parent.children.some(c => c.rowCap === undefined && c.count !== undefined && c.delegate !== undefined)).length === 0 })()", "note": "no space is still held for unmade rows"},
+ {"quit": 0}
+]

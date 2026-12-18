@@ -46,7 +46,7 @@ const STAGES: Stage[] = [
 
 export function Roadmap() {
   return (
-    <section id="roadmap" className="section" aria-labelledby="road-title">
+    <section id="roadmap" className="section wide" aria-labelledby="road-title">
               <p className="eyebrow eyebrow-blue">Roadmap</p>
         <h2 id="road-title" className="h2">
           What comes next?
