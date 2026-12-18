@@ -1,0 +1,23 @@
+[
+ {"wait": 1500},
+ {"eval": "const a = timeline.topVideoClipAt(10); const b = timeline.topVideoClipAt(timeline.duration - 10); program.seek(0); timeline.addEffect([a], 'blur'); const bi = timeline.clip(a).effects.find(e => e.type === 'blur').index; timeline.setParam(a, bi, 'blurriness', 20, 0); Ui.showPanel('effectControls'); timeline.selectIds([a]); const T = Ui.transitionClipboard = { a: a, b: b, bi: bi, find: (root, pred) => { let hit = null; (function f(o, d) { if (!o || hit || d > 90) return; if (pred(o)) { hit = o; return } for (const c of Array.from(o.children || [])) f(c, d + 1) })(root, 0); return hit } }; T.shown = () => { const fx = (effectControlsPanel.videoClip.effects || []).find(e => e.index === bi); return fx ? fx.params.find(p => p.key === 'blurriness').value : -1 }; T.number = () => { const row = T.find(effectControlsPanel, o => o.rowData !== undefined && o.rowData && o.rowData.param && o.rowData.param.key === 'blurriness' && o.visible); const hot = row && T.find(row, o => o.decimals !== undefined && o.shownValue !== undefined && o.visible); return hot ? hot.value : -1 }; JSON.stringify([a, b])"},
+ {"wait": 400},
+ {"check": "Ui.transitionClipboard.a !== Ui.transitionClipboard.b && Ui.transitionClipboard.shown() === 20 && Ui.transitionClipboard.number() === 20", "note": "the clip's blur shows 20"},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.b]); true"},
+ {"wait": 300},
+ {"check": "effectControlsPanel.videoId === Ui.transitionClipboard.b && Ui.transitionClipboard.shown() !== 20", "note": "another clip shown"},
+ {"eval": "const T = Ui.transitionClipboard; timeline.setParam(T.a, T.bi, 'blurriness', 45, 0); true"},
+ {"wait": 100},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+ {"wait": 400},
+ {"check": "effectControlsPanel.videoId === Ui.transitionClipboard.a && Ui.transitionClipboard.shown() === 45 && Ui.transitionClipboard.number() === 45", "note": "clicked back to, the clip shows the value set while it was away"},
+ {"eval": "const T = Ui.transitionClipboard; timeline.selectIds([T.b]); timeline.addEffect([T.a], 'twirl'); true"},
+ {"wait": 100},
+ {"eval": "timeline.selectIds([Ui.transitionClipboard.a]); true"},
+ {"wait": 400},
+ {"check": "(effectControlsPanel.videoClip.effects || []).some(e => e.type === 'twirl') && !!Ui.transitionClipboard.find(effectControlsPanel, o => o.fxType === 'twirl' && o.visible)", "note": "and an effect added while away has its block"},
+ {"eval": "timeline.undo(); timeline.undo(); timeline.undo(); timeline.undo(); true"},
+ {"wait": 400},
+ {"check": "!(effectControlsPanel.videoClip.effects || []).some(e => e.type === 'blur')", "note": "undone while shown, the blur goes"},
+ {"quit": 0}
+]
