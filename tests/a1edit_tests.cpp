@@ -449,6 +449,22 @@ void *operator new[](std::size_t size) { return operator new(size); }
 void operator delete[](void *p) noexcept { std::free(p); }
 void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
+// A QVariantList property that counts its reads (keyedListModelReadsListOnce).
+class CountedList : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList items READ items CONSTANT)
+public:
+    QVariantList items() const
+    {
+        ++reads;
+        QVariantList list;
+        for (int i = 0; i < 300; ++i)
+            list.append(QVariantMap{{"serial", i}, {"text", QString::number(i)}});
+        return list;
+    }
+    mutable int reads = 0;
+};
+
 class A1EditTests : public QObject {
     Q_OBJECT
 
@@ -1798,6 +1814,30 @@ private slots:
         tracks.setValues(engine.toScriptValue(QVariantList{QVariantMap{{"index", 0}}, QVariantMap{{"index", 1}}}));
         QCOMPARE(tracks.count(), 2);
         QCOMPARE(tracks.get(1).property("index").toInt(), 1);
+    }
+
+    // A QVariantList property hands QML a sequence that reads the property
+    // again for each index: the model read the History panel's 400 steps
+    // 400 times on every edit (96 ms). It reads the list once now.
+    void keyedListModelReadsListOnce()
+    {
+        QQmlEngine engine;
+        auto *model = new KeyedListModel;
+        engine.newQObject(model);
+        model->setKeyProperty("serial");
+        CountedList source;
+        const QJSValue wrapped = engine.newQObject(&source);
+        QQmlEngine::setObjectOwnership(&source, QQmlEngine::CppOwnership);
+        const QJSValue items = wrapped.property("items");
+        source.reads = 0;
+        model->setValues(items);
+        QCOMPARE(model->count(), 300);
+        QVERIFY2(source.reads <= 2, qPrintable(QString("read %1 times").arg(source.reads)));
+        QCOMPARE(model->get(299).property("text").toString(), QString("299"));
+        // The same rows again change nothing.
+        model->setValues(wrapped.property("items"));
+        QCOMPARE(model->lastInserted() + model->lastRemoved() + model->lastUpdated(), 0);
+        delete model;
     }
 
     // Audit B: scattered removals (a search narrowing a big bin) reset once
