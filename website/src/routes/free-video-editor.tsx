@@ -42,7 +42,7 @@ function Page() {
       title="A free video editor with no watermark"
       lede="A1Edit is a complete video editor that costs nothing, for Linux, Windows and macOS. No account, no subscription, no trial period, no export limits and no watermark on what you make."
       shot={{
-        src: "/shots/effects.webp",
+        src: "/shots/effects.webp?v=3",
         width: 1600,
         height: 975,
         alt: "A1Edit's Effects workspace: the timeline, the Program Monitor and the Effects panel.",

@@ -42,7 +42,7 @@ function Page() {
       title="An open-source video editor, MIT licensed"
       lede="A1Edit's full source code is on GitHub under the MIT license. It is a native desktop editor written from scratch in C++ and Qt Quick, with no closed components and nothing to unlock."
       shot={{
-        src: "/shots/audio.webp",
+        src: "/shots/audio.webp?v=3",
         width: 1600,
         height: 975,
         alt: "A1Edit's Audio workspace: the Audio Track Mixer with three tracks and the Mix bus, the Program Monitor and the timeline.",
