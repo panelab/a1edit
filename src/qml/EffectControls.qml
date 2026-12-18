@@ -1332,12 +1332,12 @@ Item {
                 SectionHeader { visible: controls.videoId !== 0 && !controls.masterMode; text: qsTr("Video"); clipData: controls.videoId ? controls.videoClip : null }
                 Repeater {
                     model: videoFxModel
-                    EffectBlock { required property int index; clipId: controls.videoId; fx: (controls.videoClip.effects || [])[index] || controls.noFx }
+                    EffectBlock { required property int index; clipId: controls.videoId; fxIn: (controls.videoClip.effects || [])[index] || controls.noFx }
                 }
                 SectionHeader { visible: controls.audioId !== 0 && !controls.masterMode; text: qsTr("Audio"); audio: true; clipData: controls.videoId ? null : controls.audioClip }
                 Repeater {
                     model: audioFxModel
-                    EffectBlock { required property int index; clipId: controls.audioId; fx: (controls.audioClip.effects || [])[index] || controls.noFx }
+                    EffectBlock { required property int index; clipId: controls.audioId; fxIn: (controls.audioClip.effects || [])[index] || controls.noFx }
                 }
                 Item { width: 1; height: 24 }
             }
@@ -2107,7 +2107,17 @@ Item {
     component EffectBlock: Column {
         id: block
         property int clipId
-        property var fx: ({ params: [], strings: [], index: 0, type: "" })
+        // The clip's effect as Ui.shareClip hands it out: the same object
+        // while it's unchanged. A var property notifies on every write, the
+        // same object or not, so fx takes it only when it's another one: an
+        // edit to one effect no longer rebuilds every block's rows (20
+        // blocks re-ran rowsFor and their row bindings on each drag step).
+        // Bound at first, so the block is made for its effect (made for an
+        // empty one first, the first selection of a heavy clip took 30 ms
+        // more); onCompleted ends the binding.
+        property var fxIn: controls.noFx
+        onFxInChanged: if (fx !== fxIn) fx = fxIn
+        property var fx: fxIn
         // An audio effect lists Bypass, Custom Setup and Channel Map, then
         // its own parameters under Individual Parameters, as Premiere does.
         readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.missing !== true && fx.video !== true
@@ -2181,7 +2191,10 @@ Item {
         onRowsChanged: syncRows()
         // Rows made yet (controls.takeRows): then for good.
         property bool made: false
-        Component.onCompleted: made = controls.takeRows(block, rows.length)
+        Component.onCompleted: {
+            fx = fxIn
+            made = controls.takeRows(block, rows.length)
+        }
         // The Color panel's Adjustments sit under a Color Mode Effect >
         // Clip heading, each mask under its Adjustment.
         readonly property bool adjustment: fx.type === "colorMode" && !!fx.instance
