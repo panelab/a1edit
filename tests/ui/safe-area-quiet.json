@@ -1,0 +1,14 @@
+[
+ {"wait": 1500},
+ {"eval": "const T = Ui.transitionClipboard = {}; T.bar = win.menuBar.height; T.top = win.topPadding; T.y = win.contentItem.mapFromItem(timelinePanel, 0, 0).y; JSON.stringify([T.bar, T.top, win.leftPadding, win.rightPadding, win.bottomPadding])"},
+ {"check": "Ui.transitionClipboard.bar > 0 && win.topPadding === Ui.transitionClipboard.bar && win.leftPadding === 0 && win.rightPadding === 0 && win.bottomPadding === win.footer.height", "note": "the content is padded by the menu bar alone (a desktop window has no safe area margins)"},
+ {"eval": "win.showNormal(); win.width = 1500; win.height = 900; true"},
+ {"wait": 300},
+ {"eval": "win.width = 1700; win.height = 980; true"},
+ {"wait": 300},
+ {"check": "win.menuBar.height === Ui.transitionClipboard.bar && win.topPadding === Ui.transitionClipboard.bar && win.bottomPadding === win.footer.height && timelinePanel.mapToItem(null, 0, 0).y >= win.menuBar.height", "note": "resizing keeps the menu bar, the padding, and the panels under it"},
+ {"eval": "win.menuBar.implicitHeight = 40; true"},
+ {"wait": 200},
+ {"check": "win.menuBar.height === 40 && win.topPadding === 40 && timelinePanel.mapToItem(null, 0, 0).y >= 40", "note": "a taller menu bar still pads the content (ApplicationWindow's own relayout)"},
+ {"quit": 0}
+]

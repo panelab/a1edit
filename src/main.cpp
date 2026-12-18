@@ -71,6 +71,7 @@
 #include "textviewportsweep.h"
 #include "movecoalescer.h"
 #include "childwindowstacking.h"
+#include "safeareaquiet.h"
 #include "player.h"
 #include "filepicker.h"
 #include "portalfilepicker.h"
@@ -1665,6 +1666,9 @@ int main(int argc, char *argv[])
         // No whole-tree walk a frame for native child windows we don't
         // have (childwindowstacking.h).
         new ChildWindowStacking(window);
+        // No whole-tree walk per resize step for safe areas a desktop
+        // window doesn't have (safeareaquiet.h).
+        new SafeAreaQuiet(window);
     }
 
     // A1EDIT_PERF=1 measures stalls and frame times (perfprobe.h); scripts
