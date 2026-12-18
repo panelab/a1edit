@@ -62,14 +62,13 @@ Item {
     // Whether any shown point is keyframed: only then does a new playhead
     // position move a handle (each frame of playback re-read the clip).
     property bool animated: false
-    // The clip as Effect Controls reads it (Ui.shareClip), and the effects
-    // with points in it last time: an edit that left them as they were
-    // hands back the same objects, and the handles stay.
+    // The clip as Effect Controls reads it (Ui.shareClip, whose texts the
+    // panels share), and the effects with points in it last time: an edit
+    // that left them as they were hands back the same objects, and the
+    // handles stay.
     property var shared: null
     property var shownFx: []
     function refresh() {
-        const list = []
-        let keyed = false
         // Runs on every edit. Most clips have no effect with points: then
         // the clip isn't read at all (a 64-point mask drag read and parsed
         // it on every step).
@@ -83,6 +82,16 @@ Item {
                 refreshMesh()
             return
         }
+        place(false)
+    }
+    // A playhead move: only the keyframed values are read again
+    // (timeline.effectValues), the effects as the last refresh() left them.
+    // Reading the whole clip again parsed every effect and key of a heavy
+    // clip on each step when one point was keyframed.
+    function place(live) {
+        const list = []
+        let keyed = false
+        const fxs = shownFx
         const puppetList = []
         for (let i = 0; i < fxs.length; ++i) {
             const fx = fxs[i]
@@ -91,10 +100,18 @@ Item {
                 continue
             const params = fx.params
             const byKey = {}
+            const moving = []
             for (let j = 0; j < params.length; ++j) {
                 byKey[params[j].key] = params[j].value
-                if (params[j].animated)
+                if (params[j].animated) {
                     keyed = true
+                    moving.push(params[j].key)
+                }
+            }
+            if (live && moving.length) {
+                const values = timeline.effectValues(clipId, fx.index, moving, Math.round(position)).values
+                for (const key of moving)
+                    byKey[key] = values[key]
             }
             if (fx.type === "puppet")
                 puppetList.push({ index: fx.index, showMesh: byKey.showMesh > 0 })
@@ -130,7 +147,7 @@ Item {
         handles = list
     }
     onClipIdChanged: refresh()
-    onPositionChanged: if (animated) refresh()
+    onPositionChanged: if (animated) place(true)
     Connections { target: timeline; function onChanged() { points.refresh() } }
     Component.onCompleted: refresh()
     onHandlesChanged: if (outline.visible) outline.requestPaint()
