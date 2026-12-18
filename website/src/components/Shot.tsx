@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** A screenshot set on the ember backdrop, the way sql.studio frames its app. */
+/** A screenshot set on the brushed silver backdrop, the way sql.studio frames its app. */
 export function Shot({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
     <div className={`frame ${className}`}>
