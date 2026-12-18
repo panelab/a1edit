@@ -411,8 +411,13 @@ Item {
     }
     // held: the keys the model holds, so a sync reads no model.get() (an
     // object made per effect on every clip change).
-    ListModel { id: videoFxModel; property var held: [] }
-    ListModel { id: audioFxModel; property var held: [] }
+    // leaving: the keys of the rows after held, blocks of the clip shown
+    // before that are taken down a few rows at a time (trimSoon). Back on
+    // that clip, its blocks are made anew in front of them: shown again, a
+    // heavy clip's made rows all rebound at once (first frame 18 ms, 10 ms
+    // made anew).
+    ListModel { id: videoFxModel; property var held: []; property var leaving: [] }
+    ListModel { id: audioFxModel; property var held: []; property var leaving: [] }
     function fxKeys(clipId, clip) {
         const out = []
         if (!clipId || masterMode)
@@ -445,6 +450,21 @@ Item {
                 return
             }
         }
+        // The last ones gone (another clip with fewer effects): hidden now
+        // and taken down a few rows at a time. Removed at once, a heavy
+        // clip's 14 blocks were one 50 ms stall of object deletion.
+        if (gone > 0 && tail === 0 && come === 0) {
+            model.leaving = old.slice(head).concat(model.leaving)
+            // Clicking to and fro faster than they go: the oldest at once.
+            const over = model.leaving.length - maxLeaving
+            if (over > 0) {
+                model.remove(model.count - over, over)
+                model.leaving = model.leaving.slice(0, -over)
+            }
+            if (!trimTimer.running)
+                trimTimer.start()
+            return
+        }
         if (gone > 0)
             model.remove(head, gone)
         for (let i = 0; i < come; ++i)
@@ -459,7 +479,15 @@ Item {
             const slot = repeater.itemAt(i)
             if (!slot)
                 continue
+            if (i >= model.held.length) {
+                slot.leaving = true
+                continue
+            }
             const fx = (clip.effects || [])[i] || noFx
+            if (slot.clipId !== id)
+                slot.clipId = id
+            if (slot.clipData !== clip)
+                slot.clipData = clip
             if (slot.effect !== fx)
                 slot.effect = fx
             if (!slot.initialized)
@@ -512,11 +540,21 @@ Item {
     component EffectSlot: Loader {
         id: slot
         required property int index
-        required property int clipId
+        // Set with effect and clipData by syncBlocks, so a leaving block
+        // keeps the clip it shows (bound to the selection, its rows were
+        // all worked out again for the next clip, and again on coming back).
+        property int clipId: 0
+        property var clipData: ({})
         property var effect: controls.noFx
         property bool initialized: false
         property int estimatedHeight: 0
         property bool made: false
+        // Past the shown clip's effects, being taken down (trimSoon):
+        // clipped to no height, so nothing of it is drawn or clicked.
+        // Hidden instead, every item in it took the visibility change
+        // (10 ms more for a heavy clip's blocks).
+        property bool leaving: false
+        clip: leaving
         // Rows the block makes for now: a deferred block grows by a few
         // rows per makeSoon step, not all at once (a 96-row block took one
         // 30-50 ms step after a heavy clip's select).
@@ -527,6 +565,8 @@ Item {
         // resize re-laid every row, key and dot of every block, about
         // 1,000 key positions a step on a heavy clip.
         readonly property bool near: {
+            if (leaving)
+                return false
             const top = column.y + y - propertyFlick.contentY
             return top + height > -propertyFlick.height && top < 2 * propertyFlick.height
         }
@@ -536,8 +576,10 @@ Item {
         Binding on shownWidth { when: slot.near; value: slot.parent ? slot.parent.width : 0; restoreMode: Binding.RestoreNone }
         Binding on leftW { when: slot.near; value: controls.leftWidth; restoreMode: Binding.RestoreNone }
         Binding on laneW { when: slot.near; value: controls.laneWidth; restoreMode: Binding.RestoreNone }
+        property var lanes: controls.laneView
+        Binding on lanes { when: slot.near; value: controls.laneView; restoreMode: Binding.RestoreNone }
         width: shownWidth
-        height: item ? (item.included ? item.implicitHeight : 0) : estimatedHeight
+        height: leaving ? 0 : item ? (item.included ? item.implicitHeight : 0) : estimatedHeight
         // Loader follows its item's implicit height once loaded.
         sourceComponent: EffectBlock {
             clipId: slot.clipId
@@ -545,6 +587,9 @@ Item {
             rowCap: slot.rowCap
             leftW: slot.leftW
             laneW: slot.laneW
+            lanes: slot.lanes
+            clipData: slot.clipData
+            leaving: slot.leaving
         }
         function prepare(dataClip) {
             initialized = true
@@ -581,7 +626,7 @@ Item {
         const started = Date.now()
         while (unmadeBlocks.length > 0 && Date.now() - started < 6) {
             const block = unmadeBlocks[0]
-            if (!block || block.index < 0) {
+            if (!block || block.index < 0 || block.leaving) {
                 unmadeBlocks.shift()
                 continue
             }
@@ -604,12 +649,34 @@ Item {
         makeTimer.stop()
         while (unmadeBlocks.length > 0) {
             const block = unmadeBlocks.shift()
-            if (block && block.index >= 0) {
+            if (block && block.index >= 0 && !block.leaving) {
                 block.rowCap = allRows
                 block.made = true
             }
         }
     }
+    // One step of taking leaving blocks down, last first: a few rows, or
+    // the emptied block itself. Their deletion runs after the step, so the
+    // step is counted in rows, not timed.
+    readonly property int trimRows: 8
+    readonly property int maxLeaving: 48
+    function trimSoon() {
+        for (const [model, repeater] of [[videoFxModel, videoBlocks], [audioFxModel, audioBlocks]]) {
+            if (model.leaving.length === 0)
+                continue
+            const slot = repeater.itemAt(model.count - 1)
+            const shown = slot && slot.item ? Math.min(slot.rowCap, slot.item.rowsMade) : 0
+            if (shown > 0) {
+                slot.rowCap = Math.max(0, shown - trimRows)
+            } else {
+                model.remove(model.count - 1, 1)
+                model.leaving = model.leaving.slice(0, -1)
+            }
+            trimTimer.start()
+            return
+        }
+    }
+    Timer { id: trimTimer; interval: 16; onTriggered: controls.trimSoon() }
     // A frame apart, so the panel shows its first screenful before the rest
     // is made (at 0 ms the ticks ran ahead of the first frame).
     Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
@@ -718,6 +785,11 @@ Item {
     readonly property real viewFrames: viewSpan * clipLength
     function laneX(frame) { return laneXAt(frame, laneWidth) }
     function laneXAt(frame, width) { return ((frame - clipStart) / clipLength - viewStart) / viewSpan * width }
+    // The lanes' view as one value, which a block holds while it is off
+    // screen (EffectSlot.lanes): a zoom or another clip moved every key of
+    // every block, those far below and those being taken down too.
+    readonly property var laneView: ({ clipStart: clipStart, clipLength: clipLength, viewStart: viewStart, viewSpan: viewSpan })
+    function laneXIn(view, frame, width) { return ((frame - view.clipStart) / view.clipLength - view.viewStart) / view.viewSpan * width }
     readonly property real lanePxPerFrame: laneWidth / viewFrames
 
     // Keyframe drag: picked keys preview at frame + keyDrag until release,
@@ -1591,13 +1663,13 @@ Item {
                 Repeater {
                     id: videoBlocks
                     model: videoFxModel
-                    EffectSlot { clipId: controls.videoId }
+                    EffectSlot {}
                 }
                 SectionHeader { visible: controls.audioId !== 0 && !controls.masterMode; text: qsTr("Audio"); audio: true; clipData: controls.videoId ? null : controls.audioClip }
                 Repeater {
                     id: audioBlocks
                     model: audioFxModel
-                    EffectSlot { clipId: controls.audioId }
+                    EffectSlot {}
                 }
                 Item { width: 1; height: 24 }
             }
@@ -2122,7 +2194,8 @@ Item {
         // its slot's, which stops following while the block is off screen.
         property real leftW: controls.leftWidth
         property real laneW: controls.laneWidth
-        function laneX(frame) { return controls.laneXAt(frame, laneW) }
+        property var lanes: controls.laneView
+        function laneX(frame) { return controls.laneXIn(lanes, frame, laneW) }
         objectName: "effectBlockHeader"
         property string title
         property int indent: 0
@@ -2389,12 +2462,14 @@ Item {
         // its slot's, which stops following while the block is off screen.
         property real leftW: controls.leftWidth
         property real laneW: controls.laneWidth
-        function laneX(frame) { return controls.laneXAt(frame, laneW) }
+        property var lanes: controls.laneView
+        function laneX(frame) { return controls.laneXIn(lanes, frame, laneW) }
         property int clipId
         // The most main rows made (EffectSlot.rowCap); the rest wait under
         // a spacer of their height.
         property int rowCap: controls.allRows
         readonly property int rowsWanted: rowRepeater.needed
+        readonly property int rowsMade: rowRepeater.count
         // The clip's effect as Ui.shareClip hands it out: the same object
         // while it's unchanged. A var property notifies on every write, the
         // same object or not, so fx takes it only when it's another one: an
@@ -2456,7 +2531,10 @@ Item {
         readonly property bool individualOpen: !audioFx || controls.onlyKeyframed || controls.needle !== "" || controls.expanded[individualKey] === true
         readonly property bool open: controls.needle !== "" || !controls.collapsed[clipId + ":" + fx.index]
         readonly property bool nameMatches: controls.needle !== "" && String(fx.instanceName || fx.name || "").toLowerCase().indexOf(controls.needle) >= 0
-        readonly property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
+        property var clipData: clipId === controls.videoId ? controls.videoClip : controls.audioClip
+        // Past the shown clip's effects, being taken down: rows read no
+        // panel state that moves with the selection.
+        property bool leaving: false
         // Scalars the rows read: these notify only when the value moves, the
         // objects above are new on every edit.
         readonly property int fxIndex: fx.index
@@ -2540,6 +2618,7 @@ Item {
         BlockHeader {
             leftW: block.leftW
             laneW: block.laneW
+            lanes: block.lanes
             title: block.fx.name || ""
             indent: block.fx.type === "colorMask" ? 40 : block.adjustment ? 26 : 0
             picked: controls.isEffectPicked(block.clipId, block.fx.index)
@@ -2608,6 +2687,8 @@ Item {
                     PropertyRow {
                         leftW: block.leftW
                         laneW: block.laneW
+                        lanes: block.lanes
+                        leaving: block.leaving
                         objectName: "ecBypass"
                         visible: block.bypassParam !== null && (!controls.onlyKeyframed || block.bypassParam.animated)
                         height: visible ? 26 : 0
@@ -2974,6 +3055,8 @@ Item {
                             id: propertyRow
                             leftW: block.leftW
                             laneW: block.laneW
+                            lanes: block.lanes
+                            leaving: block.leaving
                             row: rowColumn.rowData
                             live: propertyRow.animated ? block.live : null
                             clipId: block.clipId
@@ -3014,10 +3097,10 @@ Item {
                                 paramKeys: propertyRow.params.filter(p => p && p.animated).map(p => p.key)
                                 laneLeft: block.leftW
                                 laneWidth: block.laneW
-                                clipStart: controls.viewFirst
-                                clipLength: controls.viewFrames
-                                keyFirst: controls.clipStart
-                                keyLast: controls.clipStart + controls.clipLength - 1
+                                clipStart: block.lanes.clipStart + block.lanes.viewStart * block.lanes.clipLength
+                                clipLength: block.lanes.viewSpan * block.lanes.clipLength
+                                keyFirst: block.lanes.clipStart
+                                keyLast: block.lanes.clipStart + block.lanes.clipLength - 1
                                 snapFrame: (frame, force) => controls.snapKeyFrame(frame, force)
                                 locked: propertyRow.locked
                             }
@@ -3082,9 +3165,13 @@ Item {
         // its slot's, which stops following while the block is off screen.
         property real leftW: controls.leftWidth
         property real laneW: controls.laneWidth
-        function laneX(frame) { return controls.laneXAt(frame, laneW) }
+        property var lanes: controls.laneView
+        function laneX(frame) { return controls.laneXIn(lanes, frame, laneW) }
         property var row: ({})
         property int clipId
+        // In a block being taken down: no "=" mark, which follows the
+        // selection's modifiers.
+        property bool leaving: false
         property int effectIndex
         property string effectType
         property bool locked: false
@@ -3217,7 +3304,7 @@ Item {
         // does: tied to the history, every row (200 on a heavy clip) ran
         // this and a C++ call on every edit.
         readonly property bool modded: {
-            if (row.kind !== "param" && row.kind !== "pair")
+            if (row.kind !== "param" && row.kind !== "pair" || leaving)
                 return false
             const keys = controls.modifiedKeys[clipId + ":" + effectIndex]
             return !!keys && params.some(p => p && keys.includes(p.key))
@@ -3813,8 +3900,7 @@ Item {
                         visible: pathKeys.frames.length > 200
                         renderStrategy: Canvas.Cooperative
                         // Painted again when the keys or the lane's view change.
-                        readonly property var view: visible ? [pathKeys.frames, controls.viewStart, controls.viewSpan, propertyRow.laneW,
-                                                               controls.clipStart, controls.clipLength] : []
+                        readonly property var view: visible ? [pathKeys.frames, propertyRow.lanes, propertyRow.laneW] : []
                         onViewChanged: if (visible) requestPaint()
                         onPaint: {
                             const ctx = getContext("2d")
