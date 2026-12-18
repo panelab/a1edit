@@ -2071,7 +2071,8 @@ private slots:
         auto same = [&](const char *what) {
             Timeline fresh(&pool);
             fresh.reset(timeline.state());
-            for (const qint64 frame : {5, 12}) {
+            // Start on the last cached frame to exercise same-frame moves.
+            for (const qint64 frame : {12, 5, 12}) {
                 const QStringList mine = timeline.clipParts(id, frame, {}).value("texts").toStringList();
                 const QStringList theirs = fresh.clipParts(id, frame, {}).value("texts").toStringList();
                 QVERIFY2(mine == theirs, what);
@@ -2091,6 +2092,10 @@ private slots:
         same("a value on an animated clip");
         timeline.moveEffect(id, indexOf("twirl"), indexOf("lumetri"));
         same("moved");
+        timeline.undo();
+        same("move reversed");
+        timeline.redo();
+        same("move repeated");
         timeline.removeEffect(id, indexOf("blur"));
         same("removed");
         timeline.undo();
@@ -36109,6 +36114,7 @@ private slots:
         tl.setViewRange(0, 900, 1, 2);
         QAbstractItemModel *vis = tl.visibleClips();
         QCOMPARE(vis->rowCount(), 20);
+        QSignalSpy removals(&tl, &QAbstractItemModel::rowsRemoved);
         int parked = 0;
         connect(vis, &QAbstractItemModel::dataChanged, this, [&](const QModelIndex &a, const QModelIndex &b, const QList<int> &roles) {
             if (!roles.isEmpty() && !roles.contains(Timeline::IdRole))
@@ -36129,6 +36135,11 @@ private slots:
             QCOMPARE(ids, want);
         }
         QCOMPARE(parked, 0);
+        QCOMPARE(removals.size(), 3);
+        for (const auto &run : removals) {
+            QCOMPARE(run.at(1).toInt(), 0);
+            QCOMPARE(run.at(2).toInt(), 19);
+        }
     }
 
     // A 2,000-clip sequence keeps only the clips in view as items, adds and

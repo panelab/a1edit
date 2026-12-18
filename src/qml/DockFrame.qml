@@ -52,8 +52,11 @@ Item {
         const item = Ui.ensurePanel(currentId)
         for (let i = holder.children.length - 1; i >= 0; --i) {
             const child = holder.children[i]
-            if (child !== item && Ui.panelPool)
+            if (child !== item && Ui.panelPool) {
+                // A pooled panel must stop following its old frame on resize.
+                child.anchors.fill = undefined
                 child.parent = Ui.panelPool
+            }
         }
         if (item && item.parent !== holder) {
             item.parent = holder
@@ -168,6 +171,13 @@ Item {
                 }
                 return null
             }
+            // Resolve the current tab after layout. A workspace change can
+            // destroy both the tab and its strip before the next turn.
+            Timer {
+                id: revealTab
+                interval: 0
+                onTriggered: tabStrip.ensureVisible(tabStrip.activeTabItem(), false)
+            }
             function ensureVisible(item, instant) {
                 if (!item || contentWidth <= width) {
                     if (contentWidth <= width)
@@ -196,6 +206,8 @@ Item {
             // Keep the active tab in view when a splitter moves (#116), without
             // overriding intentional wheel scrolling between resizes.
             onWidthChanged: {
+                if (contentWidth <= width && contentX === 0)
+                    return
                 if (contentX > Math.max(0, contentWidth - width))
                     contentX = Math.max(0, contentWidth - width)
                 const cur = activeTabItem()
@@ -225,7 +237,7 @@ Item {
                     required property string modelData
                     required property int index
                     readonly property bool current: modelData === frame.currentId
-                    onCurrentChanged: if (current) Qt.callLater(tabStrip.ensureVisible, tab)
+                    onCurrentChanged: if (current) revealTab.restart()
                     TextMetrics { id: boldMetrics; font.family: Style.font; font.pixelSize: Style.body; font.weight: Font.DemiBold; text: tabLabel.text }
                     // Reachable from the keyboard: Tab to it, Left/Right to
                     // the neighbouring panel, Space or Enter to show it.

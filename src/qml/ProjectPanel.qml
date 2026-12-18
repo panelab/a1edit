@@ -106,6 +106,18 @@ Item {
         { id: "subclipEnd", title: qsTr("Subclip End"), width: 96, mono: true }
     ]
     readonly property var shownColumns: columns.filter(id => id !== "name").map(id => columnDefs.find(c => c.id === id)).filter(c => c !== undefined)
+    // Only editable columns need an input layer above ItemMouse. Keep the
+    // original offsets so skipped read-only columns still occupy their space.
+    readonly property var fieldColumns: {
+        const fields = []
+        let left = 0
+        for (const c of shownColumns) {
+            if (c.edit || c.check)
+                fields.push(Object.assign({ left: left }, c))
+            left += c.width
+        }
+        return fields
+    }
     readonly property real columnsWidth: shownColumns.reduce((w, c) => w + c.width, 0)
     // Typed-in fields per item ({key: {field: text}}), saved with the project.
     readonly property var metadata: { mediaPool.viewStateRevision; return mediaPool.viewState("metadata") || ({}) }
@@ -1279,7 +1291,7 @@ Item {
     // after in the sort order.
     function arrange(items, binId) {
         const list = sorted(items, binId)
-        if (listMode || iconSort !== "user" || !userOrder[binId])
+        if (iconSort !== "user" || !userOrder[binId] || listMode)
             return list
         const order = userOrder[binId]
         const ranks = {}
@@ -1340,7 +1352,7 @@ Item {
             const bins = (binsByParent.get(id) || []).slice().sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))
             for (const b of bins) {
                 out.push(row(b, depth))
-                if (listMode && b.isBin && expanded[b.binId])
+                if (b.isBin && expanded[b.binId] && listMode)
                     walk(b.binId, depth + 1)
             }
             const items = itemsByParent.get(id)
@@ -1354,10 +1366,36 @@ Item {
             rowWrappers.map = next
         }
     }
-    // The tiles and rows keyed by item: an import, an edit that changes a
-    // sequence's length or a relabel updates the rows that changed instead
-    // of destroying and rebuilding every tile (and its thumbnail).
-    KeyedListModel { id: rowModel; keyProperty: "item.path"; values: bin.freeformMode ? [] : bin.rows }
+    // Slice before handing the tiles to C++. Keep overlapping tiles by
+    // path while scrolling so their thumbnails and controls survive.
+    readonly property int firstTile: Math.max(0, Math.floor((list.contentY - 6) / (tileHeight + 10)) - 2) * tileColumns
+    KeyedListModel {
+        id: tileModel
+        keyProperty: "item.path"
+        values: {
+            if (bin.viewMode !== "icon")
+                return []
+            const count = (Math.ceil(list.height / (bin.tileHeight + 10)) + 5) * bin.tileColumns
+            return bin.rows.slice(bin.firstTile, bin.firstTile + count)
+        }
+    }
+    // One slot per visible list row plus overscan. A scroll of one row
+    // rebinds only the slot leaving the opposite edge. Keep existing slots
+    // when the window grows or shrinks by a row.
+    readonly property int slotCount: listMode ? Math.min(rows.length, Math.ceil(list.height / rowHeight) + 5) : 0
+    readonly property int firstRow: Math.max(0, Math.min(rows.length - slotCount, Math.floor(list.contentY / rowHeight) - 2))
+    ListModel {
+        id: listSlots
+        readonly property int size: bin.slotCount
+        onSizeChanged: sync()
+        Component.onCompleted: sync()
+        function sync() {
+            if (count > size)
+                remove(size, count - size)
+            while (count < size)
+                append({ slot: count })
+        }
+    }
     KeyedListModel { id: freeformModel; keyProperty: "item.path"; values: bin.freeformMode ? bin.rows : [] }
     onCurrentBinChanged: {
         if (currentBin !== 0 && mediaPool.binName(currentBin) === "")
@@ -1710,14 +1748,19 @@ Item {
                         listMarqueeBox.width = x1 - x0; listMarqueeBox.height = y1 - y0
                         listMarqueeBox.visible = true
                         const hits = []
-                        for (let i = 0; i < content.children.length; ++i) {
-                            const cell = content.children[i]
-                            if (!cell.item || !cell.visible)
-                                continue
-                            // A List view row counts by its name column, as Finder does.
-                            const right = bin.listMode ? cell.x + list.nameWidth : cell.x + cell.width
-                            if (cell.x < x1 && right > x0 && cell.y < y1 && cell.y + cell.height > y0 && !baseSet[cell.item.path])
-                                hits.push(cell.item.path)
+                        // Include rows already scrolled out during a marquee.
+                        const pad = content.padding, cols = bin.listMode ? 1 : bin.tileColumns
+                        const step = bin.listMode ? bin.rowHeight : bin.tileHeight + 10
+                        const first = Math.max(0, Math.floor((y0 - pad) / step)) * cols
+                        const end = Math.min(bin.rows.length, Math.ceil((y1 - pad) / step) * cols)
+                        const w = bin.listMode ? list.nameWidth : bin.tileWidth
+                        const h = bin.listMode ? bin.rowHeight : bin.tileHeight
+                        for (let i = first; i < end; ++i) {
+                            const left = pad + (i % cols) * (w + 10)
+                            const top = pad + Math.floor(i / cols) * step
+                            const key = bin.rows[i].item.path
+                            if (left < x1 && left + w > x0 && top < y1 && top + h > y0 && !baseSet[key])
+                                hits.push(key)
                         }
                         // Only when what's under the box changed: each new
                         // selection re-checks every tile.
@@ -1741,19 +1784,15 @@ Item {
                     // The gutter is padding, not a margin, so a marquee can start in it.
                     readonly property real padding: bin.listMode ? 0 : 6
                     width: bin.listMode ? list.contentWidth : list.width
-                    implicitHeight: bin.listMode ? rowModel.count * bin.rowHeight
-                                  : rowModel.count === 0 ? 0
-                                  : 2 * padding + Math.ceil(rowModel.count / bin.tileColumns) * (bin.tileHeight + 10) - 10
-                    // One Repeater per view: swapping one Repeater's delegate
-                    // removed the old items one by one, shifting every later
-                    // item's index (and place) on each removal. Dropping the
-                    // model clears a Repeater in one go.
+                    implicitHeight: bin.listMode ? bin.rows.length * bin.rowHeight
+                                  : bin.rows.length === 0 ? 0
+                                  : 2 * padding + Math.ceil(bin.rows.length / bin.tileColumns) * (bin.tileHeight + 10) - 10
                     Repeater {
-                        model: bin.listMode ? rowModel : null
+                        model: listSlots
                         delegate: rowDelegate
                     }
                     Repeater {
-                        model: bin.listMode ? null : rowModel
+                        model: tileModel
                         delegate: tileDelegate
                     }
                 }
@@ -1940,6 +1979,7 @@ Item {
         // drag (to a sequence, another panel) once it leaves the canvas.
         property bool freeform: false
         property point pressPoint
+        property string pressedPath: ""
         property bool moved: false
         property bool outside: false
         // A tile: hovering its thumbnail scrubs through the clip.
@@ -1992,6 +2032,7 @@ Item {
             moved = outside = false
         }
         onPressed: (event) => {
+            pressedPath = item.path
             if (freeform) {
                 pressPoint = mapToItem(canvas.contentItem, event.x, event.y)
                 moved = outside = false
@@ -2017,7 +2058,7 @@ Item {
             }
             // A plain click inside a multi-selection narrows it, once it's
             // clear the press didn't start a drag.
-            if (!drag.active && event.button === Qt.LeftButton && !(event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+            if (pressedPath === item.path && !drag.active && event.button === Qt.LeftButton && !(event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
                     && bin.selected.length > 1)
                 bin.select(item, 0)
         }
@@ -2237,8 +2278,8 @@ Item {
             required property var modelData
             required property int index
             // Icon view's place; the freeform delegate sets its own.
-            x: content.padding + (index % bin.tileColumns) * (tileSize + 10)
-            y: content.padding + Math.floor(index / bin.tileColumns) * (bin.tileHeight + 10)
+            x: content.padding + ((bin.firstTile + index) % bin.tileColumns) * (tileSize + 10)
+            y: content.padding + Math.floor((bin.firstTile + index) / bin.tileColumns) * (bin.tileHeight + 10)
             property real tileSize: bin.tileWidth
             property bool freeform: false
             readonly property var item: modelData.item
@@ -2496,157 +2537,154 @@ Item {
         id: rowDelegate
         Item {
             id: line
-            required property var modelData
             required property int index
-            y: index * bin.rowHeight
+            readonly property int position: {
+                const n = Math.max(1, bin.slotCount)
+                const first = bin.firstRow
+                return first + (index - first % n + n) % n
+            }
+            y: position * bin.rowHeight
+            readonly property var modelData: bin.rows[position] || ({ item: {}, depth: 0 })
             readonly property var item: modelData.item
             opacity: item.hidden ? 0.45 : 1
             readonly property bool chosen: bin.selectedSet[item.path] === true
             width: content.width
             height: bin.rowHeight
-            // Rows are made only near the view (in 200 px steps), as the
-            // tiles: each one is a Repeater of cells over every column.
-            readonly property bool near: index >= 0 && y + height >= bin.tilesTop - 400 && y <= bin.tilesTop + list.height + 600 // -1: being removed (see TileCell)
-            Loader {
+            Rectangle {
                 anchors.fill: parent
-                active: line.near
-                sourceComponent: rowContent
-            }
-            Component {
-                id: rowContent
-                Rectangle {
-                    color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : line.chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
-                    HoverHandler { id: rowHover }
-                    Row {
-                        anchors.fill: parent
-                        anchors.leftMargin: 6
-                        Item {
-                            width: list.nameWidth
-                            height: parent.height
-                            Row {
-                                x: line.modelData.depth * 16
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 6
-                                Item {
-                                    width: 12
-                                    height: 12
-                                    Icon {
-                                        visible: line.item.isBin
-                                        anchors.centerIn: parent
-                                        name: bin.expanded[line.item.binId] ? "chevronDown" : "chevronRight"
-                                        size: 9
-                                        color: Style.textDim
-                                    }
-                                }
-                                Rectangle {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 10
-                                    height: 10
-                                    radius: 1
-                                    color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? Style.binColor : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip)
-                                }
-                                Icon {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    name: line.item.isBin ? "folder" : line.item.isSearchBin ? "search" : line.item.isTextStyle ? "type" : line.item.isShortcut ? "exportArrow" : line.item.offline ? "close" : line.item.isSequence ? "sequence" : line.item.hasVideo ? "film" : "wave"
-                                    size: 12
-                                    color: line.item.isBin || line.item.isSearchBin ? Style.binColor : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip
-                                }
-                                Text {
-                                    visible: bin.renamingKey !== line.item.path
-                                    width: list.nameWidth - line.modelData.depth * 16 - 60
-                                    text: line.item.name
-                                    color: line.item.offline ? Style.danger : Style.text
-                                    font.pixelSize: Math.round(Style.body * bin.fontScale)
-                                    elide: Text.ElideMiddle
-                                }
-                            }
-                        }
-                        Repeater {
-                            model: bin.shownColumns
-                            Cell {
-                                required property var modelData
-                                width: modelData.width
-                                height: line.height
-                                mono: modelData.mono === true
-                                text: modelData.check ? "" : bin.cellValue(line.item, modelData.id)
-                            }
-                        }
-                    }
-                    ItemMouse { anchors.fill: parent; item: line.item }
-                    // Fields I can type in or tick, above the row's mouse area: a
-                    // click on a picked row's field edits it.
-                    Row {
-                        x: 6 + list.nameWidth
+                color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : line.chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
+                HoverHandler { id: rowHover }
+                Row {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    Item {
+                        width: list.nameWidth
                         height: parent.height
-                        Repeater {
-                            model: bin.shownColumns
+                        Row {
+                            x: line.modelData.depth * 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 6
                             Item {
-                                id: field
-                                required property var modelData
-                                readonly property bool editing: bin.editCell !== null && bin.editCell.key === line.item.path && bin.editCell.column === modelData.id
-                                readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
-                                width: modelData.width
-                                height: parent.height
-                                // Made only in a check column: a CheckBox in every cell of
-                                // every row was most of making the rows a search brings in.
-                                Loader {
-                                    active: field.modelData.check === true && field.usable
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    x: 4
-                                    sourceComponent: PCheckBox {
-                                        checked: bin.cellValue(line.item, field.modelData.id) === true
-                                        onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
-                                    }
+                                width: 12
+                                height: 12
+                                Icon {
+                                    visible: line.item.isBin
+                                    anchors.centerIn: parent
+                                    name: bin.expanded[line.item.binId] ? "chevronDown" : "chevronRight"
+                                    size: 9
+                                    color: Style.textDim
                                 }
-                                MouseArea {
-                                    enabled: field.usable && field.modelData.edit === true && !field.editing
-                                    anchors.fill: parent
-                                    property bool wasPicked: false
-                                    onPressed: (event) => {
-                                        bin.activate()
-                                        wasPicked = line.chosen && bin.selected.length === 1
-                                        if (!wasPicked)
-                                            bin.select(line.item, (event.modifiers & Qt.ControlModifier) ? 1 : (event.modifiers & Qt.ShiftModifier) ? 2 : 0)
-                                    }
-                                    onClicked: if (wasPicked) bin.startEdit(line.item.path, field.modelData.id)
-                                    onDoubleClicked: bin.startEdit(line.item.path, field.modelData.id)
-                                }
-                                Loader {
-                                    active: field.editing
-                                    anchors.fill: parent
-                                    anchors.margins: 1
-                                    sourceComponent: MetaField { item: line.item; column: field.modelData.id }
-                                }
+                            }
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 10
+                                height: 10
+                                radius: 1
+                                color: Style.itemColor(line.item.label, bin.labelKind(line.item), line.item.isBin ? Style.binColor : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip)
+                            }
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: line.item.isBin ? "folder" : line.item.isSearchBin ? "search" : line.item.isTextStyle ? "type" : line.item.isShortcut ? "exportArrow" : line.item.offline ? "close" : line.item.isSequence ? "sequence" : line.item.hasVideo ? "film" : "wave"
+                                size: 12
+                                color: line.item.isBin || line.item.isSearchBin ? Style.binColor : line.item.offline ? Style.danger : line.item.isSequence ? Style.sequenceClip : line.item.hasVideo ? Style.videoClip : Style.audioClip
+                            }
+                            Text {
+                                visible: bin.renamingKey !== line.item.path
+                                width: list.nameWidth - line.modelData.depth * 16 - 60
+                                text: line.item.name
+                                color: line.item.offline ? Style.danger : Style.text
+                                font.pixelSize: Math.round(Style.body * bin.fontScale)
+                                elide: Text.ElideMiddle
                             }
                         }
                     }
-                    // The disclosure triangle sits above the row's mouse area.
-                    MouseArea {
-                        visible: line.item.isBin
-                        x: 6 + line.modelData.depth * 16 - 4
-                        width: 20
-                        height: parent.height
-                        onClicked: {
-                            const next = Object.assign({}, bin.expanded)
-                            next[line.item.binId] = !next[line.item.binId]
-                            bin.expanded = next
+                    Repeater {
+                        model: bin.shownColumns
+                        Cell {
+                            required property var modelData
+                            width: modelData.width
+                            height: line.height
+                            mono: modelData.mono === true
+                            text: modelData.check ? "" : bin.cellValue(line.item, modelData.id)
                         }
                     }
-                    DropArea {
-                        id: rowDrop
-                        enabled: line.item.isBin
-                        anchors.fill: parent
-                        keys: ["a1edit/media", "a1edit/bin"]
-                        onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === line.item.path) drag.accepted = false }
-                        onDropped: bin.dropInto(line.item.binId)
+                }
+                ItemMouse { anchors.fill: parent; item: line.item }
+                // Fields I can type in or tick, above the row's mouse area: a
+                // click on a picked row's field edits it.
+                Item {
+                    x: 6 + list.nameWidth
+                    width: bin.columnsWidth
+                    height: parent.height
+                    Repeater {
+                        model: bin.fieldColumns
+                        Item {
+                            id: field
+                            x: modelData.left
+                            required property var modelData
+                            readonly property bool editing: bin.editCell !== null && bin.editCell.key === line.item.path && bin.editCell.column === modelData.id
+                            readonly property bool usable: (modelData.edit === true || modelData.check === true) && !line.item.isBin && !line.item.isSearchBin
+                            width: modelData.width
+                            height: parent.height
+                            // Made only in a check column: a CheckBox in every cell of
+                            // every row was most of making the rows a search brings in.
+                            Loader {
+                                active: field.modelData.check === true && field.usable
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 4
+                                sourceComponent: PCheckBox {
+                                    checked: bin.cellValue(line.item, field.modelData.id) === true
+                                    onToggled: bin.setMetadata(line.item.path, field.modelData.id, checked)
+                                }
+                            }
+                            MouseArea {
+                                enabled: field.usable && field.modelData.edit === true && !field.editing
+                                anchors.fill: parent
+                                property bool wasPicked: false
+                                onPressed: (event) => {
+                                    bin.activate()
+                                    wasPicked = line.chosen && bin.selected.length === 1
+                                    if (!wasPicked)
+                                        bin.select(line.item, (event.modifiers & Qt.ControlModifier) ? 1 : (event.modifiers & Qt.ShiftModifier) ? 2 : 0)
+                                }
+                                onClicked: if (wasPicked) bin.startEdit(line.item.path, field.modelData.id)
+                                onDoubleClicked: bin.startEdit(line.item.path, field.modelData.id)
+                            }
+                            Loader {
+                                active: field.editing
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                sourceComponent: MetaField { item: line.item; column: field.modelData.id }
+                            }
+                        }
                     }
-                    Loader {
-                        active: bin.renamingKey === line.item.path
-                        x: 6 + line.modelData.depth * 16 + 46
-                        width: list.nameWidth - x
-                        height: parent.height
-                        sourceComponent: RenameField { item: line.item }
+                }
+                // The disclosure triangle sits above the row's mouse area.
+                MouseArea {
+                    visible: line.item.isBin
+                    x: 6 + line.modelData.depth * 16 - 4
+                    width: 20
+                    height: parent.height
+                    onClicked: {
+                        const next = Object.assign({}, bin.expanded)
+                        next[line.item.binId] = !next[line.item.binId]
+                        bin.expanded = next
                     }
+                }
+                DropArea {
+                    id: rowDrop
+                    enabled: line.item.isBin
+                    anchors.fill: parent
+                    keys: ["a1edit/media", "a1edit/bin"]
+                    onEntered: (drag) => { if (Ui.dragMedia && Ui.dragMedia.path === line.item.path) drag.accepted = false }
+                    onDropped: bin.dropInto(line.item.binId)
+                }
+                Loader {
+                    active: bin.renamingKey === line.item.path
+                    x: 6 + line.modelData.depth * 16 + 46
+                    width: list.nameWidth - x
+                    height: parent.height
+                    sourceComponent: RenameField { item: line.item }
                 }
             }
         }

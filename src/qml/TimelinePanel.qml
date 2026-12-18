@@ -147,7 +147,7 @@ Item {
         }
     }
     // Only the caption blocks in view (with the clips' cull margin, moved in
-    // 256 px steps): a transcript's caption track is thousands of blocks,
+    // steps): a transcript's caption track is thousands of blocks,
     // each re-placed on every zoom step. Nothing while the track is hidden.
     KeyedListModel {
         id: captionBlockModel
@@ -255,7 +255,7 @@ Item {
     // their visible part without reading the scroll on every pixel.
     readonly property real edgeLeft: Math.floor(viewLeft / 256) * 256
     readonly property real edgeRight: Math.floor(viewRight / 256) * 256
-    // Clips show inside these bounds. They move in 256 px steps, with a
+    // Clips show inside these bounds. They move in steps, with a
     // margin, so a scroll re-checks every clip's visibility only
     // when it crosses a step, not on every pixel (500-clip timelines).
     onCullLeftChanged: { sweepTimer.restart(); pushViewRange() }
@@ -340,11 +340,11 @@ Item {
             onPressed: (mouse) => tl.stripPress(strip, mouse)
         }
     }
-    // A margin of one step (256 to 512 px) each side: every clip inside
-    // the bounds follows each zoom step, seen or not, and a wider margin
-    // had about twice as many clips off screen as on it.
+    // Bucket the right edge itself. Rounding the width up separately
+    // added as much as 512 px of clip delegates beyond the viewport at
+    // the start of a sequence. Keep a lead for scrolling in both directions.
     readonly property real cullLeft: Math.floor(lanes.contentX / 256) * 256 - 256
-    readonly property real cullRight: cullLeft + Math.ceil(lanes.width / 256) * 256 + 512
+    readonly property real cullRight: Math.ceil(viewRight / 128) * 128 + 64
 
     // Drag preview state, read by every clip.
     property var dragIds: []

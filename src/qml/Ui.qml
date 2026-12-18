@@ -185,6 +185,7 @@ QtObject {
             const oldAt = previous && previous.__at || []
             const at = []
             next.effects = []
+            let byType = null
             for (let k = 1; k < texts.length;) {
                 const i = next.effects.length, o = old[i], r = oldAt[i]
                 const place = o && r && r[0] === k
@@ -204,6 +205,32 @@ QtObject {
                 let same = layout && e === null
                 for (let j = k + 1; same && j < end; ++j)
                     same = kept(j)
+                // After a reorder the header names a new index, but the
+                // parameter and string texts can still match byte for byte.
+                // Type only finds a candidate. Verify every part, including
+                // keys, before sharing anything across positions.
+                if (e && old.length && (!o || o.type !== e.type || !place)) {
+                    if (!byType) {
+                        byType = new Map()
+                        for (let j = 0; j < old.length; ++j)
+                            byType.set(old[j].type, j)
+                    }
+                    const from = byType.get(e.type)
+                    const prev = oldAt[from]
+                    if (prev && prev[1] === params && prev[2] === strings) {
+                        let j = 1
+                        while (j <= params + strings && texts[k + j] === was[prev[0] + j])
+                            ++j
+                        if (j > params + strings) {
+                            e.params = old[from].params
+                            e.strings = old[from].strings
+                            next.effects.push(e)
+                            at.push([k, params, strings])
+                            k = end
+                            continue
+                        }
+                    }
+                }
                 if (same) {
                     next.effects.push(o)
                 } else {

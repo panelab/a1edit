@@ -307,6 +307,10 @@ public:
             // clip straight to its new one. Parked first (clip 0), every
             // clip item dropped its edges, brackets, fade handles and
             // keyframe dots and made them again: most of a 190 ms switch.
+            // sync() takes free slots from the back. Reuse this run in
+            // source order so corresponding tracks and clip geometry stay
+            // together across sequence switches.
+            std::reverse(m_freeSlots.end() - parked.size(), m_freeSlots.end());
             m_parkPending += parked;
             if (!parked.isEmpty() && !m_parkQueued) {
                 m_parkQueued = true;
@@ -318,7 +322,12 @@ public:
             for (int &r : m_slotToRow)
                 if (r >= first)
                     r += added;
-            sync();
+            // Bind inserted clips once, with their final neighbour and
+            // sync data, after applyState has finished computing it.
+            if (m_tl->m_applying)
+                m_syncDeferred = true;
+            else
+                sync();
         });
         connect(m_tl, &QAbstractItemModel::modelReset, this, [this] {
             m_parkPending.clear(); // the reset below tells every free slot
@@ -1758,14 +1767,28 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         touchedPaths.insert(c.path);
     };
 
-    for (int row = m_state.clips.size() - 1; row >= 0; --row)
-        if (!sameRows && !nextRows.contains(m_state.clips.at(row).id)) {
+    // Announce contiguous removals together. A sequence switch can
+    // replace every clip: each rowsRemoved walks the visible slot pool.
+    if (!sameRows) {
+        for (int last = m_state.clips.size() - 1; last >= 0;) {
+            if (nextRows.contains(m_state.clips.at(last).id)) {
+                --last;
+                continue;
+            }
+            int first = last;
+            while (first > 0 && !nextRows.contains(m_state.clips.at(first - 1).id))
+                --first;
             placementChanged = true;
             everyDerived = true;
-            beginRemoveRows({}, row, row);
-            m_state.clips.removeAt(row);
+            beginRemoveRows({}, first, last);
+            if (first == 0 && last + 1 == m_state.clips.size())
+                m_state.clips = QVector<Clip>();
+            else
+                m_state.clips.remove(first, last - first + 1);
             endRemoveRows();
+            last = first - 1;
         }
+    }
 
     // Tracks added or removed: the targets (track indices) follow their
     // tracks, rather than now naming whichever track moved into the index.
@@ -1921,7 +1944,9 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
     }
     flushRun();
     QVector<Clip> added;
-    if (!sameRows)
+    if (!sameRows && present.isEmpty())
+        added = next.clips;
+    else if (!sameRows)
         for (const Clip &clip : std::as_const(next.clips))
             if (!present.contains(clip.id))
                 added.append(clip);
@@ -1929,7 +1954,10 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         placementChanged = true;
         everyDerived = true;
         beginInsertRows({}, m_state.clips.size(), m_state.clips.size() + added.size() - 1);
-        m_state.clips += added;
+        if (m_state.clips.isEmpty())
+            m_state.clips = added;
+        else
+            m_state.clips += added;
         endInsertRows();
     }
 
@@ -1960,7 +1988,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
         QHash<int, Derived> fresh = computeDerived(everyDerived ? nullptr : &only);
         QVector<int> moved;
         for (int row = 0; row < m_state.clips.size(); ++row) {
-            const int id = m_state.clips[row].id;
+            const int id = m_state.clips.at(row).id;
             if (!everyDerived && !only.contains(id))
                 continue;
             const auto was = m_derived.constFind(id);
@@ -1975,7 +2003,6 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
                 m_derived.insert(it.key(), std::move(it.value()));
         }
         m_applying = false;
-        m_visibleModel->flushDeferredSync();
         if (!moved.isEmpty()) {
             static const QList<int> derivedRoles{PrevRole, NextRole, ThroughRole, SyncOffsetRole, DuplicatesRole,
                                                  ShortfallInRole, ShortfallOutRole, GapBeforeRole, GapAfterRole};
@@ -1990,6 +2017,7 @@ void Timeline::applyState(int sequenceId, const TimelineState &incoming, bool ke
             }
             emit dataChanged(index(a), index(b), derivedRoles);
         }
+        m_visibleModel->flushDeferredSync();
     }
 
     QSet<int> selection = m_selection;
@@ -13826,6 +13854,40 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
             rebuildAll = true;
         else
             changed.append(i);
+    }
+    // A move changes the index in each shifted header, but leaves
+    // independent effects' parameter and string parts intact. Only reuse
+    // an exact permutation at the same frame. Pins, masks and retiming may
+    // depend on the order of other effects and need the full listing.
+    if (rebuildAll && memo && !moved && memo->pluginRevision == m_pluginRevision && memo->head == head
+        && memo->effects.size() == effects.size() && memo->texts.size() == effects.size()) {
+        const auto independent = [&](const Effect &e) {
+            return !linked(e) && e.type != QLatin1String("colorMask")
+                   && !e.strings.contains("pinTo") && !e.strings.contains("textPathLayer");
+        };
+        int first = 0, last = effects.size() - 1;
+        while (first <= last && effects[first] == memo->effects.at(first))
+            ++first;
+        while (last > first && effects[last] == memo->effects.at(last))
+            --last;
+        if (first < last && std::all_of(effects.cbegin() + first, effects.cbegin() + last + 1, independent)) {
+            const auto &old = std::as_const(memo->effects);
+            const bool left = old[first] == effects[last]
+                              && std::equal(old.cbegin() + first + 1, old.cbegin() + last + 1, effects.cbegin() + first);
+            const bool right = old[last] == effects[first]
+                               && std::equal(old.cbegin() + first, old.cbegin() + last, effects.cbegin() + first + 1);
+            if (left || right) {
+                memo->texts.move(left ? first : last, left ? last : first);
+                for (int i = first; i <= last; ++i) {
+                    QString &header = memo->texts[i].first();
+                    QVariantMap fields = QJsonDocument::fromJson(header.toUtf8()).object().toVariantMap();
+                    fields.insert("index", i);
+                    header = json(fields);
+                }
+                changed.clear();
+                rebuildAll = false;
+            }
+        }
     }
     if (!memo) {
         if (m_effectTexts.size() >= 4)
