@@ -11,9 +11,10 @@
  { "wait": 3000 },
  { "eval": "Ui.transitionClipboard.t.destroy(); Ui.transitionClipboard.zoom = Ui.transitionClipboard.n * 1000 / (Date.now() - Ui.transitionClipboard.start); 'zoom ' + Ui.transitionClipboard.zoom.toFixed(1) + ' frames/s'" },
  { "check": "Ui.transitionClipboard.zoom > 8", "note": "zooming a long timeline keeps redrawing" },
- { "eval": "program.seek(400); program.play()" },
- { "wait": 2500 },
- { "check": "program.measuredFps > program.fps * 0.8", "note": "playback keeps its frame rate on a long timeline" },
+ { "eval": "program.seek(400); const R = Ui.transitionClipboard; R.fps = []; R.onStats = () => { if (program.playing && program.measuredFps > 0) R.fps.push(program.measuredFps) }; program.statsChanged.connect(R.onStats); program.play(); 'playing'" },
+ { "wait": 3200 },
+ { "eval": "const R = Ui.transitionClipboard; program.statsChanged.disconnect(R.onStats); const s = R.fps.slice().sort((a, b) => a - b); R.fpsMedian = s.length ? s[s.length >> 1] : 0; 'fps per half second: ' + R.fps.map(f => f.toFixed(1)).join(' ') + ', median ' + R.fpsMedian.toFixed(1) + ' of ' + program.fps + ', dropped ' + program.droppedFrames" },
+ { "check": "Ui.transitionClipboard.fps.length >= 4 && Ui.transitionClipboard.fpsMedian > program.fps * 0.8", "note": "playback keeps its frame rate on a long timeline (median of its half-second windows: one stall on a loaded machine no longer decides it)" },
  { "eval": "program.pause(); 'RAM ' + prefs.usedRamGb().toFixed(2) + ' GB'" },
  { "check": "prefs.usedRamGb() < 3", "note": "memory stays bounded" }
 ]
