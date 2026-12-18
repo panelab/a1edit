@@ -9,8 +9,14 @@ Item {
     id: panel
     property string filter: ""
     property var openFolders: ({"Video Effects": true, "Video Transitions": true, "Audio Effects": true, "Audio Transitions": true, "Lumetri Presets": false})
+    // Built when the panel first shows (or the Audio Effects menu first
+    // opens), not at startup: the list and its rows cost about 170 ms of
+    // the start while the panel waited unseen behind another tab.
+    property bool catalogWanted: false
+    onVisibleChanged: if (visible) catalogWanted = true
+    onFilterChanged: catalogWanted = true
     // Audio effects turned off in the Audio Plug-in Manager stay out.
-    readonly property var catalog: { timeline.pluginRevision; const off = Array.from(prefs.audioDisabledEffects || []); return timeline.effectCatalog().filter(e => e.video !== false || e.transition || !off.includes(e.type)).concat(processEntries) }
+    readonly property var catalog: { if (!catalogWanted) return []; timeline.pluginRevision; const off = Array.from(prefs.audioDisabledEffects || []); return timeline.effectList().filter(e => e.video !== false || e.transition || !off.includes(e.type)).concat(processEntries) }
     // The Process Audio dialog's operations, its generators and its analyses
     // as entries of the Audio Effects folders, where Audition lists them
     // (Normalize under Amplitude and Compression, Delete Silence under
@@ -126,6 +132,8 @@ Item {
     // every search keystroke.
     readonly property var presetByPath: {
         const map = {}
+        if (!catalogWanted)
+            return map
         for (const p of library.presets.concat(library.builtInPresets))
             map[p.path] = { folder: false, preset: true, name: p.name, path: p.path, video: p.video, transition: false, type: "" }
         return map
@@ -292,6 +300,8 @@ Item {
 
     // Flattened tree rows: folders then their items.
     readonly property var rows: {
+        if (!catalogWanted)
+            return []
         const groups = {}
         for (const entry of searchCatalog) {
             if (!matches(entry.item, entry.names))
