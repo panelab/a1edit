@@ -18,7 +18,7 @@ export const Route = createRootRoute({
       { title: TITLE },
       { name: "description", content: DESCRIPTION },
       { name: "robots", content: "index, follow, max-image-preview:large, max-snippet:-1" },
-      { name: "theme-color", content: "#171717" },
+      { name: "theme-color", content: "#f4f4f5" },
       { name: "color-scheme", content: "dark" },
       { name: "application-name", content: "A1Edit" },
       { property: "og:type", content: "website" },
