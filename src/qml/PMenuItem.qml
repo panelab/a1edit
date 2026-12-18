@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 // A menu row. Give it `command` to take label, shortcut and enabled state
 // from the command registry, or plain `text` and onTriggered.
-MenuItem {
+// On the template itself: the style's MenuItem added its own sizes, icon
+// and paddings (all set again here) to each of the window's ~1600 rows.
+T.MenuItem {
     id: menuEntry
     property string command
     // A dot instead of a check, for the one-of-many rows (the open sequence
@@ -22,19 +25,6 @@ MenuItem {
     // re-ran their command checks on every seek and edit.
     enabled: command && (!menu || menu.visible) ? Ui.commandEnabled(command) : true
     onTriggered: if (command) Ui.run(command)
-    // Right-click a command's row to give it a shortcut: the Keyboard
-    // Shortcuts editor opens on it. Ignore release of the opening right-click (#92).
-    TapHandler {
-        enabled: menuEntry.command !== ""
-        acceptedButtons: Qt.RightButton
-        onTapped: {
-            if (menuEntry.menu && menuEntry.menu.openedAt && (Date.now() - menuEntry.menu.openedAt) < 200)
-                return
-            if (menuEntry.menu)
-                menuEntry.menu.dismiss()
-            Ui.bindCommandRequested(menuEntry.command)
-        }
-    }
     implicitHeight: Style.menuRow
     // Laid out from the row's own edges: the Basic style's 6 px paddings
     // squeezed the label into a 10 px band, pinning it 3 px low in the row
@@ -72,6 +62,20 @@ MenuItem {
             // RowLayout updates its width at polish time, after menu measurement.
             implicitWidth: Math.ceil(labelText.implicitWidth) + (shortcutText.text !== ""
                            ? menuEntry.rowSpacing + Math.ceil(shortcutText.implicitWidth) : 0)
+            // Right-click a command's row to give it a shortcut: the Keyboard
+            // Shortcuts editor opens on it. Ignore release of the opening
+            // right-click (#92). Made with the row's visuals, which fill it.
+            TapHandler {
+                enabled: menuEntry.command !== ""
+                acceptedButtons: Qt.RightButton
+                onTapped: {
+                    if (menuEntry.menu && menuEntry.menu.openedAt && (Date.now() - menuEntry.menu.openedAt) < 200)
+                        return
+                    if (menuEntry.menu)
+                        menuEntry.menu.dismiss()
+                    Ui.bindCommandRequested(menuEntry.command)
+                }
+            }
             Icon {
                 hostWindow: menuEntry.hostWindow
                 // Its glyph sits 4 px inside the icon, so its tip is `trail` from

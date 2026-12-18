@@ -7,6 +7,9 @@ import { NotFound } from "~/components/NotFound";
 import { startAnalytics } from "~/lib/analytics";
 import { OG_IMAGE, SITE_DESCRIPTION, ldJson, siteGraph } from "~/lib/meta";
 
+/** Runs before paint: a saved choice pins the theme, otherwise the system decides. */
+const THEME_SCRIPT = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
+
 const TITLE = "A1Edit: free, open-source video editor for Linux, Windows and macOS";
 const DESCRIPTION = SITE_DESCRIPTION;
 
@@ -18,8 +21,9 @@ export const Route = createRootRoute({
       { title: TITLE },
       { name: "description", content: DESCRIPTION },
       { name: "robots", content: "index, follow, max-image-preview:large, max-snippet:-1" },
-      { name: "theme-color", content: "#f4f4f5" },
-      { name: "color-scheme", content: "dark" },
+      { name: "theme-color", content: "#fcfcfb", media: "(prefers-color-scheme: light)" },
+      { name: "theme-color", content: "#0f0f0e", media: "(prefers-color-scheme: dark)" },
+      { name: "color-scheme", content: "light dark" },
       { name: "application-name", content: "A1Edit" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "A1Edit" },
@@ -45,7 +49,7 @@ export const Route = createRootRoute({
       { rel: "alternate", type: "text/markdown", href: "/llms.txt", title: "A1Edit for AI agents" },
       { rel: "alternate", type: "text/markdown", href: "/llms-full.txt", title: "A1Edit, full description for AI agents" },
     ],
-    scripts: [ldJson(siteGraph)],
+    scripts: [{ children: THEME_SCRIPT }, ldJson(siteGraph)],
   }),
   notFoundComponent: () => <NotFound />,
   shellComponent: RootDocument,
@@ -54,7 +58,7 @@ export const Route = createRootRoute({
 function RootDocument({ children }: { children: ReactNode }) {
   useEffect(startAnalytics, []);
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

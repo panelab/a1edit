@@ -1,100 +1,70 @@
-import { useState } from "react";
-import {
-  AiMagicIcon,
-  AudioWave01Icon,
-  ColorsIcon,
-  DashboardSpeed02Icon,
-  FavouriteIcon,
-  Scissor01Icon,
-  TextFontIcon,
-} from "@hugeicons/core-free-icons";
+import { AiMagicIcon, FavouriteIcon } from "@hugeicons/core-free-icons";
 import { SPONSOR_URL } from "~/lib/links";
 import { Icon } from "./Icon";
 import { Shot } from "./Shot";
 
-const FEATURES = [
+const CHAPTERS = [
   {
-    icon: Scissor01Icon,
-    title: "A timeline that feels right",
+    title: "Editing",
     body: "Ripple, roll, slip, slide and razor, with track targeting and sync locks right where your hands expect them.",
+    points: ["Insert and overwrite with In and Out", "Nested sequences and multicam", "Captions and markers"],
     src: "/shots/effects.webp?v=3",
     alt: "The Effects workspace: the timeline, the Program Monitor and the Effects panel with animation presets and audio chains.",
   },
   {
-    icon: ColorsIcon,
-    title: "Color grading",
-    body: "Lumetri Color with wheels, curves, HSL Secondary and LUTs, plus HDR and log footage that just looks right.",
+    title: "Color",
+    body: "Color wheels, curves, HSL Secondary and LUTs, plus HDR and log footage that just looks right.",
+    points: ["Lumetri-style color, on the GPU", "Color management for log and HDR", "Save a grade as a .cube LUT"],
     src: "/shots/color.webp?v=3",
     alt: "The Color workspace: Color Management, the Program Monitor and Lumetri Color wheels.",
   },
   {
-    icon: DashboardSpeed02Icon,
-    title: "Scopes you can trust",
+    title: "Scopes",
     body: "Waveform, vectorscope, RGB parade and histogram, updating live beside the Program Monitor.",
+    points: ["Luma and RGB waveforms", "Vectorscope with a skin-tone line", "Live while you grade"],
     src: "/shots/scopes.webp?v=3",
     alt: "The Color Scopes workspace: a luma waveform beside the Program Monitor and the Lumetri Color controls.",
   },
   {
-    icon: AudioWave01Icon,
-    title: "Mix audio properly",
+    title: "Audio",
     body: "Track and clip mixers with automation, submixes, Essential Sound and loudness matching.",
+    points: ["Automation on every fader", "Submixes and audio effects", "Loudness matching for delivery"],
     src: "/shots/audio.webp?v=3",
     alt: "The Audio workspace: the Audio Track Mixer with three tracks and the Mix bus, the Program Monitor and the timeline.",
   },
   {
-    icon: TextFontIcon,
     title: "Titles and graphics",
     body: "Lower thirds, title cards and banners from Essential Graphics, or type straight onto the Program Monitor.",
+    points: ["Templates to start from", "Shapes, strokes and shadows", "Rolls and crawls"],
     src: "/shots/graphics.webp?v=3",
     alt: "The Graphics workspace: Essential Graphics templates beside the Program Monitor and the timeline.",
   },
 ];
 
-export function Features() {
-  const [active, setActive] = useState(0);
+export function Chapters() {
   return (
-    <section id="features" className="section" aria-labelledby="why-title">
-      <p className="eyebrow eyebrow-rose">Made for editors</p>
-      <h2 id="why-title" className="h2">
-        What sets A1Edit apart?
+    <section id="features" className="section prose" aria-labelledby="ch-title">
+      <h2 id="ch-title" className="h2">
+        What’s inside
       </h2>
-      <div className="feat" role="tablist" aria-label="Features" aria-orientation="vertical">
-        {FEATURES.map((f, i) => (
-          <button
-            key={f.title}
-            type="button"
-            role="tab"
-            id={`feat-${i}`}
-            aria-selected={active === i}
-            aria-controls="feat-panel"
-            className="feat-item"
-            onClick={() => setActive(i)}
-          >
-            <span className="feat-title">
-              <Icon icon={f.icon} size={17} />
-              {f.title}
-            </span>
-            <span className="feat-body">{f.body}</span>
-          </button>
+      <p>Five workspaces, one editor. Each one is complete on its own, and they all share the same timeline.</p>
+      <ol className="chapters">
+        {CHAPTERS.map((c, i) => (
+          <li key={c.title} className="chapter">
+            <p className="chapter-n">Chapter {i + 1}</p>
+            <h3 className="chapter-title">{c.title}</h3>
+            <p>{c.body}</p>
+            <ul className="ticks">
+              {c.points.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+            <Shot>
+              <img src={c.src} width={1600} height={975} alt={c.alt} loading="lazy" decoding="async" />
+            </Shot>
+          </li>
         ))}
-      </div>
-      <Shot className="mt-6">
-        <div id="feat-panel" role="tabpanel" aria-labelledby={`feat-${active}`} className="feat-stack">
-          {FEATURES.map((f, i) => (
-            <img
-              key={f.src}
-              src={f.src}
-              width={1600}
-              height={975}
-              alt={active === i ? f.alt : ""}
-              aria-hidden={active !== i}
-              loading="lazy"
-              decoding="async"
-              className={active === i ? "is-on" : ""}
-            />
-          ))}
-        </div>
-      </Shot>
+      </ol>
       <ul className="notes">
         <li className="note">
           <span className="feat-title">

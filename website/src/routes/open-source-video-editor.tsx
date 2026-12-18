@@ -38,7 +38,6 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="Open source"
       title="An open-source video editor, MIT licensed"
       lede="A1Edit's full source code is on GitHub under the MIT license. It is a native desktop editor written from scratch in C++ and Qt Quick, with no closed components and nothing to unlock."
       shot={{

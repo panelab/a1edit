@@ -1,6 +1,6 @@
 [
  { "wait": 600 },
- { "eval": "Ui.transitionClipboard = { find: (name) => effectsPanel.catalog.filter(e => e.video === false && !e.transition && effectsPanel.matches(e)), folder: (name) => win.audioFxFolders.find(f => f.name === name) }" },
+ { "eval": "effectsPanel.catalogWanted = true; win.audioFxWanted = true; Ui.transitionClipboard = { find: (name) => effectsPanel.catalog.filter(e => e.video === false && !e.transition && effectsPanel.matches(e)), folder: (name) => win.audioFxFolders.find(f => f.name === name) }" },
  { "check": "['Chorus', 'Shelf Filter', 'Graphic Phase Shifter', 'Full Reverb'].every(n => timeline.effectCatalog().some(e => e.video === false && e.name === n))", "note": "the four real-time effects Audition and Audacity had and this didn't are in the catalog" },
  { "check": "['normalize', 'loudness', 'gainEnvelope', 'fadeEnvelope', 'pitchBend', 'pitchCurve', 'soundRemover', 'truncateSilence', 'clipFix'].every(op => effectsPanel.catalog.some(e => e.process && e.mode === 'process' && e.op === op))", "note": "the processes are listed in the Effects panel, the new ones with them" },
  { "check": "effectsPanel.catalog.some(e => e.process && e.mode === 'generate' && e.op === 'speech') && effectsPanel.catalog.some(e => e.process && e.mode === 'analyze' && e.op === 'stats')", "note": "so are the generators (Speech among them) and the analyses" },

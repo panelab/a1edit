@@ -472,8 +472,37 @@ Item {
         syncBlocks(videoFxModel, videoBlocks, videoId, videoClip)
         syncBlocks(audioFxModel, audioBlocks, audioId, audioClip)
     }
-    onVideoClipChanged: syncFxModels()
-    onAudioClipChanged: syncFxModels()
+    onVideoClipChanged: { syncFxModels(); syncModifiedKeys() }
+    onAudioClipChanged: { syncFxModels(); syncModifiedKeys() }
+
+    // The shown effects' properties with an expression, loop or wiggle,
+    // by "clipId:effectIndex". Replaced only when that list changes.
+    property var modifiedKeys: ({})
+    property string modifiedText: ""
+    function syncModifiedKeys() {
+        const next = {}
+        let text = ""
+        for (const [id, clip] of [[videoId, videoClip], [audioId, audioClip]]) {
+            if (!id || masterMode)
+                continue
+            for (const e of clip.effects || []) {
+                const keys = motionTools.modifiedKeys(id, e.index)
+                if (keys.length > 0) {
+                    next[id + ":" + e.index] = keys
+                    text += id + ":" + e.index + "=" + keys.join(",") + ";"
+                }
+            }
+        }
+        if (text !== modifiedText) {
+            modifiedText = text
+            modifiedKeys = next
+        }
+    }
+    Connections {
+        target: timeline
+        enabled: controls.visible
+        function onHistoryChanged() { controls.syncModifiedKeys() }
+    }
 
     // Defer the whole block below the first screen, including its header,
     // key summary and audio controls. Reserve its space until it loads.
@@ -488,6 +517,10 @@ Item {
         property bool initialized: false
         property int estimatedHeight: 0
         property bool made: false
+        // Rows the block makes for now: a deferred block grows by a few
+        // rows per makeSoon step, not all at once (a 96-row block took one
+        // 30-50 ms step after a heavy clip's select).
+        property int rowCap: controls.allRows
         active: made
         // Within a screen of the shown part of the list. Off it, the block
         // keeps the width and lane it had: a splitter drag or a window
@@ -509,15 +542,27 @@ Item {
         sourceComponent: EffectBlock {
             clipId: slot.clipId
             fxIn: slot.effect
+            rowCap: slot.rowCap
             leftW: slot.leftW
             laneW: slot.laneW
         }
         function prepare(dataClip) {
             initialized = true
-            const count = controls.rowsFor(effect, dataClip.effects).length
             const open = !controls.collapsed[clipId + ":" + effect.index]
+            // Below the first screen, the space held is guessed from the
+            // parameter count: its rows are worked out when it is made.
+            const count = controls.rowBudget > 0 ? controls.rowsFor(effect, dataClip.effects).length
+                                                 : (effect.params || []).length
             const units = 1 + (open ? count : 0)
             if (controls.rowBudget > 0 && (units <= controls.rowBudget || controls.rowBudget === controls.firstBudget)) {
+                // A first block taller than the screen makes a screenful
+                // of rows now and the rest in makeSoon steps.
+                if (units > controls.rowBudget) {
+                    rowCap = Math.max(controls.rowChunk, controls.rowBudget)
+                    controls.unmadeBlocks.push(slot)
+                    if (!makeTimer.running)
+                        makeTimer.start()
+                }
                 controls.rowBudget -= units
                 made = true
             } else {
@@ -529,12 +574,27 @@ Item {
             }
         }
     }
+    readonly property int allRows: 1000000
+    readonly property int rowChunk: 4
+    // A block stays queued until all its rows are made.
     function makeSoon() {
         const started = Date.now()
         while (unmadeBlocks.length > 0 && Date.now() - started < 6) {
-            const block = unmadeBlocks.shift()
-            if (block && block.index >= 0 && !block.made)
+            const block = unmadeBlocks[0]
+            if (!block || block.index < 0) {
+                unmadeBlocks.shift()
+                continue
+            }
+            if (!block.made) {
+                block.rowCap = rowChunk
                 block.made = true
+            } else {
+                block.rowCap += rowChunk
+            }
+            if (!block.item || block.item.rowsWanted <= block.rowCap) {
+                block.rowCap = allRows
+                unmadeBlocks.shift()
+            }
         }
         if (unmadeBlocks.length > 0)
             makeTimer.start()
@@ -544,14 +604,16 @@ Item {
         makeTimer.stop()
         while (unmadeBlocks.length > 0) {
             const block = unmadeBlocks.shift()
-            if (block && block.index >= 0 && !block.made)
+            if (block && block.index >= 0) {
+                block.rowCap = allRows
                 block.made = true
+            }
         }
     }
     // A frame apart, so the panel shows its first screenful before the rest
     // is made (at 0 ms the ticks ran ahead of the first frame).
     Timer { id: makeTimer; interval: 16; onTriggered: controls.makeSoon() }
-    onVisibleChanged: if (visible && stale) refresh()
+    onVisibleChanged: if (visible) { if (stale) refresh(); syncModifiedKeys() }
     // Linked video and audio change in the same selection notification.
     // Wait for both bindings to agree before building either section.
     function selectionChanged() {
@@ -984,10 +1046,24 @@ Item {
         const held = fx.__rows
         if (held && held.size === size)
             return held.rows.slice()
+        // An effect that only moved (a reorder, or an effect above it
+        // removed) is a new object holding the same params and strings
+        // arrays: its rows are the same, found on the params array.
+        const moved = fx.params && fx.params.__rows
+        if (moved && moved.size === size && moved.type === fx.type && moved.strings === fx.strings) {
+            keepRows(fx, moved)
+            return moved.rows.slice()
+        }
         const rows = rowsMade(fx, all)
-        if (Object.isExtensible(fx))
-            Object.defineProperty(fx, "__rows", { value: { size: size, rows: rows.slice() }, enumerable: false, writable: true, configurable: true })
+        const note = { size: size, type: fx.type, strings: fx.strings, rows: rows.slice() }
+        keepRows(fx, note)
+        if (fx.params && Object.isExtensible(fx.params))
+            Object.defineProperty(fx.params, "__rows", { value: note, enumerable: false, writable: true, configurable: true })
         return rows
+    }
+    function keepRows(fx, note) {
+        if (Object.isExtensible(fx))
+            Object.defineProperty(fx, "__rows", { value: note, enumerable: false, writable: true, configurable: true })
     }
     function rowsMade(fx, all) {
         const rows = []
@@ -1486,7 +1562,7 @@ Item {
                             Layout.preferredWidth: 240
                             boxed: true
                             readonly property var choices: controls.masterMode
-                                ? timeline.effectCatalog().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
+                                ? timeline.effectList().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
                                 : []
                             model: [qsTr("Add Effect…")].concat(choices.map(e => e.name))
                             onActivated: (i) => {
@@ -2315,6 +2391,10 @@ Item {
         property real laneW: controls.laneWidth
         function laneX(frame) { return controls.laneXAt(frame, laneW) }
         property int clipId
+        // The most main rows made (EffectSlot.rowCap); the rest wait under
+        // a spacer of their height.
+        property int rowCap: controls.allRows
+        readonly property int rowsWanted: rowRepeater.needed
         // The clip's effect as Ui.shareClip hands it out: the same object
         // while it's unchanged. A var property notifies on every write, the
         // same object or not, so fx takes it only when it's another one: an
@@ -2953,8 +3033,13 @@ Item {
                     property int spare: 0
                     readonly property int needed: block.open ? Math.max(0, block.mid - block.lead) : 0
                     onNeededChanged: if (block.fxType === "opacity" && needed > spare) spare = Math.min(16, needed)
-                    model: CountModel { size: Math.max(rowRepeater.needed, rowRepeater.spare) }
+                    model: CountModel { size: Math.min(block.rowCap, Math.max(rowRepeater.needed, rowRepeater.spare)) }
                     delegate: rowDelegate
+                }
+                Item {
+                    width: 1
+                    height: Math.max(0, rowRepeater.needed - block.rowCap) * 26
+                    visible: height > 0
                 }
                 Loader {
                     active: block.fxType === "bgRemove"
@@ -3128,13 +3213,14 @@ Item {
         // Expression, loop or wiggle on the property: "=" before the label
         // as in After Effects, red with the error in place of the values
         // when the expression fails.
+        // Read from the panel's map, which changes only when a modifier
+        // does: tied to the history, every row (200 on a heavy clip) ran
+        // this and a C++ call on every edit.
         readonly property bool modded: {
-            timeline.historyIndex
             if (row.kind !== "param" && row.kind !== "pair")
                 return false
-            // One memoised list per effect, not a call per property.
-            const keys = motionTools.modifiedKeys(clipId, effectIndex)
-            return keys.length > 0 && params.some(p => p && keys.includes(p.key))
+            const keys = controls.modifiedKeys[clipId + ":" + effectIndex]
+            return !!keys && params.some(p => p && keys.includes(p.key))
         }
         readonly property string modError: {
             if (!modded)
