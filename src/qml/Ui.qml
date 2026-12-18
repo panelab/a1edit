@@ -136,13 +136,18 @@ QtObject {
         const count = got.count
         let changed = !was || was.length !== count
         let texts = was
+        // Parts whose value alone moved (clipParts' "moved"): part -> value.
+        const hints = {}
         if (changed || got.at.length) {
             // Unsent parts are the texts held.
             texts = was ? was.slice(0, count) : []
             texts.length = count
-            const at = got.at, sent = got.texts
-            for (let i = 0; i < at.length; ++i)
+            const at = got.at, sent = got.texts, moved = got.moved
+            for (let i = 0; i < at.length; ++i) {
                 texts[at[i]] = sent[i]
+                if (moved && typeof moved[i] === "number")
+                    hints[at[i]] = moved[i]
+            }
             changed = true
         }
         if (!changed)
@@ -178,17 +183,45 @@ QtObject {
                 if (same) {
                     next.effects.push(o)
                 } else {
+                    // Only numbers moved (a playhead step over keys): noted
+                    // on the effect as the one they moved from (__base) and
+                    // the moved values by key (__moved), so Effect Controls
+                    // can keep its rows and update just those numbers.
+                    let moves = e === null && layout ? {} : null
                     if (e === null)
                         e = Object.assign({}, o)
                     e.params = new Array(params)
                     for (let j = 0; j < params; ++j) {
                         const part = k + 1 + j
-                        e.params[j] = layout && kept(part) ? o.params[j]
-                                    : readParam(texts[part], layout && was[part], layout && o.params[j])
+                        if (layout && kept(part)) {
+                            e.params[j] = o.params[j]
+                            continue
+                        }
+                        const prior = layout && o.params[j]
+                        const hint = hints[part]
+                        if (prior && hint !== undefined) {
+                            e.params[j] = Object.assign({}, prior, { value: hint })
+                            if (moves)
+                                moves[prior.key] = hint
+                        } else {
+                            e.params[j] = readParam(texts[part], layout && was[part], prior)
+                            moves = null
+                        }
                     }
                     e.strings = new Array(strings)
-                    for (let j = 0; j < strings; ++j)
-                        e.strings[j] = layout && kept(k + 1 + params + j) ? o.strings[j] : JSON.parse(texts[k + 1 + params + j])
+                    for (let j = 0; j < strings; ++j) {
+                        const part = k + 1 + params + j
+                        if (layout && kept(part)) {
+                            e.strings[j] = o.strings[j]
+                        } else {
+                            e.strings[j] = JSON.parse(texts[part])
+                            moves = null
+                        }
+                    }
+                    if (moves) {
+                        Object.defineProperty(e, "__base", { value: o.__base || o, enumerable: false })
+                        Object.defineProperty(e, "__moved", { value: o.__base ? Object.assign({}, o.__moved, moves) : moves, enumerable: false })
+                    }
                     next.effects.push(e)
                 }
                 at.push([k, params, strings])
