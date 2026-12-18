@@ -301,7 +301,17 @@ public:
                     m_slotToRow[s] = r - removed;
                 }
             }
-            emitRuns(parked, {Timeline::IdRole, Timeline::InViewRole});
+            // Told after this event, not now: a switch to a sequence with
+            // other clips removes every row and inserts the new ones right
+            // after, and each slot the insert reuses then goes from its old
+            // clip straight to its new one. Parked first (clip 0), every
+            // clip item dropped its edges, brackets, fade handles and
+            // keyframe dots and made them again: most of a 190 ms switch.
+            m_parkPending += parked;
+            if (!parked.isEmpty() && !m_parkQueued) {
+                m_parkQueued = true;
+                QMetaObject::invokeMethod(this, [this] { flushParked(); }, Qt::QueuedConnection);
+            }
         });
         connect(m_tl, &QAbstractItemModel::rowsInserted, this, [this](const QModelIndex &, int first, int last) {
             const int added = last - first + 1;
@@ -311,6 +321,7 @@ public:
             sync();
         });
         connect(m_tl, &QAbstractItemModel::modelReset, this, [this] {
+            m_parkPending.clear(); // the reset below tells every free slot
             // A new sequence/project may reuse clip IDs (e.g. id 1): force full rebind.
             m_clipIdToSlot.clear();
             m_warmSlots.clear();
@@ -737,6 +748,20 @@ private:
         emitRuns(hits, roles);
     }
 
+    // The slots parked by a row removal that nothing has reused since.
+    void flushParked()
+    {
+        m_parkQueued = false;
+        QVector<int> still;
+        for (const int s : std::as_const(m_parkPending))
+            if (s < m_slotToId.size() && m_slotToId[s] == 0)
+                still.append(s);
+        m_parkPending.clear();
+        std::sort(still.begin(), still.end());
+        still.erase(std::unique(still.begin(), still.end()), still.end());
+        emitRuns(still, {Timeline::IdRole, Timeline::InViewRole});
+    }
+
     void emitRuns(const QVector<int> &slotsList, const QList<int> &roles)
     {
         if (slotsList.isEmpty())
@@ -762,6 +787,8 @@ private:
     QHash<int, int> m_clipIdToSlot;
     QList<int> m_warmSlots;
     QVector<int> m_freeSlots;
+    QVector<int> m_parkPending;
+    bool m_parkQueued = false;
     // About a frame apart, so each batch gets drawn before the next.
     static constexpr int kSpreadBudget = 48;
     QTimer m_spreadTimer;

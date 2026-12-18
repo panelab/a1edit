@@ -36003,6 +36003,55 @@ private slots:
         QVERIFY(fastNs * 5 < oldNs);
     }
 
+    // Switching to a sequence with other clips (every row removed, the new
+    // ones inserted) hands each clip item its new clip directly: parked
+    // first (clip 0), every item dropped its edges, handles and keyframe
+    // dots and made them again, most of a 190 ms switch.
+    void sequenceSwitchRebindsSlotsWithoutParking()
+    {
+        auto sequence = [](int firstId) {
+            TimelineState st = TimelineState::makeDefault(3, 3);
+            for (int k = 0; k < 20; ++k) {
+                Clip v;
+                v.id = firstId + k;
+                v.video = true;
+                v.track = k % 3;
+                v.start = k * 30;
+                v.duration = 25;
+                v.path = "/tmp/a.mp4";
+                v.effects = {effects::make("motion"), effects::make("opacity")};
+                st.clips.append(v);
+            }
+            st.nextId = firstId + 20;
+            return st;
+        };
+        Timeline tl;
+        tl.reset({{1, "One", sequence(1)}, {2, "Two", sequence(101)}}, 1, {1, 2});
+        tl.setViewRange(0, 900, 1, 2);
+        QAbstractItemModel *vis = tl.visibleClips();
+        QCOMPARE(vis->rowCount(), 20);
+        int parked = 0;
+        connect(vis, &QAbstractItemModel::dataChanged, this, [&](const QModelIndex &a, const QModelIndex &b, const QList<int> &roles) {
+            if (!roles.isEmpty() && !roles.contains(Timeline::IdRole))
+                return;
+            for (int r = a.row(); r <= b.row(); ++r)
+                parked += vis->index(r, 0).data(Timeline::IdRole).toInt() <= 0;
+        });
+        for (const int seq : {2, 1, 2}) {
+            tl.openSequence(seq);
+            QCoreApplication::processEvents();
+            QSet<int> ids;
+            for (int r = 0; r < vis->rowCount(); ++r)
+                ids.insert(vis->index(r, 0).data(Timeline::IdRole).toInt());
+            const int first = seq == 1 ? 1 : 101;
+            QSet<int> want;
+            for (int k = 0; k < 20; ++k)
+                want.insert(first + k);
+            QCOMPARE(ids, want);
+        }
+        QCOMPARE(parked, 0);
+    }
+
     // A 2,000-clip sequence keeps only the clips in view as items, adds and
     // undoes a track quickly, and answers selection questions without copying it.
     void timelineVisibleSlotsAndSelectionSummary()
