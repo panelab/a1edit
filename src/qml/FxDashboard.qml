@@ -27,7 +27,7 @@ PDialog {
     readonly property var categories: Array.from(new Set((transitions ? transitionItems : effectItems).map(i => i.category))).sort()
     function shortCategory(c) { return c.substring(c.lastIndexOf("/") + 1) }
     function load() {
-        effectItems = timeline.effectCatalog().filter(e => e.video && String(e.category).startsWith("Video Effects/") && timeline.canSurprise(e.type))
+        effectItems = timeline.effectList().filter(e => e.video && String(e.category).startsWith("Video Effects/") && timeline.canSurprise(e.type))
             .map(e => ({ type: e.type, name: e.name, category: e.category, transition: false }))
         transitionItems = timeline.transitionCatalog().filter(t => t.video && t.modern)
             .map(t => ({ type: t.type, name: t.name, category: t.category, transition: true }))

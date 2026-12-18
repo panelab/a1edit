@@ -37,11 +37,10 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      eyebrow="Linux"
       title="A professional video editor for Linux"
       lede="A1Edit is a free, open-source non-linear editor that treats Linux as a first-class platform: native builds for x86_64 and ARM64, GPU rendering through Vulkan, and hardware decoding through VA-API and NVDEC."
       shot={{
-        src: "/shots/color.webp",
+        src: "/shots/color.webp?v=3",
         width: 1600,
         height: 975,
         alt: "A1Edit's Color workspace on Linux: Color Management, the Program Monitor and Lumetri Color wheels.",

@@ -13,7 +13,6 @@ export type LandingShot = { src: string; alt: string; width: number; height: num
 export function Landing({
   path,
   crumb,
-  eyebrow,
   title,
   lede,
   shot,
@@ -22,7 +21,6 @@ export function Landing({
 }: {
   path: string;
   crumb: string;
-  eyebrow: string;
   title: string;
   lede: ReactNode;
   shot: LandingShot;
@@ -46,7 +44,6 @@ export function Landing({
               <li aria-current="page">{crumb}</li>
             </ol>
           </nav>
-          <p className="eyebrow">{eyebrow}</p>
           <h1>{title}</h1>
           <p className="landing-lede">{lede}</p>
           <div className="cta-row">

@@ -3662,6 +3662,28 @@ QString taskFolder(const EffectDef &def)
     return folder; // OpenFX and other plug-in folders stay as they are
 }
 
+QVariantList listForQml()
+{
+    QVariantList list;
+    for (const EffectDef &def : catalog())
+        if (!def.intrinsic && !def.layer && def.type != QLatin1String("colorMask") && def.type != QLatin1String("masks")) {
+            QVariantMap out{{"type", def.type}, {"name", def.name}, {"category", def.category}, {"task", taskFolder(def)},
+                            {"video", def.video}, {"intrinsic", false}, {"layer", false}, {"aliases", searchAliases(def.type)}};
+            if (def.video)
+                out.insert("accelerated", accelerated(def.type));
+            list.append(out);
+        }
+    for (const transitions::Info &info : transitions::all())
+        if (info.listed) {
+            QVariantMap entry{{"type", info.type}, {"name", transitionName(info.type)}, {"video", info.video},
+                              {"transition", true}, {"category", transitionCategory(info.type)}, {"aliases", searchAliases(info.type)}};
+            if (info.video)
+                entry.insert("accelerated", true);
+            list.append(entry);
+        }
+    return list;
+}
+
 QVariantList catalogForQml()
 {
     QVariantList list;
