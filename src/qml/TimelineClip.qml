@@ -1175,6 +1175,16 @@ Item {
                  && clipItem.trackInfo.keyframes !== "none" && clipItem.trackInfo.keyframes !== "track" && clipItem.trackInfo.keyframes !== "trackPan"
         z: 5
         readonly property var keys: clipItem.band && clipItem.band.keys ? clipItem.band.keys : []
+        // The dots, once made, stay while the clip holds its content: a
+        // clip leaving the view and coming back (a scroll, a zoom, a
+        // panel's edge dragged) made every dot again, two icons and a
+        // mouse area each.
+        property bool dotsMade: false
+        Component.onCompleted: if (visible) dotsMade = true
+        Connections {
+            target: clipItem
+            function onContentActiveChanged() { if (!clipItem.contentActive) rubber.dotsMade = false }
+        }
         // What a dot reads while the list it stood for is shorter.
         readonly property var noKey: ({ x: 0, y: 0, frame: 0, time: 0, interpolation: 0 })
         // The key right-clicked, and its menu (one per clip, on first use).
@@ -1264,7 +1274,7 @@ Item {
             if (lineLoader.item)
                 lineLoader.item.requestPaint()
         }
-        onVisibleChanged: if (visible) repaint()
+        onVisibleChanged: if (visible) { dotsMade = true; repaint() }
         // A band position as the value it stands for.
         function label(v) {
             const kind = clipItem.band ? clipItem.band.kind : ""
@@ -1552,7 +1562,7 @@ Item {
         // its dots and moves them; keyed on the list it made every dot again,
         // two icons and a mouse area each. None while the band is hidden.
         Repeater {
-            model: rubber.visible ? rubber.keys.length : 0
+            model: rubber.visible || (rubber.dotsMade && clipItem.contentActive) ? rubber.keys.length : 0
             Rectangle {
                 id: dot
                 objectName: "bandKey"
