@@ -157,6 +157,42 @@ ApplicationWindow {
                    qsTr("Preset packs"), ["*.a1presets"],
                    (file) => library.exportPresetPack(file.endsWith(".a1presets") ? file : file + ".a1presets", paths))
     }
+    // Opens the sequence a nest clip plays, on the frame under the playhead
+    // when the playhead is over the clip, else on the first frame the clip
+    // uses.
+    function openNested(clipId) {
+        const clip = timeline.clip(clipId)
+        const nest = clip && clip.kind === "sequence" ? parseInt(String(clip.path).substring(11)) : 0
+        if (!(nest > 0))
+            return
+        const over = program.position >= clip.start && program.position < clip.start + clip.length
+        const inside = Math.max(0, Math.round(clip.inPoint + (over ? program.position - clip.start : 0) * clip.speed))
+        timeline.openSequence(nest)
+        program.seek(inside)
+    }
+    // Each sequence keeps its own playhead: switching tabs returns to where
+    // that sequence was left, and one opened for the first time starts at 0.
+    // Keyed by project too, since project tabs reuse sequence ids.
+    property string playheadKey: ""
+    property int playheadSequence: 0
+    property var playheads: ({})
+    Connections {
+        target: timeline
+        Component.onCompleted: { win.playheadSequence = timeline.activeSequence; win.playheadKey = project.path + "#" + timeline.activeSequence }
+        function onSequencesChanged() {
+            const key = project.path + "#" + timeline.activeSequence
+            if (key === win.playheadKey)
+                return
+            const switched = timeline.activeSequence !== win.playheadSequence
+            win.playheads[win.playheadKey] = program.position
+            win.playheadKey = key
+            win.playheadSequence = timeline.activeSequence
+            // A project saved or opened under a new path, same sequence: the
+            // playhead stays.
+            if (switched)
+                program.seek(win.playheads[key] || 0)
+        }
+    }
     function importSequenceList(path) {
         const id = timeline.importInterchange(path)
         if (id > 0) {
@@ -1412,7 +1448,7 @@ ApplicationWindow {
                   else if (timeline.selection.length > 1)
                       timeline.setLinked(true)
               } },
-            { id: "clip.nest", label: qsTr("Nest…"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.nestSelection() },
+            { id: "clip.nest", label: qsTr("Nest…"), category: qsTr("Clip"), keys: ["Alt+N"], enabled: () => timeline.selection.length > 0, run: () => timeline.nestSelection() },
             { id: "clip.removeTransitions", label: qsTr("Remove Transitions"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.removeTransitions() },
             { id: "clip.openInSource", label: qsTr("Open in Source Monitor"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0,
               run: () => win.openClipInSource(timeline.selection[0]) },
@@ -1522,12 +1558,7 @@ ApplicationWindow {
               } },
             { id: "sequence.revealNested", label: qsTr("Reveal Nested Sequence"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+F"],
               enabled: () => timeline.selection.some(id => timeline.clipKind(id) === "sequence"),
-              run: () => {
-                  const clip = timeline.clip(timeline.selection.find(id => timeline.clipKind(id) === "sequence"))
-                  const inside = Math.max(0, Math.round(clip.inPoint + (Math.max(clip.start, Math.min(program.position, clip.start + clip.length - 1)) - clip.start) * clip.speed))
-                  timeline.openSequence(clip.sequenceId)
-                  program.seek(inside)
-              } },
+              run: () => win.openNested(timeline.selection.find(id => timeline.clipKind(id) === "sequence")) },
             { id: "sequence.nextCaption", label: qsTr("Go to Next Caption Segment"), category: qsTr("Captions"), keys: ["Ctrl+Alt+Down"], enabled: () => timeline.captions.length > 0,
               run: () => { const c = timeline.captions.find(c => c.start > program.position); if (c) { program.seek(c.start); Ui.selectedCaption = c.id } } },
             { id: "sequence.previousCaption", label: qsTr("Go to Previous Caption Segment"), category: qsTr("Captions"), keys: ["Ctrl+Alt+Up"], enabled: () => timeline.captions.length > 0,
