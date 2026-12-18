@@ -37,7 +37,12 @@ Item {
     // second click of a double can say otherwise).
     property real resetValue: NaN
     readonly property bool resettable: !isNaN(resetValue)
+    // Most values are only displayed or scrubbed. Create the text editor
+    // on the first click that actually enters typing mode.
+    property PTextField field: null
     function startEditing() {
+        if (!field)
+            field = editor.createObject(hot)
         hot.editing = true
         field.text = hot.mixed ? "" : hot.format ? hot.format(hot.value) : hot.value.toFixed(hot.decimals)
         hot.placeField()
@@ -193,31 +198,33 @@ Item {
                 hot.commit(hot.resetValue)
         }
     }
-    PTextField {
-        id: field
-        visible: hot.editing
-        anchors.verticalCenter: parent.verticalCenter
-        width: 76
-        height: 22
-        onAccepted: { hot.commit(hot.textToValue(text)); hot.editing = false }
-        // Up and Down step the value as it's typed (Shift ten steps), as in
-        // Premiere; each step lands at once.
-        function stepBy(n) {
-            // A blank (mixed) field steps from the value, not from 0.
-            const now = hot.textToValue(text)
-            const v = Math.min(hot.to, Math.max(hot.from, (isNaN(now) ? hot.value : now) + n * hot.step))
-            text = hot.format ? hot.format(v) : v.toFixed(hot.decimals)
-            hot.commit(v)
-            selectAll()
-        }
-        Keys.onUpPressed: (event) => stepBy((event.modifiers & Qt.ShiftModifier) ? 10 : 1)
-        Keys.onDownPressed: (event) => stepBy((event.modifiers & Qt.ShiftModifier) ? -10 : -1)
-        // Clicking away commits, as in Premiere; Escape cancels.
-        onEscaped: hot.editing = false
-        onActiveFocusChanged: {
-            if (!activeFocus && hot.editing) {
-                hot.commit(hot.textToValue(text))
-                hot.editing = false
+    Component {
+        id: editor
+        PTextField {
+            visible: hot.editing
+            anchors.verticalCenter: parent.verticalCenter
+            width: 76
+            height: 22
+            onAccepted: { hot.commit(hot.textToValue(text)); hot.editing = false }
+            // Up and Down step the value as it's typed (Shift ten steps), as in
+            // Premiere; each step lands at once.
+            function stepBy(n) {
+                // A blank (mixed) field steps from the value, not from 0.
+                const now = hot.textToValue(text)
+                const v = Math.min(hot.to, Math.max(hot.from, (isNaN(now) ? hot.value : now) + n * hot.step))
+                text = hot.format ? hot.format(v) : v.toFixed(hot.decimals)
+                hot.commit(v)
+                selectAll()
+            }
+            Keys.onUpPressed: (event) => stepBy((event.modifiers & Qt.ShiftModifier) ? 10 : 1)
+            Keys.onDownPressed: (event) => stepBy((event.modifiers & Qt.ShiftModifier) ? -10 : -1)
+            // Clicking away commits, as in Premiere; Escape cancels.
+            onEscaped: hot.editing = false
+            onActiveFocusChanged: {
+                if (!activeFocus && hot.editing) {
+                    hot.commit(hot.textToValue(text))
+                    hot.editing = false
+                }
             }
         }
     }

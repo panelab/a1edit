@@ -1,0 +1,17 @@
+[
+ {"eval": "Ui.showPanel('project'); projectPanel.viewMode = 'list'; for (let i = 0; i < 80; ++i) mediaPool.newBin('Row ' + i); true"},
+ {"wait": 400},
+ {"eval": "const find = function f(o) { if (o.objectName === 'projectList') return o; for (const c of Array.from(o.children || [])) { const hit = f(c); if (hit) return hit } return null }; const view = find(projectPanel); Ui.transitionClipboard = { view: view, hit: function() { const p = view.mapToItem(null, 90, projectPanel.rowHeight / 2); return [Math.round(p.x), Math.round(p.y)] } }; view.contentY = 47 * projectPanel.rowHeight; true"},
+ {"wait": 150},
+ {"click": "Ui.transitionClipboard.hit()"},
+ {"check": "projectPanel.selected.length === 1 && projectPanel.selected[0] === projectPanel.rows[47].item.path", "note": "after a jump the first visible row picks the right bin"},
+ {"eval": "const v = Ui.transitionClipboard.view; v.contentY = v.contentHeight - v.height; true"},
+ {"wait": 150},
+ {"click": "Ui.transitionClipboard.hit()"},
+ {"check": "projectPanel.selected[0] === projectPanel.rows[Math.floor(Ui.transitionClipboard.view.contentY / projectPanel.rowHeight + 0.5)].item.path", "note": "the last screen still lines up with the pointer"},
+ {"eval": "Ui.transitionClipboard.view.contentY = 0; projectPanel.sortAscending = false; projectPanel.filter = 'Row 49'; true"},
+ {"wait": 150},
+ {"click": "Ui.transitionClipboard.hit()"},
+ {"check": "projectPanel.rows.length === 1 && projectPanel.selected[0] === projectPanel.rows[0].item.path", "note": "filtering down to one row clears the recycled slots"},
+ {"quit": 0}
+]

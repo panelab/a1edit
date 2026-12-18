@@ -3918,8 +3918,10 @@ ApplicationWindow {
             return
         for (const id of Object.keys(Ui.panelItems)) {
             const item = Ui.panelItems[id]
-            if (inFloatingWindow(item))
+            if (inFloatingWindow(item)) {
+                item.anchors.fill = undefined
                 item.parent = panelPool
+            }
         }
         floatSlots = slots
     }
@@ -4007,176 +4009,172 @@ ApplicationWindow {
         }
     }
 
-    ColumnLayout {
+    // The split view and full-window overlays share a single rectangle.
+    // Size them directly, without a layout pass around a single child.
+    Item {
         anchors.fill: parent
-        spacing: 0
 
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+        SplitView {
+            id: layoutSplit
+            anchors.fill: parent
+            anchors.margins: 4
+            visible: !maxFrame.visible && Ui.maximizedPanel !== "timeline"
+            // Covered by Home or Import: out of the Tab order.
+            enabled: !win.overlayShown
+            orientation: Qt.Vertical
+            handle: Rectangle {
+                implicitHeight: 4
+                color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
+            }
 
             SplitView {
-                id: layoutSplit
-                anchors.fill: parent
-                anchors.margins: 4
-                visible: !maxFrame.visible && Ui.maximizedPanel !== "timeline"
-                // Covered by Home or Import: out of the Tab order.
-                enabled: !win.overlayShown
-                orientation: Qt.Vertical
+                id: topRow
+                SplitView.preferredHeight: win.height * 0.5
+                SplitView.minimumHeight: 240
+                orientation: Qt.Horizontal
+                onHeightChanged: if (layoutSplit.resizing) sizeSaver.restart()
                 handle: Rectangle {
-                    implicitHeight: 4
+                    implicitWidth: 4
                     color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
                 }
-
-                SplitView {
-                    id: topRow
-                    SplitView.preferredHeight: win.height * 0.5
-                    SplitView.minimumHeight: 240
-                    orientation: Qt.Horizontal
-                    onHeightChanged: if (layoutSplit.resizing) sizeSaver.restart()
-                    handle: Rectangle {
-                        implicitWidth: 4
-                        color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
-                    }
-                    DockFrame { id: frameA; slot: "A"; visible: (Ui.layout.frames.A || []).length > 0 || win.dragRevealA; SplitView.preferredWidth: win.width * 0.42; SplitView.minimumWidth: 260; onWidthChanged: if (topRow.resizing) sizeSaver.restart() }
-                    DockFrame { id: frameB; slot: "B"; SplitView.fillWidth: true; SplitView.minimumWidth: 320 }
-                    DockFrame {
-                        id: frameC
-                        slot: "C"
-                        visible: (Ui.layout.frames.C || []).length > 0 || win.dragRevealC
-                        SplitView.preferredWidth: win.width * 0.24
-                        SplitView.minimumWidth: 240
-                        onWidthChanged: if (topRow.resizing) sizeSaver.restart()
-                    }
-                }
-                SplitView {
-                    id: bottomRow
-                    SplitView.fillHeight: true
-                    SplitView.minimumHeight: 220
-                    orientation: Qt.Horizontal
-                    handle: Rectangle {
-                        implicitWidth: 4
-                        color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
-                    }
-                    DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace && ((Ui.layout.frames.D || []).length > 0 || win.dragRevealD); SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
-                    // Drag its edges to widen it: the buttons wrap into more columns.
-                    ToolsPanel {
-                        id: toolsFrame; objectName: "toolsPanel"; SplitView.preferredWidth: 40; SplitView.minimumWidth: 40; SplitView.maximumWidth: 260
-                        onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
-                        // Let go of the divider and the strip snaps to fit its columns.
-                        Connections {
-                            target: bottomRow
-                            function onResizingChanged() { if (!bottomRow.resizing) toolsFrame.SplitView.preferredWidth = toolsFrame.fitWidth(toolsFrame.width) }
-                        }
-                    }
-                    TimelinePanels { id: timelineFrame; visible: !win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
-                    // The Color workspace grades here instead of cutting.
-                    ColorPanel { id: colorPanel; objectName: "colorPanel"; visible: win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
-                    // Drag the divider to widen the meters (and their fader).
-                    AudioMeters {
-                        id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 96; SplitView.minimumWidth: 48; SplitView.maximumWidth: 260
-                        onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
-                    }
+                DockFrame { id: frameA; slot: "A"; visible: (Ui.layout.frames.A || []).length > 0 || win.dragRevealA; SplitView.preferredWidth: win.width * 0.42; SplitView.minimumWidth: 260; onWidthChanged: if (topRow.resizing) sizeSaver.restart() }
+                DockFrame { id: frameB; slot: "B"; SplitView.fillWidth: true; SplitView.minimumWidth: 320 }
+                DockFrame {
+                    id: frameC
+                    slot: "C"
+                    visible: (Ui.layout.frames.C || []).length > 0 || win.dragRevealC
+                    SplitView.preferredWidth: win.width * 0.24
+                    SplitView.minimumWidth: 240
+                    onWidthChanged: if (topRow.resizing) sizeSaver.restart()
                 }
             }
+            SplitView {
+                id: bottomRow
+                SplitView.fillHeight: true
+                SplitView.minimumHeight: 220
+                orientation: Qt.Horizontal
+                handle: Rectangle {
+                    implicitWidth: 4
+                    color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
+                }
+                DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace && ((Ui.layout.frames.D || []).length > 0 || win.dragRevealD); SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
+                // Drag its edges to widen it: the buttons wrap into more columns.
+                ToolsPanel {
+                    id: toolsFrame; objectName: "toolsPanel"; SplitView.preferredWidth: 40; SplitView.minimumWidth: 40; SplitView.maximumWidth: 260
+                    onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
+                    // Let go of the divider and the strip snaps to fit its columns.
+                    Connections {
+                        target: bottomRow
+                        function onResizingChanged() { if (!bottomRow.resizing) toolsFrame.SplitView.preferredWidth = toolsFrame.fitWidth(toolsFrame.width) }
+                    }
+                }
+                TimelinePanels { id: timelineFrame; visible: !win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
+                // The Color workspace grades here instead of cutting.
+                ColorPanel { id: colorPanel; objectName: "colorPanel"; visible: win.colorWorkspace; SplitView.fillWidth: visible; SplitView.minimumWidth: 500 }
+                // Drag the divider to widen the meters (and their fader).
+                AudioMeters {
+                    id: metersFrame; visible: !win.colorWorkspace; SplitView.preferredWidth: 96; SplitView.minimumWidth: 48; SplitView.maximumWidth: 260
+                    onWidthChanged: if (bottomRow.resizing) sizeSaver.restart()
+                }
+            }
+        }
 
-            // Where an upright divider meets the one between the top and bottom
-            // rows: a drag there moves both at once, under the four-way
-            // cursor, as Premiere's panel corners do. One joint per divider
-            // that ends on that line.
-            Item {
-                id: joints
-                objectName: "splitJoints"
-                anchors.fill: layoutSplit
-                visible: layoutSplit.visible
-                z: 5
-                // {item, side}: the panel the divider sizes, and which of its
-                // edges the divider is on (1 right, -1 left).
-                readonly property var list: [{ item: frameA, side: 1 }, { item: frameC, side: -1 },
-                                             { item: frameD, side: 1 }, { item: metersFrame, side: -1 }].filter(j => j.item.visible)
-                readonly property real lineY: topRow.height + 2
-                Repeater {
-                    model: joints.list.length
-                    MouseArea {
-                        id: joint
-                        required property int index
-                        readonly property var entry: joints.list[index] || ({ item: null, side: 1 })
-                        objectName: "splitJoint" + index
-                        readonly property real edgeX: entry.item ? entry.item.x + (entry.side > 0 ? entry.item.width + 2 : -2) : 0
-                        x: edgeX - 7
-                        y: joints.lineY - 7
-                        width: 14
-                        height: 14
-                        hoverEnabled: true
-                        preventStealing: true
-                        // The app's own four-way arrows (Qt's is a coarse bitmap on macOS).
-                        cursorShape: Qt.SizeAllCursor
-                        MoveCursor {}
-                        property point pressAt
-                        property real startWidth: 0
-                        property real startHeight: 0
-                        onPressed: (event) => {
-                            pressAt = mapToItem(joints, event.x, event.y)
-                            startWidth = entry.item.width
-                            startHeight = topRow.height
-                        }
-                        onPositionChanged: (event) => {
-                            if (!pressed || !entry.item)
-                                return
-                            const at = mapToItem(joints, event.x, event.y)
-                            // The split views keep their own minimums.
-                            entry.item.SplitView.preferredWidth = Math.max(40, startWidth + entry.side * (at.x - pressAt.x))
-                            topRow.SplitView.preferredHeight = Math.max(240, Math.min(joints.height - 224, startHeight + at.y - pressAt.y))
-                        }
-                        onReleased: sizeSaver.restart()
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 8
-                            height: 8
-                            radius: 1
-                            visible: joint.containsMouse || joint.pressed
-                            color: joint.pressed ? Style.accent : "#5a5a5a"
-                        }
+        // Where an upright divider meets the one between the top and bottom
+        // rows: a drag there moves both at once, under the four-way
+        // cursor, as Premiere's panel corners do. One joint per divider
+        // that ends on that line.
+        Item {
+            id: joints
+            objectName: "splitJoints"
+            anchors.fill: layoutSplit
+            visible: layoutSplit.visible
+            z: 5
+            // {item, side}: the panel the divider sizes, and which of its
+            // edges the divider is on (1 right, -1 left).
+            readonly property var list: [{ item: frameA, side: 1 }, { item: frameC, side: -1 },
+                                         { item: frameD, side: 1 }, { item: metersFrame, side: -1 }].filter(j => j.item.visible)
+            readonly property real lineY: topRow.height + 2
+            Repeater {
+                model: joints.list.length
+                MouseArea {
+                    id: joint
+                    required property int index
+                    readonly property var entry: joints.list[index] || ({ item: null, side: 1 })
+                    objectName: "splitJoint" + index
+                    readonly property real edgeX: entry.item ? entry.item.x + (entry.side > 0 ? entry.item.width + 2 : -2) : 0
+                    x: edgeX - 7
+                    y: joints.lineY - 7
+                    width: 14
+                    height: 14
+                    hoverEnabled: true
+                    preventStealing: true
+                    // The app's own four-way arrows (Qt's is a coarse bitmap on macOS).
+                    cursorShape: Qt.SizeAllCursor
+                    MoveCursor {}
+                    property point pressAt
+                    property real startWidth: 0
+                    property real startHeight: 0
+                    onPressed: (event) => {
+                        pressAt = mapToItem(joints, event.x, event.y)
+                        startWidth = entry.item.width
+                        startHeight = topRow.height
+                    }
+                    onPositionChanged: (event) => {
+                        if (!pressed || !entry.item)
+                            return
+                        const at = mapToItem(joints, event.x, event.y)
+                        // The split views keep their own minimums.
+                        entry.item.SplitView.preferredWidth = Math.max(40, startWidth + entry.side * (at.x - pressAt.x))
+                        topRow.SplitView.preferredHeight = Math.max(240, Math.min(joints.height - 224, startHeight + at.y - pressAt.y))
+                    }
+                    onReleased: sizeSaver.restart()
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 8
+                        height: 8
+                        radius: 1
+                        visible: joint.containsMouse || joint.pressed
+                        color: joint.pressed ? Style.accent : "#5a5a5a"
                     }
                 }
             }
+        }
 
-            // Maximized frame (`): the same panel Items move into this frame
-            // while it shows; the timeline gets a second view of its own.
-            DockFrame {
-                id: maxFrame
-                anchors.fill: parent
-                anchors.margins: 4
-                slot: "max"
-                showSlot: Ui.maximizedPanel !== "" && Ui.maximizedPanel !== "timeline" && !Ui.isFloating(Ui.frameOf(Ui.maximizedPanel)) ? Ui.frameOf(Ui.maximizedPanel) : ""
-                visible: showSlot !== ""
-                enabled: !win.overlayShown
-            }
-            Loader {
-                id: maxTimelineLoader
-                anchors.fill: parent
-                anchors.margins: 4
-                enabled: !win.overlayShown
-                active: Ui.maximizedPanel === "timeline"
-                sourceComponent: maxTimeline
-            }
-            Component { id: maxTimeline; TimelinePanels {} }
+        // Maximized frame (`): the same panel Items move into this frame
+        // while it shows; the timeline gets a second view of its own.
+        DockFrame {
+            id: maxFrame
+            anchors.fill: parent
+            anchors.margins: 4
+            slot: "max"
+            showSlot: Ui.maximizedPanel !== "" && Ui.maximizedPanel !== "timeline" && !Ui.isFloating(Ui.frameOf(Ui.maximizedPanel)) ? Ui.frameOf(Ui.maximizedPanel) : ""
+            visible: showSlot !== ""
+            enabled: !win.overlayShown
+        }
+        Loader {
+            id: maxTimelineLoader
+            anchors.fill: parent
+            anchors.margins: 4
+            enabled: !win.overlayShown
+            active: Ui.maximizedPanel === "timeline"
+            sourceComponent: maxTimeline
+        }
+        Component { id: maxTimeline; TimelinePanels {} }
 
-            ImportMode {
-                id: importPage
-                objectName: "importMode"
-                anchors.fill: parent
-                visible: win.importMode && !win.showHome
-                onFinished: win.importMode = false
-            }
-            HomeScreen {
-                objectName: "homeScreen"
-                anchors.fill: parent
-                visible: win.showHome
-                onNewProject: { commands.run("file.newProject"); win.showHome = false }
-                onOpenProject: commands.run("file.open")
-                onOpenRecent: (path, modifiers) => win.openPath(path, modifiers)
-            }
+        ImportMode {
+            id: importPage
+            objectName: "importMode"
+            anchors.fill: visible ? parent : undefined
+            visible: win.importMode && !win.showHome
+            onFinished: win.importMode = false
+        }
+        HomeScreen {
+            objectName: "homeScreen"
+            anchors.fill: visible ? parent : undefined
+            visible: win.showHome
+            onNewProject: { commands.run("file.newProject"); win.showHome = false }
+            onOpenProject: commands.run("file.open")
+            onOpenRecent: (path, modifiers) => win.openPath(path, modifiers)
         }
     }
     // The timeline on screen: maximized (`), it's the second view, and
