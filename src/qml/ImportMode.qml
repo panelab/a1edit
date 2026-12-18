@@ -88,6 +88,7 @@ Rectangle {
             clip: true
             MediaBrowser {
                 id: browserItem
+                objectName: "importBrowser"
                 anchors.fill: parent
                 anchors.margins: 1
                 importHandler: (paths) => page.run(paths)

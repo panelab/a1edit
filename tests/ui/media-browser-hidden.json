@@ -1,0 +1,14 @@
+[
+ {"eval": "Ui.transitionClipboard = { find: function f(o, n) { if (!o) return null; if (o.objectName === n) return o; const kids = [].concat(o.contentItem ? [o.contentItem] : [], Array.from(o.children || [])); for (const c of kids) { const r = f(c, n); if (r) return r } return null } }; Ui.transitionClipboard.browser = Ui.transitionClipboard.find(win, 'importBrowser'); win.importMode = false; win.showHome = false; true"},
+ {"wait": 300},
+ {"check": "!!Ui.transitionClipboard.browser && !Ui.transitionClipboard.browser.visible && Ui.transitionClipboard.browser.files === null", "note": "the hidden Import page watches no folder (a file saved there redrew the window)"},
+ {"eval": "const b = Ui.transitionClipboard.browser; const p = mediaPool.paths()[0]; b.folder = Ui.fileUrl(p.substring(0, p.lastIndexOf('/'))); win.importMode = true; true"},
+ {"wait": 600},
+ {"check": "(() => { const b = Ui.transitionClipboard.browser; return b.visible && b.files !== null && b.files.count > 0 })()", "note": "shown, it lists the folder's media"},
+ {"eval": "Ui.transitionClipboard.browser.folder = Ui.fileUrl('/nowhere-a1edit/Videos'); true"},
+ {"wait": 400},
+ {"check": "Ui.transitionClipboard.browser.files === null", "note": "a missing folder lists nothing (it listed the app's working directory), so it says Folder not found"},
+ {"eval": "const p = mediaPool.paths()[0]; Ui.transitionClipboard.browser.folder = Ui.fileUrl(p.substring(0, p.lastIndexOf('/'))); win.importMode = false; true"},
+ {"wait": 300},
+ {"check": "Ui.transitionClipboard.browser.files === null", "note": "hidden again, it stops watching"}
+]
