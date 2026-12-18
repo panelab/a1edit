@@ -45,8 +45,22 @@ Item {
     // animation against, as Premiere 25's Effect Controls shows them.
     readonly property var laneClipMarkers: {
         const c = videoId ? videoClip : audioClip
-        return (c && c.markers ? c.markers : []).filter(m => m.at >= clipStart && m.at < clipStart + clipLength)
+        const from = c && c.markers ? c.markers : []
+        // The same list while the clip's markers are the same object (a
+        // playhead step hands out a new clip around them): the ruler's
+        // markers aren't remade on every step.
+        const memo = markerMemo
+        if (memo.from === from && memo.start === clipStart && memo.length === clipLength)
+            return memo.list
+        const list = from.filter(m => m.at >= clipStart && m.at < clipStart + clipLength)
+        memo.from = from
+        memo.start = clipStart
+        memo.length = clipLength
+        memo.list = list
+        return list
     }
+    // Written in place: the binding above reads it, a new object would loop.
+    readonly property var markerMemo: ({})
     // The keyframe area shows while the panel has room for it beside the
     // properties; a narrow panel gives the properties the whole width.
     // Squeezed, it pushed the property column out of sight but for its
@@ -55,6 +69,10 @@ Item {
     readonly property real leftWidth: lanesShown ? Math.max(330, Math.min(width * split, width - 140 - 14)) : width - 14
     readonly property real laneWidth: lanesShown ? Math.max(40, width - leftWidth - 14) : 0
     readonly property var anyClip: videoId ? videoClip : audioClip
+    // anyClip is a new object on every playhead step over keyframes; these
+    // notify only when they change, so the chips' labels don't re-run.
+    readonly property string clipName: anyClip.name || ""
+    readonly property bool clipIsVideo: anyClip.isVideo === true
     // The Master chip: the master clip's effects (every clip of the media
     // gets them) instead of this clip's own.
     property bool masterMode: false
@@ -311,6 +329,85 @@ Item {
     // A Repeater counting the effects remade every block on each change
     // of the count (about 370 rows, half a second, on a heavy clip).
     readonly property var noFx: ({ params: [], strings: [], index: -1, type: "" })
+    // `b` is `a` with only keyframed numbers moved (a playhead step), each
+    // shown as a number: those param objects of `a` -> their new values.
+    // Anything else (an edit, a value that shapes the rows, a toggle, a
+    // choice, an audio effect drawing its response) is null: the block
+    // takes the new effect.
+    readonly property var shapingKeys: ["shiftCount", "emitter", "birthMode", "shape", "uniform", "points", "maskKind", "maskShape"]
+    // The params a block's rows show as numbers, by key (kept with the rows).
+    function shownNumbers(block) {
+        if (block.shownFor !== block.rows) {
+            const keys = {}
+            for (const r of block.rows) {
+                if (r.kind === "param" && r.param)
+                    keys[r.param.key] = r.param
+                else if (r.kind === "pair")
+                    for (const p of r.params)
+                        if (p)
+                            keys[p.key] = p
+            }
+            block.shownKeys = keys
+            block.shownFor = block.rows
+        }
+        return block.shownKeys
+    }
+    function valueStep(block, a, b) {
+        if (!a || !b || a === noFx || b === noFx || !a.params || !b.params || a.params.length !== b.params.length
+                || block.audioFx || a.type === "colorMode" || a.type === "colorMask")
+            return null
+        // Ui.shareClip's note: b is a with only these numbers moved.
+        if (b.__base === a && b.__moved) {
+            const shown = shownNumbers(block)
+            for (const key in b.__moved) {
+                const pa = shown[key]
+                if (!pa || !pa.animated || shapingKeys.includes(key))
+                    return null
+            }
+            return b.__moved
+        }
+        let fields = 0
+        for (const k in b) {
+            ++fields
+            if (k !== "params" && k !== "strings" && a[k] !== b[k])
+                return null
+        }
+        for (const k in a)
+            --fields
+        if (fields !== 0)
+            return null
+        const sa = a.strings || [], sb = b.strings || []
+        if (sa.length !== sb.length)
+            return null
+        for (let i = 0; i < sa.length; ++i)
+            if (sa[i] !== sb[i])
+                return null
+        let shown = null
+        const live = {}
+        for (let j = 0; j < a.params.length; ++j) {
+            const pa = a.params[j], pb = b.params[j]
+            if (pa === pb)
+                continue
+            if (!pa || !pb || !pa.animated || shapingKeys.includes(pa.key))
+                return null
+            let count = 0
+            for (const k in pb) {
+                ++count
+                if (k !== "value" && pa[k] !== pb[k])
+                    return null
+            }
+            for (const k in pa)
+                --count
+            if (count !== 0)
+                return null
+            if (!shown)
+                shown = shownNumbers(block)
+            if (shown[pa.key] !== pa)
+                return null
+            live[pa.key] = pb.value
+        }
+        return live
+    }
     ListModel { id: videoFxModel }
     ListModel { id: audioFxModel }
     function fxKeys(clipId, clip) {
@@ -917,7 +1014,15 @@ Item {
         if (byKey.maskShape)
             rows.push({ kind: "maskTools", param: byKey.maskShape, label: "" })
         const maskKey = /^mask\d?(Shape|X|Y|Width|Height|Rotation|Feather|Opacity|Expansion|Invert|Roundness|Blend)$/
-        const list = fx.params.filter(p => !byKey.maskShape || !maskKey.test(p.key))
+        // A plain loop, the regex only for keys starting "mask": this runs
+        // for every keyframed effect on each playhead step.
+        let list = fx.params
+        if (byKey.maskShape) {
+            list = []
+            for (const p of fx.params)
+                if (!p.key.startsWith("mask") || !maskKey.test(p.key))
+                    list.push(p)
+        }
         // Dynamics Processing with a drawn curve: Threshold, Ratio and Knee
         // no longer shape it, so they show dimmed.
         const curveDrawn = fx.type === "compressor" && ((fx.strings || []).find(s => s.key === "curve") || {}).value > ""
@@ -1031,7 +1136,7 @@ Item {
                     objectName: "ecSourceChip"
                     icon: "film"
                     current: controls.masterMode
-                    label: qsTr("Master · %1").arg(controls.anyClip.name || "")
+                    label: qsTr("Master · %1").arg(controls.clipName)
                     onClicked: if (controls.masterPath) controls.masterMode = true
                     onDoubleClicked: Ui.run("clip.openInSource")
                     PTip { visible: parent.hovered; text: qsTr("The master clip's effects, on every clip of this media (double-click opens it in the Source Monitor)") }
@@ -1043,7 +1148,7 @@ Item {
                     current: !controls.masterMode
                     onClicked: controls.masterMode = false
                     icon: "insertNest"
-                    label: ((timeline.openSequences.find(s => s.id === timeline.activeSequence) || {}).name || qsTr("Sequence")) + " · " + (controls.anyClip.name || "")
+                    label: ((timeline.openSequences.find(s => s.id === timeline.activeSequence) || {}).name || qsTr("Sequence")) + " · " + controls.clipName
                 }
             }
             // Premiere's time ruler over the lanes: timecodes and ticks for
@@ -1213,7 +1318,7 @@ Item {
                         visible: controls.masterList.length === 0
                         topPadding: 8
                         wrapMode: Text.Wrap
-                        text: qsTr("No master clip effects. Effects added here apply to every clip of %1, in every sequence, ahead of each clip's own.").arg(controls.anyClip.name || "")
+                        text: qsTr("No master clip effects. Effects added here apply to every clip of %1, in every sequence, ahead of each clip's own.").arg(controls.clipName)
                         color: Style.textFaint
                         font.pixelSize: Style.small
                     }
@@ -1304,7 +1409,7 @@ Item {
                             Layout.preferredWidth: 240
                             boxed: true
                             readonly property var choices: controls.masterMode
-                                ? timeline.effectCatalog().filter(e => !e.transition && e.video === (controls.anyClip.isVideo === true)).sort((a, b) => a.name.localeCompare(b.name))
+                                ? timeline.effectCatalog().filter(e => !e.transition && e.video === controls.clipIsVideo).sort((a, b) => a.name.localeCompare(b.name))
                                 : []
                             model: [qsTr("Add Effect…")].concat(choices.map(e => e.name))
                             onActivated: (i) => {
@@ -2116,8 +2221,27 @@ Item {
         // empty one first, the first selection of a heavy clip took 30 ms
         // more); onCompleted ends the binding.
         property var fxIn: controls.noFx
-        onFxInChanged: if (fx !== fxIn) fx = fxIn
+        onFxInChanged: {
+            if (fx === fxIn)
+                return
+            // A playhead step over keyframes: only numbers moved. The block
+            // keeps its effect and rows, and the moved numbers come from
+            // `live` (rowsFor and every keyed row's bindings re-ran on each
+            // step, 6 ms of a heavy clip's step).
+            const step = controls.valueStep(block, fx, fxIn)
+            if (step) {
+                live = step
+                return
+            }
+            fx = fxIn
+            live = null
+        }
         property var fx: fxIn
+        // The numbers that moved since `fx` (param key -> value), or null.
+        property var live: null
+        // valueStep's note of the params block.rows show as numbers.
+        property var shownFor: null
+        property var shownKeys: null
         // An audio effect lists Bypass, Custom Setup and Channel Map, then
         // its own parameters under Individual Parameters, as Premiere does.
         readonly property bool audioFx: clipId === controls.audioId && fx.intrinsic === false && fx.missing !== true && fx.video !== true
@@ -2646,6 +2770,7 @@ Item {
                         PropertyRow {
                             id: propertyRow
                             row: rowColumn.rowData
+                            live: propertyRow.animated ? block.live : null
                             clipId: block.clipId
                             effectIndex: rowColumn.fxIndex
                             effectType: rowColumn.rowData.fxType || block.fxType
@@ -2746,6 +2871,17 @@ Item {
         readonly property var params: row.kind === "pair" ? row.params : row.param ? [row.param] : []
         readonly property bool animatable: params.length > 0 && params[0] && params[0].animatable
         readonly property bool animated: params.length > 0 && params[0] && params[0].animated
+        // Values that moved with the playhead since the row was made
+        // (EffectBlock.live): param key -> value, for the block's effect.
+        property var live: null
+        function valueOf(p) {
+            if (p && p.animated && live) {
+                const v = live[p.key]
+                if (v !== undefined)
+                    return v
+            }
+            return p ? p.value : 0
+        }
         property var laneParams: []
         onParamsChanged: {
             if (!params.some(p => p && p.keys && p.keys.length)) {
@@ -3112,7 +3248,7 @@ Item {
                     required property int index
                     readonly property var p: propertyRow.params[index]
                     readonly property real offset: propertyRow.row.offset ? propertyRow.row.offset[index] : 0
-                    value: p ? p.value + offset : 0
+                    value: p ? propertyRow.valueOf(p) + offset : 0
                     resetValue: p && p.defaultValue !== undefined && !propertyRow.animated ? p.defaultValue + offset : NaN
                     from: p ? p.min + offset : 0
                     to: p ? p.max + offset : 0

@@ -2019,6 +2019,33 @@ private slots:
         const QJsonObject param = QJsonDocument::fromJson(sent.first().toUtf8()).object();
         QCOMPARE(param.value("key").toString(), QStringLiteral("exposure"));
         QCOMPARE(param.value("value").toDouble(), 0.5);
+        // The value alone moved: it comes beside the text ("moved"), so the
+        // script doesn't compare and parse the text again.
+        QCOMPARE(step.value("moved").toList().size(), 1);
+        QCOMPARE(step.value("moved").toList().first().toDouble(), 0.5);
+        // Keyed: a playhead step moves the value alone; keys added since
+        // change more than the value, and come without one.
+        const QStringList unkeyed = timeline.clipParts(id, 5, {}).value("texts").toStringList();
+        QVERIFY(timeline.setAnimated(id, lumetri, "exposure", true, 0));
+        timeline.setParam(id, lumetri, "exposure", 2.0, 20);
+        const QStringList keyed = timeline.clipParts(id, 5, {}).value("texts").toStringList();
+        const QVariantMap playhead = timeline.clipParts(id, 10, keyed);
+        QCOMPARE(playhead.value("at").toList().size(), 1);
+        const QVariant value = playhead.value("moved").toList().first();
+        QCOMPARE(value.typeId(), QMetaType::Double);
+        const QJsonObject at10 = QJsonDocument::fromJson(playhead.value("texts").toStringList().first().toUtf8()).object();
+        QCOMPARE(value.toDouble(), at10.value("value").toDouble());
+        QVERIFY(value.toDouble() > 0.5 && value.toDouble() < 2.0);
+        const QVariantMap edited = timeline.clipParts(id, 5, unkeyed);
+        const QVariantList editedAt = edited.value("at").toList();
+        const QStringList editedTexts = edited.value("texts").toStringList();
+        bool sawExposure = false;
+        for (int i = 0; i < editedAt.size(); ++i)
+            if (editedTexts[i].contains("\"key\":\"exposure\"")) {
+                sawExposure = true;
+                QVERIFY(!edited.value("moved").toList()[i].isValid());
+            }
+        QVERIFY(sawExposure);
         QCOMPARE(timeline.clipParts(987654, 5, all).value("count").toInt(), 0);
     }
 

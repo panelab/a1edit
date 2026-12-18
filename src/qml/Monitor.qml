@@ -2341,6 +2341,7 @@ Item {
                         geo = noGeo
                     if (info !== noInfo)
                         info = noInfo
+                    infoText = ""
                 }
                 property var drawn: []
                 // Points Undo took back while drawing, for Redo.
@@ -2544,7 +2545,13 @@ Item {
                         const used = timeline.masksOf(clipId, effect)
                         slot = used.indexOf(pickedSlot) >= 0 ? pickedSlot : used.length > 0 ? used[0] : pickedSlot
                     }
-                    if (!drawing && !(timeline.maskOutline(clipId, program.position, 1000, 1000, effect, slot).shape > 0)) {
+                    // With the layer's place known for this frame the
+                    // outline is read once, at its size.
+                    const key = dragging && geo.w ? lastGeoKey : geoKey()
+                    const placed = !!geo.w && key === lastGeoKey
+                    const early = placed ? timeline.maskOutline(clipId, program.position, geo.w, geo.h, effect, slot)
+                                         : timeline.maskOutline(clipId, program.position, 1000, 1000, effect, slot)
+                    if (!drawing && !(early.shape > 0)) {
                         clearMask()
                         // Cleared once: repainting the empty, monitor-sized
                         // canvas on every edit and click cost each one a copy
@@ -2562,16 +2569,39 @@ Item {
                         // (all but its masks) and, only where those are
                         // keyframed, on the frame: scrubbing a still layer or
                         // an edit elsewhere keeps the last one.
-                        const key = geoKey()
                         if (key !== lastGeoKey || !geo.w) {
-                            geo = timeline.layerGeometry(clipId, program.position)
+                            // The same place (most keyframed effects don't
+                            // move the layer) keeps the object: the outline
+                            // and handle bindings read it.
+                            const g = timeline.layerGeometry(clipId, program.position)
+                            if (!sameGeo(g, geo))
+                                geo = g
                             lastGeoKey = key
                         }
                     }
-                    info = geo.w ? timeline.maskOutline(clipId, program.position, geo.w, geo.h, effect, slot) : ({ shape: 0 })
+                    // An outline as it was (a playhead step over a still
+                    // mask) keeps the handles and the canvas as drawn.
+                    const next = placed ? early : geo.w ? timeline.maskOutline(clipId, program.position, geo.w, geo.h, effect, slot) : ({ shape: 0 })
+                    const text = JSON.stringify(next)
+                    const moved = text !== infoText || geo !== paintedGeo || !canvas.showing
+                    if (text !== infoText) {
+                        info = next
+                        infoText = text
+                    }
                     readValues()
-                    canvas.showing = true
-                    canvas.requestPaint()
+                    if (moved) {
+                        paintedGeo = geo
+                        canvas.showing = true
+                        canvas.requestPaint()
+                    }
+                }
+                property string infoText: ""
+                property var paintedGeo: null
+                function sameGeo(a, b) {
+                    for (const k of ["cx", "cy", "w", "h", "rotation", "ax", "ay"])
+                        if (a[k] !== b[k])
+                            return false
+                    return true
                 }
                 onClipIdChanged: { boxToggled = false; refresh() }
                 onDrawingChanged: { drawn = []; undone = []; monitor.syncDrawn(); refresh() }
