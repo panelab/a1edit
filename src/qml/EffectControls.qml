@@ -408,8 +408,10 @@ Item {
         }
         return live
     }
-    ListModel { id: videoFxModel }
-    ListModel { id: audioFxModel }
+    // held: the keys the model holds, so a sync reads no model.get() (an
+    // object made per effect on every clip change).
+    ListModel { id: videoFxModel; property var held: [] }
+    ListModel { id: audioFxModel; property var held: [] }
     function fxKeys(clipId, clip) {
         const out = []
         if (!clipId || masterMode)
@@ -419,9 +421,7 @@ Item {
         return out
     }
     function syncFxModel(model, keys) {
-        const old = []
-        for (let i = 0; i < model.count; ++i)
-            old.push(model.get(i).k)
+        const old = model.held
         let head = 0
         while (head < old.length && head < keys.length && old[head] === keys[head])
             ++head
@@ -431,6 +431,7 @@ Item {
         const gone = old.length - head - tail, come = keys.length - head - tail
         if (gone === 0 && come === 0)
             return
+        model.held = keys
         // One effect moved within the changed stretch (Move Up, a drag).
         if (gone === come && gone > 1) {
             const a = old.slice(head, head + gone), b = keys.slice(head, head + come)
@@ -912,7 +913,22 @@ Item {
 
     // The rows an effect shows. Motion groups Position and Anchor Point
     // into pairs and Uniform Scale into a checkbox, as Premiere does.
+    // An effect object's rows, kept on it: a clip clicked back to hands out
+    // the same effect objects (Ui.shareClip), and its rows were built again.
+    // A Color panel Adjustment or mask reads the other effects: never kept.
     function rowsFor(fx, all) {
+        if (fx.type === "colorMode" || fx.type === "colorMask")
+            return rowsMade(fx, all)
+        const size = timeline.frameWidth + "x" + timeline.frameHeight
+        const held = fx.__rows
+        if (held && held.size === size)
+            return held.rows.slice()
+        const rows = rowsMade(fx, all)
+        if (Object.isExtensible(fx))
+            Object.defineProperty(fx, "__rows", { value: { size: size, rows: rows.slice() }, enumerable: false, writable: true, configurable: true })
+        return rows
+    }
+    function rowsMade(fx, all) {
         const rows = []
         const byKey = {}
         for (const p of fx.params)
@@ -3417,67 +3433,76 @@ Item {
                             timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, m)
                             prefs.set("maskTrackMethod", m)
                         }
-                        onClicked: trackMenu.popup(trackOptions, 0, trackOptions.height)
-                        PMenu {
+                        // Made on first click: two of these (one per mask)
+                        // were made with every clip selected that has masks.
+                        onClicked: {
+                            trackMenu.active = true
+                            trackMenu.item.popup(trackOptions, 0, trackOptions.height)
+                        }
+                        Loader {
                             id: trackMenu
-                            objectName: "maskTrackMenu"
-                            // Premiere 26: Position, Scale and Rotation tracked in
-                            // any mix (at least one stays on).
-                            Repeater {
-                                model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
+                            objectName: "maskTrackMenuLoader"
+                            active: false
+                            sourceComponent: PMenu {
+                                objectName: "maskTrackMenu"
+                                // Premiere 26: Position, Scale and Rotation tracked in
+                                // any mix (at least one stays on).
+                                Repeater {
+                                    model: [qsTr("Position"), qsTr("Scale"), qsTr("Rotation")]
+                                    PMenuItem {
+                                        required property int index
+                                        required property string modelData
+                                        objectName: "maskTrack_" + modelData
+                                        readonly property int bit: 1 << index
+                                        text: modelData
+                                        checkable: true
+                                        checked: (trackOptions.flags & bit) !== 0
+                                        enabled: !checked || trackOptions.flags !== bit
+                                        onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
+                                    }
+                                }
+                                // #106: Perspective (4-Corner planar homography tracking).
                                 PMenuItem {
-                                    required property int index
-                                    required property string modelData
-                                    objectName: "maskTrack_" + modelData
-                                    readonly property int bit: 1 << index
-                                    text: modelData
+                                    objectName: "maskTrack_Perspective"
+                                    text: qsTr("Perspective (4-Corner)")
                                     checkable: true
-                                    checked: (trackOptions.flags & bit) !== 0
-                                    enabled: !checked || trackOptions.flags !== bit
-                                    onTriggered: trackOptions.setFlags(trackOptions.flags ^ bit)
-                                }
-                            }
-                            // #106: Perspective (4-Corner planar homography tracking).
-                            PMenuItem {
-                                objectName: "maskTrack_Perspective"
-                                text: qsTr("Perspective (4-Corner)")
-                                checkable: true
-                                checked: trackOptions.method === 32
-                                onTriggered: {
-                                    timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 32)
-                                    prefs.set("maskTrackMethod", 32)
-                                }
-                            }
-                            PMenuSeparator {}
-                            // AI Shape (masktrack::kShape): MobileSAM finds the
-                            // object again each frame and the mask takes its
-                            // outline, not just a box moved along.
-                            PMenuItem {
-                                objectName: "maskTrackShape"
-                                text: aiModels.isInstalled("sam") ? qsTr("AI Shape") : qsTr("AI Shape (download MobileSAM)")
-                                checkable: true
-                                checked: trackOptions.method === 16
-                                onTriggered: {
-                                    if (!aiModels.isInstalled("sam")) {
-                                        aiModels.install("sam")
-                                        return
-                                    }
-                                    if (trackOptions.method === 16)
-                                        trackOptions.setFlags(1)
-                                    else {
-                                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 16)
-                                        prefs.set("maskTrackMethod", 16)
+                                    checked: trackOptions.method === 32
+                                    onTriggered: {
+                                        timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 32)
+                                        prefs.set("maskTrackMethod", 32)
                                     }
                                 }
-                            }
-                            PMenuSeparator {}
-                            // Preview: the Program Monitor follows the mask as it tracks.
-                            PMenuItem {
-                                objectName: "maskTrackPreview"
-                                text: qsTr("Preview")
-                                checkable: true
-                                checked: !!prefs.maskTrackPreview
-                                onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
+                                PMenuSeparator {}
+                                // AI Shape (masktrack::kShape): MobileSAM finds the
+                                // object again each frame and the mask takes its
+                                // outline, not just a box moved along.
+                                PMenuItem {
+                                    objectName: "maskTrackShape"
+                                    text: aiModels.isInstalled("sam") ? qsTr("AI Shape") : qsTr("AI Shape (download MobileSAM)")
+                                    checkable: true
+                                    checked: trackOptions.method === 16
+                                    onTriggered: {
+                                        if (!aiModels.isInstalled("sam")) {
+                                            aiModels.install("sam")
+                                            return
+                                        }
+                                        if (trackOptions.method === 16)
+                                            trackOptions.setFlags(1)
+                                        else {
+                                            timeline.setMaskTrackMethod(propertyRow.clipId, propertyRow.effectIndex, propertyRow.row.slot || 1, 16)
+                                            prefs.set("maskTrackMethod", 16)
+                                        }
+                                    }
+                                }
+                                PMenuSeparator {}
+                                // Preview: the Program Monitor follows the mask as it tracks.
+                                PMenuItem {
+                                    objectName: "maskTrackPreview"
+                                    text: qsTr("Preview")
+                                    checkable: true
+                                    checked: !!prefs.maskTrackPreview
+                                    onTriggered: prefs.set("maskTrackPreview", !prefs.maskTrackPreview)
+                                }
                             }
                         }
                     }

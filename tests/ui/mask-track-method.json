@@ -5,7 +5,7 @@
  {"check": "timeline.masksOf(Ui.transitionClipboard.id, Ui.transitionClipboard.index).length === 2", "note": "the opacity has two masks"},
  {"eval": "const C = Ui.transitionClipboard; C.wrenches = C.find(effectControlsPanel, 'maskTrackWrench').filter(w => w.visible); true"},
  {"eval": "const C = Ui.transitionClipboard; C.wrenches = C.find(effectControlsPanel, 'maskTrackOptions').filter(w => w.visible); true"},
- {"check": "Ui.transitionClipboard.wrenches.length === 2 && Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackMenu').length === 2", "note": "each Mask Path has its own Track Method wrench"},
+ {"check": "Ui.transitionClipboard.wrenches.length === 2 && Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackMenuLoader').length === 2 && Ui.transitionClipboard.find(effectControlsPanel, 'maskTrackMenu').length === 0", "note": "each Mask Path has its own Track Method wrench, its menu made on first click"},
  {"check": "Ui.transitionClipboard.wrenches[0].method === 0 && Ui.transitionClipboard.wrenches[0].flags === 1", "note": "Track Method starts at Location (Position only)"},
  {"eval": "Ui.transitionClipboard.wrenches[0].setFlags(7); true"},
  {"wait": 200},
