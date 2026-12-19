@@ -35,13 +35,13 @@ const STAGES: Stage[] = [
     key: "next",
     title: "Next",
     tone: "next",
-    items: ["AI models on NVIDIA GPUs", "Signed and notarized Windows and macOS builds", "Better AI object masking"],
+    items: ["Signed and notarized Windows and macOS builds", "Better AI object masking"],
   },
   {
     key: "later",
     title: "Later",
     tone: "later",
-    items: ["More install options, such as Flathub and winget", "More of Premiere’s effects and panels"],
+    items: ["winget (submitted, in review) and Flathub", "More of Premiere’s effects and panels"],
   },
 ];
 

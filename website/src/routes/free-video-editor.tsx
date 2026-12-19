@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Landing } from "~/components/Landing";
 import { SPONSOR_URL } from "~/lib/links";
+import { VERSION_TAG } from "~/lib/version";
 import { faqPage, pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/free-video-editor";
@@ -98,7 +99,7 @@ function Page() {
 
       <h2>Runs on the computer you have</h2>
       <p>
-        A1Edit runs on Linux (x86_64 and ARM64), Windows 10 and 11 (x64), and macOS on Apple Silicon and Intel. It
+        A1Edit runs on Linux (x86_64 and ARM64), Windows 10 and 11 (x64 and ARM64), and macOS on Apple Silicon and Intel. It
         decodes video on the GPU where it can and falls back to multithreaded software decoding, so it stays usable on
         older machines with few cores.
       </p>
@@ -110,7 +111,7 @@ function Page() {
         keeps it going.
       </p>
       <p>
-        A1Edit is in public beta, starting with v0.0.1-beta. Keep backups of important projects, and{" "}
+        A1Edit is in public beta; the current release is {VERSION_TAG}. Keep backups of important projects, and{" "}
         <a href="https://github.com/panelab/a1edit/issues">report any bugs you find</a>.
       </p>
     </Landing>
