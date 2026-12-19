@@ -84,6 +84,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.0.4~beta" date="2026-12-19" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.4-beta</url>
+      <description>
+        <p>No stall when leaving a clip with many effects, and a faster first select of such a clip after editing.</p>
+      </description>
+    </release>
     <release version="0.0.3~beta" date="2026-12-18" type="development">
       <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.3-beta</url>
       <description>
