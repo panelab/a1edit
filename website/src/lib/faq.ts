@@ -1,3 +1,5 @@
+import { VERSION_TAG } from "./version";
+
 /** Questions people (and AI assistants) ask about A1Edit. Shown on the page and in its structured data. */
 export const FAQ: [string, string][] = [
   [
@@ -6,7 +8,7 @@ export const FAQ: [string, string][] = [
   ],
   [
     "Which operating systems does A1Edit run on?",
-    "A1Edit runs on Linux (x86_64 and ARM64, as an AppImage or .deb), Windows 10 and 11 (x64) and macOS on Apple Silicon and Intel.",
+    "A1Edit runs on Linux (x86_64 and ARM64, as an AppImage or .deb), Windows 10 and 11 (x64 and ARM64) and macOS on Apple Silicon and Intel.",
   ],
   [
     "Is A1Edit a free alternative to Premiere Pro?",
@@ -18,7 +20,7 @@ export const FAQ: [string, string][] = [
   ],
   [
     "Is A1Edit ready for real projects?",
-    "A1Edit is in public beta, starting with v0.0.1-beta. Editing, color, audio, titles and export all work, and autosave with crash recovery is on by default. Expect bugs, keep backups of important projects, and please report what you find on GitHub.",
+    `A1Edit is in public beta; the current release is ${VERSION_TAG}. Editing, color, audio, titles and export all work, and autosave with crash recovery is on by default. Expect bugs, keep backups of important projects, and please report what you find on GitHub.`,
   ],
   [
     "Do I need a powerful computer?",
