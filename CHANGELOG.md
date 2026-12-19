@@ -6,6 +6,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.4-beta] - 2026-12-19
+
+Two speed fixes for clips with many effects.
+
+### Performance
+
+- Effect Controls: selecting another clip after one with many effects no
+  longer stalls. Its blocks are taken down a few rows at a time: the select
+  12 to 6 ms, the gap before the next frame 50 to 17 ms.
+- Selecting a clip with many effects right after editing is back to 28 ms
+  (35 ms in 0.0.3-beta): the script heap is now cleaned up while idle after
+  an edit, not during the next click.
+- Zooming the Effect Controls lanes no longer moves the keyframes of blocks
+  off screen.
+
 ## [0.0.3-beta] - 2026-12-18
 
 Several projects open at once, productions, mask path keyframes, color
@@ -176,7 +191,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...HEAD
+[0.0.4-beta]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...v0.0.4-beta
 [0.0.3-beta]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...v0.0.3-beta
 [0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta
 [0.0.1-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.1-beta
