@@ -84,6 +84,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.0.5~beta" date="2026-12-21" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.5-beta</url>
+      <description>
+        <p>Timeline labels and thumbnails keep their proportions during zoom. Project tabs retain undo history and recovery files. Export replacement and backup handling are safer.</p>
+      </description>
+    </release>
     <release version="0.0.4~beta" date="2026-12-19" type="development">
       <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.4-beta</url>
       <description>

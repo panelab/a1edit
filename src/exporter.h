@@ -355,7 +355,7 @@ public:
     // Sends an export's files to the FTP destination: the file at `path`
     // with its sidecars, or the folder an export made there (a P2 card).
     static bool ftpUpload(const QString &path, const Settings &settings, const std::function<bool(double)> &progress,
-                          QString *error);
+                          QString *error, const QList<QPair<QString, QString>> &delivered = {});
     // The files an export at `path` wrote, as {local path, path on the server}.
     static QList<QPair<QString, QString>> outputFiles(const QString &path);
     // Match Source (Rewrap): the file whose frames [from, to) of the root

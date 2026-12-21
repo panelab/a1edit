@@ -205,6 +205,7 @@ Item {
     property bool holdContent: false
     onShowsContentChanged: if (showsContent) holdContent = true
     onClipIdChanged: { hotEdges = 0; if (clipId <= 0) holdContent = false; reportDrawn() }
+    readonly property bool contentLoading: bodyContent.status === Loader.Loading
     readonly property bool contentActive: showsContent || holdContent
     // Set once the clip and what it shows at first are made (see bodyContent).
     property bool made: false
@@ -343,21 +344,28 @@ Item {
                     // hidden, so every clip of a long sequence asked for its head
                     // frame at once (500 exact-frame 4K decodes keeping three cores
                     // busy for minutes). A clip scrolled away cancels its request.
-                    readonly property bool shown: clipItem.visible && clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && clipItem.width > 30 && clipItem.height > 34 && mode !== "none"
+                    readonly property bool shown: clipItem.visible && clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && thumbs.width > 30 && clipItem.height > 34 && mode !== "none"
                     readonly property real thumbHeight: parent.height - 18
                     readonly property real thumbWidth: Math.max(8, thumbHeight * 16 / 9)
-                    readonly property int first: Math.floor(clipItem.visLeft / thumbWidth)
-                    readonly property int last: Math.ceil(clipItem.visRight / thumbWidth)
-                    function usAt(x) { return Math.round(clipItem.inUs + x / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed) }
+                    readonly property int first: Math.floor(thumbs.leftEdge / thumbWidth)
+                    readonly property int last: Math.ceil(thumbs.rightEdge / thumbWidth)
+                    function usAt(frame) { return Math.round(clipItem.inUs + frame * clipItem.usPerFrame * clipItem.shownSpeed) }
                     function url(us) { return "image://thumb/" + us + "/" + encodeURIComponent(clipItem.path) }
                     visible: shown
-                    anchors.fill: parent
+                    // Lay out tiles in screen pixels. Their positions still map
+                    // to time through the live zoom, even between layout passes.
+                    width: parent.width * panel.clipStretch
+                    height: parent.height
+                    transform: Scale { xScale: 1 / panel.clipStretch }
+                    readonly property real leftEdge: clipItem.visLeft * panel.clipStretch
+                    readonly property real rightEdge: clipItem.visRight * panel.clipStretch
                     Image {
+                        objectName: "clipThumbnail"
                         visible: thumbs.mode !== "continuous"
-                        x: clipItem.visLeft + 2
+                        x: thumbs.leftEdge + 2
                         y: 16
                         height: thumbs.thumbHeight
-                        width: Math.min(thumbs.thumbWidth, clipItem.visRight - clipItem.visLeft - 4)
+                        width: Math.max(0, Math.min(thumbs.thumbWidth, thumbs.rightEdge - thumbs.leftEdge - 4))
                         fillMode: Image.PreserveAspectCrop
                         horizontalAlignment: Image.AlignLeft
                         asynchronous: true
@@ -365,25 +373,28 @@ Item {
                         source: thumbs.shown && thumbs.mode !== "continuous" ? thumbs.url(Math.round(clipItem.inUs)) : ""
                     }
                     Image {
-                        visible: thumbs.mode === "headTail" && clipItem.width > thumbs.thumbWidth * 2 + 8
-                        x: clipItem.width - width - 2
+                        objectName: "clipThumbnail"
+                        visible: thumbs.mode === "headTail" && thumbs.width > thumbs.thumbWidth * 2 + 8
+                        x: thumbs.width - width - 2
                         y: 16
                         height: thumbs.thumbHeight
                         width: thumbs.thumbWidth
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         sourceSize.height: 72
-                        source: visible ? "image://thumb/k" + thumbs.usAt(clipItem.width - 1) + "/" + encodeURIComponent(clipItem.path) : ""
+                        source: visible ? "image://thumb/k" + thumbs.usAt((clipItem.width - 1) / panel.layoutPpf) + "/" + encodeURIComponent(clipItem.path) : ""
                     }
                     Repeater {
                         model: thumbs.shown && thumbs.mode === "continuous" ? Math.max(0, Math.min(200, thumbs.last - thumbs.first)) : 0
                         Image {
+                            objectName: "clipThumbnail"
+                            retainWhileLoading: true
                             required property int index
                             readonly property real leftX: (thumbs.first + index) * thumbs.thumbWidth
                             x: leftX
                             y: 16
                             height: thumbs.thumbHeight
-                            width: Math.min(thumbs.thumbWidth, clipItem.width - leftX)
+                            width: Math.min(thumbs.thumbWidth, thumbs.width - leftX)
                             fillMode: Image.PreserveAspectCrop
                             horizontalAlignment: Image.AlignLeft
                             asynchronous: true
@@ -392,7 +403,7 @@ Item {
                             // grid so zooming reuses cached frames.
                             // A keyframe ("k") is enough for a tile: one decode, shared
                             // by every tile and zoom level between two keyframes.
-                            source: "image://thumb/k" + Math.round(thumbs.usAt(leftX) / 1e5) * 1e5 + "/" + encodeURIComponent(clipItem.path)
+                            source: "image://thumb/k" + Math.round(thumbs.usAt(leftX / (panel.thumbnailPpf || panel.ppf)) / 1e5) * 1e5 + "/" + encodeURIComponent(clipItem.path)
                         }
                     }
                 }
@@ -475,7 +486,8 @@ Item {
                     }
                     Rectangle {
                         visible: clipItem.splitChannels && panel.clipPrefs.channelLabels
-                        x: 2 // the lane starts at the clip's visible left edge
+                        transform: Scale { xScale: 1 / panel.clipStretch }
+                        x: 2 / panel.clipStretch // the lane starts at the clip's visible left edge
                         y: wave.height - height - 2
                         width: 12
                         height: 12
@@ -492,11 +504,19 @@ Item {
                     }
                 }
                 }
+                // Keep the header in screen pixels while the clip layer scales.
+                // Only the space available for the name changes during zoom.
+                Item {
+                    id: header
+                    visible: clipItem.showHeader
+                    x: Math.max(clipItem.visLeft, clipItem.nameHeadCover)
+                    width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - x) * panel.clipStretch
+                    height: clipItem.headerHeight
+                    transform: Scale { xScale: 1 / panel.clipStretch }
                 Row {
-                    x: Math.max(clipItem.visLeft, clipItem.nameHeadCover) + 5
+                    x: 5
                     y: 1
                     spacing: 4
-                    visible: clipItem.showHeader
                     Item { width: 1; height: 1 }
                     // Out of sync: frames this side has slipped from its linked partner.
                     Rectangle {
@@ -518,6 +538,7 @@ Item {
                     }
                     Text {
                         id: clipName
+                        objectName: "clipName"
                         // The audio clip's name sits on a tab of its label colour.
                         leftPadding: clipItem.audioLook ? 5 : 0
                         rightPadding: clipItem.audioLook ? 6 : 0
@@ -542,7 +563,7 @@ Item {
                 font.underline: clipItem.link !== 0
                         // No wider than the name: while it fits, a zoom step leaves the
                         // width alone and the text isn't laid out and shaped again.
-                        width: Math.max(0, Math.min(implicitWidth, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) - 30 - (clipItem.syncOffset !== 0 ? 40 : 0)))
+                        width: Math.max(0, Math.min(implicitWidth, header.width - 30 - (clipItem.syncOffset !== 0 ? 40 : 0)))
                         visible: clipItem.isVideo || clipItem.kind !== "media" ? panel.clipPrefs.showNames : panel.clipPrefs.audioNames
                         elide: Text.ElideRight
                     }
@@ -552,11 +573,11 @@ Item {
                 // Display Settings toggle: proxy, Audio Studio type, fx.
                 Row {
                     id: badges
-                    visible: clipItem.showHeader && Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - Math.max(clipItem.visLeft, clipItem.nameHeadCover) > 34
+                    visible: header.width > 34
                     // Left of an outgoing transition's box, which is drawn
                     // over the clip's tail and would hide (and take clicks
                     // meant for) the fx badge.
-                    x: Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - width - 5
+                    x: header.width - width - 5
                     y: 2
                     height: 11
                     spacing: 4
@@ -564,7 +585,7 @@ Item {
                     Rectangle {
                         objectName: "proxyBadge"
                         visible: panel.clipPrefs.proxyBadges && clipItem.kind === "media"
-                                 && clipItem.visRight - clipItem.visLeft > 74
+                                 && header.width > 74
                                  && (proxies.revision, proxies.proxyFile(clipItem.path) !== "")
                         width: 11
                         height: 11
@@ -584,7 +605,7 @@ Item {
                     Icon {
                         objectName: "soundBadge"
                         hostWindow: panel.hostWindow
-                        visible: clipItem.soundType !== "" && clipItem.visRight - clipItem.visLeft > 56
+                        visible: clipItem.soundType !== "" && header.width > 56
                                  && panel.clipPrefs.soundBadges
                         anchors.verticalCenter: parent.verticalCenter
                         size: 13
@@ -627,9 +648,13 @@ Item {
                     }
                 }
 
+                }
+
         Text {
             objectName: "offlineText"
-            visible: clipItem.offline && clipItem.visRight - clipItem.visLeft > 60 && clipItem.height > 24
+            transform: Scale { origin.x: offlineLabel.width / 2; xScale: 1 / panel.clipStretch }
+            id: offlineLabel
+            visible: clipItem.offline && (clipItem.visRight - clipItem.visLeft) * panel.clipStretch > 60 && clipItem.height > 24
             x: clipItem.visLeft + (clipItem.visRight - clipItem.visLeft - width) / 2
             y: clipItem.headerHeight + (parent.height - clipItem.headerHeight - height) / 2
             text: qsTr("Media Offline")
@@ -642,8 +667,9 @@ Item {
         // first or last frame, so there's nothing more to trim out to. A
         // square turned 45 degrees on the corner, cut by the body's clip.
         Rectangle {
+            transform: Scale { origin.x: 5; xScale: 1 / panel.clipStretch }
             objectName: "mediaStartMark"
-            visible: clipItem.atMediaStart && clipItem.width > 16
+            visible: clipItem.atMediaStart && clipItem.width * panel.clipStretch > 16
             x: -5
             y: -5
             width: 10
@@ -652,8 +678,9 @@ Item {
             color: Qt.rgba(1, 1, 1, 0.7)
         }
         Rectangle {
+            transform: Scale { origin.x: 5; xScale: 1 / panel.clipStretch }
             objectName: "mediaEndMark"
-            visible: clipItem.atMediaEnd && clipItem.width > 16
+            visible: clipItem.atMediaEnd && clipItem.width * panel.clipStretch > 16
             x: parent.width - 5
             y: -5
             width: 10
@@ -679,6 +706,8 @@ Item {
                     model: panel.clipPrefs.clipMarkers ? clipItem.clipMarkers : []
                     Item {
                         id: clipMarker
+                        objectName: "clipMarkerFlag"
+                        transform: Scale { origin.x: 4; xScale: 1 / panel.clipStretch }
                         required property var modelData
                         x: modelData.x * clipItem.width - 4
                         y: 1
@@ -725,6 +754,8 @@ Item {
     // Made for clips near the view that have one (a dozen items a clip).
     Loader {
         active: clipItem.contentActive && clipItem.throughEdit && panel.clipPrefs.throughEdits
+        objectName: "throughEditMark"
+        transform: Scale { origin.x: 1; xScale: 1 / panel.clipStretch }
         x: -1
         z: 6
         sourceComponent: Component {
@@ -1220,7 +1251,7 @@ Item {
                 }
             }
         }
-        readonly property real level: clipItem.band ? clipItem.band.level : 1
+        readonly property real level: clipItem.band?.level ?? 1
         // How far between two keys the value has come at t (0..1), by their
         // interpolation, as the picture moves: Hold stays, Linear goes
         // straight, the Beziers and eases curve out of (and into) a key.
@@ -1520,6 +1551,7 @@ Item {
                     antialiasing: true
                 }
                 Rectangle {
+                    transform: Scale { origin.x: 3.5; xScale: 1 / panel.clipStretch }
                     objectName: "bandHandleDot"
                     x: handle.hx - 3.5
                     y: handle.hy - 3.5
@@ -1565,6 +1597,7 @@ Item {
             model: rubber.visible || (rubber.dotsMade && clipItem.contentActive) ? rubber.keys.length : 0
             Rectangle {
                 id: dot
+                transform: Scale { origin.x: 3.5; xScale: 1 / panel.clipStretch }
                 objectName: "bandKey"
                 required property int index
                 readonly property var modelData: rubber.keys[index] || rubber.noKey
@@ -1762,13 +1795,15 @@ Item {
         border.width: 2
         Text {
             anchors.centerIn: parent
-            visible: parent.width > 44
+            id: dropLabel
+            transform: Scale { origin.x: dropLabel.width / 2; xScale: 1 / panel.clipStretch }
+            visible: parent.width * panel.clipStretch > 44
             text: Ui.dragMedia && Ui.dragMedia.transition ? (Ui.dragMedia.name || "") : ""
             color: "white"
             font.pixelSize: 10
             font.weight: Font.DemiBold
             elide: Text.ElideRight
-            width: Math.min(implicitWidth, parent.width - 8)
+            width: Math.min(implicitWidth, parent.width * panel.clipStretch - 8)
         }
     }
     // Effects and transitions dragged from the Effects panel.
@@ -2053,14 +2088,14 @@ Item {
             objectName: "trimEdgeBar"
             visible: edge.hot
             x: edge.head ? edge.overhang : edge.width - edge.overhang - width
-            width: Math.max(1, Math.min(3, clipItem.width / 2))
+            width: visible ? Math.max(1, Math.min(3, clipItem.width * panel.clipStretch / 2)) / panel.clipStretch : 3
             height: parent.height
             color: edge.barColor
         }
         Rectangle {
             visible: edge.hot && edge.cursorKind === "roll" && (edge.head ? clipItem.hasPrev : clipItem.hasNext)
             x: edge.head ? edge.overhang - width : edge.width - edge.overhang
-            width: 3
+            width: visible ? 3 / panel.clipStretch : 3
             height: parent.height
             color: edge.barColor
         }
@@ -2096,8 +2131,8 @@ Item {
         visible: mode !== ""
         // Placed only while shown: hidden on almost every clip, and each
         // zoom step re-placed both of every clip's.
-        x: !visible || head ? 0 : clipItem.width - width
-        width: visible ? Math.max(3, Math.min(8, clipItem.width / 2)) : 0
+        x: !visible || head ? 0 : parent.width - width
+        width: visible ? Math.max(3, Math.min(8, parent.width / 2)) : 0
         height: visible ? clipItem.height : 0
         z: 32
         readonly property color tint: mode === "ripple" ? "#f2c230" : "#e5372c"
@@ -2124,7 +2159,7 @@ Item {
         // The part that doesn't move with zoom is worked out once per clip
         // (fadeHandlesOn): a zoom step then re-checks only the width here,
         // for both handles of every clip.
-        visible: clipItem.fadeHandlesOn && clipItem.width >= 40
+        visible: clipItem.fadeHandlesOn && parent.width >= 40
         // Drawn while the pointer is over the clip; the corner grabs either way.
         readonly property bool shown: clipHover.hovered || area.containsMouse || dragging
         z: 31
@@ -2133,11 +2168,11 @@ Item {
         // Just inside the trim edge (Edge's width), never on it: flush in the
         // corner it took the top of the edge, so a trim started there pulled a
         // fade instead. Rides the fade's inner edge while dragging.
-        readonly property real edgeRoom: Math.max(3, Math.min(9, clipItem.width / 3))
-        readonly property real cover: head ? clipItem.headCover : clipItem.tailCover
-        x: Math.max(edgeRoom, Math.min(clipItem.width - width - edgeRoom,
-                                       frames <= 0 ? (head ? edgeRoom : clipItem.width - width - edgeRoom)
-                                                   : head ? cover - width + 1 : clipItem.width - cover - 1))
+        readonly property real edgeRoom: Math.max(3, Math.min(9, parent.width / 3))
+        readonly property real cover: (head ? clipItem.headCover : clipItem.tailCover) * panel.clipStretch
+        x: Math.max(edgeRoom, Math.min(parent.width - width - edgeRoom,
+                                       frames <= 0 ? (head ? edgeRoom : parent.width - width - edgeRoom)
+                                                   : head ? cover - width + 1 : parent.width - cover - 1))
         y: clipItem.transUnderName ? clipItem.transTop - 5 : 0
         Rectangle {
             x: fade.head ? 2 : parent.width - width - 2
@@ -2223,10 +2258,16 @@ Item {
         active: clipItem.contentActive
         sourceComponent: Component {
             Item {
-                Bracket { head: true }
-                Bracket { head: false }
-                FadeHandle { head: true }
-                FadeHandle { head: false }
+                // Position both ends in screen pixels, including their hit areas.
+                Item {
+                    width: parent.width * panel.clipStretch
+                    height: parent.height
+                    transform: Scale { xScale: 1 / panel.clipStretch }
+                    Bracket { head: true }
+                    Bracket { head: false }
+                    FadeHandle { head: true }
+                    FadeHandle { head: false }
+                }
             }
         }
     }
@@ -2339,10 +2380,11 @@ Item {
             // Its name at the left of the bar, on a dark tab so it reads over
             // the ramp; audio transitions are named too.
             Rectangle {
-                x: 2
+                transform: Scale { xScale: 1 / panel.clipStretch }
+                x: 2 / panel.clipStretch
                 y: 2
-                visible: whole.width > 30 && whole.height >= 12
-                width: Math.min(label.implicitWidth + 8, whole.width - 5)
+                visible: whole.width * panel.clipStretch > 30 && whole.height >= 12
+                width: Math.min(label.implicitWidth + 8, whole.width * panel.clipStretch - 5)
                 height: Math.min(14, whole.height - 4)
                 radius: 2
                 color: box.lit ? Qt.rgba(0.03, 0.03, 0.07, 0.62) : Qt.rgba(0.03, 0.03, 0.07, 0.4)

@@ -100,8 +100,6 @@ Or download a package:
 | ![Audio Track Mixer and Audio Studio](website/public/shots/audio.webp) | ![Video Scopes waveform and the Clip Grid](website/public/shots/scopes.webp) |
 | Audio Track Mixer with automation, and Audio Studio | Video Scopes waveform beside the Clip Grid |
 
-A1Edit offers customizable editing workspaces.
-
 - **Projects:** several sequences per project, bins with list, icon and
   freeform views, subclips, Interpret Footage, proxies, Link Media, Project
   Manager, Productions, watch folders, autosave with crash recovery, and
@@ -235,9 +233,6 @@ What's left mostly needs other hardware, platforms or Adobe services:
 - A native Windows on ARM build
 - Adobe-only formats and cloud features (Team Projects, Frame.io, .mogrt,
   live After Effects compositions)
-
-[`TODO.md`](TODO.md) and [`docs/premiere-gaps.md`](docs/premiere-gaps.md)
-have the full list.
 
 ## Contributing
 

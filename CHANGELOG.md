@@ -6,6 +6,29 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.5-beta] - 2026-12-21
+
+### Fixed
+
+- Clip names, badges, thumbnails, markers, keyframes and fade handles keep
+  their proportions while zooming the timeline.
+- Each project tab keeps its own Undo and Redo history and recovery file.
+  Quitting checks for unsaved edits in background tabs.
+- Background saves keep newer edits marked as unsaved. Recovery write
+  failures show a warning, and same-named projects have separate backup histories.
+- Exports stage files before replacing prior output. Failed replacements
+  roll back, and missing caption or XMP files are reported.
+
+### Performance
+
+- Continuous thumbnails request fewer frames during zoom. Timeline cleanup
+  waits for clip items to finish loading.
+
+### Known issues
+
+- On macOS, 4K playback can pause or drop frames at startup. Moving the
+  editor between displays with different scaling can return it to the first screen.
+
 ## [0.0.4-beta] - 2026-12-19
 
 Two speed fixes for clips with many effects.
@@ -191,7 +214,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.5-beta...HEAD
+[0.0.5-beta]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...v0.0.5-beta
 [0.0.4-beta]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...v0.0.4-beta
 [0.0.3-beta]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...v0.0.3-beta
 [0.0.2-beta]: https://github.com/panelab/a1edit/compare/v0.0.1-beta...v0.0.2-beta

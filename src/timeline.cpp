@@ -557,9 +557,9 @@ public:
                 wantOrder.append(r);
             }
         }
-        // If pool is massively oversized (e.g. first real setViewRange after unbounded load),
-        // compact immediately so we never keep thousands of idle QML delegates alive.
-        if (m_slotToRow.size() > kMaxWarmSlots + 64 && wantOrder.size() <= kMaxWarmSlots) {
+        // A reset destroys every delegate, including any Qt is still
+        // incubating. During a zoom keep reusing slots until the idle sweep.
+        if (budget != kSpreadBudget && m_slotToRow.size() > kMaxWarmSlots + 64 && wantOrder.size() <= kMaxWarmSlots) {
             beginResetModel();
             m_slotToRow.clear();
             m_slotToId.clear();
@@ -693,6 +693,8 @@ public:
 
     void trimPool()
     {
+        if (m_slotToRow.size() > kMaxWarmSlots + 64 && !m_spreadTimer.isActive())
+            sync();
         // Once the view rests, demote oldest warm slots beyond 64 to free and trim trailing free slots.
         QVector<int> parked;
         while (m_warmSlots.size() > 64) {
@@ -847,14 +849,28 @@ Timeline::Timeline(MediaPool *pool, QObject *parent)
                     emit dataChanged(index(row), index(row), {OfflineRole});
         });
     }
-    m_undo.setUndoLimit(500);
-    connect(&m_undo, &QUndoStack::indexChanged, this, &Timeline::historyChanged);
-    connect(&m_undo, &QUndoStack::cleanChanged, this, &Timeline::historyChanged);
+    swapHistory();
+    m_undo->setUndoLimit(500);
     // First in line, so the per-property signals go out before QML's own
     // handlers of changed() run.
     connect(this, &Timeline::changed, this, &Timeline::checkProperties);
     connect(this, &Timeline::targetsChanged, this, [this] { m_targetsCacheValid = false; });
     fixTargets();
+}
+
+// Project tabs own independent command stacks. Commands still target this
+// timeline and are usable only after the corresponding document is loaded.
+std::shared_ptr<QUndoStack> Timeline::swapHistory(std::shared_ptr<QUndoStack> stack)
+{
+    auto previous = std::move(m_undo);
+    if (previous)
+        disconnect(previous.get(), nullptr, this, nullptr);
+    m_undo = stack ? std::move(stack) : std::make_shared<QUndoStack>();
+    connect(m_undo.get(), &QUndoStack::indexChanged, this, &Timeline::historyChanged);
+    connect(m_undo.get(), &QUndoStack::cleanChanged, this, &Timeline::historyChanged);
+    m_historySerials.clear();
+    emit historyChanged();
+    return previous;
 }
 
 void Timeline::checkProperties()
@@ -1601,8 +1617,8 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
             m_open.append(id);
     if (!m_open.contains(m_active))
         m_open.append(m_active);
-    m_undo.clear();
-    m_undo.setClean();
+    m_undo->clear();
+    m_undo->setClean();
     // Each step holds its own copy of the clip list (unchanged ones are
     // shared): the step count follows the project's size, about 256 MB of
     // clip lists at most, between 50 and 500 steps. Set here, while the
@@ -1612,7 +1628,7 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
         for (const SequenceEntry &entry : m_sequences)
             largest = std::max<qint64>(largest, entry.state.clips.size());
         const qint64 perStep = largest * qint64(sizeof(Clip) + 256);
-        m_undo.setUndoLimit(int(std::clamp<qint64>(Settings::memoryBudget(256ll << 20) / perStep, 50, 500)));
+        m_undo->setUndoLimit(int(std::clamp<qint64>(Settings::memoryBudget(256ll << 20) / perStep, 50, 500)));
     }
     m_selections.clear();
     // Another project: copied nests would name its sequences of the same
@@ -2093,7 +2109,7 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     m_forceDuck = false;
     if (ducked ? next == m_state : same)
         return false;
-    m_undo.push(new StateCommand(this, m_active, m_state, next, label, mergeKey, m_gesture));
+    m_undo->push(new StateCommand(this, m_active, m_state, next, label, mergeKey, m_gesture));
     return true;
 }
 
@@ -2126,8 +2142,8 @@ void Timeline::keepLockedClips(TimelineState &next) const
 
 void Timeline::patchHistory(const std::function<void(TimelineState &)> &fix)
 {
-    for (int i = 0; i < m_undo.count(); ++i) {
-        auto *command = const_cast<QUndoCommand *>(m_undo.command(i));
+    for (int i = 0; i < m_undo->count(); ++i) {
+        auto *command = const_cast<QUndoCommand *>(m_undo->command(i));
         if (auto *state = dynamic_cast<StateCommand *>(command))
             state->patch(fix);
         else if (auto *library = dynamic_cast<LibraryCommand *>(command))
@@ -2169,7 +2185,7 @@ bool Timeline::setViewStateUndoable(const QString &key, const QVariant &input, c
         m_pool->setViewState(key, value);
         return true;
     }
-    m_undo.push(new ViewStateCommand(m_pool, key, before, value, label, mergeKey)); // redo() sets it
+    m_undo->push(new ViewStateCommand(m_pool, key, before, value, label, mergeKey)); // redo() sets it
     return true;
 }
 
@@ -2274,7 +2290,7 @@ bool Timeline::editLibrary(const QString &label, QVector<SequenceEntry> next, in
     for (int i = 0; i < shared.size(); ++i)
         if (!(std::as_const(shared)[i].state.masterEffects == masters))
             shared[i].state.masterEffects = masters;
-    m_undo.push(new LibraryCommand(this, library(), m_active, std::move(next), active, label));
+    m_undo->push(new LibraryCommand(this, library(), m_active, std::move(next), active, label));
     return true;
 }
 
@@ -3794,8 +3810,8 @@ void Timeline::setLinkedSelection(bool on)
 QStringList Timeline::history() const
 {
     QStringList list{tr("Open")};
-    for (int i = 0; i < m_undo.count(); ++i)
-        list.append(m_undo.text(i));
+    for (int i = 0; i < m_undo->count(); ++i)
+        list.append(m_undo->text(i));
     return list;
 }
 
@@ -3803,9 +3819,9 @@ QVariantList Timeline::historyEntries() const
 {
     QVariantList list{QVariantMap{{"serial", 0}, {"text", tr("Open")}}};
     QHash<const QUndoCommand *, quint64> live;
-    live.reserve(m_undo.count());
-    for (int i = 0; i < m_undo.count(); ++i) {
-        const QUndoCommand *command = m_undo.command(i);
+    live.reserve(m_undo->count());
+    for (int i = 0; i < m_undo->count(); ++i) {
+        const QUndoCommand *command = m_undo->command(i);
         quint64 serial = m_historySerials.value(command);
         if (!serial)
             serial = ++m_historySerial;
@@ -4127,7 +4143,7 @@ QVariantList Timeline::dropEdit(const QString &zone, const QString &path, qint64
     // Nothing placed: the tracks added for it go again (they stayed as an
     // undo step of their own).
     if (added && placed.isEmpty())
-        m_undo.undo();
+        m_undo->undo();
     return placed;
 }
 
@@ -4631,7 +4647,7 @@ bool Timeline::setMasterAudioGain(const QStringList &paths, double db, bool rela
     }
     if (next == m_state.masterEffects)
         return false;
-    m_undo.push(new MasterCommand(this, m_state.masterEffects, next, tr("Audio Gain"), QString(), m_gesture));
+    m_undo->push(new MasterCommand(this, m_state.masterEffects, next, tr("Audio Gain"), QString(), m_gesture));
     return true;
 }
 
@@ -9095,7 +9111,7 @@ bool Timeline::editMasterEffects(const QString &label, const std::function<bool(
         next.insert(path, list);
     if (next == m_state.masterEffects)
         return false;
-    m_undo.push(new MasterCommand(this, m_state.masterEffects, next, label, mergeKey, m_gesture));
+    m_undo->push(new MasterCommand(this, m_state.masterEffects, next, label, mergeKey, m_gesture));
     return true;
 }
 
@@ -9160,7 +9176,7 @@ bool Timeline::setMasterEffectsEnabled(const QStringList &paths, bool enabled)
     }
     if (next == m_state.masterEffects)
         return false;
-    m_undo.push(new MasterCommand(this, m_state.masterEffects, next,
+    m_undo->push(new MasterCommand(this, m_state.masterEffects, next,
                                   enabled ? tr("Enable Masterclip Effects") : tr("Disable Masterclip Effects"), QString()));
     return true;
 }
