@@ -19,16 +19,12 @@ const STAGES: Stage[] = [
   {
     key: "now",
     title: "Latest release",
-    when: `${VERSION_TAG} · Dec 19`,
+    when: `${VERSION_TAG} · Dec 21`,
     tone: "now",
     items: [
-      "5.1 tracks and up to 8 output channels",
-      "VST3 audio plug-ins",
-      "A faster timeline: sequence switching 5×, selecting a heavy clip 10×",
-      "Nested sequences open on the matching frame",
-      "16-bit exports on the GPU",
-      "Sharper tracking and Remove Background",
-      "Projects open in tabs",
+      "Timeline labels and thumbnails stay in proportion during zoom",
+      "Separate undo history and crash recovery for each project tab",
+      "Safer export replacement and backup handling",
     ],
   },
   {

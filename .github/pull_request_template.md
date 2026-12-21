@@ -13,5 +13,5 @@
 - [ ] Builds and passes the unit tests (`bin/test` or `ctest`)
 - [ ] New behaviour has a unit or UI test
 - [ ] User-facing strings are wrapped in `qsTr()` / `tr()`
-- [ ] `docs/todo.md` or `docs/premiere-features.md` updated, if a feature changed
+- [ ] Relevant documentation updated if behavior changed
 - [ ] The title says what changed for users (it becomes the line in the release notes)

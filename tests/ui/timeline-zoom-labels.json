@@ -1,0 +1,8 @@
+[
+  { "wait": 500 },
+  { "eval": "const labels = []; (function visit(o) { if (!o) return; if (o.visible && o.width > 0 && ['clipName', 'fxBadge', 'transitionName'].includes(o.objectName)) labels.push(o); for (const c of Array.from(o.children || [])) visit(c) })(timelinePanel); Ui.transitionClipboard = { labels, stable: factor => { timelinePanel.zoomBy(factor, 0); return Math.abs(timelinePanel.clipStretch - 1) > 0.1 && labels.every(o => Math.abs(o.mapToItem(null, 10, 0).x - o.mapToItem(null, 0, 0).x - 10) < 0.01) } }; labels.length" },
+  { "check": "['clipName', 'fxBadge'].every(name => Ui.transitionClipboard.labels.some(o => o.objectName === name))", "note": "clip names and FX badges are visible" },
+  { "check": "Ui.transitionClipboard.stable(1.5)", "note": "labels retain their horizontal scale during zoom in, before layout settles" },
+  { "wait": 300 },
+  { "check": "Ui.transitionClipboard.stable(0.65)", "note": "labels retain their horizontal scale during zoom out" }
+]

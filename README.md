@@ -100,11 +100,6 @@ Or download a package:
 | ![Audio Track Mixer and Essential Sound](website/public/shots/audio.webp) | ![Lumetri Scopes waveform and the Clip Grid](website/public/shots/scopes.webp) |
 | Audio Track Mixer with automation, and Essential Sound | Lumetri Scopes waveform beside the Clip Grid |
 
-If you know Premiere Pro, you already know A1Edit. Its feature list,
-[`docs/todo.md`](docs/todo.md), follows Premiere's menus, panels, shortcuts,
-preferences, effects and export settings item by item: 1,486 of its 1,487
-items are done.
-
 - **Projects:** several sequences per project, bins with list, icon and
   freeform views, subclips, Interpret Footage, proxies, Link Media, Project
   Manager, Productions, watch folders, autosave with crash recovery, and
@@ -238,9 +233,6 @@ What's left mostly needs other hardware, platforms or Adobe services:
 - A native Windows on ARM build
 - Adobe-only formats and cloud features (Team Projects, Frame.io, .mogrt,
   live After Effects compositions)
-
-[`TODO.md`](TODO.md) and [`docs/premiere-gaps.md`](docs/premiere-gaps.md)
-have the full list.
 
 ## Contributing
 

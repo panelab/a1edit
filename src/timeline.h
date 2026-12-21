@@ -204,7 +204,8 @@ public:
     // A whole project: replaces every sequence and clears undo.
     void reset(const QVector<SequenceEntry> &sequences, int active, const QList<int> &open = {});
     void reset(const TimelineState &state);
-    QUndoStack *undoStack() { return &m_undo; }
+    QUndoStack *undoStack() { return m_undo.get(); }
+    std::shared_ptr<QUndoStack> swapHistory(std::shared_ptr<QUndoStack> stack = {});
     // keepView: the tracks keep the heights and keyframe lines I've set
     // since (undo/redo of the open sequence); off when showing another one.
     void applyState(int sequenceId, const TimelineState &state, bool keepView = true);
@@ -351,13 +352,13 @@ public:
     int audioTarget() const { return m_audioTarget; }
     bool linkedSelection() const { return m_linkedSelection; }
     void setLinkedSelection(bool on);
-    bool canUndo() const { return m_undo.canUndo(); }
-    bool canRedo() const { return m_undo.canRedo(); }
-    QString undoText() const { return m_undo.undoText(); }
-    QString redoText() const { return m_undo.redoText(); }
+    bool canUndo() const { return m_undo->canUndo(); }
+    bool canRedo() const { return m_undo->canRedo(); }
+    QString undoText() const { return m_undo->undoText(); }
+    QString redoText() const { return m_undo->redoText(); }
     QStringList history() const;
     QVariantList historyEntries() const;
-    int historyIndex() const { return m_undo.index(); }
+    int historyIndex() const { return m_undo->index(); }
     QVariantList sequences() const;
     QVariantList openSequences() const;
 
@@ -906,9 +907,9 @@ public:
     // Edit > Label > Select Label Group.
     Q_INVOKABLE void selectLabelGroup();
     Q_INVOKABLE bool hasClipboard() const { return !m_clipboard.isEmpty(); }
-    Q_INVOKABLE void undo() { m_undo.undo(); }
-    Q_INVOKABLE void redo() { m_undo.redo(); }
-    Q_INVOKABLE void jumpToHistory(int index) { m_undo.setIndex(index); }
+    Q_INVOKABLE void undo() { m_undo->undo(); }
+    Q_INVOKABLE void redo() { m_undo->redo(); }
+    Q_INVOKABLE void jumpToHistory(int index) { m_undo->setIndex(index); }
 
     // Effects and keyframes; `frame` is the playhead, turned into source time.
     Q_INVOKABLE bool addEffect(const QVariantList &ids, const QString &type);
@@ -1861,7 +1862,7 @@ private:
     } m_announced;
     QVariantList m_announcedSequences;
     void checkProperties();
-    QUndoStack m_undo;
+    std::shared_ptr<QUndoStack> m_undo;
     std::atomic<int> m_loudnessRequest{0};
     std::shared_ptr<std::atomic<int>> m_loudnessLatest = std::make_shared<std::atomic<int>>(0); // measureLoudnessLater's latest
     int m_pluginRevision = 0;

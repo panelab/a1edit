@@ -284,20 +284,26 @@ private:
     QVariantList m_ambiguousRelinks;
     int consolidateWith(const QHash<QString, QString> &canonical);
     static QString collectInto(const QString &folder, Document doc, const QString &name);
-    void autosave();
+    Q_SLOT void autosave();
     void markClean();
 
     MediaPool *m_pool;
     Timeline *m_timeline;
     QString m_path;
     QString m_stateDirectory;
+    QString m_autosavePrefix;
     QString m_autosaveFile;
+    QStringList m_recoveries;
+    bool m_recoveryWriteFailed = false;
+    void nextRecovery();
+    void rotateAutosave();
+    void resumeTab();
     QString m_recoveryFile;
     bool m_mediaDirty = false;
     QTimer m_autosaveTimer;
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_versionTimer;
-    quint64 m_mediaEdits = 0; // counts changes outside the undo stack
+    quint64 m_mediaEdits = 0; // advances on history, media and view edits
     bool m_autosavePending = false; // an auto-save waits for the write in flight
     QJsonObject m_unknownExtra; // top-level keys no section reads, kept for saving
     // Versions wait while I'm working (typing, dragging, playing) and are
@@ -337,6 +343,9 @@ private:
         Document doc;
         qint64 playhead = 0;
         QVariantList selection;
+        std::shared_ptr<QUndoStack> history;
+        QString recovery;
+        bool mediaDirty = false;
     };
     void ensureTabSlot();
     void snapshotActiveTab(qint64 currentPlayhead);

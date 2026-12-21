@@ -11,6 +11,8 @@
 #include "timeline.h"
 
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QUuid>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -54,11 +56,16 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
         if (!was)
             emit dirtyChanged();
     });
-    connect(m_timeline->undoStack(), &QUndoStack::cleanChanged, this, &Project::dirtyChanged);
+    // Undo depth alone misses a merged command or an undo followed by
+    // another edit at the same depth while a background save is running.
+    connect(m_timeline, &Timeline::historyChanged, this, [this] {
+        ++m_mediaEdits;
+        emit dirtyChanged();
+    });
     connect(m_timeline, &Timeline::viewEdited, this, [this] {
+        ++m_mediaEdits;
         if (!m_mediaDirty) {
             m_mediaDirty = true;
-            ++m_mediaEdits;
             emit dirtyChanged();
         }
     });
@@ -75,9 +82,9 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
     // this session's auto-save for a crash and recover (and delete) it: the
     // auto-save then goes under a name crash recovery doesn't look at.
     const bool locked = m_lock->tryLock(0);
-    QDateTime newest;
-    for (const QFileInfo &file : directory.entryInfoList({"autosave-*.a1edit"}, QDir::Files)) {
-        const QString other = file.completeBaseName().section('-', 1);
+
+    for (const QFileInfo &file : directory.entryInfoList({"autosave-*.a1edit"}, QDir::Files, QDir::Time)) {
+        const QString other = file.completeBaseName().section('-', 1, 1);
         if (other.toLongLong() == pid)
             continue;
         QLockFile probe(directory.filePath(QString("session-%1.lock").arg(other)));
@@ -89,13 +96,11 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
         if (QFileInfo::exists("/proc/" + other))
             continue; // running, even if it predates session locks
 #endif
-        if (!newest.isValid() || file.lastModified() > newest) {
-            newest = file.lastModified();
-            m_recoveryFile = file.absoluteFilePath();
-            m_recoveryModified = newest;
-        }
+        m_recoveries.append(file.absoluteFilePath());
     }
-    m_autosaveFile = directory.filePath(QString(locked ? "autosave-%1.a1edit" : "unlocked-session-%1.a1edit").arg(pid));
+    nextRecovery();
+    m_autosavePrefix = directory.filePath(QString(locked ? "autosave-%1-" : "unlocked-session-%1-").arg(pid));
+    rotateAutosave();
 
     m_retryTimer.setInterval(2000);
     m_retryTimer.setSingleShot(true);
@@ -110,6 +115,22 @@ Project::~Project()
     // A clean exit leaves nothing to recover, once a write in flight ends.
     m_background.waitForFinished();
     QFile::remove(m_autosaveFile);
+    for (const auto &tab : std::as_const(m_tabs))
+        if (!tab.recovery.isEmpty())
+            QFile::remove(tab.recovery);
+}
+
+void Project::rotateAutosave()
+{
+    m_autosaveFile = m_autosavePrefix + QUuid::createUuid().toString(QUuid::Id128) + ".a1edit";
+}
+
+void Project::nextRecovery()
+{
+    m_recoveryFile = m_recoveries.isEmpty() ? QString() : m_recoveries.takeFirst();
+    if (!m_recoveryFile.isEmpty())
+        m_recoveryModified = QFileInfo(m_recoveryFile).lastModified();
+    emit recoveryChanged();
 }
 
 void Project::runInBackground(std::function<void()> work)
@@ -686,6 +707,9 @@ bool Project::save(const QString &path)
     }
     const QString finalPath = isProjectFile(target) ? target : target + ".a1edit";
     QString error;
+    // A manual save must be the last writer if an earlier asynchronous
+    // save of the same project is still committing.
+    m_background.waitForFinished();
     if (!writeFile(finalPath, document(), &error)) {
         emit message(tr("Couldn't save %1: %2").arg(QFileInfo(finalPath).fileName(), error));
         return false;
@@ -724,12 +748,17 @@ void Project::saveInBackground(const QString &path)
                 emit self->saveFinished(false, finalPath);
                 return;
             }
+            if (self->m_cleanGeneration != generation) {
+                // A different tab or document is active now.
+                emit self->saveFinished(false, finalPath);
+                return;
+            }
             if (self->m_path != finalPath) {
                 self->m_path = finalPath;
                 emit self->pathChanged();
             }
             // Edits made while it wrote keep the project changed.
-            if (self->m_cleanGeneration == generation && self->m_timeline->undoStack()->index() == undoIndex
+            if (self->m_timeline->undoStack()->index() == undoIndex
                 && self->m_mediaEdits == mediaEdits)
                 self->markClean();
             emit self->opened(finalPath);
@@ -769,6 +798,23 @@ void Project::snapshotActiveTab(qint64 currentPlayhead)
     cur.doc = document();
     cur.playhead = qMax<qint64>(0, currentPlayhead);
     cur.selection = m_timeline->selection();
+    cur.mediaDirty = m_mediaDirty;
+    cur.recovery = m_autosaveFile;
+    rotateAutosave();
+    cur.history = m_timeline->swapHistory();
+}
+
+void Project::resumeTab()
+{
+    auto &tab = m_tabs[m_activeTab];
+    if (!tab.recovery.isEmpty()) {
+        m_autosaveFile = tab.recovery;
+        tab.recovery.clear();
+    }
+    m_mediaDirty = m_mediaDirty || tab.mediaDirty;
+    if (tab.history)
+        m_timeline->swapHistory(std::move(tab.history));
+    emit dirtyChanged();
 }
 
 QVariantList Project::openProjects() const
@@ -860,8 +906,7 @@ qint64 Project::switchProjectTab(int index, qint64 currentPlayhead)
     }
     if (!target.selection.isEmpty())
         m_timeline->selectIds(target.selection);
-    m_mediaDirty = target.dirty;
-    emit dirtyChanged();
+    resumeTab();
     emit tabsChanged();
     return target.playhead;
 }
@@ -960,6 +1005,8 @@ bool Project::closeProjectTab(int index, bool force)
         return true;
     }
     const bool closingActive = (index == m_activeTab);
+    if (!m_tabs[index].recovery.isEmpty())
+        QFile::remove(m_tabs[index].recovery);
     m_tabs.removeAt(index);
     if (closingActive) {
         m_activeTab = qBound(0, index - 1, int(m_tabs.size()) - 1);
@@ -970,8 +1017,7 @@ bool Project::closeProjectTab(int index, bool force)
             applyOpened(target.path, target.doc, nullptr);
         if (!target.selection.isEmpty())
             m_timeline->selectIds(target.selection);
-        m_mediaDirty = target.dirty;
-        emit dirtyChanged();
+        resumeTab();
     } else if (index < m_activeTab) {
         --m_activeTab;
     }
@@ -1164,6 +1210,8 @@ bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, 
 {
     const gpuguard::Busy busy;
     if (ok) {
+        if (dirty() || !m_path.isEmpty())
+            newProjectTab(0);
         m_history = doc.history;
         m_pool->beginBatch();
         m_pool->load(doc.media, doc.marks, probed);
@@ -1178,19 +1226,21 @@ bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, 
         ++m_mediaEdits;
         emit dirtyChanged();
         emit message(tr("Recovered the unsaved project. Save it to keep it."));
-        QFile::remove(file);
+        // Keep the recovered copy until this tab is saved or discarded.
+        if (!QFile::rename(file, m_autosaveFile))
+            emit message(tr("The original recovery file was kept at %1.").arg(file));
     } else {
         // The only copy of the crashed session's work: kept aside (a newer
         // A1Edit, or a later try, may still read it), never deleted.
-        const QString kept = file + ".unreadable";
-        QFile::remove(kept);
+        QString kept = file + ".unreadable";
+        if (QFileInfo::exists(kept))
+            kept += "." + QUuid::createUuid().toString(QUuid::Id128);
         if (QFile::rename(file, kept))
             emit message(tr("Couldn't recover the project: %1. The recovery file was kept as %2.").arg(error, kept));
         else
             emit message(tr("Couldn't recover the project: %1").arg(error));
     }
-    m_recoveryFile.clear();
-    emit recoveryChanged();
+    nextRecovery();
     return ok;
 }
 
@@ -1199,8 +1249,7 @@ void Project::discardRecovery()
     if (m_recoveryFile.isEmpty())
         return;
     QFile::remove(m_recoveryFile);
-    m_recoveryFile.clear();
-    emit recoveryChanged();
+    nextRecovery();
 }
 
 void Project::openOrImport(const QVariantList &pathsOrUrls)
@@ -1365,27 +1414,50 @@ void Project::autosave()
     // Writing a big project takes long enough to hitch playback or a drag:
     // the document is copied here (its parts are shared, so that's cheap)
     // and serialized and written on a pool thread.
-    if (!dirty())
-        return;
-    // A write still running (a slow disk): this one follows as soon as it
-    // ends, rather than waiting for the next tick (which could starve).
     if (m_background.isRunning()) {
         m_autosavePending = true;
         return;
     }
     m_autosavePending = false;
-    const QString path = m_autosaveFile;
-    const int generation = m_cleanGeneration;
+    QHash<QString, Document> snapshots;
+    if (dirty())
+        snapshots.insert(m_autosaveFile, document());
+    for (const auto &tab : std::as_const(m_tabs))
+        if (tab.dirty && !tab.recovery.isEmpty())
+            snapshots.insert(tab.recovery, tab.doc);
+    if (snapshots.isEmpty())
+        return;
+    if (!m_lock->isLocked()) {
+        if (!m_recoveryWriteFailed)
+            emit message(tr("Crash recovery is unavailable. Save your work manually."));
+        m_recoveryWriteFailed = true;
+        return;
+    }
     QPointer<Project> self(this);
-    runInBackground([doc = document(), path, generation, self] {
-        QString error;
-        writeFile(path, doc, &error, true); // compact: a third smaller, and quicker
-        QMetaObject::invokeMethod(qApp, [self, path, generation] {
+    runInBackground([snapshots, self] {
+        QHash<QString, QString> results;
+        for (auto it = snapshots.cbegin(); it != snapshots.cend(); ++it) {
+            QString error;
+            const bool ok = writeFile(it.key(), it.value(), &error, true);
+            results.insert(it.key(), ok ? QString() : error);
+        }
+        QMetaObject::invokeMethod(qApp, [self, results] {
             if (!self)
                 return;
-            // Saved (clean) while this was writing: nothing to recover.
-            if (self->m_cleanGeneration != generation)
-                QFile::remove(path);
+            QString failure;
+            for (auto it = results.cbegin(); it != results.cend(); ++it) {
+                // A save or discard retires this unique filename. Switching
+                // tabs only parks it, so a late write is still useful.
+                const bool parked = std::any_of(self->m_tabs.cbegin(), self->m_tabs.cend(),
+                    [&](const ProjectTab &tab) { return tab.recovery == it.key(); });
+                if (!parked && self->m_autosaveFile != it.key())
+                    QFile::remove(it.key());
+                else if (!it.value().isEmpty())
+                    failure = it.value();
+            }
+            if (!failure.isEmpty() && !self->m_recoveryWriteFailed)
+                emit self->message(tr("Crash recovery could not be saved. Save your work manually. %1").arg(failure));
+            self->m_recoveryWriteFailed = !failure.isEmpty();
             if (self->m_autosavePending)
                 self->autosave();
         }, Qt::QueuedConnection);
@@ -1398,6 +1470,7 @@ void Project::markClean()
     m_mediaDirty = false;
     m_timeline->undoStack()->setClean();
     QFile::remove(m_autosaveFile);
+    rotateAutosave();
     emit dirtyChanged();
 }
 
@@ -1464,7 +1537,11 @@ void Project::saveVersion()
     m_retryTimer.stop();
     m_pendingSince.invalidate();
     const QFileInfo info(m_path);
-    const QString name = QString("%1-%2.a1edit").arg(info.completeBaseName(),
+    // Keep same-named projects independent even in a shared backup folder.
+    // Existing unqualified versions remain available and are never pruned.
+    const QString base = info.completeBaseName() + "-" + QString::fromLatin1(
+        QCryptographicHash::hash(info.absoluteFilePath().toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    const QString name = QString("%1-%2.a1edit").arg(base,
                                                    QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss"));
     // The version and its backup are serialized, written and pruned on a
     // pool thread; with Save Project on, the project file is written there
@@ -1476,7 +1553,7 @@ void Project::saveVersion()
     const quint64 mediaEdits = m_mediaEdits;
     QPointer<Project> self(this);
     runInBackground([doc = document(), folderPath = versionsFolder(), backupFolder = m_backupFolder,
-                     base = info.completeBaseName(), name, keep = m_keepVersions, projectPath, generation, undoIndex, mediaEdits, self] {
+                     base, name, keep = m_keepVersions, projectPath, generation, undoIndex, mediaEdits, self] {
         if (!projectPath.isEmpty()) {
             QString error;
             const bool saved = writeFile(projectPath, doc, &error);
@@ -1529,8 +1606,10 @@ void Project::saveVersion()
             tell(tr("Couldn't back up the version: %1 isn't reachable.").arg(backupFolder));
         } else if (!backupFolder.isEmpty()) {
             QDir backups(backupFolder);
-            if (!writeFile(backups.filePath(name), doc, &error, true))
+            if (!writeFile(backups.filePath(name), doc, &error, true)) {
                 tell(tr("Couldn't back up the version to %1: %2").arg(backupFolder, error));
+                return;
+            }
             const QFileInfoList old = onlyOurs(backups.entryInfoList({base + "-*.a1edit"}, QDir::Files, QDir::Time));
             for (int i = keep; i < old.size(); ++i)
                 QFile::remove(old[i].absoluteFilePath());

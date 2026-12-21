@@ -74,6 +74,7 @@
 #include "captionexport.h"
 #include "avidexport.h"
 #include "p2export.h"
+#include "exportdelivery.h"
 #include "mediainfo.h"
 #include "ffmpeg.h"
 #include "mediajobs.h"
@@ -3816,6 +3817,161 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         broken.write("{\"app\": \"something else\"}");
         broken.close();
         QVERIFY(!Project::readFile(broken.fileName(), &document, &error));
+    }
+
+    void failedRecoveryWriteIsReported()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const QString blocked = dir.filePath("blocked");
+        QFile file(blocked);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        Project project(&pool, &timeline, blocked);
+        project.markChanged();
+        QSignalSpy warning(&project, &Project::message);
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        QTRY_COMPARE(warning.size(), 1);
+        QVERIFY(project.dirty());
+        QVERIFY(warning.first().first().toString().contains("recovery"));
+    }
+
+    void sidecarFailurePreservesOutput()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        TimelineState state = TimelineState::makeDefault();
+        state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false);
+        const QString path = dir.filePath("render.mp4");
+        QFile existing(path);
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        existing.write("previous");
+        existing.close();
+        QVERIFY(QDir().mkpath(dir.filePath("render.xmp")));
+        QString error;
+        QVERIFY(!Exporter::run(single(state), 0, 5, path, "h264", [](double) { return true; }, &error, false, {}, nullptr,
+                               Exporter::Settings::fromMap({{"metadata", "sidecar"}})));
+        QVERIFY2(error.contains("render.xmp"), qPrintable(error));
+        QVERIFY(existing.open(QIODevice::ReadOnly));
+        QCOMPARE(existing.readAll(), QByteArray("previous"));
+    }
+
+    void tabHistoryAndRecovery()
+    {
+        QTemporaryDir dir, crashed;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.path());
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        timeline.reset(state);
+        QVERIFY(timeline.splitClipOnly(timeline.topVideoClipAt(1), 20));
+        QVERIFY(project.newProjectTab(0));
+        QVERIFY(!timeline.canUndo());
+        project.markChanged();
+        project.switchProjectTab(0, 0);
+        QVERIFY(timeline.canUndo());
+        timeline.undo();
+        QVERIFY(!project.dirty());
+        project.switchProjectTab(1, 0);
+        QVERIFY(project.dirty());
+        project.switchProjectTab(0, 0);
+        QVERIFY(timeline.canRedo());
+        timeline.redo();
+        QCOMPARE(timeline.rowCount(), 2);
+        project.newProjectTab(0);
+        QVERIFY(!project.dirty());
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        const QDir folder(dir.path());
+        QTRY_COMPARE(folder.entryList({"autosave-*.a1edit"}).size(), 2);
+        int i = 0;
+        for (const auto &name : folder.entryList({"autosave-*.a1edit"}))
+            QVERIFY(QFile::copy(folder.filePath(name), crashed.filePath(QString("autosave-999999999-%1.a1edit").arg(++i))));
+        QVERIFY(project.closeProjectTab(1, true));
+        QCOMPARE(folder.entryList({"autosave-*.a1edit"}).size(), 1);
+        MediaPool otherPool;
+        Timeline other(&otherPool);
+        Project recovered(&otherPool, &other, crashed.path());
+        QVERIFY(recovered.restoreRecovery());
+        QVERIFY(recovered.restoreRecovery());
+        QVERIFY(!recovered.recoveryAvailable());
+        QCOMPARE(recovered.openProjects().size(), 2);
+        const int first = other.rowCount();
+        recovered.switchProjectTab(0, 0);
+        QCOMPARE(first + other.rowCount(), 2);
+    }
+
+    void saveWhileEditingAtSameDepth()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.path());
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        timeline.reset(state);
+        QVERIFY(timeline.splitClipOnly(timeline.topVideoClipAt(1), 20));
+        QSignalSpy saved(&project, &Project::saveFinished);
+        project.saveInBackground(dir.filePath("edit.a1edit"));
+        timeline.undo();
+        QVERIFY(timeline.splitClipOnly(timeline.topVideoClipAt(1), 30));
+        QTRY_COMPARE(saved.size(), 1);
+        QVERIFY(project.dirty());
+        QVERIFY(project.save());
+        QVERIFY(!project.dirty());
+    }
+
+    void sharedVersionRetention()
+    {
+        QTemporaryDir dir;
+        const QString backups = dir.filePath("backups");
+        for (const auto &sub : {"one", "two", "one"}) {
+            MediaPool pool;
+            Timeline timeline(&pool);
+            Project project(&pool, &timeline, dir.path());
+            QVERIFY(QDir().mkpath(dir.filePath(sub)));
+            QVERIFY(project.save(dir.filePath(QString(sub) + "/Edit.a1edit")));
+            project.setVersions(true, 1, 1);
+            project.setBackupFolder(backups);
+            project.markChanged();
+            project.requestVersion();
+        }
+        QCOMPARE(QDir(backups).entryList({"Edit-*.a1edit"}).size(), 2);
+    }
+
+    void exportDeliveryProtectsPreviousFiles()
+    {
+        QTemporaryDir dir, job;
+        auto write = [](const QString &path, QByteArray bytes) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+        };
+        for (const QString name : {"clip.264", "clip.aac"}) {
+            QVERIFY(write(dir.filePath(name), "original"));
+            QVERIFY(write(job.filePath(name), "new"));
+        }
+        QString error;
+        const QDir stage(job.path()), dest(dir.path());
+        const auto failAudio = [](const QString &from, const QString &to) {
+            return !from.endsWith(".aac") && QDir().rename(from, to);
+        };
+        QVERIFY(!delivery::publish(stage, dest, {"clip.264", "clip.aac"}, &error, failAudio));
+        QCOMPARE(read(dir.filePath("clip.aac")), QByteArray("original"));
+        QCOMPARE(read(dir.filePath("clip.264")), QByteArray("original"));
+        QVERIFY(QDir().mkpath(dir.filePath("card/CONTENTS")));
+        QVERIFY(QDir().mkpath(job.filePath("card/CONTENTS")));
+        QVERIFY(write(dir.filePath("card/CONTENTS/unrelated"), "keep"));
+        QVERIFY(!delivery::publish(stage, dest, {"card"}, &error));
+        QCOMPARE(read(dir.filePath("card/CONTENTS/unrelated")), QByteArray("keep"));
+        QVERIFY(delivery::publish(stage, dest, {"clip.264", "clip.aac"}, &error));
+        QCOMPARE(read(dir.filePath("clip.264")), QByteArray("new"));
+        QCOMPARE(read(dir.filePath("clip.aac")), QByteArray("new"));
     }
 
     void projectOffersRecoveryAfterACrash()

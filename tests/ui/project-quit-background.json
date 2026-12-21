@@ -1,0 +1,9 @@
+[
+  { "wait": 500 },
+  { "eval": "timeline.splitClipOnly(timeline.topVideoClipAt(30), 70); project.newProjectTab(0)" },
+  { "check": "!project.dirty && project.openProjects[0].dirty", "note": "only the background project has unsaved work" },
+  { "eval": "win.close()" },
+  { "wait": 400 },
+  { "check": "win.visible && project.activeProjectTab === 0 && project.dirty && timeline.canUndo", "note": "quitting brings the dirty tab forward and keeps the editor open" },
+  { "quit": 0 }
+]

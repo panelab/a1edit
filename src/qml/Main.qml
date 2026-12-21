@@ -20,6 +20,7 @@ ApplicationWindow {
     font.pixelSize: Style.body
 
     property bool quitting: false
+    property bool discardOnClose: false
     readonly property bool modalOpen: (exportDialog && exportDialog.visible) || (preferencesDialog && preferencesDialog.visible) || (projectSettingsDialog && projectSettingsDialog.visible) || (keyboardDialog && keyboardDialog.visible)
                                       || resetDialog.visible || (sequenceDialog && sequenceDialog.visible) || speedDialog.visible || audioGainDialog.visible
                                       || linkDialog.visible
@@ -323,7 +324,9 @@ ApplicationWindow {
             if (!win.quitting)
                 project.saveInBackground(paths[0])
             else if (project.save(paths[0]))
-                Qt.quit()
+                win.continueQuit()
+            else
+                win.quitting = false
         } else if (purpose === "saveCopy")
             project.saveCopy(paths[0])
         else if (purpose === "attachProxy")
@@ -2637,12 +2640,51 @@ ApplicationWindow {
         function onLeaderEditRequested(id) { win.dlg(newItemLoader).editLeader(id) }
     }
 
+    function continueQuit() {
+        win.quitting = false
+        Qt.callLater(() => win.close())
+    }
     onClosing: (close) => {
-        if (project.dirty && !win.quitting) {
-            close.accepted = false
-            confirm.ask(qsTr("Save changes to %1?").arg(project.title), qsTr("Your edits will be lost if you quit without saving."),
-                        qsTr("Save"), () => { win.quitting = true; if (win.saveProject(false, true)) Qt.quit() },
-                        qsTr("Don't Save"), () => { win.quitting = true; Qt.quit() })
+        if (win.discardOnClose)
+            return
+        const pending = project.openProjects.find(tab => tab.dirty)
+        if (!pending && !project.dirty)
+            return
+        close.accepted = false
+        if (win.quitting)
+            return
+        if (!project.dirty)
+            program.seek(project.switchProjectTab(pending.index, program.position))
+        confirm.ask(qsTr("Save changes to %1?").arg(project.title), qsTr("Your edits will be lost if you quit without saving."),
+                    qsTr("Save"), () => {
+                        if (project.path === "") {
+                            win.quitting = true
+                            win.saveProject(true, true)
+                        } else if (win.saveProject(false, true)) {
+                            win.continueQuit()
+                        }
+                    },
+                    qsTr("Don't Save"), () => {
+                        if (project.openProjects.some(tab => !tab.active && tab.dirty)) {
+                            project.closeProjectTab(project.activeProjectTab, true)
+                            win.continueQuit()
+                        } else {
+                            win.discardOnClose = true
+                            win.close()
+                        }
+                    })
+    }
+    function offerRecovery() {
+        if (project.recoveryAvailable)
+            confirm.ask(qsTr("Recover unsaved work?"), qsTr("A1Edit closed unexpectedly. An autosave from %1 is available.").arg(project.recoveryTime),
+                        qsTr("Recover"), () => project.restoreRecoveryLater(),
+                        qsTr("Discard"), () => project.discardRecovery())
+    }
+    Connections {
+        target: project
+        function onRecoveryChanged() {
+            if (project.recoveryAvailable)
+                Qt.callLater(win.offerRecovery)
         }
     }
     Timer {
@@ -2732,9 +2774,7 @@ ApplicationWindow {
         batteryTimer.check()
         program.loop = prefs.playbackLoop
         if (project.recoveryAvailable)
-            confirm.ask(qsTr("Recover unsaved work?"), qsTr("A1Edit closed unexpectedly. An autosave from %1 is available.").arg(project.recoveryTime),
-                        qsTr("Recover"), () => { project.restoreRecoveryLater() },
-                        qsTr("Discard"), () => project.discardRecovery())
+            win.offerRecovery()
         else if (prefs.generalStartup === "recent" && prefs.recentProjects.length > 0 && !startedWithFile)
             win.openPath(prefs.recentProjects[0])
         // General > Show system compatibility issues: what this machine

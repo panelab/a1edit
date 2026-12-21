@@ -1,0 +1,13 @@
+[
+  { "wait": 500 },
+  { "eval": "timeline.splitClipOnly(timeline.topVideoClipAt(30), 70); Ui.transitionClipboard = {count: timeline.clipSummaries().length}" },
+  { "check": "timeline.canUndo && project.dirty", "note": "the cut is undoable" },
+  { "eval": "project.newProjectTab(0)" },
+  { "check": "!timeline.canUndo && !project.dirty", "note": "a new tab has independent history" },
+  { "eval": "project.switchProjectTab(0, 0); timeline.undo()" },
+  { "check": "timeline.canRedo && timeline.clipSummaries().length === Ui.transitionClipboard.count - 1", "note": "undo returns to the uncut clip" },
+  { "eval": "project.switchProjectTab(1, 0)" },
+  { "check": "!timeline.canRedo && timeline.clipSummaries().length === 0", "note": "redo cannot change the other project" },
+  { "eval": "project.switchProjectTab(0, 0); timeline.redo()" },
+  { "check": "project.dirty && timeline.clipSummaries().length === Ui.transitionClipboard.count", "note": "redo restores the original cut" }
+]

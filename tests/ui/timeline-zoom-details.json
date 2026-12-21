@@ -1,0 +1,14 @@
+[
+  { "wait": 500 },
+  { "eval": "prefs.set('timelineThroughEdits', true); prefs.set('timelineThumbnails', 'headTail'); prefs.set('timelineBands', true); timeline.setTrackHeights(0, 80); const v = timeline.topVideoClipAt(30); timeline.splitClipOnly(v, 100); timeline.addClipMarker(v, 30); timeline.setBand(v, 0.8, 20, true); timeline.setBand(v, 0.4, 40, true)" },
+  { "wait": 500 },
+  { "eval": "const names = ['clipMarkerFlag', 'throughEditMark', 'bandKey', 'fadeIn', 'fadeOut', 'mediaStartMark', 'mediaEndMark', 'clipThumbnail']; const find = () => { const items = []; (function visit(o) { if (!o) return; if (o.visible && o.width > 0 && names.includes(o.objectName)) items.push(o); for (const c of Array.from(o.children || [])) visit(c) })(timelinePanel); return items }; const stable = factor => { timelinePanel.zoomBy(factor, 0); return Math.abs(timelinePanel.clipStretch - 1) > 0.1 && find().every(o => { const p = o.mapToItem(null, 0, 0), q = o.mapToItem(null, 10, 0); return Math.abs(Math.hypot(p.x - q.x, p.y - q.y) - 10) < 0.01 }) }; Ui.transitionClipboard = { find, stable, names }; find().map(o => o.objectName).join(',')" },
+  { "check": "Ui.transitionClipboard.names.every(name => Ui.transitionClipboard.find().some(o => o.objectName === name))", "note": "the test sequence shows each kind of detail" },
+  { "check": "Ui.transitionClipboard.stable(1.5)", "note": "zooming in keeps the shapes and thumbnails undistorted" },
+  { "check": "Ui.transitionClipboard.find().filter(o => ['clipMarkerFlag', 'bandKey'].includes(o.objectName)).every(o => Math.abs(o.mapToItem(o.parent, o.width / 2, 0).x - o.modelData.x * o.parent.width) < 0.01)", "note": "marker flags and keyframes stay centered on their timeline positions" },
+  { "wait": 300 },
+  { "check": "Ui.transitionClipboard.stable(0.65)", "note": "zooming out keeps the shapes and thumbnails undistorted" },
+  { "eval": "prefs.set('timelineThumbnails', 'continuous')" },
+  { "wait": 400 },
+  { "check": "Ui.transitionClipboard.find().filter(o => o.objectName === 'clipThumbnail').length > 2 && Ui.transitionClipboard.stable(1.3)", "note": "continuous thumbnails keep their proportions during zoom" }
+]

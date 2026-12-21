@@ -1440,7 +1440,7 @@ Item {
                             x: 6
                             anchors.verticalCenter: parent.verticalCenter
                             width: parent.width - 24
-                            text: (modelData.dirty ? "• " : "") + modelData.displayName
+                            text: ((modelData.active ? project.dirty : modelData.dirty) ? "• " : "") + modelData.displayName
                             color: modelData.active ? Style.strong : Style.textDim
                             font.pixelSize: Style.small
                             elide: Text.ElideRight

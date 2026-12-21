@@ -1,5 +1,6 @@
 #include "hdrsoft.h"
 #include "exporter.h"
+#include "exportdelivery.h"
 #include "gpuinfo.h"
 #include "parallel.h"
 #include "colorlut.h"
@@ -2721,7 +2722,7 @@ QStringList Exporter::effectProblems(const SequenceSet &scene, qint64 from, qint
 }
 
 
-bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QString &path, const QString &presetId,
+bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QString &destination, const QString &presetId,
                    const std::function<bool(double)> &progress, QString *error, bool preferGpu,
                    const RenderOptions &options, QString *rendererName, const Settings &settings)
 {
@@ -2743,6 +2744,17 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
             return false;
         }
     }
+    // Encode and sign entirely inside a private directory. In particular
+    // a failed GPU retry, rewrap or P2 finalization cannot touch old output.
+    const QFileInfo target(destination);
+    const QDir dest = target.absoluteDir();
+    QTemporaryDir job(dest.filePath(".a1edit-export-XXXXXX"));
+    if (!job.isValid() || target.fileName().isEmpty() || target.fileName() == "." || target.fileName() == "..") {
+        if (error)
+            *error = tr("Couldn't create export files in %1.").arg(dest.path());
+        return false;
+    }
+    const QString path = job.filePath(target.fileName());
     const int mattesMissed = bgremove::renderFailures();
     QString firstError;
     if (!encode(scene, from, to, path, presetId, watched, &firstError, preferGpu, options, rendererName, settings)) {
@@ -2786,7 +2798,33 @@ bool Exporter::run(const SequenceSet &scene, qint64 from, qint64 to, const QStri
     // an export that succeeded.
     if (settings.contentCredentials && QFileInfo(path).isFile() && !applyCredentials(path, settings, error))
         return false;
-    return !settings.ftp || ftpUpload(path, settings, progress, error);
+    const QDir stage(job.path());
+    const auto names = stage.entryList(QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
+    QLockFile lock(dest.filePath("." + target.completeBaseName() + ".a1edit-export.lock"));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock()) {
+        if (error)
+            *error = tr("Couldn't lock %1 for export. Check for another export and retry.").arg(destination);
+        return false;
+    }
+    if (!delivery::publish(stage, dest, names, error))
+        return false;
+    if (!settings.ftp)
+        return true;
+    QList<QPair<QString, QString>> files;
+    for (const auto &name : names) {
+        const QString file = dest.filePath(name);
+        if (QFileInfo(file).isDir()) {
+            QDirIterator it(file, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString part = it.next();
+                files.append({part, dest.relativeFilePath(part)});
+            }
+        } else {
+            files.append({file, name});
+        }
+    }
+    return ftpUpload(destination, settings, progress, error, files);
 }
 
 QString Exporter::c2patool()
@@ -2922,7 +2960,8 @@ QList<QPair<QString, QString>> Exporter::outputFiles(const QString &path)
     return files;
 }
 
-bool Exporter::ftpUpload(const QString &path, const Settings &s, const std::function<bool(double)> &progress, QString *error)
+bool Exporter::ftpUpload(const QString &path, const Settings &s, const std::function<bool(double)> &progress, QString *error,
+                         const QList<QPair<QString, QString>> &delivered)
 {
     auto fail = [error](const QString &message) {
         if (error)
@@ -2935,7 +2974,7 @@ bool Exporter::ftpUpload(const QString &path, const Settings &s, const std::func
         server.chop(1);
     if (server.isEmpty())
         return fail(tr("The FTP destination has no server."));
-    const QList<QPair<QString, QString>> files = outputFiles(path);
+    const auto files = delivered.isEmpty() ? outputFiles(path) : delivered;
     if (files.isEmpty())
         return fail(tr("Nothing to upload: %1 isn't there.").arg(QFileInfo(path).fileName()));
     if (QStandardPaths::findExecutable("curl").isEmpty())
@@ -2983,15 +3022,11 @@ bool Exporter::ftpUpload(const QString &path, const Settings &s, const std::func
         }
     }
     if (s.ftpDeleteLocal) {
-        const QFileInfo info(path);
-        const QString folder = info.dir().filePath(info.completeBaseName());
-        if (info.isFile()) {
-            for (const auto &file : files)
-                if (!QFile::moveToTrash(file.first))
-                    QFile::remove(file.first);
-        } else if (QFileInfo(folder).isDir() && !QFile::moveToTrash(folder)) {
-            QDir(folder).removeRecursively();
-        }
+        // Never recursively remove a destination that may have acquired
+        // unrelated files during upload.
+        for (const auto &file : files)
+            if (!QFile::moveToTrash(file.first))
+                QFile::remove(file.first);
     }
     return true;
 }
@@ -3524,6 +3559,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         // Match Source (Rewrap): the source's frames copied as they are.
         double start = 0;
         QString source = rewrapSource(inputScene, from, to, &start);
+        if (input.captions == "sidecar" || input.metadata == "sidecar" || input.metadata == "both")
+            source.clear();
         // A stream copy can only start on a keyframe: a long-GOP source cut
         // mid-GOP would start at the previous I-frame (early, and longer),
         // so only from the file's start; otherwise it's encoded.
@@ -3646,7 +3683,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         return fail(tr("The folder %1 doesn't exist.").arg(target.absolutePath()));
     const QString partial = target.dir().filePath("." + target.fileName() + ".partial");
 
-    if (settings.smartRender && (isProres(presetId) || isDnx(presetId) || presetId == "mxf_avcintra")) {
+    if (settings.smartRender && settings.captions != "sidecar" && settings.metadata != "sidecar" && settings.metadata != "both"
+        && (isProres(presetId) || isDnx(presetId) || presetId == "mxf_avcintra")) {
         const int smart = smartEncode(scene, from, to, path, *preset, progress, error, preferGpu, options, rendererName, settings);
         if (smart >= 0)
             return smart == 1;
@@ -3833,7 +3871,6 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     const QString folder = target.dir().filePath(target.completeBaseName());
     const QString partialFolder = target.dir().filePath("." + target.completeBaseName() + ".partial");
     if (imageSequence || presetId == "p2") {
-        QDir(partialFolder).removeRecursively();
         if (!QDir().mkpath(partialFolder) || (presetId == "p2" && !p2::makeFolders(partialFolder)))
             return fail(tr("Couldn't create %1.").arg(partialFolder));
     }
@@ -4345,27 +4382,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     if (rendererName && !audioOnly)
         *rendererName = gpu ? QStringLiteral("GPU") : QStringLiteral("CPU");
 
-    // A folder of that name is replaced only when it holds what an earlier
-    // export of this name made (frames named like ours, or a P2 card): an
-    // unrelated folder of the user's was wiped with everything in it.
-    const auto ours = [&](bool p2Card) {
-        const QDir dir(folder);
-        if (!dir.exists())
-            return true;
-        const QStringList entries = dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden);
-        if (p2Card)
-            return std::all_of(entries.cbegin(), entries.cend(), [](const QString &e) {
-                return e == QLatin1String("CONTENTS") || e == QLatin1String("LASTCLIP.TXT");
-            });
-        const QRegularExpression frame(QStringLiteral("^%1_\\d+\\.[A-Za-z0-9]+$").arg(QRegularExpression::escape(target.completeBaseName())));
-        return std::all_of(entries.cbegin(), entries.cend(), [&](const QString &e) { return frame.match(e).hasMatch(); });
-    };
+    // These names are private to the job. Only run() publishes to disk.
     if (imageSequence) {
-        if (!ours(false)) {
-            cleanup();
-            return fail(tr("%1 already exists and holds other files; choose another name.").arg(folder));
-        }
-        QDir(folder).removeRecursively();
         if (!QDir().rename(partialFolder, folder)) {
             cleanup();
             return fail(tr("Couldn't move the frames into place at %1.").arg(folder));
@@ -4386,18 +4404,11 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         clip.bitsPerSample = audioCodecOf(*preset, settings) == "pcm_s16le" ? 16 : 24;
         clip.created = QDateTime::currentDateTime().toOffsetFromUtc(QDateTime::currentDateTime().offsetFromUtc());
         QString cardError;
-        if (!ours(true)) {
-            cleanup();
-            return fail(tr("%1 already exists and holds other files; choose another name.").arg(folder));
-        }
-        QDir(folder).removeRecursively();
         if (!p2::finish(partialFolder, clip, cardChannels, &cardError) || !QDir().rename(partialFolder, folder)) {
             cleanup();
             return fail(cardError.isEmpty() ? tr("Couldn't move the P2 card into place at %1.").arg(folder) : cardError);
         }
     } else if (separate) {
-        QFile::remove(videoFile);
-        QFile::remove(audioFile);
         if (!QFile::rename(videoPart, videoFile) || !QFile::rename(audioPart, audioFile)) {
             cleanup();
             return fail(tr("Couldn't move the streams into place beside %1.").arg(path));
@@ -4421,18 +4432,23 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     }
 
     // Sidecars beside the output.
+    auto sidecarFailure = [&](const QSaveFile &file) {
+        return fail(tr("Couldn't write %1. Check available space and permissions, then retry. %2")
+                        .arg(QFileInfo(file.fileName()).fileName(), file.errorString()));
+    };
     if (settings.captions == "sidecar" && !cues.isEmpty()) {
         const double fps = settings.captionFps > 0 ? settings.captionFps : exportFps;
         QSaveFile file(target.dir().filePath(target.completeBaseName() + "." + captionexport::extension(settings.captionFormat)));
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write(captionexport::write(settings.captionFormat, cues, fps, state.dropFrame && dropFrameRate(fps), title));
-            file.commit();
-        }
+        const auto data = captionexport::write(settings.captionFormat, cues, fps, state.dropFrame && dropFrameRate(fps), title);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+            return sidecarFailure(file);
     }
     if (settings.metadata == "sidecar" || settings.metadata == "both") {
         // An XMP packet with Dublin Core fields and the markers.
         QSaveFile file(target.dir().filePath(target.completeBaseName() + ".xmp"));
-        if (file.open(QIODevice::WriteOnly)) {
+        if (!file.open(QIODevice::WriteOnly))
+            return sidecarFailure(file);
+        {
             QXmlStreamWriter xml(&file);
             xml.setAutoFormatting(true);
             xml.writeStartDocument();
@@ -4503,7 +4519,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                 xml.writeEndElement();
             }
             xml.writeEndDocument();
-            file.commit();
+            if (xml.hasError() || !file.commit())
+                return sidecarFailure(file);
         }
     }
     progress(1.0);

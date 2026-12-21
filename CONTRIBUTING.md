@@ -9,9 +9,7 @@ testing on real footage all move A1Edit forward.
   first, then open one with the bug template. A short clip or project that
   shows the problem helps most.
 - **Features:** open an issue before a large change, so we can agree on the
-  behaviour first. A1Edit follows Premiere Pro's workflow: where Premiere has
-  a feature, match how it behaves there. `docs/premiere-features.md` and
-  `docs/todo.md` list what's done and what isn't.
+  behaviour first.
 - **Security problems:** don't open a public issue; see [SECURITY.md](SECURITY.md).
 
 ## How issues and pull requests move

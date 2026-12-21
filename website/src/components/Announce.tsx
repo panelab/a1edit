@@ -6,7 +6,7 @@ export function Announce({ tag }: { tag: string }) {
   return (
     <a className="announce" href="/#roadmap">
       <span>
-        <b>A1Edit {tag} is out.</b> 5.1 audio and VST3 plug-ins are next
+        <b>A1Edit {tag} is out.</b> See what changed and what’s next
       </span>
       <Icon icon={ArrowRight01Icon} size={14} />
     </a>

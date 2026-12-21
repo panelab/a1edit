@@ -84,11 +84,29 @@ Item {
     readonly property var hostWindow: Window.window
     // Once the view rests, clips that left it drop their content.
     signal sweepContent()
-    Timer { id: sweepTimer; interval: 700; onTriggered: { tl.sweepContent(); timeline.trimVisiblePool() } }
+    Timer {
+        id: sweepTimer
+        interval: 700
+        onTriggered: {
+            // A busy frame can leave delegates or their body loaders under
+            // construction. Wait before freeing their model rows and contexts.
+            for (let i = 0; i < clipDelegates.count; ++i) {
+                const item = clipDelegates.objectAt(i)
+                if (!item || item.contentLoading) {
+                    restart()
+                    return
+                }
+            }
+            tl.sweepContent()
+            timeline.trimVisiblePool()
+        }
+    }
     onPpfChanged: {
         sweepTimer.restart()
         pushViewRange()
         zooming = true
+        if (!thumbnailTick.running)
+            thumbnailTick.start()
         zoomRest.restart()
         if (clipStretch > 2 || clipStretch < 0.5)
             commitZoomLayout()
@@ -107,7 +125,24 @@ Item {
     // A zoom is running (the scale changed in the last 150 ms): clips keep
     // drawings that only stretch (keyframe lines) until it rests.
     property bool zooming: false
-    Timer { id: zoomRest; interval: 150; onTriggered: { tl.commitZoomLayout(); tl.zooming = false } }
+    // Keep moving tiles every frame, but request new source frames at
+    // most ten times a second during a continuous pinch.
+    property real thumbnailPpf: 0
+    Timer {
+        id: thumbnailTick
+        interval: 100
+        onTriggered: tl.thumbnailPpf = tl.ppf
+    }
+    Timer {
+        id: zoomRest
+        interval: 150
+        onTriggered: {
+            thumbnailTick.stop()
+            tl.thumbnailPpf = tl.ppf
+            tl.commitZoomLayout()
+            tl.zooming = false
+        }
+    }
     // The track headers' width: drag their right edge; double-click it for
     // the default. Stored in preferences on release.
     property int resizingHeaderWidth: -1
@@ -275,6 +310,7 @@ Item {
     }
     Component.onCompleted: {
         layoutPpf = ppf
+        thumbnailPpf = ppf
         timeline.setRowsShown(rowsShown)
         timeline.setViewRange(cullLeft / ppf, cullRight / ppf, 2 / ppf, narrowWidth / ppf)
         // Where Ui.activatePanel("timeline") puts the keyboard.
@@ -1987,6 +2023,7 @@ Item {
                     }
 
                     Instantiator {
+                        id: clipDelegates
                         model: timeline.visibleClips
                         // Made across frames, never in one: a zoom out or a
                         // long scroll brings hundreds of clips into view, and

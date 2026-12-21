@@ -31,7 +31,7 @@ Use a logged-in desktop and native Cocoa. The runner prints an evidence director
 
 ## Remaining roadmap coverage
 
-Use the target revision's TODO.md and open PRs. Give each outstanding ID a row even if blocked. Recheck partially complete descriptions against the code. Never mark an unimplemented feature passed because its panel opens.
+Review the target revision and open PRs. Give each outstanding ID a row even if blocked. Recheck partially complete descriptions against the code. Never mark an unimplemented feature passed because its panel opens.
 
 - 427, 429, 430, 432 — use two disposable projects. Check references, moves, marker and label retention, read-only edits and reopen.
 - 433–441 — use the checks above. Separately test ACEScct, SDR graphic brightness, color-aware Look LUTs, Lumetri working-space behavior, HDR controls and 16-bit PNG gradients. Record distinct sample levels before and after compositing.
