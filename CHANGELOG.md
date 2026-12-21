@@ -6,7 +6,20 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.6-beta] - 2026-12-21
+
+This release includes the timeline, recovery and export fixes from the unpublished 0.0.5-beta build.
+
+### Fixed
+
+- Timeline zoom preserves clip labels and thumbnails. Background saves and recovery protect newer edits across project tabs.
+- Exports stage output and roll back failed replacements.
+- Release publishing verifies uploaded assets before making downloads public.
+
 ### Changed
+
+- Color Studio, Video Scopes, Graphics Studio and Audio Studio have new names. Classic Editing retains the existing shortcuts and project identifiers.
+- Added the A1 Ocean accent, a link to licensing information in About and expanded package notices.
 
 - Original A1Edit source is now available under MIT or GPL-3.0-only.
   Combined GPL-enabled FFmpeg builds remain under GPLv3.
@@ -219,7 +232,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.5-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...HEAD
+[0.0.6-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.6-beta
 [0.0.5-beta]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...v0.0.5-beta
 [0.0.4-beta]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...v0.0.4-beta
 [0.0.3-beta]: https://github.com/panelab/a1edit/compare/v0.0.2-beta...v0.0.3-beta

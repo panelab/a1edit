@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tag=${GITHUB_REF_NAME:?}
+repo=${GITHUB_REPOSITORY:?}
+release() { gh release "$@" --repo "$repo"; }
+
+# Keep a failed upload resumable and invisible to the update clients.
+if ! release view "$tag" --json isDraft >/dev/null; then
+    release create "$tag" --draft --verify-tag --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes
+fi
+draft=$(release view "$tag" --json isDraft --jq '.isDraft')
+published=$(release view "$tag" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+if [[ "$draft" == false && -n "$published" ]]; then
+    # Package managers pin the original bytes even when a job is re-run.
+    release download "$tag" --dir dist --clobber
+fi
+rm -f dist/SHA256SUMS.txt dist/appcast-*.xml
+bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$repo"
+(cd dist && sha256sum * > ../SHA256SUMS.txt)
+mv SHA256SUMS.txt dist/
+
+pending=()
+for file in dist/*; do
+    case ${file##*/} in SHA256SUMS.txt|appcast-*.xml) continue ;; esac
+    if [[ "$draft" == true ]] || ! grep -Fxq "${file##*/}" <<<"$published"; then
+        pending+=("$file")
+    fi
+done
+# A transport retry can return 422 after GitHub has stored the original.
+# Only accept that response when the remote bytes match the local files.
+verify_assets() {
+    local inventory file digest
+    inventory=$(release view "$tag" --json assets --jq '.assets[] | select(.state == "uploaded") | [.digest, .name] | join("  ")') || return 1
+    for file in "$@"; do
+        digest=$(sha256sum "$file") || return 1
+        grep -Fxq "sha256:${digest%% *}  ${file##*/}" <<<"$inventory" || {
+            echo "Missing or mismatched asset: $file" >&2
+            return 1
+        }
+    done
+}
+if (( ${#pending[@]} )); then
+    flags=()
+    if [[ "$draft" == true ]]; then flags+=(--clobber); fi
+    release upload "$tag" "${flags[@]}" "${pending[@]}" || verify_assets "${pending[@]}"
+fi
+shopt -s nullglob
+feeds=(dist/appcast-*.xml)
+if (( ${#feeds[@]} )); then
+    release upload "$tag" --clobber "${feeds[@]}" || verify_assets "${feeds[@]}"
+fi
+release upload "$tag" --clobber dist/SHA256SUMS.txt || verify_assets dist/SHA256SUMS.txt
+verify_assets dist/*
+if [[ "$draft" == true ]]; then
+    channel=--latest
+    case "$VERSION" in *-alpha*|*-nightly*|*-dev*) channel=--prerelease ;; esac
+    release edit "$tag" --draft=false "$channel"
+fi

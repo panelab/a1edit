@@ -514,34 +514,7 @@ jobs:
           zip -qr "dist/A1Edit-$VERSION-licenses.zip" LICENSE THIRD-PARTY-NOTICES.md licenses
           printf '\n[Licenses and source information](https://github.com/%s/blob/%s/THIRD-PARTY-NOTICES.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           cat notes.md
-          channel=--latest
-          case "$VERSION" in *-alpha* | *-nightly* | *-dev*) channel=--prerelease ;; esac
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # A re-run: what's published wins over this run's rebuilt copies
-            # (package managers pinned its checksums) and is never deleted or
-            # re-uploaded; only new packages and the regenerated lists go up.
-            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist --clobber
-            published="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-            rm -f dist/SHA256SUMS.txt dist/appcast-*.xml
-            # Update feeds for every package now in the release (src/updater.h).
-            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
-            (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
-            new=()
-            for f in dist/*; do
-              case "$(basename "$f")" in SHA256SUMS.txt | appcast-*.xml) continue ;; esac
-              grep -qxF "$(basename "$f")" <<<"$published" || new+=("$f")
-            done
-            [ ${#new[@]} -eq 0 ] || gh release upload "$GITHUB_REF_NAME" "${new[@]}" --repo "$GITHUB_REPOSITORY"
-            # No appcasts when SPARKLE_ED_PRIVATE_KEY isn't set; upload what exists.
-            lists=(dist/SHA256SUMS.txt)
-            for f in dist/appcast-*.xml; do [ -e "$f" ] && lists+=("$f"); done
-            gh release upload "$GITHUB_REF_NAME" "${lists[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            bin/make-appcast --version "$VERSION" --dist dist --notes notes.md --repo "$GITHUB_REPOSITORY"
-            (cd dist && sha256sum * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/ && cat dist/SHA256SUMS.txt
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-              --title "A1Edit v$VERSION" --notes-file notes.md --generate-notes "$channel"
-          fi
+          bin/publish-release
 
       # The AUR's a1edit-bin gets this release from bin/package-manifests,
       # pushed with an SSH key added to the AUR maintainer's account
