@@ -4,7 +4,8 @@
 
 [![build](https://github.com/panelab/a1edit/actions/workflows/build.yml/badge.svg)](https://github.com/panelab/a1edit/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/panelab/a1edit?include_prereleases)](https://github.com/panelab/a1edit/releases/latest)
-[![license](https://img.shields.io/github/license/panelab/a1edit)](LICENSE)
+[![Original source license MIT](https://img.shields.io/badge/original_source-MIT-blue)](LICENSE)
+[![GPL-enabled desktop builds GPLv3](https://img.shields.io/badge/GPL--enabled_desktop_builds-GPLv3-blue)](THIRD-PARTY-NOTICES.md)
 
 **A free, open-source video editor with customizable workspaces.**
 A1Edit is built in
