@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Original A1Edit source is now available under MIT or GPL-3.0-only.
+  Combined GPL-enabled FFmpeg builds remain under GPLv3.
+
 ## [0.0.5-beta] - 2026-12-21
 
 ### Fixed

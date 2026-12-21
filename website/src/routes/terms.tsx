@@ -13,7 +13,7 @@ function Terms() {
     <DocPage title="Terms" updated="21 Dec 2026">
       <h2>The software</h2>
       <p>
-        Original A1Edit source is available under the <a href="https://github.com/panelab/a1edit/blob/master/LICENSE">MIT License</a>. Combined builds linked with GPL FFmpeg are distributed under GPLv3. See <a href="/licenses">licenses and source</a> for redistribution terms. These website terms do not limit rights granted by software licenses.
+        Original A1Edit source is available under your choice of <a href="https://github.com/panelab/a1edit/blob/master/LICENSE">MIT or GPLv3 only</a>. Combined builds linked with GPL FFmpeg are distributed under GPLv3. See <a href="/licenses">licenses and source</a> for redistribution terms. These website terms do not limit rights granted by software licenses.
         It is provided "as is", without warranty of any kind.
       </p>
 

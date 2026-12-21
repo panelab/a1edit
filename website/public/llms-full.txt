@@ -5,7 +5,7 @@
 Website: https://a1edit.app
 Source code: https://github.com/panelab/a1edit
 Downloads: https://github.com/panelab/a1edit/releases/latest
-Original code: MIT. Combined builds linked with GPL FFmpeg: GPLv3.
+Original code: MIT OR GPL-3.0-only. Combined builds linked with GPL FFmpeg: GPLv3.
 Current release: v0.0.2-beta (13 December 2026), a public beta.
 
 ## Summary

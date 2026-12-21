@@ -4,7 +4,7 @@
 
 [![build](https://github.com/panelab/a1edit/actions/workflows/build.yml/badge.svg)](https://github.com/panelab/a1edit/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/panelab/a1edit?include_prereleases)](https://github.com/panelab/a1edit/releases/latest)
-[![Original source license MIT](https://img.shields.io/badge/original_source-MIT-blue)](LICENSE)
+[![Source license MIT or GPLv3](https://img.shields.io/badge/original_source-MIT_or_GPLv3-blue)](LICENSE)
 [![GPL-enabled desktop builds GPLv3](https://img.shields.io/badge/GPL--enabled_desktop_builds-GPLv3-blue)](THIRD-PARTY-NOTICES.md)
 
 **A free, open-source video editor with customizable workspaces.**
@@ -243,7 +243,8 @@ Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
-Original A1Edit source is [MIT licensed](LICENSE). The combined desktop
+Choose [MIT](licenses/MIT.txt) or [GPLv3 only](licenses/GPL-3.txt) for
+[original A1Edit source](LICENSE) (`MIT OR GPL-3.0-only`). The combined desktop
 application linked with GPL-enabled FFmpeg is distributed under [GPLv3](licenses/GPL-3.txt).
 Dependencies retain their own licenses. See [component notices and source information](THIRD-PARTY-NOTICES.md).
 

@@ -1,6 +1,7 @@
 # Third-party notices
 
-Original A1Edit code is available under the MIT license in LICENSE.
+Original A1Edit source is available under MIT or GPL-3.0-only at your
+choice. See LICENSE, licenses/MIT.txt and licenses/GPL-3.txt.
 The combined application linked with GPL-enabled FFmpeg is distributed
 under GNU GPL version 3. See licenses/GPL-3.txt. There is no warranty
 to the extent permitted by law. Individual components retain their terms.

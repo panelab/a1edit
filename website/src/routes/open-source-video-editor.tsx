@@ -12,7 +12,7 @@ const CRUMB = "Open-source video editor";
 const FAQ: [string, string][] = [
   [
     "What license is A1Edit under?",
-    "Original A1Edit code is MIT licensed. Combined builds linked with GPL FFmpeg are distributed under GPLv3. Dependencies retain their own terms.",
+    "You can choose MIT or GPLv3 only for original A1Edit source code. Combined builds linked with GPL FFmpeg are distributed under GPLv3. Dependencies retain their own terms.",
   ],
   [
     "What is A1Edit written in?",

@@ -123,10 +123,11 @@ make obvious.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the
-[MIT License](LICENSE).
+By contributing original code, you agree to license it under both options
+in [LICENSE](LICENSE), allowing recipients to choose MIT or GPL-3.0-only.
+Only submit code you have the right to license this way.
 
-Keep the MIT grant for original contributions. Identify third-party code,
+Identify third-party code,
 assets and model weights in your pull request with their origin, version,
 license and any changes. Include required notices and build inputs. Check
 that redistribution is compatible with the GPLv3 desktop build. Preserve
