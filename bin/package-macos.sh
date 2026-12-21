@@ -119,6 +119,7 @@ done
 # A1Edit's own licence and the notices for what it bundles, as the Linux
 # and Windows packages ship them. Before signing: a file added after
 # codesign breaks the seal.
+cp -R "$ROOT/licenses" "$APP/Contents/Resources/"
 cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/"
 
 codesign --force --deep --sign - "$APP"

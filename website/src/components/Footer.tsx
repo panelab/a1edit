@@ -27,7 +27,9 @@ const COLS: [string, [string, string][]][] = [
     [
       ["Privacy", "/privacy"],
       ["Terms", "/terms"],
-      ["MIT License", `${GITHUB_URL}/blob/master/LICENSE`],
+      ["Licenses", "/licenses"],
+      ["Trademarks", "/trademarks"],
+      ["Security", "/security"],
     ],
   ],
 ];

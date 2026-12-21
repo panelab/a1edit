@@ -165,6 +165,8 @@ make -j"$JOBS" >/dev/null
 make install >/dev/null
 
 # What the CI caches and the app links: the build trees are not needed.
+mkdir -p "$PREFIX/sources"
+mv "$SRC"/*.tar.* "$PREFIX/sources/"
 rm -rf "$SRC"
 step done
 "$PREFIX/bin/ffmpeg" -hide_banner -version | head -1

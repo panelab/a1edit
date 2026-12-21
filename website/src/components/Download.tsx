@@ -57,7 +57,7 @@ export function Download({ release, detected }: { release: Release | null; detec
             Get A1Edit
           </h2>
           <p className="lede">
-            Free and MIT licensed, no account.{" "}
+            Free and open source, no account. <a className="link" href="/licenses">Licenses and source</a>.{" "}
             {release ? (
               <>
                 Current release <b>{release.tag}</b>, {date(release.published)}.

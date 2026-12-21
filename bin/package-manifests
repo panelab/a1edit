@@ -93,7 +93,7 @@ def scoop(v, sums):
         "version": v,
         "description": DESC,
         "homepage": REPO,
-        "license": "MIT",
+        "license": "GPL-3.0-only",
         "notes": "A1Edit needs the Microsoft Visual C++ 2015-2022 runtime: scoop install extras/vcredist2022",
         "suggest": {"Microsoft Visual C++ runtime": "extras/vcredist2022"},
         "architecture": {
@@ -170,10 +170,10 @@ def winget(v, sums):
               f"PublisherSupportUrl: {REPO}/issues\n"
               "PackageName: A1Edit\n"
               f"PackageUrl: {REPO}\n"
-              "License: MIT\n"
-              f"LicenseUrl: {REPO}/blob/master/LICENSE\n"
+              "License: GPL-3.0-only\n"
+              f"LicenseUrl: {REPO}/blob/master/THIRD-PARTY-NOTICES.md\n"
               f"ShortDescription: {CASK_DESC}\n"
-              f"Description: {DESC}. Laid out the way Premiere Pro users expect.\n"
+              f"Description: {DESC}.\n"
               "Moniker: a1edit\n"
               "Tags:\n- video-editor\n- video-editing\n- nle\n- timeline\n- color-grading\n- open-source\n"
               f"ReleaseNotesUrl: {REPO}/releases/tag/v{v}\n" + tail("defaultLocale"))
@@ -204,7 +204,7 @@ _tag={v}
 pkgdesc='{DESC}'
 arch=('x86_64' 'aarch64')
 url='{REPO}'
-license=('MIT')
+license=('GPL-3.0-only')
 depends=({dep})
 optdepends=({opt})
 provides=('a1edit')
@@ -232,7 +232,7 @@ def srcinfo(v, sums):
     url = f"{REPO}/releases/download/v{v}"
     lines = ["pkgbase = a1edit-bin", f"\tpkgdesc = {DESC}", f"\tpkgver = {pv}",
              "\tpkgrel = 1", f"\turl = {REPO}", "\tarch = x86_64", "\tarch = aarch64",
-             "\tlicense = MIT"]
+             "\tlicense = GPL-3.0-only"]
     lines += [f"\tdepends = {d}" for d in DEPENDS]
     lines += [f"\toptdepends = {o}" for o in OPTDEPENDS]
     lines += ["\tprovides = a1edit", "\tconflicts = a1edit",

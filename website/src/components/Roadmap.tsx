@@ -37,7 +37,7 @@ const STAGES: Stage[] = [
     key: "later",
     title: "Later",
     tone: "later",
-    items: ["winget (submitted, in review) and Flathub", "More of Premiere’s effects and panels"],
+    items: ["winget (submitted, in review) and Flathub", "More effects and panels"],
   },
 ];
 

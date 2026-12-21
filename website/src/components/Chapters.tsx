@@ -14,7 +14,7 @@ const CHAPTERS = [
   {
     title: "Color",
     body: "Color wheels, curves, HSL Secondary and LUTs, plus HDR and log footage that just looks right.",
-    points: ["Color Studio color, on the GPU", "Color management for log and HDR", "Save a grade as a .cube LUT"],
+    points: ["Color Studio, on the GPU", "Color management for log and HDR", "Save a grade as a .cube LUT"],
     src: "/shots/color.webp?v=3",
     alt: "The Color workspace: Color Management, the Program Monitor and Color Studio wheels.",
   },
@@ -81,7 +81,7 @@ export function Chapters() {
             Free and open source
           </span>
           <span className="feat-body">
-            MIT licensed and built in the open. If A1Edit saves you money,{" "}
+            Open source and built in the open. If A1Edit saves you money,{" "}
             <a className="link" href={SPONSOR_URL}>
               consider sponsoring it
             </a>

@@ -125,7 +125,7 @@ jobs:
             // Build inputs that look like docs: src/ and tests/ are always code
             // (src/skill/SKILL.md is compiled in), README.md is the offline
             // help, and LICENSE and THIRD-PARTY-NOTICES.md are packaged.
-            const NATIVE = /^(src|tests)\/|^(README\.md|LICENSE|THIRD-PARTY-NOTICES\.md)$/;
+            const NATIVE = /^(src|tests|licenses)\/|^(README\.md|LICENSE|THIRD-PARTY-NOTICES\.md)$/;
             for (const f of files) {
               if (/\.mm$/.test(f) || f === 'bin/package-macos.sh') { families.add('macos'); continue; }
               if (NATIVE.test(f)) {
@@ -198,6 +198,7 @@ jobs:
             | grep -E "^ffmpeg-n[0-9.]+-latest-$FFMPEG_ARCH-gpl-shared-[0-9.]+\.tar\.xz$" | sort -V | head -1)
           echo "FFmpeg: $asset"
           curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$asset" -o ffmpeg.tar.xz
+          echo "FFMPEG_ASSET=$asset" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/ffmpeg" && tar -xJf ffmpeg.tar.xz -C "$RUNNER_TEMP/ffmpeg" --strip-components=1
           echo "FFMPEG_ROOT=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/ffmpeg/lib" >> "$GITHUB_ENV"
@@ -252,6 +253,7 @@ jobs:
             Sort-Object { [version]($_ -replace '^ffmpeg-n([0-9.]+)-.*$', '$1') } | Select-Object -First 1
           Write-Host "FFmpeg: $asset"
           Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$asset" -OutFile ffmpeg.zip
+          "FFMPEG_ASSET=$asset" >> $env:GITHUB_ENV
           Expand-Archive ffmpeg.zip -DestinationPath C:\ffmpeg-dl
           $dir = (Get-ChildItem C:\ffmpeg-dl -Directory | Select-Object -First 1).FullName
           "FFMPEG_ROOT=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
@@ -411,6 +413,22 @@ jobs:
           echo "$bad file(s) need a newer macOS than $target"
           [ "$bad" -eq 0 ]
 
+      - name: Record FFmpeg build and preserve macOS codec sources
+        shell: bash
+        run: |
+          prefix="dist/${{ matrix.artifact }}-ffmpeg"
+          if [ "$RUNNER_OS" = macOS ]; then
+            tar -cf "$prefix-sources.tar" -C "$FFMPEG_ROOT" sources
+          else
+            echo "$FFMPEG_ASSET" > "$prefix.txt"
+            if [ "$RUNNER_OS" = Windows ]; then
+              sha256sum ffmpeg.zip >> "$prefix.txt"
+            else
+              sha256sum ffmpeg.tar.xz >> "$prefix.txt"
+            fi
+          fi
+          ffmpeg -version >> "$prefix.txt"
+
       - name: Upload
         uses: actions/upload-artifact@v7
         with:
@@ -421,6 +439,8 @@ jobs:
             dist/*.exe
             dist/*.zip
             dist/*.dmg
+            dist/*-ffmpeg.txt
+            dist/*-ffmpeg-sources.tar
           if-no-files-found: error
 
   # One check that branch protection can require: it passes when every
@@ -490,6 +510,9 @@ jobs:
             on && /^## \[/ { exit }
             on && /^\[[^]]+\]: / { exit }
             on { print }' CHANGELOG.md > notes.md
+          git archive --prefix="A1Edit-$VERSION/" -o "dist/A1Edit-$VERSION-source.tar.gz" HEAD
+          zip -qr "dist/A1Edit-$VERSION-licenses.zip" LICENSE THIRD-PARTY-NOTICES.md licenses
+          printf '\n[Licenses and source information](https://github.com/%s/blob/%s/THIRD-PARTY-NOTICES.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
           cat notes.md
           channel=--latest
           case "$VERSION" in *-alpha* | *-nightly* | *-dev*) channel=--prerelease ;; esac

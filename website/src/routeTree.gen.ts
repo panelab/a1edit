@@ -11,11 +11,14 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as FreeVideoEditorRouteImport } from './routes/free-video-editor'
+import { Route as LicensesRouteImport } from './routes/licenses'
 import { Route as LinuxVideoEditorRouteImport } from './routes/linux-video-editor'
 import { Route as OpenSourceVideoEditorRouteImport } from './routes/open-source-video-editor'
 import { Route as PremiereProAlternativeRouteImport } from './routes/premiere-pro-alternative'
 import { Route as PrivacyRouteImport } from './routes/privacy'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as TermsRouteImport } from './routes/terms'
+import { Route as TrademarksRouteImport } from './routes/trademarks'
 import { Route as ApiReleaseRouteImport } from './routes/api/release'
 
 const IndexRoute = IndexRouteImport.update({
@@ -26,6 +29,11 @@ const IndexRoute = IndexRouteImport.update({
 const FreeVideoEditorRoute = FreeVideoEditorRouteImport.update({
   id: '/free-video-editor',
   path: '/free-video-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LicensesRoute = LicensesRouteImport.update({
+  id: '/licenses',
+  path: '/licenses',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LinuxVideoEditorRoute = LinuxVideoEditorRouteImport.update({
@@ -48,9 +56,19 @@ const PrivacyRoute = PrivacyRouteImport.update({
   path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TermsRoute = TermsRouteImport.update({
   id: '/terms',
   path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TrademarksRoute = TrademarksRouteImport.update({
+  id: '/trademarks',
+  path: '/trademarks',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiReleaseRoute = ApiReleaseRouteImport.update({
@@ -62,32 +80,41 @@ const ApiReleaseRoute = ApiReleaseRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/free-video-editor': typeof FreeVideoEditorRoute
+  '/licenses': typeof LicensesRoute
   '/linux-video-editor': typeof LinuxVideoEditorRoute
   '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
   '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
+  '/security': typeof SecurityRoute
   '/terms': typeof TermsRoute
+  '/trademarks': typeof TrademarksRoute
   '/api/release': typeof ApiReleaseRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/free-video-editor': typeof FreeVideoEditorRoute
+  '/licenses': typeof LicensesRoute
   '/linux-video-editor': typeof LinuxVideoEditorRoute
   '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
   '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
+  '/security': typeof SecurityRoute
   '/terms': typeof TermsRoute
+  '/trademarks': typeof TrademarksRoute
   '/api/release': typeof ApiReleaseRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/free-video-editor': typeof FreeVideoEditorRoute
+  '/licenses': typeof LicensesRoute
   '/linux-video-editor': typeof LinuxVideoEditorRoute
   '/open-source-video-editor': typeof OpenSourceVideoEditorRoute
   '/premiere-pro-alternative': typeof PremiereProAlternativeRoute
   '/privacy': typeof PrivacyRoute
+  '/security': typeof SecurityRoute
   '/terms': typeof TermsRoute
+  '/trademarks': typeof TrademarksRoute
   '/api/release': typeof ApiReleaseRoute
 }
 export interface FileRouteTypes {
@@ -95,42 +122,54 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/free-video-editor'
+    | '/licenses'
     | '/linux-video-editor'
     | '/open-source-video-editor'
     | '/premiere-pro-alternative'
     | '/privacy'
+    | '/security'
     | '/terms'
+    | '/trademarks'
     | '/api/release'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/free-video-editor'
+    | '/licenses'
     | '/linux-video-editor'
     | '/open-source-video-editor'
     | '/premiere-pro-alternative'
     | '/privacy'
+    | '/security'
     | '/terms'
+    | '/trademarks'
     | '/api/release'
   id:
     | '__root__'
     | '/'
     | '/free-video-editor'
+    | '/licenses'
     | '/linux-video-editor'
     | '/open-source-video-editor'
     | '/premiere-pro-alternative'
     | '/privacy'
+    | '/security'
     | '/terms'
+    | '/trademarks'
     | '/api/release'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   FreeVideoEditorRoute: typeof FreeVideoEditorRoute
+  LicensesRoute: typeof LicensesRoute
   LinuxVideoEditorRoute: typeof LinuxVideoEditorRoute
   OpenSourceVideoEditorRoute: typeof OpenSourceVideoEditorRoute
   PremiereProAlternativeRoute: typeof PremiereProAlternativeRoute
   PrivacyRoute: typeof PrivacyRoute
+  SecurityRoute: typeof SecurityRoute
   TermsRoute: typeof TermsRoute
+  TrademarksRoute: typeof TrademarksRoute
   ApiReleaseRoute: typeof ApiReleaseRoute
 }
 
@@ -148,6 +187,13 @@ declare module '@tanstack/react-router' {
       path: '/free-video-editor'
       fullPath: '/free-video-editor'
       preLoaderRoute: typeof FreeVideoEditorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/licenses': {
+      id: '/licenses'
+      path: '/licenses'
+      fullPath: '/licenses'
+      preLoaderRoute: typeof LicensesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/linux-video-editor': {
@@ -178,11 +224,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/terms': {
       id: '/terms'
       path: '/terms'
       fullPath: '/terms'
       preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/trademarks': {
+      id: '/trademarks'
+      path: '/trademarks'
+      fullPath: '/trademarks'
+      preLoaderRoute: typeof TrademarksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/release': {
@@ -198,11 +258,14 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   FreeVideoEditorRoute: FreeVideoEditorRoute,
+  LicensesRoute: LicensesRoute,
   LinuxVideoEditorRoute: LinuxVideoEditorRoute,
   OpenSourceVideoEditorRoute: OpenSourceVideoEditorRoute,
   PremiereProAlternativeRoute: PremiereProAlternativeRoute,
   PrivacyRoute: PrivacyRoute,
+  SecurityRoute: SecurityRoute,
   TermsRoute: TermsRoute,
+  TrademarksRoute: TrademarksRoute,
   ApiReleaseRoute: ApiReleaseRoute,
 }
 export const routeTree = rootRouteImport

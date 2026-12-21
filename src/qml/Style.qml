@@ -1,9 +1,8 @@
 pragma Singleton
 import QtQuick
 
-// Premiere Pro's dark interface: near-black frame, charcoal panels, crisp
-// light text, one blue for anything live. Brightness follows Preferences >
-// Appearance; the highlight is A1 Ocean or the Omarchy accent.
+// A1 Ocean highlights active controls and panel focus. Appearance preferences
+// can substitute the desktop accent and adjust the two intensity levels.
 QtObject {
     // Appearance > Color Theme: Darkest, Dark or Light. Light turns the gray
     // ramp over: panels go pale and text dark.
@@ -86,7 +85,7 @@ QtObject {
     // then darkened for the interactive controls (accent) and for the focus
     // indicators (focus: the active panel's outline, a focused field's
     // border), each by its own slider.
-    readonly property color highlight: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accent : "#2d8ceb"
+    readonly property color highlight: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accent : "#087f90"
     function toned(c, level) {
         const l = level === undefined ? 100 : Math.max(0, Math.min(100, level))
         return Qt.darker(c, 1 + (100 - l) / 100 * 0.9)

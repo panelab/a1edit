@@ -208,7 +208,7 @@ PDialog {
                 ColumnLayout { // General
                     spacing: 18
                     SettingsGroup {
-                        title: qsTr("Video Rendering and Playback")
+                        title: qsTr("A1 Playback Engine")
                         RowLayout {
                             spacing: 10
                             Label2 { text: qsTr("Renderer:"); enabled: false }

@@ -6,8 +6,8 @@
 [![release](https://img.shields.io/github/v/release/panelab/a1edit?include_prereleases)](https://github.com/panelab/a1edit/releases/latest)
 [![license](https://img.shields.io/github/license/panelab/a1edit)](LICENSE)
 
-**A free, open-source video editor that supports customizable workspaces.**
-It has dockable panels, editing tools and custom shortcuts, written from scratch in
+**A free, open-source video editor with customizable workspaces.**
+A1Edit is built in
 C++ and Qt Quick, and runs on Windows, macOS and Linux.
 
 [Website](https://a1edit.app) ·
@@ -117,7 +117,7 @@ Or download a package:
   people and a clicked object. Models download on request from
   Preferences and run on the CPU or an NVIDIA GPU.
 - **Color:** the Color Studio panel (Basic, Creative looks and LUTs, curves,
-  wheels, HSL Secondary, vignette), Comparison View and Apply Match, Lumetri
+  wheels, HSL Secondary, vignette), Comparison View and Apply Match, Video
   Scopes, and HDR and log footage tone-mapped to the sequence.
 - **Graphics:** text, shapes, images and video as layers in one graphic, with
   layer groups, responsive design, text styles, Roll/Crawl, templates, and
@@ -130,7 +130,7 @@ Or download a package:
   GPU has them, with captions, markers and metadata. SRT streaming and
   screen recording are built in.
 - **Interface:** customizable workspaces and dockable, floating panels;
-  remappable shortcuts with Premiere Pro, Avid Media Composer, Final Cut Pro 7
+  remappable shortcuts with Classic Editing, Avid Media Composer, Final Cut Pro 7
   and DaVinci Resolve layouts; monitor overlays, guides, rulers and the
   button editor. Translated into German, Spanish, French, Japanese and Nepali.
 
@@ -143,7 +143,7 @@ machines with few cores.
   on macOS and D3D11VA on Windows. If the hardware refuses a stream, that
   file falls back to multithreaded software decoding.
 - **GPU compositing:** the monitors draw every layer through Vulkan, Metal,
-  Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Lumetri, masks
+  Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Color Studio, masks
   and blend modes all run on the GPU. Frames are decoded only as large as
   the monitor shows them.
 - **Steady playback:** a render thread keeps six frames ahead while playing,
@@ -242,5 +242,9 @@ Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
-[MIT](LICENSE). See also the website's [privacy policy](https://a1edit.app/privacy)
+Original A1Edit source is [MIT licensed](LICENSE). The combined desktop
+application linked with GPL-enabled FFmpeg is distributed under [GPLv3](licenses/GPL-3.txt).
+Dependencies retain their own licenses. See [component notices and source information](THIRD-PARTY-NOTICES.md).
+
+See also the website's [privacy policy](https://a1edit.app/privacy)
 and [terms](https://a1edit.app/terms).

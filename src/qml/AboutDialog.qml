@@ -27,7 +27,7 @@ PDialog {
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("A non-linear video editor with dockable panels, built with Qt Quick and FFmpeg.")
+                text: qsTr("An independent video editor built with Qt Quick and FFmpeg.")
                 color: Style.textDim
                 font.pixelSize: Style.body
                 renderType: Text.NativeRendering
@@ -41,6 +41,7 @@ PDialog {
         }
     }
     buttons: [
+        PButton { text: qsTr("Licenses"); onClicked: Qt.openUrlExternally("https://a1edit.app/licenses") },
         PButton { text: qsTr("Close"); primary: true; onClicked: dialog.close() }
     ]
 }

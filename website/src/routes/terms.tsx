@@ -4,16 +4,16 @@ import { pageHead } from "~/lib/meta";
 
 export const Route = createFileRoute("/terms")({
   head: () =>
-    pageHead("/terms", "Terms · A1Edit", "A1Edit is MIT licensed and provided as is. The short terms for the app and this website."),
+    pageHead("/terms", "Terms · A1Edit", "A1Edit is open source and provided as is. The short terms for the app and this website."),
   component: Terms,
 });
 
 function Terms() {
   return (
-    <DocPage title="Terms" updated="10 Dec 2026">
+    <DocPage title="Terms" updated="21 Dec 2026">
       <h2>The software</h2>
       <p>
-        A1Edit is licensed under the <a href="https://github.com/panelab/a1edit/blob/master/LICENSE">MIT License</a>.
+        Original A1Edit source is available under the <a href="https://github.com/panelab/a1edit/blob/master/LICENSE">MIT License</a>. Combined builds linked with GPL FFmpeg are distributed under GPLv3. See <a href="/licenses">licenses and source</a> for redistribution terms. These website terms do not limit rights granted by software licenses.
         It is provided "as is", without warranty of any kind.
       </p>
 

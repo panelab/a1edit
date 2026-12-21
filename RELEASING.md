@@ -126,3 +126,24 @@ the latest release.
 Scoop and the AUR put a `no-update-check` file beside the program, which
 turns off A1Edit's own updates (`src/updater.h`): those package managers
 update A1Edit themselves.
+
+## Licensing review before tagging
+
+Tagging publishes automatically. Before creating a tag, inspect the candidate
+packages for every platform and architecture.
+
+1. Inventory the actual libraries, Qt modules and plugins, codecs, updater,
+   runtime, fonts, icons and any bundled weights. Record versions, upstream
+   revisions, licenses, changes and checksums. Check redistribution rights.
+2. Match each external FFmpeg archive to its upstream build commit, patches
+   and all codec sources. The moving BtbN latest URL and the binary digest
+   alone do not supply source. Retain the exact inputs, including Qt sources,
+   configuration, build scripts and any required installation information.
+3. Rebuild from the collected sources. Provide equivalent download access
+   alongside binaries, with clear versioned links in the release notes.
+   CI generates repository source, license files, FFmpeg records and macOS
+   codec inputs only. Supply the remaining corresponding source separately
+   before publishing. Check prior releases for missing materials too.
+4. Inspect installed packages for license texts and copyright notices.
+   Verify Qt library replacement where applicable. Review codec patents
+   for the intended markets separately from software copyright.

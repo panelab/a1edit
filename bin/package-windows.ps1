@@ -55,8 +55,9 @@ Copy-Item "$FfmpegRoot\bin\*.dll" $Dist
 foreach ($tool in "ffmpeg.exe", "ffprobe.exe") {
     if (Test-Path "$FfmpegRoot\bin\$tool") { Copy-Item "$FfmpegRoot\bin\$tool" $Dist }
 }
-Copy-Item "$Root\LICENSE" $Dist -ErrorAction SilentlyContinue
-Copy-Item "$Root\THIRD-PARTY-NOTICES.md" $Dist -ErrorAction SilentlyContinue
+Copy-Item "$Root\LICENSE" $Dist
+Copy-Item "$Root\THIRD-PARTY-NOTICES.md" $Dist
+Copy-Item "$Root\licenses" $Dist -Recurse -Force
 # FFmpeg's own license travels with its DLLs.
 if (Test-Path "$FfmpegRoot\LICENSE.txt") { Copy-Item "$FfmpegRoot\LICENSE.txt" "$Dist\FFMPEG-LICENSE.txt" }
 

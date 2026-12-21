@@ -1,11 +1,11 @@
 # A1Edit: full description
 
-> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS. It is written from scratch in C++ and Qt Quick, renders on the GPU, and offers customizable workspaces and shortcuts. No account, no subscription, no watermark.
+> A1Edit is a free, open-source non-linear video editor for Linux, Windows and macOS. It is written from scratch in C++ and Qt Quick, renders on the GPU, and supports custom layouts and shortcuts. No account, no subscription, no watermark.
 
 Website: https://a1edit.app
 Source code: https://github.com/panelab/a1edit
 Downloads: https://github.com/panelab/a1edit/releases/latest
-License: MIT
+Original code: MIT. Combined builds linked with GPL FFmpeg: GPLv3.
 Current release: v0.0.2-beta (13 December 2026), a public beta.
 
 ## Summary
@@ -42,13 +42,13 @@ Every release includes `SHA256SUMS.txt`. Downloads come from GitHub Releases. Th
 - Graphics: text, shapes, images and video as layers in one graphic, layer groups, responsive design, text styles, Roll/Crawl, templates (Graphics Studio), and typing straight into the Program Monitor.
 - Audio: Audio Track and Audio Clip mixers with automation, submixes, sends, inserts and a Mix track; Audio Studio; loudness matching; voice-over recording; meters with solo. The mixer is stereo.
 - Export: H.264, H.265, AV1, VP9, ProRes (including 4444 with alpha), DNxHR, image sequences and audio formats, using hardware encoders where the GPU has them, with captions, markers and metadata. SRT streaming and screen recording are built in.
-- Interface: Premiere-style workspaces with dockable, floating panels; remappable shortcuts with Classic Editing (default), Avid Media Composer, Final Cut Pro 7 and DaVinci Resolve layouts; monitor overlays, guides, rulers and a button editor.
+- Interface: Customizable workspaces with dockable, floating panels; remappable shortcuts with Classic Editing Shortcuts (default), Avid Media Composer, Final Cut Pro 7 and DaVinci Resolve layouts; monitor overlays, guides, rulers and a button editor.
 - Languages: English, German, Spanish, French, Japanese and Nepali.
 
 ## Performance and hardware
 
 - GPU decoding: NVDEC on NVIDIA, VA-API elsewhere on Linux, VideoToolbox on macOS, D3D11VA on Windows. Streams the hardware refuses fall back to multithreaded software decoding.
-- GPU compositing: the monitors draw every layer through Vulkan, Metal, Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Lumetri, masks and blend modes run on the GPU. Frames are decoded only as large as the monitor shows them.
+- GPU compositing: the monitors draw every layer through Vulkan, Metal, Direct3D 11 or OpenGL. Scale, rotation, opacity, dissolves, Color Studio, masks and blend modes run on the GPU. Frames are decoded only as large as the monitor shows them.
 - Playback: a render thread keeps six frames ahead while playing; audio is mixed ahead on its own thread.
 - Large timelines: on 720 clips over 20 tracks, a scroll step takes 2.8 ms and a zoom step 7.5 ms (measured by the project).
 - Export uses the same renderer as the monitors, offscreen, piped to FFmpeg. Without a GPU, a software renderer does the same math across all CPU cores.
@@ -83,14 +83,14 @@ a1edit skill install                          # agent skill for the above
 
 These are factual differences, not rankings. Which editor suits a person depends on their workflow.
 
-- Adobe Premiere Pro: a paid subscription product for Windows and macOS, closed source, needs an Adobe account. A1Edit offers customizable workspaces, is free and open source, and also runs on Linux. A1Edit lacks Premiere's Adobe cloud features and .mogrt/Dynamic Link support (see above).
-- DaVinci Resolve (Blackmagic Design): has a free version and a paid Studio version, runs on Windows, macOS and Linux, and is closed source; some features need Studio. A1Edit is fully free and open source and uses a Premiere-style interface rather than Resolve's page-based one.
-- Kdenlive: a mature, free, open-source editor from KDE, licensed under the GPL and built on the MLT framework. A1Edit is MIT licensed, has its own GPU renderer, and supports custom layouts.
+- Adobe Premiere Pro: a paid subscription product for Windows and macOS, closed source, needs an Adobe account. A1Edit is free and open source, and also runs on Linux. A1Edit lacks Premiere's Adobe cloud features and .mogrt/Dynamic Link support (see above).
+- DaVinci Resolve (Blackmagic Design): has a free version and a paid Studio version, runs on Windows, macOS and Linux, and is closed source; some features need Studio. A1Edit is fully free and open source.
+- Kdenlive: a mature, free, open-source editor from KDE, licensed under the GPL and built on the MLT framework. A1Edit is open source and has its own GPU renderer.
 - Shotcut: a free, open-source, cross-platform editor licensed under the GPL and built on the MLT framework. Same differences as with Kdenlive.
 
 ## Privacy
 
-The app has no accounts, telemetry, analytics or automatic update checks; projects and media stay on the user's computer. It contacts the network only when the user downloads optional AI models (from GitHub, Hugging Face and the Python Package Index) or uses Openverse stock search or KLIPY GIF search. Full policy: https://a1edit.app/privacy
+Supported builds check for updates by default. Website analytics require opt-in. Other connections occur when the user downloads optional AI models (from GitHub, Hugging Face and the Python Package Index) or uses Openverse stock search or KLIPY GIF search. Full policy: https://a1edit.app/privacy
 
 ## Funding and contributing
 

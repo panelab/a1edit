@@ -42,7 +42,7 @@ export const siteGraph: JsonLd[] = [
     softwareVersion: VERSION,
     datePublished: RELEASE_DATE,
     releaseNotes: `${GITHUB_URL}/releases/tag/${VERSION_TAG}`,
-    license: "https://opensource.org/licenses/MIT",
+    license: "https://a1edit.app/licenses",
     isAccessibleForFree: true,
     url: `${SITE}/`,
     downloadUrl: `${GITHUB_URL}/releases/latest`,

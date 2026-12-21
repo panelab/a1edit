@@ -4,15 +4,15 @@ import { GITHUB_URL } from "~/lib/links";
 import { faqPage, pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/open-source-video-editor";
-const TITLE = "Open-Source Video Editor, MIT Licensed · A1Edit";
+const TITLE = "Open-Source Video Editor · A1Edit";
 const DESCRIPTION =
-  "A1Edit is an open-source video editor in C++ and Qt, MIT licensed, for Linux, Windows and macOS. Read the code, build it, script it or contribute.";
+  "A1Edit is an open-source video editor in C++ and Qt, for Linux, Windows and macOS. Read the code, build it, script it or contribute.";
 const CRUMB = "Open-source video editor";
 
 const FAQ: [string, string][] = [
   [
     "What license is A1Edit under?",
-    "The MIT license. You can use, copy, modify and redistribute A1Edit, including in commercial products, as long as the copyright notice stays with it.",
+    "Original A1Edit code is MIT licensed. Combined builds linked with GPL FFmpeg are distributed under GPLv3. Dependencies retain their own terms.",
   ],
   [
     "What is A1Edit written in?",
@@ -20,7 +20,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "How does A1Edit compare to Kdenlive and Shotcut?",
-    "Kdenlive and Shotcut are mature open-source editors, licensed under the GPL and built on the MLT multimedia framework. A1Edit is MIT licensed, has its own GPU renderer, and supports custom shortcuts. Which suits you best depends on your workflow, and all three are free to try.",
+    "Kdenlive and Shotcut are mature open-source editors, licensed under the GPL and built on the MLT multimedia framework. A1Edit is open source, has its own GPU renderer, and supports custom shortcuts. Which suits you best depends on your workflow, and all three are free to try.",
   ],
   [
     "How can I contribute?",
@@ -38,8 +38,8 @@ function Page() {
     <Landing
       path={PATH}
       crumb={CRUMB}
-      title="An open-source video editor, MIT licensed"
-      lede="A1Edit's full source code is on GitHub under the MIT license. It is a native desktop editor written from scratch in C++ and Qt Quick, with no closed components and nothing to unlock."
+      title="An open-source video editor"
+      lede="A1Edit's full source code is on GitHub. It is a native desktop editor written from scratch in C++ and Qt Quick, with no closed components and nothing to unlock."
       shot={{
         src: "/shots/audio.webp?v=3",
         width: 1600,
@@ -65,7 +65,7 @@ function Page() {
           edit a project or drive the open app.
         </li>
         <li>
-          <strong>Extensible.</strong> OpenFX plug-ins load as effects, and keyboard layouts for Premiere Pro, Avid
+          <strong>Extensible.</strong> OpenFX plug-ins load as effects, and keyboard layouts for Classic Editing, Avid
           Media Composer, Final Cut Pro 7 and DaVinci Resolve are included.
         </li>
         <li>
@@ -75,7 +75,7 @@ function Page() {
 
       <h2>Private by design</h2>
       <p>
-        The app has no accounts, no telemetry and no automatic update checks. The AI tools (object masks, AI shape
+        The app has no accounts, no telemetry and a setting to disable automatic update checks. The AI tools (object masks, AI shape
         tracking and background removal) run on your own computer. Models download only when you ask for them, are
         checked against their SHA-256, and are listed with their size and license in Preferences.
       </p>
@@ -83,8 +83,7 @@ function Page() {
       <h2>Among open-source editors</h2>
       <p>
         There are several good open-source video editors. Kdenlive and Shotcut are long-standing, GPL-licensed
-        projects built on the MLT framework. A1Edit takes a different path: an MIT license, its own GPU renderer, and
-        customizable workspaces.
+        projects built on the MLT framework. A1Edit uses its own GPU renderer and offers customizable editing workspaces.
       </p>
 
       <h2>Build it, or help build it</h2>

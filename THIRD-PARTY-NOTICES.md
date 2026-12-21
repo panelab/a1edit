@@ -1,8 +1,32 @@
 # Third-party notices
 
-A1Edit is mine and under the MIT license in `LICENSE`. A few parts follow
-code from other MIT projects, and their license asks that this notice
-travels with every copy.
+Original A1Edit code is available under the MIT license in LICENSE.
+The combined application linked with GPL-enabled FFmpeg is distributed
+under GNU GPL version 3. See licenses/GPL-3.txt. There is no warranty
+to the extent permitted by law. Individual components retain their terms.
+
+## Desktop components
+
+| Component | Distribution details | Upstream |
+| --- | --- | --- |
+| FFmpeg | GPL-enabled shared libraries, ffmpeg and ffprobe. See the build configuration for each platform. | https://ffmpeg.org/legal.html |
+| x264 and x265 | GPL codec libraries included in the FFmpeg configuration | https://www.videolan.org/developers/x264.html and https://www.videolan.org/developers/x265.html |
+| Qt 6 | Core, GUI, Quick, QML, Quick Controls, Multimedia, Network, Concurrent and platform plugins. Open-source terms vary by module, including LGPLv3 and GPLv3. | https://www.qt.io/licensing/ |
+| ONNX Runtime | MIT. See the runtime license and third-party notices in the package. | https://github.com/microsoft/onnxruntime |
+| Sparkle | macOS updater, MIT. See the Sparkle license in Resources. | https://github.com/sparkle-project/Sparkle |
+| WinSparkle | Windows updater. See WINSPARKLE-LICENSE.txt for LGPL terms and the linking exception. | https://github.com/vslavik/winsparkle |
+
+Optional AI models and externally sourced media have separate licenses.
+Check the individual model or media item before using or sharing it.
+
+## Source and build information
+
+Find the tag matching your version at https://github.com/panelab/a1edit/releases.
+Build and packaging scripts are in bin/ and .github/workflows/build.yml.
+The A1Edit source archive covers this repository. The macOS FFmpeg source
+archive covers the codec build inputs. Neither alone contains all third-party
+sources for every platform. Report missing materials with the version and
+platform at https://github.com/panelab/a1edit/issues/new.
 
 ## Omacut and Monologue
 

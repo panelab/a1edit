@@ -1652,9 +1652,9 @@ ApplicationWindow {
               } },
             { id: "markers.clearAll", label: qsTr("Clear All Markers"), category: qsTr("Markers"), keys: ["Ctrl+Alt+Shift+M"], enabled: () => timeline.markers.length > 0, run: () => timeline.clearMarkers() },
             { id: "lumetri.saveCube", label: qsTr("Save .cube…"), category: qsTr("Color"), keys: [], enabled: () => lumetriPanel.targetId !== 0,
-              run: () => win.saveFile("lumetriCube", qsTr("Save .cube"), (lumetriPanel.target.name || "Lumetri").replace(/\.[^.]*$/, "") + ".cube", qsTr("Cube LUTs"), ["*.cube"]) },
+              run: () => win.saveFile("lumetriCube", qsTr("Save .cube"), (lumetriPanel.target.name || "Color Studio").replace(/\.[^.]*$/, "") + ".cube", qsTr("Cube LUTs"), ["*.cube"]) },
             { id: "lumetri.saveLook", label: qsTr("Save .look…"), category: qsTr("Color"), keys: [], enabled: () => lumetriPanel.targetId !== 0,
-              run: () => win.saveFile("lumetriLook", qsTr("Save .look"), (lumetriPanel.target.name || "Lumetri").replace(/\.[^.]*$/, "") + ".look", qsTr("SpeedGrade Looks"), ["*.look"]) },
+              run: () => win.saveFile("lumetriLook", qsTr("Save .look"), (lumetriPanel.target.name || "Color Studio").replace(/\.[^.]*$/, "") + ".look", qsTr("SpeedGrade Looks"), ["*.look"]) },
             // Graphics and Titles, Effect Controls and caption tracks.
             { id: "graphics.newVerticalText", label: qsTr("New Layer > Vertical Text"), category: qsTr("Graphics and Titles"), keys: [],
               run: () => graphicsPanel.newLayer("text", { orientation: "Vertical", text: qsTr("Text") }) },

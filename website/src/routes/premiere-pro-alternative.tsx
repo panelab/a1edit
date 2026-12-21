@@ -5,7 +5,7 @@ import { faqPage, pageHead, webPage } from "~/lib/meta";
 const PATH = "/premiere-pro-alternative";
 const TITLE = "Free Premiere Pro Alternative for Linux, Windows and Mac · A1Edit";
 const DESCRIPTION =
-  "A free, open-source Premiere Pro alternative with dockable panels and custom shortcuts. Runs on Linux, Windows and macOS and imports XML and AAF.";
+  "A free, open-source Premiere Pro alternative with customizable shortcuts and dockable panels. Runs on Linux, Windows and macOS and imports XML and AAF.";
 const CRUMB = "Premiere Pro alternative";
 
 const FAQ: [string, string][] = [
@@ -15,7 +15,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "Are the keyboard shortcuts the same as Premiere Pro?",
-    "Familiar shortcuts include J, K and L to Q and W ripple trims. You can remap them, or switch to the Avid, Final Cut Pro 7 or DaVinci Resolve layouts.",
+    "Many familiar keys work, including J, K and L to Q and W ripple trims. You can remap them, or switch to the Avid, Final Cut Pro 7 or DaVinci Resolve layouts.",
   ],
   [
     "Is A1Edit made by Adobe?",
@@ -38,7 +38,7 @@ function Page() {
       path={PATH}
       crumb={CRUMB}
       title="A free alternative to Premiere Pro"
-      lede="It has dockable panels and custom keyboard shortcuts, it runs on Linux as well as Windows and macOS, and it costs nothing."
+      lede="Edit multitrack video, mix audio and grade color in one free, independent editor for Linux, Windows and macOS."
       shot={{
         src: "/shots/graphics.webp?v=3",
         width: 1600,
@@ -49,7 +49,7 @@ function Page() {
     >
       <h2>The workflow you already know</h2>
       <p>
-        A1Edit offers customizable editing workspaces.
+        A1Edit is independent and is not affiliated with or endorsed by Adobe Inc. Adobe and Premiere Pro are trademarks of Adobe Inc.
       </p>
       <ul>
         <li>
@@ -93,7 +93,7 @@ function Page() {
             </tr>
             <tr>
               <th scope="row">Source code</th>
-              <td>Open, MIT license</td>
+              <td>Open source</td>
               <td>Closed</td>
             </tr>
             <tr>
@@ -124,7 +124,7 @@ function Page() {
       <p>
         DaVinci Resolve also has a free version and runs on Linux, but it is closed source and some features need the
         paid Studio version. Kdenlive and Shotcut are free and open source, with their own interfaces. A1Edit is the one
-        to pick if you want custom layouts and shortcuts, an open-source license, and the same app on all three
+        to pick if you want dockable panels and familiar shortcuts, an open-source license, and the same app on all three
         platforms.
       </p>
 

@@ -17,7 +17,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "Is there a paid version or a trial?",
-    "No. There is one version, it is free, and every feature is in it. A1Edit is MIT licensed and funded by sponsors, not by upgrades.",
+    "No. There is one version, it is free, and every feature is in it. A1Edit is open source and funded by sponsors, not by upgrades.",
   ],
   [
     "Do I need to create an account?",
@@ -25,7 +25,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "Can I use A1Edit for commercial work?",
-    "Yes. The MIT license lets you use A1Edit for any project, including paid client work and monetized videos.",
+    "Yes. You can use A1Edit for any project, including paid client work and monetized videos.",
   ],
 ];
 
@@ -52,7 +52,7 @@ function Page() {
       <h2>What "free" means here</h2>
       <ul>
         <li>
-          <strong>Free for good.</strong> A1Edit is released under the MIT license. The source code is public on GitHub,
+          <strong>Free for good.</strong> A1Edit is open source. The source code is public on GitHub,
           and nobody can take the free version away.
         </li>
         <li>
@@ -64,7 +64,7 @@ function Page() {
           VP9, ProRes or DNxHR.
         </li>
         <li>
-          <strong>No account.</strong> The app has no sign-in, no telemetry and no automatic update checks. Your
+          <strong>No account.</strong> The app has no sign-in, no telemetry and a setting to disable automatic update checks. Your
           projects and footage stay on your computer.
         </li>
       </ul>

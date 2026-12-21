@@ -290,6 +290,8 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_BINARY_DIR}/a1edit.ico")
 endif()
 
 install(TARGETS a1edit BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+install(FILES LICENSE THIRD-PARTY-NOTICES.md DESTINATION share/doc/a1edit)
+install(DIRECTORY licenses DESTINATION share/doc/a1edit)
 if(UNIX AND NOT APPLE)
     install(FILES "${SRC}/icon.svg" DESTINATION share/icons/hicolor/scalable/apps RENAME a1edit.svg)
     install(FILES pkgbuild/a1edit.desktop DESTINATION share/applications)

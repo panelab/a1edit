@@ -116,7 +116,7 @@ a1edit mcp cut.a1edit          # MCP server for AI agents`}</code>
 
       <h2>Open source, built on Linux</h2>
       <p>
-        A1Edit is written in C++20 with Qt Quick and FFmpeg, and is MIT licensed. Its Linux test suite has about 600
+        A1Edit is written in C++20 with Qt Quick and FFmpeg, and is open source. Its Linux test suite has about 600
         unit tests and over 450 scripted UI tests that run under Xvfb. To build it yourself you need Qt 6.9 or newer,
         FFmpeg 6 or newer and a C++20 compiler; the{" "}
         <a href="https://github.com/panelab/a1edit/blob/master/CONTRIBUTING.md">contributing guide</a> covers each

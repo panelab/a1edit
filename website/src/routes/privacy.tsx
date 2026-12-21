@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { analyticsAllowed, POSTHOG_KEY } from "~/lib/analytics";
 import { createFileRoute } from "@tanstack/react-router";
 import { DocPage } from "~/components/DocPage";
 import { pageHead } from "~/lib/meta";
@@ -14,7 +16,7 @@ export const Route = createFileRoute("/privacy")({
 
 function Privacy() {
   return (
-    <DocPage title="Privacy" updated="10 Dec 2026">
+    <DocPage title="Privacy" updated="21 Dec 2026">
       <p>
         A1Edit is a video editor that runs on your computer. This page explains what the app and this website send
         over the network, and when.
@@ -22,10 +24,10 @@ function Privacy() {
 
       <h2>The app</h2>
       <p>
-        A1Edit has <strong>no accounts, no telemetry, no analytics and no automatic update checks</strong>. Your
+        A1Edit has <strong>no accounts, no telemetry and no in-app analytics</strong>. Your
         projects and media stay on your computer.
       </p>
-      <p>The app only contacts the network when you use one of these features:</p>
+      <p>Supported builds check for updates automatically by default. The update service receives your IP address and may receive app and platform details. Turn this off in Preferences → General → Check for updates automatically. Other network features include the following.</p>
       <ul>
         <li>
           <strong>Downloading optional AI models.</strong> These come from GitHub and Hugging Face; ONNX Runtime, which
@@ -66,18 +68,11 @@ function Privacy() {
           for a short time to find and fix errors.
         </li>
         <li>
-          The site uses <a href="https://posthog.com/privacy">PostHog</a> for anonymous usage statistics: which pages
-          are visited, which buttons and links are clicked (such as downloads), the referring site, browser, operating
-          system, screen size and an approximate location worked out from your IP address. Nothing you type is sent,
-          sessions are not recorded, and no profile is built about you.
-        </li>
-        <li>
-          PostHog keeps a random ID in a first-party cookie and in your browser's local storage, so repeat visits count
-          once. The data goes through a1edit.app/ph to PostHog's servers and is used only to improve the site.
-        </li>
-        <li>
-          To opt out, turn on <strong>Do Not Track</strong> in your browser (the site then sends no analytics), or
-          block a1edit.app/ph or clear the site's cookies.
+          Optional PostHog analytics are off by default. If enabled, PostHog receives page views, clicks,
+          referrers and device details via a1edit.app/ph. It can derive approximate location from your IP
+          and stores a visitor ID in cookies and local storage. Session recording is disabled. Do Not Track
+          takes precedence. Clear site data to remove existing identifiers. See <a href="https://posthog.com/privacy">PostHog’s policy</a>.
+          <AnalyticsChoice />
         </li>
         <li>
           Downloads come from GitHub Releases, so{" "}
@@ -96,4 +91,24 @@ function Privacy() {
       </p>
     </DocPage>
   );
+}
+
+function AnalyticsChoice() {
+  const [enabled, setEnabled] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    setBlocked(navigator.doNotTrack === "1");
+    setEnabled(analyticsAllowed());
+  }, []);
+  if (!POSTHOG_KEY) return null;
+  if (blocked) return <p>Analytics are disabled by your browser settings.</p>;
+  return <p><button type="button" className="underline" onClick={() => {
+    try {
+      localStorage.setItem("a1edit.analytics", enabled ? "no" : "yes");
+    } catch {
+      setBlocked(true);
+      return;
+    }
+    location.reload();
+  }}>{enabled ? "Disable analytics" : "Allow analytics"}</button></p>;
 }

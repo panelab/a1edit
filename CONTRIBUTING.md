@@ -125,3 +125,9 @@ make obvious.
 
 By contributing, you agree that your contributions are licensed under the
 [MIT License](LICENSE).
+
+Keep the MIT grant for original contributions. Identify third-party code,
+assets and model weights in your pull request with their origin, version,
+license and any changes. Include required notices and build inputs. Check
+that redistribution is compatible with the GPLv3 desktop build. Preserve
+existing project IDs and import mappings when renaming visible features.

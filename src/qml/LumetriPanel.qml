@@ -421,7 +421,7 @@ Item {
                     text: qsTr("fx")
                     checked: panel.effect ? panel.effect.enabled : false
                     onToggled: timeline.setEffectEnabled(panel.targetId, panel.effectIndex, checked)
-                    PTip { text: qsTr("Turn the whole Lumetri grade on or off"); visible: parent.hovered }
+                    PTip { text: qsTr("Turn the Color Studio grade on or off"); visible: parent.hovered }
                 }
                 IconButton {
                     icon: "undo"

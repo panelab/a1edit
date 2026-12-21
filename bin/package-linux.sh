@@ -107,7 +107,7 @@ cp -a "$APPDIR/usr" "$DEB/opt/a1edit"
 cp -a "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons" "$APPDIR/usr/share/mime" "$DEB/usr/share/" 2>/dev/null || true
 printf '#!/bin/sh\nexec /opt/a1edit/bin/a1edit "$@"\n' > "$DEB/usr/bin/a1edit"
 chmod 755 "$DEB/usr/bin/a1edit"
-install -m644 "$ROOT/LICENSE" "$DEB/usr/share/doc/a1edit/copyright"
+install -m644 "$ROOT/licenses/GPL-3.txt" "$DEB/usr/share/doc/a1edit/copyright"
 install -m644 "$ROOT/THIRD-PARTY-NOTICES.md" "$DEB/usr/share/doc/a1edit/THIRD-PARTY-NOTICES.md"
 mkdir -p "$DEB/DEBIAN"
 cat > "$DEB/DEBIAN/control" <<CONTROL
@@ -122,7 +122,7 @@ Depends: libc6, libgl1, libegl1, libfontconfig1, libfreetype6, libxkbcommon0, li
 Installed-Size: $(du -sk "$DEB" | cut -f1)
 Description: Video editor with a multitrack timeline
  A1Edit is a GPU-rendered non-linear video editor written in C++ and Qt
- Quick, with Color Studio color, a full audio mixer and FFmpeg export.
+ Quick, with Color Studio, a full audio mixer and FFmpeg export.
 CONTROL
 cat > "$DEB/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh

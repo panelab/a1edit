@@ -79,11 +79,11 @@ Rectangle {
     ]
     // Premiere's presets, as scope sets.
     readonly property var presets: [
-        { name: qsTr("Premiere 4 Scope YUV"), shown: ["vectorscope", "histogram", "parade", "waveform"], parade: "yuv", waveform: "luma" },
-        { name: qsTr("Premiere 4 Scope RGB"), shown: ["vectorscope", "histogram", "parade", "waveform"], parade: "rgb", waveform: "rgb" },
-        { name: qsTr("Premiere YC Waveform"), shown: ["waveform"], waveform: "yc" },
-        { name: qsTr("Premiere RGB Parade"), shown: ["parade"], parade: "rgb" },
-        { name: qsTr("Premiere YUV Parade"), shown: ["parade"], parade: "yuv" },
+        { name: qsTr("Classic 4 Scope YUV"), shown: ["vectorscope", "histogram", "parade", "waveform"], parade: "yuv", waveform: "luma" },
+        { name: qsTr("Classic 4 Scope RGB"), shown: ["vectorscope", "histogram", "parade", "waveform"], parade: "rgb", waveform: "rgb" },
+        { name: qsTr("Classic YC Waveform"), shown: ["waveform"], waveform: "yc" },
+        { name: qsTr("Classic RGB Parade"), shown: ["parade"], parade: "rgb" },
+        { name: qsTr("Classic YUV Parade"), shown: ["parade"], parade: "yuv" },
         { name: qsTr("Vectorscope YUV"), shown: ["vectorscope"] },
         { name: qsTr("Vectorscope HLS"), shown: ["vectorscopeHls"] },
         { name: qsTr("Histogram"), shown: ["histogram"] },

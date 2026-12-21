@@ -1067,7 +1067,7 @@ PDialog {
 
                     switchKey: "effects"
                     Row2 {
-                        label: qsTr("Lumetri Look/LUT")
+                        label: qsTr("Color Studio Look/LUT")
                         visible: dialog.hasVideo
                         Label { Layout.preferredWidth: 160; text: dialog.opts.lut ? dialog.opts.lut.split("/").pop() : qsTr("None"); elide: Text.ElideMiddle }
                         PButton { text: qsTr("Select…"); onClicked: win.openFiles("export:lut", qsTr("Choose a LUT"), false, qsTr("Cube LUTs"), ["*.cube", "*.CUBE"]) }

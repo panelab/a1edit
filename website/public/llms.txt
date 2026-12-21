@@ -1,13 +1,13 @@
 # A1Edit
 
-> A1Edit is a free, open-source (MIT) non-linear video editor for Linux, Windows and macOS, with dockable panels. It has a multitrack timeline, color grading with scopes, audio mixing, titles, on-device AI masking and background removal, and GPU acceleration. No account, no subscription, no watermark.
+> A1Edit is a free, open-source non-linear video editor for Linux, Windows and macOS. It has a multitrack timeline, color grading with scopes, audio mixing, titles, on-device AI masking and background removal, and GPU acceleration. No account, no subscription, no watermark.
 
 Key facts:
 
-- Price: free. License: MIT. No account or sign-in required. No watermark, no trial, no paid tier.
+- Price: free. Original code: MIT. GPL FFmpeg builds: GPLv3. No account or sign-in required. No watermark, no trial, no paid tier.
 - Current release: v0.0.2-beta, released 13 December 2026, a public beta.
 - Platforms: Linux x86_64 and ARM64 (AppImage, .deb, a1edit-bin on the AUR), Windows 10/11 x64 and Windows 11 ARM64 (installer or portable zip), macOS Apple Silicon and Intel (.dmg).
-- Interface: offers customizable workspaces and shortcuts. Not made by or affiliated with Adobe.
+- Interface: customizable panels and shortcuts. Not made by or affiliated with Adobe.
 - Written in C++20 with Qt Quick and FFmpeg.
 - GPU rendering: Metal (macOS), Vulkan (Linux, Windows), Direct3D 11 (Windows), OpenGL (all platforms), plus a CPU software renderer.
 - Hardware decoding: VideoToolbox (macOS), NVDEC (NVIDIA), VA-API (Linux), D3D11VA (Windows), with software fallback.

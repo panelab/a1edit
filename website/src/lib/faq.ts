@@ -4,7 +4,7 @@ import { VERSION_TAG } from "./version";
 export const FAQ: [string, string][] = [
   [
     "Is A1Edit really free?",
-    "Yes. A1Edit is free and open source under the MIT license. Every feature is included, with no account, no subscription, no trial and no watermark on exports.",
+    "Yes. A1Edit is free and open source. Every feature is included, with no account, no subscription, no trial and no watermark on exports.",
   ],
   [
     "Which operating systems does A1Edit run on?",
@@ -12,11 +12,11 @@ export const FAQ: [string, string][] = [
   ],
   [
     "Is A1Edit a free alternative to Premiere Pro?",
-    "A1Edit offers customizable workspaces and shortcuts. It is a separate program written from scratch and is not made by or affiliated with Adobe. A few Adobe-only features, such as Team Projects, Frame.io, .mogrt files and Dynamic Link to After Effects, are not available.",
+    "A1Edit offers dockable panels and customizable shortcuts. It is a separate program written from scratch and is not made by or affiliated with Adobe. A few Adobe-only features, such as Team Projects, Frame.io, .mogrt files and Dynamic Link to After Effects, are not available.",
   ],
   [
     "How is A1Edit different from DaVinci Resolve, Kdenlive or Shotcut?",
-    "DaVinci Resolve has a free version, but it is closed source and some features need the paid Studio version. Kdenlive and Shotcut are mature open-source editors licensed under the GPL and built on the MLT framework. A1Edit is MIT licensed, has its own GPU renderer, and supports custom layouts.",
+    "DaVinci Resolve has a free version, but it is closed source and some features need the paid Studio version. Kdenlive and Shotcut are mature open-source editors licensed under the GPL and built on the MLT framework. A1Edit is open source, has its own GPU renderer, and offers flexible workspaces.",
   ],
   [
     "Is A1Edit ready for real projects?",

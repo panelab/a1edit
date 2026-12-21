@@ -3,7 +3,7 @@
 <component type="desktop-application">
   <id>io.github.panelab.a1edit</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>GPL-3.0-only</project_license>
 
   <name>A1Edit</name>
   <summary>Edit video on a GPU-rendered multitrack timeline</summary>
@@ -13,7 +13,7 @@
 
   <description>
     <p>
-      A1Edit is a non-linear video editor laid out the way Premiere Pro users expect:
+      A1Edit is a non-linear video editor with customizable workspaces:
       Source and Program monitors, Effect Controls, a Project panel with bins, and a
       multitrack timeline with the familiar tools and keyboard shortcuts.
     </p>
@@ -22,7 +22,7 @@
       <li>GPU decoding and compositing for smooth playback of large projects</li>
       <li>Ripple, roll, slip and slide editing, nests, multicam and markers</li>
       <li>Keyframed effects and transitions, masks, titles, shapes and captions</li>
-      <li>Color grading with Color Studio controls, scopes and color management</li>
+      <li>Color grading with Color Studio, scopes and color management</li>
       <li>An audio track mixer, Audio Studio and a full set of audio effects</li>
       <li>Export to H.264, HEVC, AV1, ProRes and more, with a render queue</li>
     </ul>

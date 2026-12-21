@@ -438,7 +438,7 @@ QtObject {
                                       "info", "metadata", "events", "progress", "browser", "reference", "timecode", "properties", "templates", "colorManagement", "audioAnalysis", "search",
                                       "stockAudio", "stockImages", "gifs", "sequenceIndex", "clipGrid"]
     readonly property var builtInWorkspaces: [
-        { id: "editing", name: qsTr("Editing"),
+        { id: "editing", name: qsTr("Classic Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
                     D: ["project", "browser", "effects", "graphics", "markers", "history", "text"] },
           sizes: { a: 0.42, c: 0, d: 0.25, top: 0.5 } },
