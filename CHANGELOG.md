@@ -6,6 +6,36 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.7-beta] - 2026-12-22
+
+A steady timeline while zooming, and much faster effects and exports.
+
+### Fixed
+
+- Zooming the timeline, also during playback, no longer shifts things about.
+  Clip names stay whole at the left edge and narrow smoothly with their clip,
+  waveforms reach the end of the view at every step, and nothing jumps when
+  the zoom settles. While playing, the playhead stays in view.
+- The box shown when resting on a clip closes when the view moves instead of
+  being dragged along, and keeps its size while its text loads.
+- Bokeh Blur at 100 % threshold: pure white blooms, on the GPU and the CPU.
+  Projects that use a threshold of 99.9 % or more look different.
+
+### Performance
+
+- Effects drawn on the CPU: all 209 now take under 33 ms on a 1080p frame
+  (14 cores). Glow 1,046 to 31 ms, Camera Blur 1,076 to 30 ms, Radial Blur
+  233 to 30 ms, Volumetric Rays 215 to 27 ms.
+- Exports on the CPU: 4K HDR10 20.7 to 6.3 s, HDR to SDR 14.3 to 5.3 s,
+  720p 2.7 to 1.8 s, H.264 4.9 to 4.0 s, and an 8K clip with heavy effects
+  334 to 17 s.
+- A zoom step on 360 clips while playing: 11.4 to 6.6 ms (M3 Pro).
+
+### Known issues
+
+- A CPU export with several effects uses more memory than before
+  (ProRes: 494 MB, up from 320 MB).
+
 ## [0.0.6-beta] - 2026-12-21
 
 This release includes the timeline, recovery and export fixes from the unpublished 0.0.5-beta build.
@@ -232,7 +262,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...HEAD
+[0.0.7-beta]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...v0.0.7-beta
 [0.0.6-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.6-beta
 [0.0.5-beta]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...v0.0.5-beta
 [0.0.4-beta]: https://github.com/panelab/a1edit/compare/v0.0.3-beta...v0.0.4-beta
