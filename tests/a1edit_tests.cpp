@@ -2485,8 +2485,19 @@ private slots:
         QVERIFY(peak(9600) > 0.1f);
         for (int i = 0; i < 8; ++i)
             QCOMPARE(peak(second * 3), 0.0f);
-        QVERIFY(QFile::remove(path));
-        QVERIFY(audioprocess::writeWav(path, std::vector<float>(loud.size(), 0.0f), 48000));
+        const QString silent = m_media.filePath("silent.wav");
+        QVERIFY(audioprocess::writeWav(silent, std::vector<float>(loud.size(), 0.0f), 48000));
+        QFile from(silent), to(path);
+        QVERIFY(from.open(QIODevice::ReadOnly));
+        // A new file where that can be: Windows doesn't delete or replace one
+        // that a decoder has open, there it is written over.
+#ifndef Q_OS_WIN
+        QVERIFY(to.remove());
+#endif
+        QVERIFY(to.open(QIODevice::WriteOnly));
+        const QByteArray bytes = from.readAll();
+        QCOMPARE(to.write(bytes), bytes.size());
+        to.close();
         Compositor::fileChanged(path);
         QCOMPARE(peak(second + 9600), 0.0f);
         QCOMPARE(peak(9600), 0.0f);
