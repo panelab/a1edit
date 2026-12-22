@@ -154,6 +154,45 @@ QtObject {
         }
         return next
     }
+    // shareParts() when numbers alone moved (a playhead step over keyframes,
+    // a slider): only the effects they're in are looked at, not every part
+    // of the clip. Null when anything else changed.
+    function stepParts(previous, texts, got) {
+        const at = got.at, moved = got.moved, places = previous && previous.__at
+        if (!places || !moved || previous.__parts.length !== got.count || at[0] === 0)
+            return null
+        const effects = previous.effects.slice()
+        let i = 0, e = null, moves = null
+        for (let n = 0; n < at.length; ++n) {
+            if (typeof moved[n] !== "number")
+                return null
+            while (i < places.length && at[n] > places[i][0] + places[i][1] + places[i][2]) {
+                ++i
+                e = null
+            }
+            const j = i < places.length ? at[n] - places[i][0] - 1 : -1
+            if (j < 0 || j >= places[i][1])
+                return null
+            const o = previous.effects[i]
+            if (!e) {
+                e = Object.assign({}, o)
+                e.params = o.params.slice()
+                e.strings = o.strings.slice()
+                moves = o.__base ? Object.assign({}, o.__moved) : {}
+                Object.defineProperty(e, "__base", { value: o.__base || o, enumerable: false })
+                Object.defineProperty(e, "__moved", { value: moves, enumerable: false })
+                effects[i] = e
+            }
+            const prior = o.params[j]
+            e.params[j] = Object.assign({}, prior, { value: moved[n] })
+            moves[prior.key] = moved[n]
+        }
+        const next = Object.assign({}, previous)
+        next.effects = effects
+        Object.defineProperty(next, "__at", { value: places, enumerable: false })
+        Object.defineProperty(next, "__parts", { value: texts, enumerable: false })
+        return next
+    }
     function shareParts(id, frame, previous) {
         const was = previous && previous.__parts
         const got = timeline.clipParts(id || 0, frame, was || [])
@@ -176,6 +215,9 @@ QtObject {
         }
         if (!changed)
             return previous
+        const stepped = stepParts(previous, texts, got)
+        if (stepped)
+            return stepped
         const kept = (i) => was && was[i] === texts[i]
         let next = {}
         if (texts.length) {

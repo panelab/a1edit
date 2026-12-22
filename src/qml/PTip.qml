@@ -28,6 +28,11 @@ ToolTip {
         x = at.x + 12
         y = at.y + 20
     }
+    // The longest line it may come to show, for one whose text changes
+    // while open: as wide as that from the start.
+    property string roomFor: ""
+    TextMetrics { id: longest; font: tip.font; text: tip.roomFor }
+    contentWidth: Math.max(contentItem.implicitWidth, roomFor === "" ? 0 : Math.ceil(longest.advanceWidth))
     font.family: Style.font
     font.pixelSize: Style.small
     contentItem: Text {

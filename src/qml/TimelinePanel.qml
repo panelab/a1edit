@@ -17,21 +17,69 @@ Item {
     // stretched them past 2x either way, or as soon as anything is pressed.
     property real layoutPpf: 0 // set once at start, not bound to ppf
     readonly property real clipStretch: layoutPpf > 0 ? ppf / layoutPpf : 1
+    // What the clip layer's stretch is undone with, for the parts of a clip
+    // that keep their proportions (names, badges, thumbnails, keyframes):
+    // shared by every clip, one per origin, so a zoom step works each out
+    // once instead of several times per clip in view.
+    readonly property Scale unstretch: Scale { xScale: 1 / tl.clipStretch }
+    readonly property Scale unstretch1: Scale { origin.x: 1; xScale: 1 / tl.clipStretch }
+    readonly property Scale unstretch3: Scale { origin.x: 3.5; xScale: 1 / tl.clipStretch }
+    readonly property Scale unstretch4: Scale { origin.x: 4; xScale: 1 / tl.clipStretch }
+    readonly property Scale unstretch5: Scale { origin.x: 5; xScale: 1 / tl.clipStretch }
     function commitZoomLayout() {
         if (layoutPpf !== ppf)
             layoutPpf = ppf
     }
-    // The view's edges in the clip layer's own (layout) coordinates. Held
-    // while the layer is stretched: every clip reads the 256 px steps of
-    // these, and following the view through a zoom re-ran each one's
-    // visible part (and its waveform's and labels') at every step.
-    property real heldViewLeft: 0
-    property real heldViewRight: 0
-    onViewLeftChanged: if (layoutPpf === ppf) heldViewLeft = viewLeft
-    onViewRightChanged: if (layoutPpf === ppf) heldViewRight = viewRight
-    onLayoutPpfChanged: { heldViewLeft = viewLeft; heldViewRight = viewRight }
-    readonly property real layoutViewLeft: layoutPpf === ppf ? viewLeft : heldViewLeft
-    readonly property real layoutViewRight: layoutPpf === ppf ? viewRight : heldViewRight
+    // The view's edges in the clip layer's own (layout) coordinates, live
+    // through a zoom: held until it rested, names slid out past the left
+    // edge, clips coming in had none, and all of it jumped into place at
+    // the end. Clips clear of the edges read only the 256 px steps.
+    readonly property bool stretched: layoutPpf !== ppf
+    property real layoutViewLeft: 0
+    property real layoutViewRight: 0
+    // What waveforms and spectrograms draw while stretched (dear to draw
+    // again): the view as the zoom began, half a view more each side when
+    // it runs out of that.
+    property real coverLeft: 0
+    property real coverRight: 0
+    // Set by hand, once the zoom and the scroll of a step are both in: in
+    // between, the old scroll at the new zoom is somewhere else entirely.
+    property bool zoomStep: false
+    function settleView() {
+        if (zoomStep || layoutPpf <= 0)
+            return
+        const stretch = ppf / layoutPpf, left = viewLeft / stretch, right = viewRight / stretch
+        if (layoutPpf === ppf) {
+            coverLeft = left
+            coverRight = right
+        } else if (left < coverLeft - 0.5 || right > coverRight + 0.5) {
+            const more = (right - left) / 2
+            coverLeft = left - more
+            coverRight = right + more
+        }
+        layoutViewLeft = left
+        layoutViewRight = right
+    }
+    // Zoom and scroll together, as one step.
+    function setView(newPpf, newX) {
+        zoomStep = true
+        // Moving left, the view goes first: the narrower content would
+        // otherwise pull it back to its end before it was set.
+        if (newX < lanes.contentX)
+            lanes.contentX = newX
+        Ui.pxPerFrame = newPpf
+        lanes.contentX = newX
+        zoomStep = false
+        settleView()
+    }
+    onViewRightChanged: settleView()
+    onLayoutPpfChanged: settleView()
+    // The clips are moving under the pointer (a zoom, a scroll, playback
+    // that scrolls): their hover tips close until it stops.
+    property bool viewMoving: false
+    function noteViewMoving() { viewMoving = true; viewRest.restart() }
+    onViewLeftChanged: { settleView(); noteViewMoving() }
+    Timer { id: viewRest; interval: 200; onTriggered: tl.viewMoving = false }
     readonly property real layoutEdgeLeft: Math.floor(layoutViewLeft / 256) * 256
     readonly property real layoutEdgeRight: Math.floor(layoutViewRight / 256) * 256
     readonly property Item sampleView: sampleLens
@@ -102,6 +150,8 @@ Item {
         }
     }
     onPpfChanged: {
+        settleView()
+        noteViewMoving()
         sweepTimer.restart()
         pushViewRange()
         zooming = true
@@ -171,6 +221,11 @@ Item {
         const o = rowTracks.objectAt(row)
         return o ? o.info : undefined
     }
+    // The markers as they were last read: timeline.markers makes every one of
+    // them anew on each read, and a zoom reads them at every step.
+    readonly property var markerList: Array.from(timeline.markers)
+    readonly property var markerFrames: markerList.map(m => m.frame)
+    readonly property var captionList: Array.from(timeline.captions)
     // Marker lines filtered to the cull span (as captionBlockModel does), so zooming
     // or scrolling with 150+ markers only moves the few markers in view.
     KeyedListModel {
@@ -178,7 +233,19 @@ Item {
         keyProperty: "frame"
         values: {
             const from = tl.cullLeft / tl.ppf, to = tl.cullRight / tl.ppf
-            return timeline.markers.filter(m => m.frame >= from && m.frame <= to)
+            // In frame order: the ends are found by halving.
+            const firstAt = frame => {
+                let low = 0, high = tl.markerFrames.length
+                while (low < high) {
+                    const mid = (low + high) >> 1
+                    if (tl.markerFrames[mid] < frame)
+                        low = mid + 1
+                    else
+                        high = mid
+                }
+                return low
+            }
+            return tl.markerList.slice(firstAt(from), firstAt(to + 1e-6))
         }
     }
     // Only the caption blocks in view (with the clips' cull margin, moved in
@@ -191,7 +258,7 @@ Item {
             if (tl.captionHeight <= 0)
                 return []
             const from = tl.cullLeft / tl.ppf, to = tl.cullRight / tl.ppf
-            return timeline.captions.filter(c => c.start + c.duration >= from && c.start <= to)
+            return tl.captionList.filter(c => c.start + c.duration >= from && c.start <= to)
         }
     }
     readonly property int videoRows: tracks.filter(t => t.video).length
@@ -661,7 +728,8 @@ Item {
             sampleLens.openAtPlayhead()
             return
         }
-        const ax = anchorX === undefined ? Math.min(lanes.width / 2, program.position * ppf - lanes.contentX) : anchorX
+        const headX = program.position * ppf - lanes.contentX
+        const ax = anchorX === undefined ? Math.min(lanes.width / 2, headX) : anchorX
         const frame = (lanes.contentX + ax) / ppf
         const next = Math.max(minPpf, Math.min(80, ppf * factor))
         // The frame under the pointer stays under it; the view never runs
@@ -670,17 +738,22 @@ Item {
         // On a whole pixel: the Flickable rounds its position whenever the
         // content width changes, so a fractional one moved the view twice
         // per step (rounded, then here), and every clip in view with it.
-        const x = Math.round(Math.max(0, Math.min(maxX, frame * next - ax)))
-        // Moving left, the view goes first: the narrower content would
-        // otherwise pull it back to its end before it was set.
-        if (x < lanes.contentX)
-            lanes.contentX = x
-        Ui.pxPerFrame = next
-        lanes.contentX = x
+        let to = frame * next - ax
+        // Playing, the view follows the playhead: zoomed out of view at the
+        // pointer, playback pulled the view back to it at every step. It
+        // stays in view instead, as near its place as that allows (Smooth
+        // Scroll keeps it in the middle).
+        if (program.playing && typeof prefs !== "undefined" && prefs.timelineScroll !== "none" && headX >= -1 && headX <= lanes.width) {
+            const head = program.position * next, middle = lanes.width / 2, smooth = prefs.timelineScroll === "smooth"
+            to = smooth && headX >= middle - 2 ? head - middle
+               : Math.floor(Math.min(head - Math.max(0, Math.min(headX, 24)), Math.max(head - (smooth ? middle : Math.max(middle, lanes.width - 60)), to)))
+        }
+        const x = Math.round(Math.max(0, Math.min(maxX, to)))
+        setView(next, x)
     }
     // The furthest the view scrolls at the current zoom (as zoomBy keeps it).
-    function maxContentX() {
-        return Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * Ui.pxPerFrame - lanes.width)
+    function maxContentX(ppf) {
+        return Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * (ppf || Ui.pxPerFrame) - lanes.width)
     }
     // Page Up / Page Down: a screen of time back or forward; the playhead
     // goes to the left edge of the new view, as in Premiere.
@@ -693,12 +766,11 @@ Item {
     }
     function zoomToRange(from, to) {
         const frames = Math.max(1, to - from)
-        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, lanes.width / frames))
-        lanes.contentX = Math.max(0, Math.min(maxContentX(), from * Ui.pxPerFrame))
+        const next = Math.max(minPpf, Math.min(80, lanes.width / frames))
+        setView(next, Math.max(0, Math.min(maxContentX(next), from * next)))
     }
     function zoomToFit() {
-        Ui.pxPerFrame = Math.max(minPpf, Math.min(80, (lanes.width - 60) / Math.max(1, timeline.duration)))
-        lanes.contentX = 0
+        setView(Math.max(minPpf, Math.min(80, (lanes.width - 60) / Math.max(1, timeline.duration))), 0)
     }
     function resetDrag() {
         snapLineFrame = -1

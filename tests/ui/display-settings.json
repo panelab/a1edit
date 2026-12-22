@@ -125,7 +125,7 @@
   "wait": 100
  },
  {
-  "eval": "const t = Ui.transitionClipboard; t.names = [t.audio, t.video].map(c => t.find(o => o.elide === Text.ElideRight && o.text !== undefined && t.inside(o, c)))"
+  "eval": "const t = Ui.transitionClipboard; t.names = [t.audio, t.video].map(c => t.find(o => o.objectName === 'clipName' && t.inside(o, c)))"
  },
  {
   "check": "!Ui.transitionClipboard.names[0].visible && Ui.transitionClipboard.names[1].visible",

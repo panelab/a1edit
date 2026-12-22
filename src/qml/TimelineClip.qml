@@ -277,6 +277,11 @@ Item {
     readonly property real visRight: !visible ? 0 : x + width <= panel.layoutEdgeRight ? width : x >= panel.layoutEdgeRight + 256 ? visLeft
                                      : Math.max(visLeft, Math.min(width, panel.layoutViewRight - x))
 
+    // The part its waveform and spectrogram draw: what's in view, or while
+    // a zoom stretches them the wider span the panel holds (coverView).
+    readonly property real drawLeft: !visible || isVideo || !panel.stretched ? visLeft : Math.min(width, Math.max(0, panel.coverLeft - x))
+    readonly property real drawRight: !visible || isVideo || !panel.stretched ? visRight : Math.max(drawLeft, Math.min(width, panel.coverRight - x))
+
     Rectangle {
         id: body
         anchors.fill: parent
@@ -354,11 +359,12 @@ Item {
                     visible: shown
                     // Lay out tiles in screen pixels. Their positions still map
                     // to time through the live zoom, even between layout passes.
-                    width: parent.width * panel.clipStretch
+                    // Not on audio clips, which have none to lay out.
+                    width: parent.width * (clipItem.isVideo ? panel.clipStretch : 1)
                     height: parent.height
-                    transform: Scale { xScale: 1 / panel.clipStretch }
-                    readonly property real leftEdge: clipItem.visLeft * panel.clipStretch
-                    readonly property real rightEdge: clipItem.visRight * panel.clipStretch
+                    transform: panel.unstretch
+                    readonly property real leftEdge: clipItem.isVideo ? clipItem.visLeft * panel.clipStretch : 0
+                    readonly property real rightEdge: clipItem.isVideo ? clipItem.visRight * panel.clipStretch : 0
                     Image {
                         objectName: "clipThumbnail"
                         visible: thumbs.mode !== "continuous"
@@ -423,13 +429,13 @@ Item {
             visible: view !== "waveform" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && panel.clipPrefs.waveforms
                     // Hidden (the default Waveform view, and every video clip),
                     // it doesn't follow the scroll or zoom.
-                    x: visible ? clipItem.visLeft : 0
+                    x: visible ? clipItem.drawLeft : 0
                     y: clipItem.headerHeight
-                    width: visible ? clipItem.visRight - clipItem.visLeft : 0
+                    width: visible ? clipItem.drawRight - clipItem.drawLeft : 0
                     height: (clipItem.height - clipItem.headerHeight - 2) / (view === "multi" ? 2 : 1)
                     path: visible ? clipItem.path : ""
-                    startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
-                    endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    startUs: visible ? clipItem.shownInUs + clipItem.drawLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                    endUs: visible ? clipItem.shownInUs + clipItem.drawRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
                     scale: panel.clipPrefs.spectrogramScale
                     scheme: panel.clipPrefs.spectrogramScheme
                     gainDb: panel.clipPrefs.spectrogramGain
@@ -448,15 +454,15 @@ Item {
                         readonly property real laneTop: multiView ? spectro.height : 0
                         readonly property real laneHeight: (clipItem.height - clipItem.headerHeight - 2 - laneTop) / (clipItem.splitChannels ? 2 : 1)
                 visible: spectro.view !== "spectrogram" && !clipItem.isVideo && clipItem.kind === "media" && !clipItem.offline && panel.clipPrefs.waveforms
-                        x: visible ? clipItem.visLeft : 0
+                        x: visible ? clipItem.drawLeft : 0
                         y: clipItem.headerHeight + laneTop + index * laneHeight
-                        width: visible ? clipItem.visRight - clipItem.visLeft : 0
+                        width: visible ? clipItem.drawRight - clipItem.drawLeft : 0
                         height: laneHeight - (clipItem.splitChannels && index === 0 ? 1 : 0)
                         // Swapped channels show the source's right on the left lane.
                         channel: !clipItem.splitChannels ? -1 : clipItem.channelMode === 4 ? 1 - index : index
                         path: clipItem.isVideo || clipItem.kind !== "media" ? "" : clipItem.path
-                        startUs: visible ? clipItem.shownInUs + clipItem.visLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
-                        endUs: visible ? clipItem.shownInUs + clipItem.visRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                        startUs: visible ? clipItem.shownInUs + clipItem.drawLeft / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
+                        endUs: visible ? clipItem.shownInUs + clipItem.drawRight / panel.layoutPpf * clipItem.usPerFrame * clipItem.shownSpeed : 0
                         // Dynamic Waveforms follow the clip's volume.
                         gain: panel.clipPrefs.dynamicWaveforms ? Math.pow(10, clipItem.volume / 20) : 1
                         rectified: panel.clipPrefs.rectified
@@ -486,8 +492,8 @@ Item {
                     }
                     Rectangle {
                         visible: clipItem.splitChannels && panel.clipPrefs.channelLabels
-                        transform: Scale { xScale: 1 / panel.clipStretch }
-                        x: 2 / panel.clipStretch // the lane starts at the clip's visible left edge
+                        transform: panel.unstretch
+                        x: clipItem.visLeft - wave.x + 2 / panel.clipStretch // at the clip's visible left edge
                         y: wave.height - height - 2
                         width: 12
                         height: 12
@@ -512,7 +518,7 @@ Item {
                     x: Math.max(clipItem.visLeft, clipItem.nameHeadCover)
                     width: Math.max(0, Math.min(clipItem.visRight, clipItem.width - clipItem.nameTailCover) - x) * panel.clipStretch
                     height: clipItem.headerHeight
-                    transform: Scale { xScale: 1 / panel.clipStretch }
+                    transform: panel.unstretch
                 Row {
                     x: 5
                     y: 1
@@ -561,11 +567,14 @@ Item {
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
                 font.underline: clipItem.link !== 0
-                        // No wider than the name: while it fits, a zoom step leaves the
-                        // width alone and the text isn't laid out and shaped again.
-                        width: Math.max(0, Math.min(implicitWidth, header.width - 30 - (clipItem.syncOffset !== 0 ? 40 : 0)))
+                        // Cut where the room ends, not shortened with dots: letters
+                        // came and went at every zoom step, down to an empty tab. The
+                        // last bit of room fades it out. Never laid out again.
+                        readonly property real room: header.width - 30 - (clipItem.syncOffset !== 0 ? 40 : 0)
+                        width: Math.max(0, Math.min(implicitWidth, room))
+                        clip: room < implicitWidth
+                        opacity: room >= implicitWidth ? 1 : Math.max(0, Math.min(1, (room - 8) / 16))
                         visible: clipItem.isVideo || clipItem.kind !== "media" ? panel.clipPrefs.showNames : panel.clipPrefs.audioNames
-                        elide: Text.ElideRight
                     }
                 }
 
@@ -573,7 +582,8 @@ Item {
                 // Display Settings toggle: proxy, Audio Studio type, fx.
                 Row {
                     id: badges
-                    visible: header.width > 34
+                    visible: header.width > 26
+                    opacity: Math.min(1, (header.width - 26) / 12)
                     // Left of an outgoing transition's box, which is drawn
                     // over the clip's tail and would hide (and take clicks
                     // meant for) the fx badge.
@@ -652,7 +662,7 @@ Item {
 
         Text {
             objectName: "offlineText"
-            transform: Scale { origin.x: offlineLabel.width / 2; xScale: 1 / panel.clipStretch }
+            transform: Scale { origin.x: offlineLabel.width / 2; xScale: clipItem.offline ? 1 / panel.clipStretch : 1 }
             id: offlineLabel
             visible: clipItem.offline && (clipItem.visRight - clipItem.visLeft) * panel.clipStretch > 60 && clipItem.height > 24
             x: clipItem.visLeft + (clipItem.visRight - clipItem.visLeft - width) / 2
@@ -667,7 +677,7 @@ Item {
         // first or last frame, so there's nothing more to trim out to. A
         // square turned 45 degrees on the corner, cut by the body's clip.
         Rectangle {
-            transform: Scale { origin.x: 5; xScale: 1 / panel.clipStretch }
+            transform: panel.unstretch5
             objectName: "mediaStartMark"
             visible: clipItem.atMediaStart && clipItem.width * panel.clipStretch > 16
             x: -5
@@ -678,7 +688,7 @@ Item {
             color: Qt.rgba(1, 1, 1, 0.7)
         }
         Rectangle {
-            transform: Scale { origin.x: 5; xScale: 1 / panel.clipStretch }
+            transform: panel.unstretch5
             objectName: "mediaEndMark"
             visible: clipItem.atMediaEnd && clipItem.width * panel.clipStretch > 16
             x: parent.width - 5
@@ -707,7 +717,7 @@ Item {
                     Item {
                         id: clipMarker
                         objectName: "clipMarkerFlag"
-                        transform: Scale { origin.x: 4; xScale: 1 / panel.clipStretch }
+                        transform: panel.unstretch4
                         required property var modelData
                         x: modelData.x * clipItem.width - 4
                         y: 1
@@ -755,7 +765,7 @@ Item {
     Loader {
         active: clipItem.contentActive && clipItem.throughEdit && panel.clipPrefs.throughEdits
         objectName: "throughEditMark"
-        transform: Scale { origin.x: 1; xScale: 1 / panel.clipStretch }
+        transform: panel.unstretch1
         x: -1
         z: 6
         sourceComponent: Component {
@@ -1184,7 +1194,12 @@ Item {
         sourceComponent: PTip {
             objectName: "clipTip"
             atPointer: true
-            visible: bodyMouse.containsMouse && !bodyMouse.pressed && !bodyMouse.dragging && Ui.tool === "select"
+            // Closed while the clips move under the pointer: it slid along
+            // with its clip. Back beside the pointer once they rest.
+            visible: bodyMouse.containsMouse && !bodyMouse.pressed && !bodyMouse.dragging && Ui.tool === "select" && !panel.viewMoving
+            // Sound is measured while it shows: room for the numbers from
+            // the start, so it doesn't grow under the eye.
+            roomFor: clipItem.isVideo ? "" : qsTr("Loudness: %1 LUFS, peak %2 dBTP").arg("-00.0").arg("-00.0")
             text: visible ? clipItem.tipText() : ""
         }
     }
@@ -1551,7 +1566,7 @@ Item {
                     antialiasing: true
                 }
                 Rectangle {
-                    transform: Scale { origin.x: 3.5; xScale: 1 / panel.clipStretch }
+                    transform: panel.unstretch3
                     objectName: "bandHandleDot"
                     x: handle.hx - 3.5
                     y: handle.hy - 3.5
@@ -1597,7 +1612,7 @@ Item {
             model: rubber.visible || (rubber.dotsMade && clipItem.contentActive) ? rubber.keys.length : 0
             Rectangle {
                 id: dot
-                transform: Scale { origin.x: 3.5; xScale: 1 / panel.clipStretch }
+                transform: panel.unstretch3
                 objectName: "bandKey"
                 required property int index
                 readonly property var modelData: rubber.keys[index] || rubber.noKey
@@ -1796,14 +1811,14 @@ Item {
         Text {
             anchors.centerIn: parent
             id: dropLabel
-            transform: Scale { origin.x: dropLabel.width / 2; xScale: 1 / panel.clipStretch }
-            visible: parent.width * panel.clipStretch > 44
+            transform: Scale { origin.x: dropLabel.width / 2; xScale: clipItem.transitionDropSide !== 0 ? 1 / panel.clipStretch : 1 }
+            visible: clipItem.transitionDropSide !== 0 && parent.width * panel.clipStretch > 44
             text: Ui.dragMedia && Ui.dragMedia.transition ? (Ui.dragMedia.name || "") : ""
             color: "white"
             font.pixelSize: 10
             font.weight: Font.DemiBold
             elide: Text.ElideRight
-            width: Math.min(implicitWidth, parent.width * panel.clipStretch - 8)
+            width: clipItem.transitionDropSide !== 0 ? Math.min(implicitWidth, parent.width * panel.clipStretch - 8) : 0
         }
     }
     // Effects and transitions dragged from the Effects panel.
@@ -2131,8 +2146,8 @@ Item {
         visible: mode !== ""
         // Placed only while shown: hidden on almost every clip, and each
         // zoom step re-placed both of every clip's.
-        x: !visible || head ? 0 : parent.width - width
-        width: visible ? Math.max(3, Math.min(8, parent.width / 2)) : 0
+        x: !visible || head ? 0 : -width
+        width: visible ? Math.max(3, Math.min(8, clipItem.width * panel.clipStretch / 2)) : 0
         height: visible ? clipItem.height : 0
         z: 32
         readonly property color tint: mode === "ripple" ? "#f2c230" : "#e5372c"
@@ -2149,6 +2164,8 @@ Item {
     HoverHandler { id: clipHover }
     readonly property bool fadeHandlesOn: (isVideo ? panel.clipPrefs.videoFades : panel.clipPrefs.audioFades)
                                          && kind !== "leader" && height >= 16 && !moving && !trimming && trackInfo.locked !== true
+    // Wide enough on screen for both.
+    readonly property bool fadeHandlesFit: fadeHandlesOn && width * panel.clipStretch >= 40
     component FadeHandle: Item {
         id: fade
         required property bool head
@@ -2159,7 +2176,7 @@ Item {
         // The part that doesn't move with zoom is worked out once per clip
         // (fadeHandlesOn): a zoom step then re-checks only the width here,
         // for both handles of every clip.
-        visible: clipItem.fadeHandlesOn && parent.width >= 40
+        visible: clipItem.fadeHandlesFit
         // Drawn while the pointer is over the clip; the corner grabs either way.
         readonly property bool shown: clipHover.hovered || area.containsMouse || dragging
         z: 31
@@ -2168,11 +2185,15 @@ Item {
         // Just inside the trim edge (Edge's width), never on it: flush in the
         // corner it took the top of the edge, so a trim started there pulled a
         // fade instead. Rides the fade's inner edge while dragging.
-        readonly property real edgeRoom: Math.max(3, Math.min(9, parent.width / 3))
-        readonly property real cover: (head ? clipItem.headCover : clipItem.tailCover) * panel.clipStretch
-        x: Math.max(edgeRoom, Math.min(parent.width - width - edgeRoom,
-                                       frames <= 0 ? (head ? edgeRoom : parent.width - width - edgeRoom)
-                                                   : head ? cover - width + 1 : parent.width - cover - 1))
+        readonly property real edgeRoom: 9
+        // Read only with a fade there, as `cover`.
+        readonly property real room: frames <= 0 ? 0 : clipItem.width * panel.clipStretch
+        // Read only with a fade there: without one (most clips) a zoom step
+        // has nothing to work out here.
+        readonly property real cover: frames <= 0 ? 0 : (head ? clipItem.headCover : clipItem.tailCover) * panel.clipStretch
+        // From the clip's own end: a zoom step moves only those with a fade.
+        x: frames <= 0 ? (head ? edgeRoom : -width - edgeRoom)
+                       : Math.max(edgeRoom, Math.min(room - width - edgeRoom, head ? cover - width + 1 : room - cover - 1)) - (head ? 0 : room)
         y: clipItem.transUnderName ? clipItem.transTop - 5 : 0
         Rectangle {
             x: fade.head ? 2 : parent.width - width - 2
@@ -2258,14 +2279,20 @@ Item {
         active: clipItem.contentActive
         sourceComponent: Component {
             Item {
-                // Position both ends in screen pixels, including their hit areas.
+                // Both ends in screen pixels, including their hit areas: each
+                // hangs off its own edge of the clip, so neither is placed
+                // again while a zoom stretches the clip between them.
                 Item {
-                    width: parent.width * panel.clipStretch
                     height: parent.height
-                    transform: Scale { xScale: 1 / panel.clipStretch }
+                    transform: panel.unstretch
                     Bracket { head: true }
-                    Bracket { head: false }
                     FadeHandle { head: true }
+                }
+                Item {
+                    x: parent.width
+                    height: parent.height
+                    transform: panel.unstretch
+                    Bracket { head: false }
                     FadeHandle { head: false }
                 }
             }
@@ -2380,7 +2407,7 @@ Item {
             // Its name at the left of the bar, on a dark tab so it reads over
             // the ramp; audio transitions are named too.
             Rectangle {
-                transform: Scale { xScale: 1 / panel.clipStretch }
+                transform: panel.unstretch
                 x: 2 / panel.clipStretch
                 y: 2
                 visible: whole.width * panel.clipStretch > 30 && whole.height >= 12

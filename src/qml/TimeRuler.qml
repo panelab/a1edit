@@ -419,6 +419,25 @@ Item {
     // don't place themselves or their names on every pixel.
     readonly property real cullLeft: Math.floor(offset / 256) * 256 - 512
     readonly property real cullRight: cullLeft + Math.ceil(width / 256) * 256 + 1024
+    // Which markers those bounds take in: one pass over the list per step,
+    // where every tag worked it out for itself (twice, for the zoom and for
+    // the bounds). A marker counts to its end or the next marker, whichever
+    // is further: its name runs that far.
+    readonly property var markerSpans: Array.from(markers || []).map((m, i, all) => [m.frame, Math.max(i + 1 < all.length ? all[i + 1].frame : Infinity, m.frame + m.duration)])
+    readonly property int firstNear: {
+        const from = (cullLeft - 12) / ppf
+        let i = 0
+        while (i < markerSpans.length && markerSpans[i][1] < from)
+            ++i
+        return i
+    }
+    readonly property int lastNear: {
+        const to = cullRight / ppf
+        let i = markerSpans.length - 1
+        while (i >= 0 && markerSpans[i][0] > to)
+            --i
+        return i
+    }
     Repeater {
         model: markerModel
         Item {
@@ -434,8 +453,7 @@ Item {
             readonly property real frame: modelData.frame + dragFrames
             readonly property color tint: Style.markerColor(modelData.color)
             // Its tag, span and name (which runs to the next marker) reach the cull bounds.
-            readonly property bool near: frame * ruler.ppf <= ruler.cullRight
-                                         && Math.max(next ? next.frame : Infinity, frame + shownDuration) * ruler.ppf + 12 >= ruler.cullLeft
+            readonly property bool near: dragFrames !== 0 || dragDuration >= 0 || (index >= ruler.firstNear && index <= ruler.lastNear)
             visible: near
             z: 2
             x: near ? Math.round(frame * ruler.ppf - ruler.offset) : 0
@@ -460,7 +478,8 @@ Item {
                 visible: tag.modelData.name.length > 0 && room > 24
                 x: 7
                 y: -1
-                width: room
+                // Laid out again only while the name doesn't fit.
+                width: Math.min(room, implicitWidth)
                 elide: Text.ElideRight
                 text: tag.modelData.name
                 color: Style.text

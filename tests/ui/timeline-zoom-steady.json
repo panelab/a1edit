@@ -1,0 +1,120 @@
+[
+ {
+  "wait": 500
+ },
+ {
+  "eval": "prefs.set('timelineThumbnails', 'head'); timelinePanel.zoomToFit(); const lanes = (function find(o) { if (!o) return null; if (o.objectName === 'timelineLanes') return o; for (const c of Array.from(o.children || [])) { const f = find(c); if (f) return f } return null })(timelinePanel); const all = names => { const items = []; (function visit(o) { if (!o || o.visible === false) return; if (o.width > 0 && names(o)) items.push(o); for (const c of Array.from(o.children || [])) visit(c) })(timelinePanel); return items }; const clips = () => all(o => o.clipId > 0 && o.visLeft !== undefined && o.width > 0); const wrong = () => { const out = []; const p = timelinePanel, stretch = p.clipStretch;   for (const c of clips()) { const from = c.x * stretch - p.viewLeft, to = (c.x + c.width) * stretch - p.viewLeft, wide = p.viewRight - p.viewLeft;     if (to < 30 || from > wide - 30) continue;     const seenFrom = Math.max(0, from), seenTo = Math.min(wide, to);     const visFrom = (c.x + c.visLeft) * stretch - p.viewLeft, visTo = (c.x + c.visRight) * stretch - p.viewLeft;     if (Math.abs(visFrom - seenFrom) > 1 || Math.abs(visTo - seenTo) > 1) out.push(c.name + ' shows ' + visFrom.toFixed() + '..' + visTo.toFixed() + ' for ' + seenFrom.toFixed() + '..' + seenTo.toFixed());     if (!c.isVideo && c.drawLeft !== undefined && ((c.x + c.drawLeft) * stretch - p.viewLeft > seenFrom + 1 || (c.x + c.drawRight) * stretch - p.viewLeft < seenTo - 1)) out.push(c.name + ' sound short') }   return out }; const zooms = (steps, at) => { const out = []; for (const f of steps) { timelinePanel.zoomBy(f, at); for (const w of wrong()) out.push(w) } return out }; Ui.transitionClipboard = { all, clips, zooms, wrong }; clips().length"
+ },
+ {
+  "check": "Ui.transitionClipboard.clips().length > 2",
+  "note": "clips are in view"
+ },
+ {
+  "check": "(function () { const w = Ui.transitionClipboard.zooms([1.2, 1.2, 1.2, 1.1], (timelinePanel.viewRight - timelinePanel.viewLeft) * 0.45); if (w.length) console.log(w.join('; ')); return timelinePanel.clipStretch !== 1 && w.length === 0 })()",
+  "note": "zooming in, names and sound follow the view at every step"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(function () { const w = Ui.transitionClipboard.zooms([0.85, 0.85, 0.85, 0.9, 0.9], (timelinePanel.viewRight - timelinePanel.viewLeft) * 0.45); if (w.length) console.log(w.join('; ')); return timelinePanel.clipStretch !== 1 && w.length === 0 })()",
+  "note": "and zooming out"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(function () { timelinePanel.zoomBy(1.6, (timelinePanel.viewRight - timelinePanel.viewLeft) * 0.45); const before = Ui.transitionClipboard.all(o => o.objectName === 'clipName').map(o => o.mapToItem(null, 0, 0).x); timelinePanel.commitZoomLayout(); const after = Ui.transitionClipboard.all(o => o.objectName === 'clipName').map(o => o.mapToItem(null, 0, 0).x); return before.length > 1 && before.length === after.length && before.every((x, i) => Math.abs(x - after[i]) < 0.6) })()",
+  "note": "nothing moves when the zoom settles"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timeline.addMarker && 0; for (let i = 0; i < 6; ++i) timeline.splitClipOnly(timeline.topVideoClipAt(i * 12 + 6), i * 12 + 12); timelinePanel.zoomToFit(); timelinePanel.zoomBy(3, 0)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "check": "(function () { const n = Ui.transitionClipboard.all(o => o.objectName === 'clipName').sort((a, b) => a.width - b.width)[0]; let last = n.width, jump = 0, least = last, dots = false; for (let i = 0; i < 60 && n.visible && n.width > 0; ++i) { timelinePanel.zoomBy(0.98, 0); jump = Math.max(jump, Math.abs(n.width - last)); last = n.width; least = Math.min(least, last); dots = dots || n.truncated } return jump < 4 && !dots && least < 20 })()",
+  "note": "a name narrows smoothly, without dots, as its clip does"
+ },
+ {
+  "eval": "timelinePanel.zoomToFit(); program.seek(20)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "eval": "program.play()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(function () { const p = timelinePanel; const seen = []; for (let i = 0; i < 6; ++i) { p.zoomBy(1.3, (p.viewRight - p.viewLeft) * 0.6); const x = program.position * p.ppf - p.viewLeft; seen.push(x >= -1 && x <= p.viewRight - p.viewLeft - 30) } return program.playing && seen.every(Boolean) })()",
+  "note": "zoomed at the pointer while playing, the playhead stays in view"
+ },
+ {
+  "eval": "program.pause()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "timelinePanel.zoomToFit(); Ui.tool = 'select'"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "const wide = Ui.transitionClipboard.clips().filter(c => c.isVideo).sort((a, b) => b.width - a.width)[0]; const c = wide.mapToItem(null, wide.width / 2, wide.height / 2); Ui.transitionClipboard.at = [c.x, c.y]; ''"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "move": "[Ui.transitionClipboard.at[0], Ui.transitionClipboard.at[1]]"
+ },
+ {
+  "move": "[Ui.transitionClipboard.at[0] + 3, Ui.transitionClipboard.at[1]]"
+ },
+ {
+  "wait": 1100
+ },
+ {
+  "check": "(function find(o) { if (!o) return false; for (const c of Array.from(o.data || [])) { if (c && c.objectName === 'clipTip' && c.visible) return true } for (const c of Array.from(o.children || [])) if (find(c) || (c.item && c.item.objectName === 'clipTip' && c.item.visible)) return true; return false })(timelinePanel)",
+  "note": "resting on a clip shows its tip"
+ },
+ {
+  "check": "(function () { timelinePanel.zoomBy(1.2, 40); return !(function find(o) { if (!o) return false; for (const c of Array.from(o.data || [])) { if (c && c.objectName === 'clipTip' && c.visible) return true } for (const c of Array.from(o.children || [])) if (find(c) || (c.item && c.item.objectName === 'clipTip' && c.item.visible)) return true; return false })(timelinePanel) })()",
+  "note": "a zoom closes it instead of dragging it along"
+ },
+ {
+  "eval": "timelinePanel.zoomToRange(380, 400)"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(function () { const p = timelinePanel; const out = []; for (const f of [0.8, 1.25, 0.8, 0.9]) { p.zoomBy(f, 0); out.push((p.coverRight - p.coverLeft) * p.clipStretch / (p.viewRight - p.viewLeft)) } return p.viewLeft > 5000 && out.every(n => n > 0.6 && n < 3.5) })()",
+  "note": "far into a sequence, what is drawn ahead stays near the view's own size"
+ },
+ {
+  "eval": "Ui.transitionClipboard.scroll = prefs.timelineScroll; prefs.set('timelineScroll', 'smooth'); timelinePanel.zoomToFit(); timelinePanel.zoomBy(1.5, 0); program.seek(150); program.play()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "check": "(function () { const p = timelinePanel; const w = p.viewRight - p.viewLeft; const head = () => program.position * p.ppf - p.viewLeft; const was = head(); p.zoomBy(3, 0); return program.playing && was < w / 2 && head() <= w / 2 + 1 })()",
+  "note": "with Smooth Scroll, a zoom leaves the playhead no further than the middle"
+ },
+ {
+  "eval": "program.pause(); prefs.set('timelineScroll', Ui.transitionClipboard.scroll)"
+ },
+ {
+  "wait": 200
+ }
+]
