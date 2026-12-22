@@ -1,6 +1,8 @@
 #ifdef A1EDIT_XCB
 #include <xcb/xcb.h>
 #endif
+#include <bit>
+#include <random>
 #include <QFontDatabase>
 #if __has_include(<QtCore/private/qzipreader_p.h>)
 #include <QtCore/private/qzipreader_p.h>
@@ -2417,6 +2419,79 @@ private slots:
         QCOMPARE(peak(), 0.0f);
     }
 
+    void reusedDecoderReadsLikeNew()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // A chirp, so audio from the wrong place can't pass for the right one.
+        // No perceptual noise: AAC makes that up anew on every decode.
+        const QStringList chirp{"-f", "lavfi", "-i", "aevalsrc=0.4*sin(2*PI*(200*t+150*t*t)):d=6:s=48000"};
+        const QString aac = m_media.filePath("reuse.m4a"), mp3 = m_media.filePath("reuse.mp3"), wav = m_media.filePath("reuse.wav");
+        QVERIFY(ffmpeg(chirp + QStringList{"-c:a", "aac", "-aac_pns", "0", aac}));
+        QVERIFY(ffmpeg(chirp + QStringList{"-c:a", "libmp3lame", mp3}));
+        QVERIFY(ffmpeg(chirp + QStringList{wav}));
+        constexpr int kFrames = 4800;
+        for (const QString &path : {aac, mp3, wav}) {
+            std::vector<float> all(size_t(kFrames) * 50 * 2);
+            AudioDecoder straight(path, 48000);
+            for (int i = 0; i < 50; ++i)
+                straight.read(i * kFrames, kFrames, all.data() + size_t(i) * kFrames * 2);
+            AudioDecoder used(path, 48000);
+            for (const int at : {0, 500, 24000, 96123, 150001}) {
+                std::vector<float> fresh(kFrames * 2), again(kFrames * 2);
+                AudioDecoder(path, 48000).read(at, kFrames, fresh.data());
+                used.read(60000, kFrames, again.data());
+                QVERIFY(used.reuse());
+                used.read(at, kFrames, again.data());
+                // Both start a cut on the right sound, from its first sample
+                // (AAC and MP3 lean on the packets before it).
+                float freshOff = 0, againOff = 0;
+                for (size_t i = 0; i < fresh.size(); ++i) {
+                    freshOff = std::max(freshOff, std::abs(fresh[i] - all[size_t(at) * 2 + i]));
+                    againOff = std::max(againOff, std::abs(again[i] - all[size_t(at) * 2 + i]));
+                }
+                QVERIFY2(freshOff < 1e-3f && againOff < 1e-3f,
+                         qPrintable(QStringLiteral("%1 at %2: new %3, reused %4").arg(path).arg(at).arg(freshOff).arg(againOff)));
+            }
+        }
+    }
+
+    // A file replaced on disk is read again by every clip cut from it, also
+    // by one whose decoder another clip could have taken over.
+    void replacedAudioIsHeardByEveryClip()
+    {
+        const QString path = m_media.filePath("replaced.wav");
+        std::vector<float> loud(48000 * 2 * 2);
+        for (size_t i = 0; i < loud.size(); ++i)
+            loud[i] = 0.4f * float(std::sin(double(i / 2) * 0.05));
+        QVERIFY(audioprocess::writeWav(path, loud, 48000));
+        MediaPool pool;
+        pool.load({path}, {});
+        Timeline timeline(&pool);
+        QVERIFY(!timeline.placeMedia(path, 0).isEmpty());
+        QVERIFY(!timeline.placeMedia(path, 300).isEmpty());
+        const SequenceSet scene = timeline.scene();
+        const TimelineState &state = *scene.sequences.cbegin();
+        const qint64 second = qint64(300 / state.fps() * 48000);
+        Compositor compositor(RenderOptions{false});
+        const auto peak = [&](qint64 at) {
+            std::vector<float> out(1024 * 2);
+            compositor.mixAudio(state, at, 1024, out.data());
+            float most = 0;
+            for (const float v : out)
+                most = std::max(most, std::abs(v));
+            return most;
+        };
+        QVERIFY(peak(9600) > 0.1f);
+        for (int i = 0; i < 8; ++i)
+            QCOMPARE(peak(second * 3), 0.0f);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(audioprocess::writeWav(path, std::vector<float>(loud.size(), 0.0f), 48000));
+        Compositor::fileChanged(path);
+        QCOMPARE(peak(second + 9600), 0.0f);
+        QCOMPARE(peak(9600), 0.0f);
+    }
+
     void decoderPicksOneSourceChannel()
     {
         if (m_tone.isEmpty())
@@ -3773,6 +3848,44 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
                      qPrintable(error));
             QVERIFY(MediaInfo::probe(out).hasVideo);
         });
+    }
+
+    // Frames painted ahead are given up on a cancel, not finished: the wait
+    // stays around one frame's painting, however many are on the way.
+    void exportCancelGivesUpFramesBeingPainted()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 1920;
+        state.height = 1080;
+        Clip *clip = state.find(state.placeSynthetic("matte", 0, 0, -1, 60).first());
+        for (int i = 0; i < 40; ++i) {
+            Effect noise = effects::make("turbulentDisplace");
+            noise.params["amount"].value = 5.0 + i;
+            noise.params["complexity"].value = 10.0;
+            clip->effects.append(noise);
+        }
+        const auto time = [&](qint64 frames, qint64 cancelAt) {
+            QElapsedTimer clock;
+            clock.start();
+            qint64 canceled = 0;
+            QString error;
+            const bool made = Exporter::run(single(state), 0, frames, m_media.filePath("giveup.mp4"), "h264", [&](double) {
+                if (!cancelAt || clock.elapsed() < cancelAt)
+                    return true;
+                if (!canceled)
+                    canceled = clock.elapsed();
+                return false;
+            }, &error, false);
+            return made == !cancelAt ? clock.elapsed() - canceled : qint64(-1);
+        };
+        const qint64 one = time(1, 0);
+        QVERIFY(one > 0);
+        const qint64 wait = time(60, 1'000);
+        qInfo("one frame %lld ms, canceled in %lld ms", one, wait);
+        QVERIFY(wait >= 0);
+        QVERIFY2(wait < one + 300, qPrintable(QString("%1 ms against %2").arg(wait).arg(one)));
     }
 
     void exportCancelsWhileTheEncoderStalls()
@@ -17248,7 +17361,8 @@ private slots:
     // read in the first pass, the last pass written straight to 8 bits,
     // Puppet's mesh drawn only where it covers) against the plain way
     // (applyPlain(): floats in, a float picture per pass, converted at the
-    // end), byte for byte. Cases cover both byte orders of the layer,
+    // end), byte for byte but for rounding in the effects done by rows
+    // (rowEffectsMatchTheirPixels()). Cases cover both byte orders of the layer,
     // partial alpha, a lone pass, chains (two passes and Glow's two), a
     // masked pass, modern passes and Puppet with its sheet folded over, at
     // a size that stays on one thread and one that runs across the cores.
@@ -17290,6 +17404,8 @@ private slots:
             {"twirl", {{"twirl", {{"angle", 180}, {"radius", 50}, {"centerX", 150}, {"centerY", 80}}}}},
             {"waveWarp", {{"waveWarp", {{"height", 4}, {"width", 20}, {"waveType", 1}, {"antialiasing", 2}}}}},
             {"turbulentDisplace", {{"turbulentDisplace", {{"amount", 10}, {"size", 20}, {"displacement", 2}, {"antialiasing", 1}}}}},
+            {"turbulentTwist", {{"turbulentDisplace", {{"amount", 30}, {"size", 40}, {"displacement", 0}, {"complexity", 3.5}, {"cycle", 1}, {"evolution", 200}}}}},
+            {"vrFractalNoise", {{"vrFractalNoise", {{"complexity", 4.5}, {"fractalType", 2}}}}},
             {"ramp", {{"ramp", {{"shape", 1}}}}},
             {"lensFlare", {{"lensFlare", {{"centerX", 30}, {"centerY", 15}}}}},
             {"lightning", {{"lightning", {}}}},
@@ -17350,7 +17466,11 @@ private slots:
                 const QString name = QString("%1-%2-%3.png").arg(c.first, byteOrder ? "rgba" : "argb").arg(size.width());
                 int differing = 0;
                 int largest = difference(image, plain, differing);
-                QVERIFY2(largest == 0, qPrintable(QString("%1 against the plain way: %2 values differ, by up to %3").arg(name).arg(differing).arg(largest)));
+                // The blurs, glows and keys done a run of pixels at a time add
+                // up in another order: a value may round the other way.
+                static const QSet<QString> byRows{"colorKey", "cameraBlur", "vrBlur", "vrGlow", "glow", "stroke", "chainModern"};
+                QVERIFY2(largest <= (byRows.contains(c.first) ? 1 : 0),
+                         qPrintable(QString("%1 against the plain way: %2 values differ, by up to %3").arg(name).arg(differing).arg(largest)));
                 ++compared;
                 if (!dump.isEmpty()) {
                     QDir().mkpath(dump);
@@ -17367,7 +17487,260 @@ private slots:
             }
         }
         }
-        qInfo("%d pictures the same both ways, byte for byte; %d the same as before", compared, againstBefore);
+        qInfo("%d pictures the same both ways, those done by rows but for rounding; %d the same as before", compared, againstBefore);
+    }
+
+    // Reading a clip from a state that shares its clips (right after every
+    // edit) doesn't copy them all, and finds what find() does, also once the
+    // list has changed under its index.
+    void peekingLeavesClipsShared()
+    {
+        TimelineState state;
+        for (int i = 0; i < 300; ++i) {
+            Clip clip;
+            clip.id = i * 3 + 1;
+            clip.start = i * 10;
+            clip.duration = 10;
+            state.clips.append(clip);
+        }
+        const TimelineState other = state;
+        for (int id = 0; id < 910; ++id) {
+            const Clip *one = state.peek(id), *same = other.find(id);
+            QCOMPARE(one != nullptr, same != nullptr);
+            if (one)
+                QCOMPARE(one->start, same->start);
+        }
+        QVERIFY(state.clips.isSharedWith(other.clips));
+        QCOMPARE(state.peek(TimelineState::kStyleClip), &std::as_const(state).style);
+        state.clips.removeAt(5);
+        state.clips.move(0, 200);
+        for (const Clip &clip : std::as_const(state.clips))
+            QCOMPARE(state.peek(clip.id)->id, clip.id);
+        QVERIFY(!state.peek(16));
+    }
+
+    // Sixteen still masks at 4K are all kept from frame to frame, whichever
+    // thread asks, and only the least used go when more come.
+    void maskCoversAreSharedAndKept()
+    {
+        const auto cover = [](int i) {
+            layerfx::Pass::Mask mask;
+            mask.shape = 1;
+            mask.rect = QRectF(0.01 * i, 0.1, 0.3, 0.3);
+            mask.feather = 5;
+            return layerfx::maskCoverage(mask, QSize(3840, 2160)).cacheKey();
+        };
+        QList<qint64> first;
+        for (int i = 0; i < 16; ++i)
+            first << cover(i);
+        QCOMPARE(QSet<qint64>(first.cbegin(), first.cend()).size(), 16);
+        for (int i = 0; i < 16; ++i)
+            QCOMPARE(cover(i), first[i]);
+        qint64 elsewhere = 0;
+        std::thread([&] { elsewhere = cover(3); }).join();
+        QCOMPARE(elsewhere, first[3]);
+        for (int i = 16; i < 40; ++i)
+            cover(i);
+        QVERIFY(cover(0) != first[0]);
+    }
+
+    // A soft opacity mask is kept between frames: the same picture again,
+    // and a new one as soon as anything about the mask or its layer changes.
+    void softMaskIsKeptUntilItChanges()
+    {
+        QImage picture(640, 360, QImage::Format_ARGB32_Premultiplied);
+        picture.fill(QColor(200, 120, 40));
+        FrameLayers frame;
+        frame.width = 640;
+        frame.height = 360;
+        Layer layer;
+        layer.kind = Layer::Image;
+        layer.image = picture;
+        layer.size = QSizeF(640, 360);
+        layer.center = QPointF(320, 180);
+        layer.maskShape = 1;
+        layer.maskRect = QRectF(0.25, 0.25, 0.5, 0.5);
+        layer.maskFeather = 40;
+        const auto draw = [&](const Layer &one) {
+            FrameLayers f = frame;
+            f.layers = {one};
+            return Compositor::flatten(f, QSize(640, 360));
+        };
+        const QImage first = draw(layer);
+        QCOMPARE(draw(layer), first);
+        QVERIFY(first.pixelColor(320, 180) != first.pixelColor(170, 180));
+        const auto change = [&](auto &&edit) {
+            Layer moved = layer;
+            edit(moved);
+            return draw(moved) != first;
+        };
+        QVERIFY(change([](Layer &l) { l.maskFeather = 60; }));
+        QVERIFY(change([](Layer &l) { l.maskRect.translate(0.01, 0); }));
+        QVERIFY(change([](Layer &l) { l.maskInvert = true; }));
+        QVERIFY(change([](Layer &l) { l.maskOpacity = 0.5; }));
+        QVERIFY(change([](Layer &l) { l.crop = QMarginsF(0.4, 0, 0, 0); }));
+        QCOMPARE(draw(layer), first);
+    }
+
+    // The effects done a run of pixels at a time (taprows.h) against the
+    // same ones worked out a pixel at a time: soft and hard edges, see
+    // through parts, highlights, reaches past the picture's edges, and sizes
+    // that aren't a whole number of runs.
+    // Motion Tile's copies show one picture: made once, it comes out as it
+    // does made for every copy.
+    void motionTileCopiesShareTheirPicture()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        TimelineState state = TimelineState::makeDefault();
+        const int id = state.place(MediaInfo::probe(m_colors), -1, -1, 0, 0, 3, false).first();
+        QVERIFY(state.addEffect(id, "motionTile"));
+        Effect &tile = state.find(id)->effects.last();
+        for (const auto &[key, value] : {std::pair{"tileWidth", 40.0}, {"tileHeight", 60.0}, {"copies", 4.0}, {"copyX", 7.0}, {"copyY", 5.0}, {"copyFade", 20.0}})
+            tile.params[key].value = value;
+        QVERIFY(state.addEffect(id, "dropShadow"));
+        Compositor compositor(RenderOptions{false});
+        FrameLayers layers = compositor.layers(state, 3, 1.0);
+        QVERIFY(std::count_if(layers.layers.cbegin(), layers.layers.cend(), [](const Layer &l) { return l.samePicture > 0; }) >= 5);
+        const QImage shared = Compositor::flatten(layers, QSize(192, 144));
+        for (Layer &layer : layers.layers)
+            layer.samePicture = 0;
+        QCOMPARE(shared, Compositor::flatten(layers, QSize(192, 144)));
+    }
+
+    void rowEffectsMatchTheirPixels()
+    {
+        struct Case { const char *type; QVariantMap params; };
+        const QList<Case> cases{
+            {"cameraBlur", {{"percent", 60}}}, {"cameraBlur", {{"percent", 3}}},
+            {"glow", {{"radius", 9}, {"threshold", 40}, {"intensity", 1.5}}}, {"glow", {{"radius", 60}, {"basedOn", 0}}}, {"glow", {{"radius", 30}, {"basedOn", 1}, {"composite", 1}}},
+            {"colorKey", {{"tolerance", 60}, {"edgeFeather", 0}, {"keyColor", "#ffffff"}}},
+            {"colorKey", {{"tolerance", 60}, {"edgeFeather", 3}, {"edgeThin", 2}, {"keyColor", "#40a040"}}},
+            {"colorKey", {{"tolerance", 60}, {"edgeFeather", 3}, {"edgeThin", -2}, {"keyColor", "#40a040"}}},
+            {"vrBlur", {{"blurriness", 6}}}, {"vrBlur", {{"blurriness", 40}, {"layout", 1}}}, {"vrBlur", {{"blurriness", 40}, {"layout", 2}}},
+            {"vrGlow", {{"threshold", 30}, {"radius", 20}}}, {"vrGlow", {{"threshold", 60}, {"radius", 20}, {"layout", 2}, {"useTint", 1}}},
+            {"vrSharpen", {{"amount", 80}}}, {"vrDenoise", {{"amount", 60}}}, {"vrDenoise", {{"amount", 30}, {"layout", 1}}},
+            {"bokehBlur", {{"radius", 14}, {"boost", 70}, {"threshold", 40}}}, {"bokehBlur", {{"radius", 160}, {"iris", 0}}}, {"bokehBlur", {{"radius", 9}, {"threshold", 100}}},
+            {"channelBlurModern", {{"c1", 12}, {"c3", 40}, {"alpha", 5}}}, {"channelBlurModern", {{"c1", 12}, {"mode", 1}}},
+            {"echoGlow", {{"threshold", 30}}}, {"echoGlow", {{"threshold", 0}, {"echoes", 6}, {"distance", 90}, {"direction", 35}}},
+            {"edgeGlow", {}}, {"edgeGlow", {{"useAlpha", 1}, {"radius", 30}}}, {"glint", {{"threshold", 30}}}, {"glint", {{"threshold", 50}, {"rays", 7}, {"length", 300}}},
+            {"glint", {{"threshold", 100}, {"intensity", 20}}}, {"echoGlow", {{"threshold", 100}}}, {"wonderGlow", {{"threshold", 100}}}, {"vrGlow", {{"threshold", 100}, {"radius", 20}}}, {"glow", {{"threshold", 100}, {"radius", 20}, {"intensity", 10}}},
+            {"wonderGlow", {}}, {"wonderGlow", {{"threshold", 20}, {"radius", 200}, {"colorize", 60}}},
+            {"bevelAlphaModern", {{"thickness", 9}}}, {"bevelEmboss", {}}, {"bevelEmboss", {{"style", 1}, {"size", 15}}}, {"bevelEmboss", {{"style", 3}, {"softness", 6}}},
+            {"longShadow", {{"length", 90}}}, {"longShadow", {{"length", 900}, {"angle", 200}, {"fade", 0}}},
+            {"sharpenModern", {{"amount", 200}}}, {"sharpenModern", {{"radius", 6}, {"threshold", 5}}},
+            {"compoundBlurModern", {{"maxBlur", 30}}}, {"focusBlur", {{"width", 120}, {"height", 60}, {"feather", 80}}}, {"focusBlur", {{"type", 1}, {"width", 60}, {"height", 60}, {"blurriness", 300}}},
+            {"radialBlur", {{"amount", 25}}}, {"radialBlur", {{"amount", 200}, {"slices", 7}, {"feather", 0}}},
+            {"zoomBlur", {{"amount", 40}}}, {"zoomBlur", {{"amount", 90}, {"direction", 1}}}, {"zoomBlur", {{"amount", 90}, {"direction", 2}, {"feather", 0}}},
+            {"volumetricRays", {{"threshold", 30}}}, {"volumetricRays", {{"threshold", 0}, {"length", 100}, {"decay", 0}}},
+            {"channelBlur", {{"red", 20}, {"alpha", 6}}}, {"channelBlur", {{"blue", 60}, {"green", 3}}}, {"alphaGlow", {{"glow", 20}}}, {"alphaGlow", {{"glow", 60}, {"useEnd", 1}, {"fadeOut", 0}}},
+            {"reduceFlicker", {{"softness", 4}}}, {"convolutionKernel", {{"m11", -1}, {"m22", 3}, {"m33", 0.5}}}, {"median", {{"radius", 3}}}, {"dustScratches", {{"radius", 2}, {"threshold", 10}}},
+            {"findEdges", {}}, {"findEdges", {{"invert", 1}, {"blend", 40}}}, {"emboss", {{"relief", 3}}}, {"colorEmboss", {{"relief", 5}, {"direction", 100}, {"blend", 20}}}, {"bevelAlpha", {{"thickness", 7}}},
+            {"compoundBlur", {{"layer", 1}, {"maximum", 30}}},
+            {"embossModern", {}}, {"embossModern", {{"softness", 5}, {"refraction", 80}, {"blendMode", 5}, {"colorize", 60}, {"angle", 200}}},
+            {"lightLeaks", {}}, {"lightLeaks", {{"scale", 6}, {"seed", 9}, {"amount", 100}, {"flare", 100}}},
+            {"brushStrokes", {}}, {"roughenEdges", {}}, {"roughenEdges", {{"border", 40}, {"complexity", 4}}}, {"cellPattern", {}}, {"cellPattern", {{"pattern", 1}, {"size", 20}}}, {"cellPattern", {{"pattern", 2}, {"size", 9}}},
+            {"lightingEffects", {}}, {"lightingEffects", {{"l1Type", 1}, {"l2Type", 2}, {"l3Type", 3}, {"surfaceGloss", 60}}},
+            {"vrGradients", {}}, {"vrGradients", {{"layout", 1}, {"blendMode", 5}}}, {"unsharp", {}}, {"directional", {}}};
+        int compared = 0, offByMore = 0;
+        for (const QSize size : {QSize(317, 181), QSize(702, 358), QSize(560, 300)}) {
+            // One picture has bands with nothing in them against solid ones,
+            // the other has a little left in them.
+            const double clear = size.width() == 317 ? 0.0 : 0.05;
+            QImage straight(size, QImage::Format_RGBA8888);
+            for (int y = 0; y < size.height(); ++y)
+                for (int x = 0; x < size.width(); ++x) {
+                    const double round = std::clamp(size.height() * 0.4 - std::hypot(x - size.width() * 0.4, y - size.height() * 0.5), 0.0, 6.0) / 6;
+                    QColor c = QColor::fromHsv((x * 2 + y) % 360, (x / 23 + y / 17) % 3 * 90, (x / 31 + y / 13) % 4 ? 90 + (x * 7 + y * 5) % 120 : 255);
+                    if (size.width() != 560) // the third is opaque, as most video is
+                        c.setAlphaF(float(x > size.width() * 3 / 4 ? (y / 40 % 2 ? 1.0 : clear) : 0.15 + 0.85 * round));
+                    straight.setPixelColor(x, y, c);
+                }
+            const QImage input = straight.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+            for (const Case &c : cases) {
+                // Two the catalog has only as a masked effect's op.
+                const bool unsharp = QByteArray(c.type) == "unsharp", directional = QByteArray(c.type) == "directional";
+                Effect effect = effects::make(unsharp || directional ? "median" : c.type);
+                QVERIFY2(!effect.type.isEmpty(), c.type);
+                for (auto it = c.params.begin(); it != c.params.end(); ++it) {
+                    if (it.value().typeId() == QMetaType::QString) {
+                        effect.strings[it.key()] = it.value();
+                    } else {
+                        QVERIFY2(effect.params.contains(it.key()), qPrintable(QString("%1 has no %2").arg(c.type, it.key())));
+                        effect.params[it.key()] = Param{it.value().toDouble(), {}};
+                    }
+                }
+                for (const char *key : {"centerX", "centerY"})
+                    if (effect.params.contains(key))
+                        effect.params[key] = Param{(key[6] == 'X' ? size.width() : size.height()) * 0.45, {}};
+                QImage fast = input, plain = input;
+                if (stylize::handles(effect.type)) {
+                    int map = 0;
+                    QVector<StyleOp> ops = stylize::make(effect, 0, 0, 30, QSizeF(size), &map);
+                    QVERIFY2(!ops.isEmpty(), c.type);
+                    if (map > 0)
+                        ops[0].map = stylize::imageMap(input, QSizeF(size));
+                    if (unsharp || directional) {
+                        const float numbers[2][3] = {{1.2f, 2.5f, 0.01f}, {0.1f, 0.2f, 0.6f}};
+                        ops[0].kind = unsharp ? StyleOp::Unsharp : StyleOp::DirectionalBlur;
+                        std::copy(numbers[directional], numbers[directional] + 3, ops[0].p);
+                    }
+                    stylize::apply(fast, ops);
+                    stylize::apply(plain, ops, true);
+                } else {
+                    Layer layer;
+                    layer.kind = Layer::Image;
+                    layer.image = input;
+                    layer.size = QSizeF(size);
+                    layer.center = QPointF(size.width() / 2.0, size.height() / 2.0);
+                    layerfx::Context context;
+                    context.frame = QSizeF(size);
+                    context.layer = &layer;
+                    QVector<layerfx::Pass> passes;
+                    layerfx::add(passes, effect, context);
+                    QVERIFY2(!passes.isEmpty(), c.type);
+                    layerfx::apply(fast, passes);
+                    layerfx::applyPlain(plain, passes);
+                }
+                QCOMPARE(fast.size(), plain.size());
+                // Glow behind an opaque picture is hidden by it.
+                QVERIFY2(fast != input || plain == input, c.type);
+                int largest = 0, differing = 0;
+                QPoint worst;
+                for (int y = 0; y < size.height(); ++y) {
+                    const uchar *a = fast.constScanLine(y), *b = plain.constScanLine(y);
+                    for (int i = 0; i < size.width() * 4; ++i) {
+                        const int d = std::abs(int(a[i]) - int(b[i]));
+                        if (d > largest) {
+                            largest = d;
+                            worst = {i / 4, y};
+                        }
+                        differing += d > 1;
+                    }
+                }
+                // Color Key, Dust & Scratches and Unsharp cut hard: a color right there may
+                // fall on the other side. And a pixel at a time, rounding puts
+                // a hundred thousandth of a solid row into the clear one beside
+                // it, whose color (divided by that much alpha) then counts in
+                // the effects that weigh by color.
+                static const QSet<QByteArray> byColor{"cameraBlur", "bokehBlur", "vrDenoise"};
+                const bool cut = QByteArray(c.type) == "colorKey" || QByteArray(c.type) == "dustScratches" || unsharp;
+                const bool few = cut || (clear == 0 && byColor.contains(c.type));
+                // Strong relief multiplies what a lookup rounds off (a place
+                // is known to 1/256 of a pixel) by eight.
+                const bool relief = QByteArray(c.type) == "embossModern" && !c.params.isEmpty();
+                const bool off = few      ? differing > size.width() * size.height() * 4 / 300
+                                 : relief ? largest > 4 || differing > size.width() * size.height() * 4 / 10000
+                                          : largest > 1;
+                if (off)
+                    qInfo("%s %s: %d values off by more than one, the most at %d, %d by %d", c.type,
+                          QJsonDocument(QJsonObject::fromVariantMap(c.params)).toJson(QJsonDocument::Compact).constData(), differing, worst.x(), worst.y(), largest);
+                offByMore += off;
+                ++compared;
+            }
+        }
+        QCOMPARE(offByMore, 0);
+        qInfo("%d pictures the same but for rounding", compared);
     }
 
     // The software compositor's frame with one effect on a full-frame still,
@@ -19384,6 +19757,95 @@ private slots:
         QCOMPARE(angle(2, 0), 90.0);
         QCOMPARE(angle(3, 30), 30.0);
         QCOMPARE(angle(3, -30), 150.0);
+    }
+
+    void gradeColorsMatchesOnePixel()
+    {
+        // The run several pixels at a time gives one pixel's own bits, at
+        // any length and with every control moved.
+        std::mt19937 random(7);
+        const auto any = [&](float from, float to) { return std::uniform_real_distribution<float>(from, to)(random); };
+        for (int round = 0; round < 400; ++round) {
+            ColorParams c;
+            c.active = true;
+            const auto some = [&](float &value, float from, float to) { if (random() % 2) value = any(from, to); };
+            some(c.exposure, -4, 4); some(c.contrast, -100, 100); some(c.highlights, -100, 100); some(c.shadows, -100, 100);
+            some(c.whites, -100, 100); some(c.blacks, -100, 100); some(c.temperature, -100, 100); some(c.tint, -100, 100);
+            some(c.saturation, 0, 200); some(c.vibrance, -100, 100); some(c.bw, 0, 1); some(c.invert, 0, 1);
+            some(c.tintAmount, 0, 100); some(c.brightness, -100, 100); some(c.gamma, 0.2f, 4);
+            c.tintBlack = QColor(20, 40, 90);
+            c.tintWhite = QColor(250, 220, 180);
+            const int n = 1 + int(random() % 200);
+            std::vector<float> r(n), g(n), b(n);
+            for (int i = 0; i < n; ++i) {
+                r[i] = i % 17 ? any(0, 1) : 0.0f;
+                g[i] = i % 13 ? any(0, 1) : 1.0f;
+                b[i] = i % 11 ? any(0, 1) : r[i];
+            }
+            std::vector<float> rr = r, gg = g, bb = b;
+            gradeColors(rr.data(), gg.data(), bb.data(), n, c);
+            for (int i = 0; i < n; ++i) {
+                gradeColor(r[i], g[i], b[i], c);
+                QVERIFY2(r[i] == rr[i] && g[i] == gg[i] && b[i] == bb[i],
+                         qPrintable(QStringLiteral("round %1 pixel %2 of %3: %4 %5 %6, a run %7 %8 %9").arg(round).arg(i).arg(n)
+                                        .arg(r[i]).arg(g[i]).arg(b[i]).arg(rr[i]).arg(gg[i]).arg(bb[i])));
+            }
+        }
+    }
+
+    void strokeMatchesItsShader()
+    {
+        // The CPU's own Stroke against modernfx.glsl's, written out plainly.
+        const int w = 97, h = 71;
+        std::vector<float> in(size_t(w) * h * 4), out(in.size());
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                // A soft disc running off the left edge, and a hard bar.
+                const float disc = std::clamp(24.0f - std::hypot(x - 14.0f, y - 30.0f), 0.0f, 3.0f) / 3.0f;
+                const float a = x > 60 && x < 70 && y > 8 && y < 60 ? 1.0f : disc;
+                const float px[4] = {a * 0.2f, a * 0.7f, a * 0.4f, a};
+                std::copy(px, px + 4, &in[(size_t(y) * w + x) * 4]);
+            }
+        const auto alpha = [&](float u, float v) {
+            const float x = u * w - 0.5f, y = v * h - 0.5f, fx = x - std::floor(x), fy = y - std::floor(y);
+            const auto at = [&](int i, int j) { return in[(size_t(std::clamp(j, 0, h - 1)) * w + std::clamp(i, 0, w - 1)) * 4 + 3]; };
+            const int i = int(std::floor(x)), j = int(std::floor(y));
+            return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy;
+        };
+        for (const float position : {0.0f, 1.0f, 2.0f})
+            for (const float width : {0.02f, 0.11f, 0.6f}) {
+                layerfx::Pass pass;
+                pass.kind = 141;
+                const float p[7] = {width, position, 0.8f, 0, 1.0f, 0.5f, 0.1f};
+                std::copy(p, p + 7, pass.p);
+                modernfx::run(pass, in.data(), w, h, nullptr, out.data());
+                const float reach = position < 0.5f ? width : position < 1.5f ? width * 0.5f : 0.0f;
+                const float inward = position < 0.5f ? 0.0f : position < 1.5f ? width * 0.5f : width;
+                float worst = 0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x) {
+                        const float u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+                        const float *here = &in[(size_t(y) * w + x) * 4];
+                        float most = here[3], least = here[3];
+                        for (int i = 0; i < 32; ++i) {
+                            const float a = float(i) * 6.28318530718f / 32.0f;
+                            const float dx = std::cos(a) * h / w, dy = std::sin(a);
+                            for (const float part : {1.0f, 0.5f}) {
+                                if (reach > 0)
+                                    most = std::max(most, alpha(u + dx * reach * part, v + dy * reach * part));
+                                if (inward > 0)
+                                    least = std::min(least, alpha(u + dx * inward * part, v + dy * inward * part));
+                            }
+                        }
+                        const float ring = std::clamp(most - least, 0.0f, 1.0f) * p[2];
+                        const float line[4] = {p[4] * ring, p[5] * ring, p[6] * ring, ring};
+                        for (int k = 0; k < 4; ++k) {
+                            const float want = position < 0.5f ? here[k] + line[k] * (1 - here[3]) : line[k] + here[k] * (1 - ring);
+                            worst = std::max(worst, std::abs(want - out[(size_t(y) * w + x) * 4 + k]));
+                        }
+                    }
+                QVERIFY2(worst < 1e-3f, qPrintable(QStringLiteral("position %1 width %2: off by %3").arg(position).arg(width).arg(worst)));
+            }
     }
 
     void modernEffectsOnBothRenderers()
@@ -25381,6 +25843,39 @@ private slots:
         TimelineState state = TimelineState::makeDefault();
         const int id = state.place(MediaInfo::probe(file), -1, -1, 0, 0, 3, false, true, false).first();
         const QString mode = qEnvironmentVariable("A1EDIT_BENCH");
+        if (mode == "effects") {
+            // Every video effect alone, a 1080p frame on the CPU: the best of
+            // three, and a digest of the picture to compare builds by.
+            // Numbers are moved off their defaults, which often do nothing.
+            // A1EDIT_BENCH_FX=glow,median times only those.
+            const QStringList only = qEnvironmentVariable("A1EDIT_BENCH_FX").split(',', Qt::SkipEmptyParts);
+            for (const EffectDef &def : effects::catalog()) {
+                if (!def.video || def.intrinsic || def.layer || (!only.isEmpty() && !only.contains(def.type)))
+                    continue;
+                TimelineState one = state;
+                one.addEffect(id, def.type);
+                Clip *clip = one.find(id);
+                if (clip->effects.isEmpty() || clip->effects.last().type != def.type)
+                    continue;
+                for (const ParamDef &p : def.params)
+                    if (p.max > p.min && !p.key.startsWith("mask") && p.max - p.min > 2)
+                        clip->effects.last().params[p.key] = Param{p.defaultValue + (std::min(p.max, p.defaultValue + 100) - p.defaultValue) * 0.3, {}};
+                Compositor compositor(RenderOptions{false});
+                double best = 1e9;
+                QImage image;
+                for (int i = 0; i < 3 && (i == 0 || best < 2000); ++i) {
+                    const FrameLayers layers = compositor.layers(one, 20 + i, 1.0);
+                    QElapsedTimer t;
+                    t.start();
+                    image = Compositor::flatten(layers, QSize(1920, 1080));
+                    best = std::min(best, t.nsecsElapsed() / 1e6);
+                }
+                const QByteArray bytes = QByteArray::fromRawData(reinterpret_cast<const char *>(image.constBits()), image.sizeInBytes());
+                qInfo("EFFECT %8.1f ms %-28s %s", best, qPrintable(def.type),
+                      QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex().left(12).constData());
+            }
+            return;
+        }
         if (mode.contains("coverage")) {
             QElapsedTimer t;
             t.start();
@@ -36455,6 +36950,141 @@ private slots:
 
     // The fixed-point RGBA to NV12 conversion keeps BT.709 black and white
     // levels exact, at 1080p speed.
+    void readableTextKeepsEveryLongEnoughStretch()
+    {
+        // Against looking at every byte, text of any length at any place.
+        std::mt19937 random(5);
+        const auto readable = [](uchar c) { return (c >= 0x20 && c < 0x7f) || c == '\t' || c == '\n' || c == '\r'; };
+        for (int round = 0; round < 300; ++round) {
+            QByteArray bytes;
+            while (bytes.size() < 400) {
+                for (int i = int(random() % 24); i > 0; --i)
+                    bytes.append(char(random()));
+                for (int i = int(random() % 40); i > 0; --i)
+                    bytes.append(char('a' + random() % 26));
+            }
+            QByteArray wanted, run;
+            for (qsizetype i = 0; i <= bytes.size(); ++i) {
+                if (i < bytes.size() && readable(uchar(bytes[i]))) {
+                    run.append(bytes[i]);
+                    continue;
+                }
+                if (run.size() >= 8)
+                    wanted += run + '\0';
+                run.clear();
+            }
+            QCOMPARE(colorpipe::readableText(bytes), wanted);
+        }
+        QCOMPARE(colorpipe::readableText("vlog-l s"), QByteArray("vlog-l s\0", 9));
+        QCOMPARE(colorpipe::readableText({}), QByteArray());
+    }
+
+    void captionsInsideTheVideoAreFound()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        // CEA-608 captions put into a stream's messages by hand, a pair of
+        // characters a picture: found in the packets, then read by ffmpeg.
+        const auto odd = [](int c) { return char(std::popcount(unsigned(c)) % 2 ? c : c | 0x80); };
+        const auto stream = [&](bool hevc, bool captions) {
+            const QString raw = m_media.filePath(hevc ? "cc.265" : "cc.264");
+            QStringList args{"-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=3", "-pix_fmt", "yuv420p"};
+            args += hevc ? QStringList{"-c:v", "libx265", "-x265-params", "aud=1:bframes=0:log-level=none"}
+                         : QStringList{"-c:v", "libx264", "-x264-params", "aud=1:bframes=0"};
+            if (!ffmpeg(args + QStringList{raw}))
+                return QString();
+            QFile in(raw);
+            if (!in.open(QIODevice::ReadOnly))
+                return QString();
+            const QByteArray bytes = in.readAll();
+            QList<QByteArray> pairs;
+            const auto say = [&](int first, int second) { pairs.append(QByteArray(1, odd(first)) + odd(second)); };
+            say(0x14, 0x25); say(0x14, 0x25); say(0x14, 0x2d); say(0x14, 0x2d); say(0x14, 0x70); say(0x14, 0x70);
+            say('H', 'E'); say('L', 'L'); say('O', ' ');
+            while (pairs.size() < 50)
+                say(0, 0);
+            say(0x14, 0x2d); say(0x14, 0x2d); say(0x14, 0x2c); say(0x14, 0x2c);
+            // After each picture's access unit delimiter.
+            const QByteArray start = hevc ? QByteArray::fromHex("0000000146") : QByteArray::fromHex("0000000109");
+            QByteArray out;
+            qsizetype from = 0;
+            for (int picture = 0;; ++picture) {
+                const qsizetype at = bytes.indexOf(start, from);
+                const qsizetype next = at < 0 ? -1 : bytes.indexOf(QByteArray::fromHex("000001"), at + start.size());
+                if (next < 0)
+                    break;
+                const qsizetype cut = bytes[next - 1] ? next : next - 1;
+                out += bytes.mid(from, cut - from);
+                if (captions) {
+                    const QByteArray pair = picture < pairs.size() ? pairs[picture] : QByteArray(2, odd(0));
+                    const QByteArray message = QByteArray::fromHex("b50031") + "GA94" + QByteArray::fromHex("0341fffc") + pair + char(0xff);
+                    out += QByteArray::fromHex(hevc ? "000000014e0104" : "000000010604") + char(message.size()) + message + char(0x80);
+                }
+                from = cut;
+            }
+            out += bytes.mid(from);
+            QFile with(raw);
+            if (!with.open(QIODevice::WriteOnly) || with.write(out) != out.size())
+                return QString();
+            with.close();
+            const QString path = m_media.filePath(QString("cc-%1-%2.mp4").arg(hevc ? "hevc" : "h264").arg(captions));
+            return ffmpeg({"-r", "30", "-i", raw, "-c", "copy", path}) ? path : QString();
+        };
+        for (const bool hevc : {false, true}) {
+            const QString plain = stream(hevc, false), captioned = stream(hevc, true);
+            if (plain.isEmpty() || captioned.isEmpty()) {
+                QVERIFY(hevc); // an ffmpeg without x265
+                continue;
+            }
+            bool closed = true;
+            QVERIFY(mediameta::captionsFor(plain, &closed).isEmpty());
+            QVERIFY(!closed);
+            const QString text = mediameta::captionsFor(captioned, &closed);
+            QVERIFY2(text.contains("HELLO") && closed, qPrintable(captioned + ": " + text));
+        }
+    }
+
+    void hdrToYuv420p10MatchesRec2020()
+    {
+        // Against the Rec. 2020 formulas in floating point, chroma sited
+        // left, edges and extremes included.
+        std::mt19937 random(11);
+        for (const QSize size : {QSize(2, 2), QSize(34, 6), QSize(130, 20)}) {
+            const int w = size.width(), h = size.height();
+            std::vector<quint16> rgba(size_t(w) * h * 4), out(size_t(w) * h * 3 / 2);
+            for (quint16 &v : rgba)
+                v = random() % 5 == 0 ? 65535 : random() % 5 == 0 ? 0 : quint16(random());
+            Exporter::hdrToYuv420p10(rgba.data(), size, out.data());
+            const auto at = [&](int x, int y, int c) { return rgba[(size_t(y) * w + std::clamp(x, 0, w - 1)) * 4 + c] / 65535.0; };
+            const auto luma = [](double r, double g, double b) { return 0.2627 * r + 0.678 * g + 0.0593 * b; };
+            double worst = 0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    worst = std::max(worst, std::abs(out[size_t(y) * w + x] - (64 + 876 * luma(at(x, y, 0), at(x, y, 1), at(x, y, 2)))));
+            for (int y = 0; y < h; y += 2)
+                for (int x = 0; x < w; x += 2) {
+                    double c[3];
+                    for (int k = 0; k < 3; ++k)
+                        c[k] = (at(x - 1, y, k) + 2 * at(x, y, k) + at(x + 1, y, k) + at(x - 1, y + 1, k) + 2 * at(x, y + 1, k) + at(x + 1, y + 1, k)) / 8;
+                    const double l = luma(c[0], c[1], c[2]);
+                    const size_t i = size_t(w) * h + size_t(y / 2) * (w / 2) + x / 2;
+                    worst = std::max(worst, std::abs(out[i] - (512 + 896 * (c[2] - l) / 1.8814)));
+                    worst = std::max(worst, std::abs(out[i + size_t(w / 2) * (h / 2)] - (512 + 896 * (c[0] - l) / 1.4746)));
+                }
+            QVERIFY2(worst < 0.75, qPrintable(QString::number(worst)));
+        }
+        Exporter::Settings hdr;
+        hdr.colorSpace = "rec2100pq";
+        hdr.hdrFrames = true;
+        const QSize uhd(3840, 2160);
+        const Exporter::Preset hevc = Exporter::presetById("hevc"), prores = Exporter::presetById("prores");
+        QVERIFY(Exporter::hdrYuvFits(hevc, hdr, uhd, uhd));
+        QVERIFY(!Exporter::hdrYuvFits(hevc, hdr, QSize(1920, 1080), uhd));
+        QVERIFY(!Exporter::hdrYuvFits(prores, hdr, uhd, uhd)); // 4:2:2
+        QVERIFY(!Exporter::videoFilters(hevc, hdr, uhd, uhd, true).contains("zscale"));
+        QVERIFY(Exporter::videoFilters(hevc, hdr, uhd, uhd, true).contains("smpte2084"));
+    }
+
     void rgbaToNv12FixedPointMatchesBt709()
     {
         const QSize sz(1920, 1080);

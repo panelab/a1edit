@@ -2,6 +2,8 @@
 
 #include "glslmath.h"
 #include "parallel.h"
+#include "taprows.h"
+#include "wideloop.h"
 
 #include <QCoreApplication>
 #include <QHash>
@@ -11,6 +13,8 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 // The software twin of modernfx.frag: the same GLSL file compiled as C++
 // inside a struct that provides what the shader's globals do (info, p[24],
@@ -26,10 +30,101 @@ struct Shader {
     bool hasS1 = false;
     vec4 src(vec2 q) const { return s0.sample(q); }
     vec4 src1(vec2 q) const { return hasS1 ? s1.sample(q) : vec4(0.0f); }
+    // The shader's loops, or the same sums over all their lookups at once.
+    bool plain = false;
+    vec4 disk(vec2 uv, float r) const;
+    vec4 sweep(int kind, vec2 u, float amount) const;
+    vec3 rays(vec2 uv) const;
 #define MF_CONST const
+#define MF_DISK disk
+#define MF_SWEEP sweep
+#define MF_RAYS rays
 #include "shaders/modernfx.glsl"
 #undef MF_CONST
+#undef MF_DISK
+#undef MF_SWEEP
+#undef MF_RAYS
 };
+
+vec4 Shader::disk(vec2 uv, float r) const
+{
+    if (plain)
+        return mfDisk(uv, r);
+    struct Spiral { float x[33], y[33]; };
+    static const Spiral spiral = [] {
+        Spiral s;
+        s.x[0] = s.y[0] = 0;
+        for (int i = 0; i < 32; ++i) {
+            const float rr = std::sqrt((float(i) + 0.5f) / 32.0f), a = float(i) * 2.39996323f;
+            s.x[i + 1] = std::cos(a) * rr;
+            s.y[i + 1] = std::sin(a) * rr;
+        }
+        return s;
+    }();
+    const float px = uv.x * s0.w - 0.5f, py = uv.y * s0.h - 0.5f, reach = r * s0.h;
+    float x[33], y[33], sum[4];
+    for (int i = 0; i < 33; ++i) {
+        x[i] = px + spiral.x[i] * reach;
+        y[i] = py + spiral.y[i] * reach;
+    }
+    taprows::sumPlaces(s0.px, s0.w, s0.h, x, y, 33, sum);
+    return vec4(sum[0], sum[1], sum[2], sum[3]) / 33.0f;
+}
+
+vec4 Shader::sweep(int kind, vec2 u, float amount) const
+{
+    if (plain)
+        return mfSweep(kind, u, amount);
+    const float w = float(s0.w), h = float(s0.h), ox = p[0].x * w - 0.5f, oy = p[0].y * h - 0.5f, ux = u.x * h, uy = u.y * h;
+    float x[32], y[32], sum[4];
+    if (kind == 104) {
+        // The angles are the same for every pixel past the feather.
+        struct Turn { float amount = 0, c[32], s[32]; };
+        thread_local Turn turn;
+        if (turn.amount != amount) {
+            for (int i = 0; i < 16; ++i) {
+                const float a = amount * (float(i) / 31.0f - 0.5f);
+                turn.c[i] = turn.c[31 - i] = std::cos(a);
+                turn.s[i] = std::sin(a);
+                turn.s[31 - i] = -turn.s[i];
+            }
+            turn.amount = amount;
+        }
+        const Turn &t = turn;
+        for (int i = 0; i < 32; ++i) {
+            x[i] = ox + t.c[i] * ux - t.s[i] * uy;
+            y[i] = oy + t.s[i] * ux + t.c[i] * uy;
+        }
+    } else {
+        const float from = p[1].z < 0.5f ? -0.5f : 0.0f, step = p[1].z >= 0.5f && p[1].z < 1.5f ? -1.0f / 31 : 1.0f / 31;
+        for (int i = 0; i < 32; ++i) {
+            const float k = 1 + amount * (from + float(i) * step);
+            x[i] = ox + ux * k;
+            y[i] = oy + uy * k;
+        }
+    }
+    taprows::sumPlaces(s0.px, s0.w, s0.h, x, y, 32, sum);
+    return vec4(sum[0], sum[1], sum[2], sum[3]) / 32.0f;
+}
+
+vec3 Shader::rays(vec2 uv) const
+{
+    if (plain)
+        return mfRays(uv);
+    const float w = float(s0.w), h = float(s0.h), px = uv.x * w - 0.5f, py = uv.y * h - 0.5f;
+    const float tx = (p[0].x - uv.x) * w * p[0].z, ty = (p[0].y - uv.y) * h * p[0].z;
+    float x[32], y[32], weight[32], sum[3], total = 0;
+    for (int i = 0; i < 32; ++i) {
+        const float s = float(i) * (1.0f / 31);
+        x[i] = px + tx * s;
+        y[i] = py + ty * s;
+        weight[i] = 1 - s * p[1].y;
+    }
+    for (const float one : weight)
+        total += one;
+    taprows::sumBrightPlaces(s0.px, s0.w, s0.h, x, y, weight, p[1].x, 32, sum);
+    return vec3(sum[0], sum[1], sum[2]) / std::max(total, 0.001f);
+}
 
 }
 }
@@ -687,7 +782,661 @@ void add(QVector<layerfx::Pass> &passes, const Effect &e, const layerfx::Context
     passes.append(pass);
 }
 
-void run(const layerfx::Pass &pass, const float *in, int w, int h, const float *overlay, float *out)
+namespace {
+
+A1_PIXEL_MATH_BEGIN
+// One of Stroke's lookups for a run of pixels: the alpha between four
+// texels, kept where it's the most (or the least) so far. `top` and
+// `bottom` are the two rows, already moved to the lookup's column.
+A1_WIDE_LOOP void strokeMost(const float *__restrict top, const float *__restrict bottom, float fx, float fy, float *__restrict most, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        const float a = top[i] + (top[i + 1] - top[i]) * fx, b = bottom[i] + (bottom[i + 1] - bottom[i]) * fx;
+        const float v = a + (b - a) * fy;
+        most[i] = most[i] < v ? v : most[i];
+    }
+}
+A1_WIDE_LOOP void strokeLeast(const float *__restrict top, const float *__restrict bottom, float fx, float fy, float *__restrict least, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        const float a = top[i] + (top[i + 1] - top[i]) * fx, b = bottom[i] + (bottom[i + 1] - bottom[i]) * fx;
+        const float v = a + (b - a) * fy;
+        least[i] = v < least[i] ? v : least[i];
+    }
+}
+A1_PIXEL_MATH_END
+
+// Stroke as the shader does it (kind 141 in modernfx.glsl), a row at a time
+// instead of a pixel at a time: the lookups sit at the same offsets from
+// every pixel, only alpha is read, and tiles with one alpha all through
+// their reach (nearly all of most pictures) are copied. 64 to 128 lookups
+// of four RGBA texels per pixel took a second a 1080p frame.
+void stroke(const layerfx::Pass &pass, const float *in, int w, int h, float *out)
+{
+    const float width = std::max(pass.p[0], 1.0f / h), position = pass.p[1], opacity = pass.p[2];
+    const float reach = position < 0.5f ? width : position < 1.5f ? width * 0.5f : 0.0f;
+    const float inward = position < 0.5f ? 0.0f : position < 1.5f ? width * 0.5f : width;
+    struct Lookup { int dx, dy; float fx, fy; bool out; };
+    std::vector<Lookup> lookups;
+    // As far as any goes, never more than past the far edge (where every
+    // lookup lands on the edge's own texel).
+    const int far = int(std::ceil(std::min(std::max(reach, inward) * h, float(w + h)))) + 2;
+    for (int i = 0; i < 32; ++i) {
+        const float a = float(i) * 6.28318530718f / 32.0f, c = std::cos(a), s = std::sin(a);
+        for (const bool outward : {true, false}) {
+            const float distance = (outward ? reach : inward) * h;
+            if (distance <= 0)
+                continue;
+            for (const float part : {1.0f, 0.5f}) {
+                const float x = std::clamp(c * distance * part, float(-far + 1), float(far - 1));
+                const float y = std::clamp(s * distance * part, float(-far + 1), float(far - 1));
+                lookups.push_back({int(std::floor(x)), int(std::floor(y)), x - std::floor(x), y - std::floor(y), outward});
+            }
+        }
+    }
+    // Alpha alone, with the edge columns repeated on both sides.
+    const int span = w + 2 * far + 2;
+    std::vector<float> alpha(size_t(span) * h);
+    constexpr int kTile = 32;
+    const int across = (w + kTile - 1) / kTile, down = (h + kTile - 1) / kTile;
+    std::vector<float> low(size_t(across) * down, 2.0f), high(size_t(across) * down, -1.0f);
+    parallelFor(down, qint64(w) * h, [&](int first, int last) {
+        for (int ty = first; ty < last; ++ty)
+            for (int y = ty * kTile; y < std::min(h, (ty + 1) * kTile); ++y) {
+                const float *from = in + size_t(y) * w * 4;
+                float *row = alpha.data() + size_t(y) * span + far;
+                for (int x = 0; x < w; ++x)
+                    row[x] = from[x * 4 + 3];
+                std::fill(row - far, row, row[0]);
+                std::fill(row + w, row + w + far + 2, row[w - 1]);
+                for (int x = 0; x < w; ++x) {
+                    float &l = low[size_t(ty) * across + x / kTile], &m = high[size_t(ty) * across + x / kTile];
+                    l = std::min(l, row[x]);
+                    m = std::max(m, row[x]);
+                }
+            }
+    });
+    const int around = (far + kTile - 1) / kTile;
+    parallelFor(down, qint64(w) * h * 4, [&](int first, int last) {
+        float most[kTile], least[kTile];
+        for (int ty = first; ty < last; ++ty)
+            for (int tx = 0; tx < across; ++tx) {
+                const int x0 = tx * kTile, n = std::min(w, x0 + kTile) - x0;
+                float l = 2.0f, m = -1.0f;
+                for (int j = std::max(0, ty - around); j <= std::min(down - 1, ty + around) && l >= m; ++j)
+                    for (int i = std::max(0, tx - around); i <= std::min(across - 1, tx + around); ++i) {
+                        l = std::min(l, low[size_t(j) * across + i]);
+                        m = std::max(m, high[size_t(j) * across + i]);
+                    }
+                const bool flat = l == m;
+                for (int y = ty * kTile; y < std::min(h, (ty + 1) * kTile); ++y) {
+                    const float *here = in + (size_t(y) * w + x0) * 4;
+                    float *to = out + (size_t(y) * w + x0) * 4;
+                    if (flat) {
+                        std::copy(here, here + size_t(n) * 4, to);
+                        continue;
+                    }
+                    for (int x = 0; x < n; ++x)
+                        most[x] = least[x] = here[x * 4 + 3];
+                    for (const Lookup &at : lookups) {
+                        const float *top = alpha.data() + size_t(std::clamp(y + at.dy, 0, h - 1)) * span + far + x0 + at.dx;
+                        const float *bottom = alpha.data() + size_t(std::clamp(y + at.dy + 1, 0, h - 1)) * span + far + x0 + at.dx;
+                        if (at.out)
+                            strokeMost(top, bottom, at.fx, at.fy, most, n);
+                        else
+                            strokeLeast(top, bottom, at.fx, at.fy, least, n);
+                    }
+                    for (int x = 0; x < n; ++x) {
+                        const float ring = std::clamp(most[x] - least[x], 0.0f, 1.0f) * opacity;
+                        const float *px = here + x * 4;
+                        const float line[4] = {pass.p[4] * ring, pass.p[5] * ring, pass.p[6] * ring, ring};
+                        for (int k = 0; k < 4; ++k)
+                            to[x * 4 + k] = position < 0.5f ? px[k] + line[k] * (1.0f - px[3]) : line[k] + px[k] * (1.0f - ring);
+                    }
+                }
+            }
+    });
+}
+
+}
+
+namespace {
+
+// The kinds that read the picture at the same places beside every pixel, a
+// run of pixels at a time (taprows.h). What each does is the shader's; the
+// two differ by rounding alone.
+struct Rows {
+    using Span = taprows::Span;
+    using vec2 = glslmath::vec2;
+    using vec4 = glslmath::vec4;
+    const glslmath::modernfx_cpu::Shader &shader;
+    const int kind;
+    const taprows::Picture &in;
+    const int w, h;
+
+    static bool handles(const glslmath::modernfx_cpu::Shader &shader, int kind)
+    {
+        const vec4 &a = shader.p[0];
+        switch (kind) {
+        case BokehBlur:
+            return a.x >= 0.0001f;
+        case ChannelBlur: // in RGB; HSV and YUV take each lookup apart
+            return shader.p[1].x < 0.5f && std::max({a.x, a.y, a.z, a.w}) >= 0.0001f;
+        case EchoGlow:
+        case EdgeGlow:
+        case Glint:
+        case WonderGlow:
+        case BevelAlpha:
+        case BevelEmboss:
+        case LongShadow:
+        case Sharpen:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // Lookup i of a disk's spiral, out to 1.
+    static vec2 spiral(int i)
+    {
+        const float a = float(i) * 2.39996323f;
+        return vec2(std::cos(a), std::sin(a));
+    }
+
+    // sum += mfGlowAt() around (dx, dy) units from the pixels, times `weight`.
+    void glowAt(int x, int y, int n, float dx, float dy, float r, float threshold, float weight, Span &sum) const
+    {
+        Span s;
+        in.tap(x, y, n, dx * h, dy * h, s);
+        taprows::addBright(sum, s, threshold, weight / 17, n);
+        for (int i = 0; i < 16; ++i) {
+            const float rr = std::sqrt((float(i) + 0.5f) / 16) * r;
+            const vec2 at = spiral(i);
+            in.tap(x, y, n, (dx + at.x * rr) * h, (dy + at.y * rr) * h, s);
+            taprows::addBright(sum, s, threshold, weight / 17, n);
+        }
+    }
+
+    // sum += mfAlphaAt() (dx, dy) units from the pixels, times `weight`.
+    void alphaAt(int x, int y, int n, float dx, float dy, float r, float weight, float *sum) const
+    {
+        Span s;
+        for (int i = -1; i < 8; ++i) {
+            const float a = float(i) * 6.28318530718f / 8;
+            in.tap(x, y, n, (i < 0 ? dx : dx + std::cos(a) * r) * h, (i < 0 ? dy : dy + std::sin(a) * r) * h, s, taprows::Alpha);
+            for (int k = 0; k < n; ++k)
+                sum[k] += s.c[3][k] * (weight / 9);
+        }
+    }
+
+    void span(int x, int y, int n, Span &out) const
+    {
+        const vec4 *p = shader.p;
+        Span here, s, light;
+        in.tap(x, y, n, 0, 0, here);
+        const auto pixel = [&](const Span &from, int i) { return vec4(from.c[0][i], from.c[1][i], from.c[2][i], from.c[3][i]); };
+        const auto put = [&](int i, vec4 c) {
+            out.c[0][i] = c.x;
+            out.c[1][i] = c.y;
+            out.c[2][i] = c.z;
+            out.c[3][i] = c.w;
+        };
+        switch (kind) {
+        case BokehBlur: {
+            const float r = p[0].x, sides = p[0].y, turned = p[0].z, boost = p[0].w, threshold = std::min(p[1].y, 0.998f);
+            float total[taprows::kSpan] = {};
+            taprows::clear(out, n);
+            if (p[1].x > 0.5f) {
+                for (int j = 0; j < 8; ++j)
+                    for (int i = 0; i < 8; ++i) {
+                        const vec2 g((i + 0.5f) / 8, (j + 0.5f) / 8);
+                        const float weight = shader.mfLuma(shader.mfRgb(shader.src1(g)));
+                        if (weight == 0)
+                            continue;
+                        in.tap(x, y, n, (g.x - 0.5f) * 2 * r * h, (g.y - 0.5f) * 2 * r * h, s);
+                        taprows::addBokeh(out, total, s, weight, boost, threshold, n);
+                    }
+            } else {
+                for (int i = 0; i < 48; ++i) {
+                    const float rr = std::sqrt((float(i) + 0.5f) / 48) * r * shader.mfPolygon(float(i) * 2.39996323f - turned, sides);
+                    const vec2 at = spiral(i);
+                    in.tap(x, y, n, at.x * rr * h, at.y * rr * h, s);
+                    taprows::addBokeh(out, total, s, 1, boost, threshold, n);
+                }
+            }
+            for (int i = 0; i < n; ++i)
+                put(i, total[i] > 0.0001f ? pixel(out, i) / total[i] : pixel(here, i));
+            return;
+        }
+        case ChannelBlur: {
+            const float radius[4] = {p[0].x, p[0].y, p[0].z, p[0].w};
+            const float widest = std::max({radius[0], radius[1], radius[2], radius[3]});
+            float total[4] = {1, 1, 1, 1};
+            out = here;
+            for (int i = 1; i < 33; ++i) {
+                const float rr = std::sqrt((float(i) - 0.5f) / 32) * widest;
+                const vec2 at = spiral(i);
+                float weight[4];
+                for (int ch = 0; ch < 4; ++ch) {
+                    weight[ch] = radius[ch] > 0.0001f ? std::exp(-2 * rr * rr / (radius[ch] * radius[ch])) : 0.0f;
+                    total[ch] += weight[ch];
+                }
+                in.tap(x, y, n, at.x * rr * h, at.y * rr * h, s);
+                taprows::add(out, s, weight, n);
+            }
+            for (int ch = 0; ch < 4; ++ch)
+                for (int i = 0; i < n; ++i)
+                    out.c[ch][i] /= total[ch];
+            return;
+        }
+        case EchoGlow: {
+            taprows::clear(light, n);
+            float weight = 1;
+            for (int k = 0; k < 6 && float(k) <= p[0].w; ++k) {
+                glowAt(x, y, n, -std::cos(p[1].x) * p[1].y * k, -std::sin(p[1].x) * p[1].y * k, p[0].y * (1 + k * 0.3f), p[0].x, weight, light);
+                weight *= p[1].z;
+            }
+            const float tint[3] = {(1 + (p[2].x - 1) * p[2].w) * p[0].z, (1 + (p[2].y - 1) * p[2].w) * p[0].z, (1 + (p[2].z - 1) * p[2].w) * p[0].z};
+            taprows::addLight(here, light, tint, out, n);
+            return;
+        }
+        case EdgeGlow: {
+            Span right, up, down;
+            float *edges = light.c[0];
+            std::fill(edges, edges + n, 0.0f);
+            const bool alpha = p[0].w > 0.5f;
+            const int channels = alpha ? taprows::Alpha : taprows::All;
+            for (int i = 0; i < 16; ++i) {
+                const float rr = std::sqrt((float(i) + 0.5f) / 16) * p[0].y * h;
+                const vec2 at = spiral(i);
+                const float dx = at.x * rr, dy = at.y * rr;
+                in.tap(x, y, n, dx - 1.5f, dy, s, channels);
+                in.tap(x, y, n, dx + 1.5f, dy, right, channels);
+                in.tap(x, y, n, dx, dy - 1.5f, up, channels);
+                in.tap(x, y, n, dx, dy + 1.5f, down, channels);
+                taprows::addEdges(edges, s, right, up, down, alpha, p[0].x, n);
+            }
+            std::copy(edges, edges + n, light.c[1]);
+            std::copy(edges, edges + n, light.c[2]);
+            const float k = p[0].z * 4 / 16, tint[3] = {p[1].x * k, p[1].y * k, p[1].z * k};
+            taprows::addLight(here, light, tint, out, n);
+            return;
+        }
+        case Glint: {
+            const float threshold = p[0].x, rays = std::clamp(p[0].w, 2.0f, 8.0f);
+            taprows::clear(light, n);
+            for (int k = 0; k < 8 && float(k) < rays; ++k) {
+                const float a = p[1].x + float(k) * 3.14159265359f / rays;
+                const float dx = std::cos(a) * p[0].y * h, dy = std::sin(a) * p[0].y * h;
+                for (int i = -8; i <= 8; ++i) {
+                    if (i == 0)
+                        continue;
+                    const float f = float(i) / 8, weight = (1 - std::abs(f)) * (1 - std::abs(f));
+                    if (weight == 0)
+                        continue;
+                    in.tap(x, y, n, dx * f, dy * f, s);
+                    taprows::addBright(light, s, threshold, weight, n);
+                }
+            }
+            const float k = p[0].z / rays, tint[3] = {p[2].x * k, p[2].y * k, p[2].z * k};
+            taprows::addLight(here, light, tint, out, n);
+            return;
+        }
+        case WonderGlow: {
+            taprows::clear(light, n);
+            glowAt(x, y, n, 0, 0, p[0].y, p[0].x, 0.6f, light);
+            glowAt(x, y, n, 0, 0, p[0].y * 0.3f, p[0].x, 0.8f, light);
+            for (int i = 0; i < n; ++i) {
+                const float l = light.c[0][i] * 0.2126f + light.c[1][i] * 0.7152f + light.c[2][i] * 0.0722f;
+                for (int ch = 0; ch < 3; ++ch)
+                    light.c[ch][i] = std::max(l + (light.c[ch][i] - l) * p[0].w, 0.0f);
+            }
+            const float k = p[0].z * 1.5f;
+            const float tint[3] = {(1 + (p[1].x - 1) * p[1].w) * k, (1 + (p[1].y - 1) * p[1].w) * k, (1 + (p[1].z - 1) * p[1].w) * k};
+            taprows::addLight(here, light, tint, out, n);
+            return;
+        }
+        case BevelAlpha:
+        case BevelEmboss: {
+            const float size = std::max(p[0].x, shader.info.w);
+            const float soft = kind == BevelEmboss ? std::max(p[0].w, shader.info.w) : size * 0.5f;
+            float gx[taprows::kSpan] = {}, gy[taprows::kSpan] = {};
+            alphaAt(x, y, n, size, 0, soft, 1, gx);
+            alphaAt(x, y, n, -size, 0, soft, -1, gx);
+            alphaAt(x, y, n, 0, size, soft, 1, gy);
+            alphaAt(x, y, n, 0, -size, soft, -1, gy);
+            for (int i = 0; i < n; ++i)
+                put(i, shader.mfBevel(kind, pixel(here, i), gx[i], gy[i]));
+            return;
+        }
+        case Sharpen: {
+            const float r = std::max(p[0].y, shader.info.w) * h;
+            taprows::clear(light, n);
+            for (int i = 0; i < 8; ++i) {
+                const float a = float(i) * 6.28318530718f / 8;
+                in.tap(x, y, n, std::cos(a) * r, std::sin(a) * r, s);
+                taprows::add(light, s, 1.0f / 8, n);
+            }
+            for (int i = 0; i < n; ++i)
+                put(i, shader.mfSharpened(pixel(here, i), pixel(light, i)));
+            return;
+        }
+        default: { // LongShadow
+            float *shadow = light.c[3];
+            std::fill(shadow, shadow + n, 0.0f);
+            const float dx = std::cos(p[0].x) * p[0].y * h, dy = std::sin(p[0].x) * p[0].y * h;
+            for (int i = 1; i <= 40; ++i) {
+                const float f = float(i) / 40;
+                in.tap(x, y, n, -dx * f, -dy * f, s, taprows::Alpha);
+                taprows::most(shadow, s.c[3], 1 - f * p[0].w, n);
+            }
+            for (int i = 0; i < n; ++i) {
+                const float a = shadow[i] * p[0].z;
+                put(i, shader.mfOver(pixel(here, i), vec4(p[1].x * a, p[1].y * a, p[1].z * a, a)));
+            }
+            return;
+        }
+        }
+    }
+};
+
+A1_PIXEL_MATH_BEGIN
+// Radial and Zoom Blur's `amount` for n pixels, uy and ux0 onward from the
+// center (in rows of the picture): none inside `from`, all past `wide` more.
+A1_WIDE_LOOP bool sweepAmounts(float ux0, float uy, float unit, float from, float wide, float amount, float *__restrict out, int n)
+{
+    int any = 0;
+    for (int i = 0; i < n; ++i) {
+        const float ux = (ux0 + float(i)) * unit;
+        float t = (A1_SQRT(ux * ux + uy * uy * unit * unit) - from) / wide;
+        t = t < 0 ? 0.0f : t;
+        t = t > 1 ? 1.0f : t;
+        out[i] = amount * (t * t * (3 - 2 * t));
+        any |= out[i] > 1e-5f || out[i] < -1e-5f;
+    }
+    return any != 0;
+}
+A1_WIDE_LOOP void placesAlong(float x0, float y0, const float *__restrict dx, const float *__restrict dy, float by, float *__restrict x, float *__restrict y, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        x[i] = x0 + float(i) + dx[i] * by;
+        y[i] = y0 + dy[i] * by;
+    }
+}
+// Every pixel's place on its arc, and that place turned on by one step.
+A1_WIDE_LOOP void turnOn(float ox, float oy, float *__restrict dx, float *__restrict dy, const float *__restrict c, const float *__restrict s,
+                         float *__restrict x, float *__restrict y, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        const float px = dx[i], py = dy[i];
+        x[i] = ox + px;
+        y[i] = oy + py;
+        dx[i] = c[i] * px - s[i] * py;
+        dy[i] = s[i] * px + c[i] * py;
+    }
+}
+A1_PIXEL_MATH_END
+
+// The kinds whose lookups turn, stretch or grow from pixel to pixel, a run
+// of pixels at a time (taprows::Texels), from a picture of 8 bits.
+struct Scattered {
+    using Span = taprows::Span;
+    using vec2 = glslmath::vec2;
+    using vec3 = glslmath::vec3;
+    using vec4 = glslmath::vec4;
+    const glslmath::modernfx_cpu::Shader &shader;
+    const int kind;
+    const taprows::Texels &in;
+    const int w, h;
+
+    static bool handles(int kind)
+    {
+        return kind == CompoundBlur || kind == FocusBlur || kind == RadialBlur || kind == ZoomBlur || kind == VolumetricRays || kind == Emboss;
+    }
+
+    // mfDisk() with a radius for each pixel, in units; none: the pixel.
+    void disks(int x0, int y0, int n, const float *radius, const Span &here, Span &out) const
+    {
+        float reach[taprows::kSpan], x[taprows::kSpan], y[taprows::kSpan];
+        bool any = false;
+        for (int i = 0; i < n; ++i) {
+            reach[i] = radius[i] > 0.0001f ? radius[i] * h : 0.0f;
+            any = any || reach[i] > 0;
+        }
+        out = here;
+        if (!any)
+            return;
+        Span s;
+        for (int i = 0; i < 32; ++i) {
+            const float rr = std::sqrt((float(i) + 0.5f) / 32.0f);
+            const vec2 at = Rows::spiral(i);
+            const float sx = at.x * rr, sy = at.y * rr;
+            for (int k = 0; k < n; ++k) {
+                x[k] = float(x0 + k) + reach[k] * sx;
+                y[k] = float(y0) + reach[k] * sy;
+            }
+            in.at(x, y, n, s);
+            taprows::add(out, s, 1, n);
+        }
+        taprows::scale(out, 1 / 33.0f, n);
+        for (int i = 0; i < n; ++i)
+            if (reach[i] == 0)
+                for (int ch = 0; ch < 4; ++ch)
+                    out.c[ch][i] = here.c[ch][i];
+    }
+
+    void span(int x0, int y0, int n, Span &out) const
+    {
+        const vec4 *p = shader.p;
+        float x[taprows::kSpan], y[taprows::kSpan], dx[taprows::kSpan], dy[taprows::kSpan], amount[taprows::kSpan];
+        Span here, s;
+        for (int i = 0; i < n; ++i) {
+            x[i] = float(x0 + i);
+            y[i] = float(y0);
+        }
+        in.at(x, y, n, here);
+        const auto uv = [&](int i) { return vec2((float(x0 + i) + 0.5f) / w, (float(y0) + 0.5f) / h); };
+        const auto pixel = [&](int i) { return vec4(here.c[0][i], here.c[1][i], here.c[2][i], here.c[3][i]); };
+        if (kind == CompoundBlur) {
+            for (int i = 0; i < n; ++i) {
+                const float l = shader.mfLuma(shader.mfRgb(p[0].z > 0.5f ? pixel(i) : shader.src1(uv(i))));
+                amount[i] = p[0].x * (p[0].y > 0.5f ? 1 - l : l);
+            }
+            return disks(x0, y0, n, amount, here, out);
+        }
+        if (kind == FocusBlur) {
+            const float hw = std::max(p[0].z, 0.0001f), hh = std::max(p[0].w, 0.0001f), mode = p[1].z;
+            const float c = std::cos(-p[1].w), t = std::sin(-p[1].w), wide = std::max(p[1].y, 0.0001f);
+            for (int i = 0; i < n; ++i) {
+                const vec2 v = shader.mfUnits(uv(i), vec2(p[0].x, p[0].y)), u(c * v.x - t * v.y, t * v.x + c * v.y);
+                const float d = mode < 0.5f   ? std::max(std::abs(u.x) - hw, std::abs(u.y) - hh)
+                                : mode < 1.5f ? (std::sqrt(u.x * u.x / (hw * hw) + u.y * u.y / (hh * hh)) - 1) * std::min(hw, hh)
+                                              : std::abs(u.y) - hh;
+                amount[i] = p[1].x * glslmath::smoothstep(0, wide, d);
+            }
+            return disks(x0, y0, n, amount, here, out);
+        }
+        if (kind == Emboss) {
+            // The brightness on four sides, then the picture moved by its slope.
+            const float r = std::max(p[0].z, shader.info.w) * h, cx = std::cos(p[0].y) * r, cy = std::sin(p[0].y) * r;
+            const float offX[4] = {cx, -cx, -cy, cy}, offY[4] = {cy, -cy, cx, -cx};
+            float side[4][taprows::kSpan];
+            for (int k = 0; k < 4; ++k) {
+                for (int i = 0; i < n; ++i) {
+                    x[i] = float(x0 + i) + offX[k];
+                    y[i] = float(y0) + offY[k];
+                }
+                in.at(x, y, n, s);
+                taprows::straighten(s, n);
+                for (int i = 0; i < n; ++i)
+                    side[k][i] = 0.2126f * s.c[0][i] + 0.7152f * s.c[1][i] + 0.0722f * s.c[2][i];
+            }
+            const float bend = p[0].w * 0.05f * h;
+            for (int i = 0; i < n; ++i) {
+                x[i] = float(x0 + i) + (side[0][i] - side[1][i]) * bend;
+                y[i] = float(y0) + (side[2][i] - side[3][i]) * bend;
+            }
+            in.at(x, y, n, s);
+            const vec3 tint = shader.mfRgb(p[2]) * 2.0f;
+            for (int i = 0; i < n; ++i) {
+                const vec3 grey(std::clamp(0.5f + (side[0][i] - side[1][i]) * p[0].x, 0.0f, 1.0f));
+                const vec4 base(s.c[0][i], s.c[1][i], s.c[2][i], s.c[3][i]);
+                const vec4 c = shader.mfPremul(shader.mfBlend(p[1].x, shader.mfStraight(base), glslmath::mix(grey, grey * tint, p[1].y)),
+                                               std::max(base.w, here.c[3][i]));
+                out.c[0][i] = c.x;
+                out.c[1][i] = c.y;
+                out.c[2][i] = c.z;
+                out.c[3][i] = c.w;
+            }
+            return;
+        }
+        const float px = float(x0), py = float(y0);
+        if (kind == VolumetricRays) {
+            for (int i = 0; i < n; ++i) {
+                dx[i] = (p[0].x * w - 0.5f - (px + float(i))) * p[0].z;
+                dy[i] = (p[0].y * h - 0.5f - py) * p[0].z;
+            }
+            Span light;
+            taprows::clear(light, n);
+            float total = 0;
+            for (int i = 0; i < 32; ++i) {
+                const float t = float(i) / 31, weight = 1 - t * p[1].y;
+                total += weight;
+                placesAlong(px, py, dx, dy, t, x, y, n);
+                in.at(x, y, n, s);
+                taprows::addBright(light, s, p[1].x, weight, n);
+            }
+            const float k = p[0].w * 2 / std::max(total, 0.001f), tint[3] = {p[2].x * k, p[2].y * k, p[2].z * k};
+            taprows::addLight(here, light, tint, out, n);
+            return;
+        }
+        // Radial Blur (spin) and Zoom Blur.
+        const float ox = p[0].x * w - 0.5f, oy = p[0].y * h - 0.5f, uy = py - oy;
+        out = here;
+        if (!sweepAmounts(px - ox, uy, 1.0f / h, p[0].w, std::max(p[1].x, 0.0001f), p[0].z, amount, n))
+            return;
+        if (kind == RadialBlur && p[1].y >= 2) {
+            // Every other slice turns the other way. Along a row the angle
+            // only grows or only falls: two places in one slice have
+            // nothing else between them.
+            const auto turned = [&](int i) {
+                return std::floor(glslmath::fract(std::atan2(uy, px + float(i) - ox) / 6.28318530718f + 1) * p[1].y);
+            };
+            constexpr int run = 32;
+            for (int from = 0; from < n; from += run) {
+                const int to = std::min(from + run, n);
+                const float first = turned(from), last = turned(to - 1);
+                for (int i = from; i < to; ++i) {
+                    const float slice = first == last ? first : turned(i);
+                    amount[i] = glslmath::mod(slice, 2.0f) >= 0.5f ? -amount[i] : amount[i];
+                }
+            }
+        }
+        taprows::clear(out, n);
+        if (kind == ZoomBlur) {
+            for (int i = 0; i < n; ++i) {
+                dx[i] = (px + float(i) - ox) * amount[i];
+                dy[i] = uy * amount[i];
+            }
+            const float dir = p[1].z;
+            for (int i = 0; i < 32; ++i) {
+                const float t = float(i) / 31, k = dir < 0.5f ? t - 0.5f : dir < 1.5f ? -t : t;
+                placesAlong(px, py, dx, dy, k, x, y, n);
+                in.at(x, y, n, s);
+                taprows::add(out, s, 1, n);
+            }
+        } else {
+            // From one end of the arc to the other in 31 equal turns.
+            float c[taprows::kSpan], t[taprows::kSpan], startC[taprows::kSpan], startS[taprows::kSpan];
+            for (int i = 0; i < n; ++i)
+                t[i] = amount[i] * -0.5f;
+            taprows::turns(t, startC, startS, n);
+            for (int i = 0; i < n; ++i) {
+                const float ux = px + float(i) - ox;
+                dx[i] = startC[i] * ux - startS[i] * uy;
+                dy[i] = startS[i] * ux + startC[i] * uy;
+                x[i] = amount[i] / 31;
+            }
+            taprows::turns(x, c, t, n);
+            for (int i = 0; i < 32; ++i) {
+                turnOn(ox, oy, dx, dy, c, t, x, y, n);
+                in.at(x, y, n, s);
+                taprows::add(out, s, 1, n);
+            }
+        }
+        taprows::scale(out, 1.0f / 32, n);
+        for (int i = 0; i < n; ++i)
+            if (std::abs(amount[i]) < 0.00001f)
+                for (int ch = 0; ch < 4; ++ch)
+                    out.c[ch][i] = here.c[ch][i];
+    }
+};
+
+// Light Leaks a row at a time: the noise for a run of pixels at once.
+void lightLeaks(const glslmath::modernfx_cpu::Shader &shader, int w, int h, int y, float *out)
+{
+    using namespace glslmath;
+    const vec4 *p = shader.p;
+    const float time = p[0].z, seed = p[0].w * 5.3f, scale = std::max(p[0].y, 0.05f);
+    const vec2 from[2] = {vec2(seed + time * 0.15f, seed * 0.7f - time * 0.05f), vec2(time * -0.11f, -seed)};
+    const float by[2] = {scale * 1.3f, scale * 2.1f};
+    for (int x0 = 0; x0 < w; x0 += taprows::kSpan) {
+        const int n = std::min(taprows::kSpan, w - x0);
+        const float v = (y + 0.5f) / h;
+        float f[2][taprows::kSpan], x[taprows::kSpan], z[taprows::kSpan], one[taprows::kSpan];
+        for (int k = 0; k < 2; ++k) {
+            for (int i = 0; i < n; ++i) {
+                const vec2 u = shader.mfUnits(vec2((x0 + i + 0.5f) / w, v), vec2(0.5f)) * by[k] + from[k];
+                x[i] = u.x;
+                z[i] = u.y;
+                f[k][i] = 0;
+            }
+            float amp = 0.5f;
+            for (int o = 0; o < 4; ++o) {
+                taprows::noise(x, z, n, one);
+                for (int i = 0; i < n; ++i) {
+                    f[k][i] += amp * one[i];
+                    x[i] = x[i] * 2.03f + 17.1f;
+                    z[i] = z[i] * 2.03f + 9.7f;
+                }
+                amp *= 0.5f;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            const size_t at = (size_t(y) * w + x0 + i) * 4;
+            const float *px = shader.s0.px + at;
+            const float leak = smoothstep(0.35f, 0.85f, f[0][i]) * (0.4f + f[1][i]);
+            const vec3 tint = mix(shader.mfRgb(p[1]), shader.mfRgb(p[2]), f[1][i]);
+            float flare = 0;
+            if (p[3].x != 0) {
+                const vec2 fu = shader.mfUnits(vec2((x0 + i + 0.5f) / w, v), vec2(p[3].y, p[3].z));
+                flare = std::exp(-dot(fu, fu) * 3) * p[3].x;
+            }
+            const vec4 c = shader.mfAddLight(vec4(px[0], px[1], px[2], px[3]), tint * (leak * p[0].x * 1.5f + flare));
+            std::memcpy(out + at, &c, sizeof c);
+        }
+    }
+}
+
+// Rows first .. last - 1 of a shader kind, a pixel at a time.
+A1_WIDE_CALLS void shaderRows(const glslmath::modernfx_cpu::Shader &shader, int kind, int w, int h, int first, int last, float *out)
+{
+    for (int y = first; y < last; ++y)
+        for (int x = 0; x < w; ++x) {
+            const glslmath::vec4 c = shader.modernFx(kind, glslmath::vec2((x + 0.5f) / w, (y + 0.5f) / h));
+            float *o = out + (size_t(y) * w + x) * 4;
+            o[0] = c.x;
+            o[1] = c.y;
+            o[2] = c.z;
+            o[3] = c.w;
+        }
+}
+
+}
+
+namespace {
+
+glslmath::modernfx_cpu::Shader shaderFor(const layerfx::Pass &pass, const float *in, int w, int h, const float *overlay)
 {
     using namespace glslmath;
     modernfx_cpu::Shader shader;
@@ -697,18 +1446,73 @@ void run(const layerfx::Pass &pass, const float *in, int w, int h, const float *
     shader.s0 = Sampler{in, w, h};
     shader.s1 = Sampler{overlay, w, h};
     shader.hasS1 = overlay != nullptr;
-    const int kind = pass.kind;
+    return shader;
+}
+
+// Every run of pixels of the picture by `spans`, given to put(span, x, y, n).
+template <typename Spans, typename Put>
+void bySpans(const Spans &spans, int w, int h, Put &&put)
+{
     parallelFor(h, qint64(w) * h * 16, [&](int first, int last) {
-        for (int y = first; y < last; ++y)
-            for (int x = 0; x < w; ++x) {
-                const vec4 c = shader.modernFx(kind, vec2((x + 0.5f) / w, (y + 0.5f) / h));
-                float *o = out + (size_t(y) * w + x) * 4;
-                o[0] = c.x;
-                o[1] = c.y;
-                o[2] = c.z;
-                o[3] = c.w;
+        taprows::Span span;
+        // Down each run of columns in turn: the rows a run looks up are
+        // then still at hand for the next row down.
+        for (int x = 0; x < w; x += taprows::kSpan) {
+            const int n = std::min(taprows::kSpan, w - x);
+            for (int y = first; y < last; ++y) {
+                spans.span(x, y, n, span);
+                put(span, x, y, n);
             }
+        }
     });
+}
+
+// Does the kinds Rows and Scattered do; false for the rest.
+template <typename Put>
+bool spanned(const glslmath::modernfx_cpu::Shader &shader, int kind, const float *in, const Bytes &bytes, int w, int h, Put &&put)
+{
+    if (Rows::handles(shader, kind)) {
+        const taprows::Picture picture = bytes.bits ? taprows::Picture::fromBytes(bytes.bits, bytes.stride, w, h, bytes.r, bytes.g, bytes.b, bytes.a)
+                                                    : taprows::Picture::fromFloats(in, w, h);
+        bySpans(Rows{shader, kind, picture, w, h}, w, h, put);
+        return true;
+    }
+    if (bytes.bits && Scattered::handles(kind)) {
+        const taprows::Texels texels = taprows::Texels::fromBytes(bytes.bits, bytes.stride, w, h, bytes.r, bytes.g, bytes.b, bytes.a);
+        bySpans(Scattered{shader, kind, texels, w, h}, w, h, put);
+        return true;
+    }
+    return false;
+}
+
+}
+
+bool runBytes(const layerfx::Pass &pass, const Bytes &bytes, int w, int h, const float *overlay, uchar *out, qsizetype outStride)
+{
+    return bytes.bits && spanned(shaderFor(pass, nullptr, w, h, overlay), pass.kind, nullptr, bytes, w, h, [&](const taprows::Span &span, int x, int y, int n) {
+        taprows::toBytes(span, out + y * outStride + x * 4, bytes.r, bytes.g, bytes.b, bytes.a, n);
+    });
+}
+
+void run(const layerfx::Pass &pass, const float *in, int w, int h, const float *overlay, float *out, bool plain, const Bytes &bytes)
+{
+    if (pass.kind == Stroke && !plain)
+        return stroke(pass, in, w, h, out);
+    glslmath::modernfx_cpu::Shader shader = shaderFor(pass, in, w, h, overlay);
+    shader.plain = plain;
+    const int kind = pass.kind;
+    if (!plain && spanned(shader, kind, in, bytes, w, h, [&](const taprows::Span &span, int x, int y, int n) {
+            taprows::interleave(span, out + (size_t(y) * w + x) * 4, n);
+        }))
+        return;
+    if (!plain && kind == LightLeaks) {
+        parallelFor(h, qint64(w) * h * 16, [&](int first, int last) {
+            for (int y = first; y < last; ++y)
+                lightLeaks(shader, w, h, y, out);
+        });
+        return;
+    }
+    parallelFor(h, qint64(w) * h * 16, [&](int first, int last) { shaderRows(shader, kind, w, h, first, last, out); });
 }
 
 }

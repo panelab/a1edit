@@ -1207,7 +1207,7 @@ std::function<bool(QPointF, QPointF *)> clipMapping(Timeline *timeline, int id, 
     // or an analysis would run here for nothing).
     SequenceSet set = timeline->scene();
     TimelineState &st = set.sequences[set.root];
-    st.clips.removeIf([id](const Clip &c) { return c.id != id; });
+    st.keepOnly(id);
     st.style.effects.clear();
     if (Clip *copy = st.find(id)) {
         copy->effects.removeIf([](const Effect &e) {

@@ -54,6 +54,7 @@ constexpr int PreserveRgb = 99;
 // The log encoding a file says it was shot in (its metadata, or the camera
 // XML some put inside), 0 for none. Read once per file and remembered.
 int logTransferFor(const QString &path);
+QByteArray readableText(const QByteArray &bytes); // for it, and tests
 // What logTransferFor last answered for `path`, without touching the file
 // (no stat): -1 when it hasn't been asked yet. For the GUI thread.
 int cachedLogTransferFor(const QString &path);

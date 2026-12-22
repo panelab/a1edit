@@ -9,6 +9,8 @@
 #include "fx_puppet.h"
 #include "maskshape.h"
 #include "parallel.h"
+#include "taprows.h"
+#include "wideloop.h"
 #include "timelinestate.h"
 
 #include <QColor>
@@ -22,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -453,9 +456,20 @@ float noise3(V3 x)
     const V3 i = floor(x);
     V3 f = fract(x);
     f = f * f * (splat(3) - f * 2.0f);
-    auto h = [&](float a, float b, float c) { return hash13(i + V3{a, b, c}); };
-    const float a = mix(h(0, 0, 0), h(1, 0, 0), f.x), b = mix(h(0, 1, 0), h(1, 1, 0), f.x);
-    const float c = mix(h(0, 0, 1), h(1, 0, 1), f.x), d = mix(h(0, 1, 1), h(1, 1, 1), f.x);
+    // hash13() of the cell's eight corners. They share two values an axis,
+    // so what it does to each axis alone is done twice, not eight times.
+    const float px[2] = {fract(i.x * 0.1031f), fract((i.x + 1) * 0.1031f)};
+    const float py[2] = {fract(i.y * 0.1031f), fract((i.y + 1) * 0.1031f)};
+    const float pz[2] = {fract(i.z * 0.1031f), fract((i.z + 1) * 0.1031f)};
+    float h[8];
+    for (int k = 0; k < 8; ++k) {
+        const float cx = px[k & 1], cy = py[k >> 1 & 1], cz = pz[k >> 2];
+        const float d = cx * (cz + 31.32f) + cy * (cy + 31.32f) + cz * (cx + 31.32f);
+        const float v = ((cx + d) + (cy + d)) * (cz + d);
+        h[k] = v - std::floor(v);
+    }
+    const float a = mix(h[0], h[1], f.x), b = mix(h[2], h[3], f.x);
+    const float c = mix(h[4], h[5], f.x), d = mix(h[6], h[7], f.x);
     return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 float fbm(V3 x, float octaves)
@@ -471,6 +485,46 @@ float fbm(V3 x, float octaves)
         amp *= 0.5f;
     }
     return norm > 0 ? sum / norm : 0.5f;
+}
+
+// fbm() at n points (up to a taprows::kSpan), several at a time: each step
+// is fbm()'s and noise3()'s own, so the values are the same bits.
+A1_WIDE_LOOP void fbmRow(const float *__restrict x, const float *__restrict y, const float *__restrict z, float octaves, float *__restrict out, int n)
+{
+    float px[taprows::kSpan], py[taprows::kSpan], pz[taprows::kSpan];
+    std::copy(x, x + n, px);
+    std::copy(y, y + n, py);
+    std::copy(z, z + n, pz);
+    std::fill(out, out + n, 0.0f);
+    const auto part = [](float v) { return v - std::floor(v); };
+    const auto smooth = [](float f) { return f * f * (3 - f * 2.0f); };
+    const auto corner = [&](float cx, float cy, float cz) {
+        const float d = cx * (cz + 31.32f) + cy * (cy + 31.32f) + cz * (cx + 31.32f);
+        return part(((cx + d) + (cy + d)) * (cz + d));
+    };
+    float norm = 0, amp = 0.5f;
+    for (int o = 0; o < 10; ++o) {
+        const float w = clampf(octaves - float(o), 0, 1);
+        if (w <= 0)
+            break;
+        const float by = amp * w;
+        for (int i = 0; i < n; ++i) {
+            const float ix = std::floor(px[i]), iy = std::floor(py[i]), iz = std::floor(pz[i]);
+            const float fx = smooth(px[i] - ix), fy = smooth(py[i] - iy), fz = smooth(pz[i] - iz);
+            const float x0 = part(ix * 0.1031f), x1 = part((ix + 1) * 0.1031f), y0 = part(iy * 0.1031f), y1 = part((iy + 1) * 0.1031f);
+            const float z0 = part(iz * 0.1031f), z1 = part((iz + 1) * 0.1031f);
+            const float a = mix(corner(x0, y0, z0), corner(x1, y0, z0), fx), b = mix(corner(x0, y1, z0), corner(x1, y1, z0), fx);
+            const float c = mix(corner(x0, y0, z1), corner(x1, y0, z1), fx), d = mix(corner(x0, y1, z1), corner(x1, y1, z1), fx);
+            out[i] += by * mix(mix(a, b, fy), mix(c, d, fy), fz);
+            px[i] = px[i] * 2.0f + 17.13f;
+            py[i] = py[i] * 2.0f + 31.71f;
+            pz[i] = pz[i] * 2.0f + 7.37f;
+        }
+        norm += by;
+        amp *= 0.5f;
+    }
+    for (int i = 0; i < n; ++i)
+        out[i] = norm > 0 ? out[i] / norm : 0.5f;
 }
 
 float hardF(float b, float s) { return s <= 0.5f ? 2 * b * s : 1 - 2 * (1 - b) * (1 - s); }
@@ -726,6 +780,137 @@ struct Runner {
         return v4(b, std::max({b.x, b.y, b.z}));
     }
 
+    // Turbulent Displace: the points of the noise a pixel needs (up to four),
+    // and the pixel from the noise there.
+    int turbulence(V2 uv, V3 at[4], float &octaves) const
+    {
+        const int type = int(pf(0, 0) + 0.5f);
+        octaves = pf(0, 3);
+        if (type == 3 || type == 4 || type == 5)
+            octaves = std::max(1.0f, octaves - 1);
+        const V2 base = (V2{uv.x * aspect, uv.y} - pv(1)) / std::max(pf(0, 2), 1e-4f);
+        const float z = pf(1, 2), cycle = pf(2, 2);
+        const V3 seed{pf(1, 3) * 13.7f, pf(1, 3) * 7.3f, 0};
+        const bool cycling = pf(2, 1) > 0.5f;
+        const float zz = cycling ? fract(z / std::max(cycle, 1e-4f)) * cycle : z;
+        const float zz2 = zz - cycle;
+        const float e = 0.02f;
+        const auto point = [&](V2 b, float w) { return V3{b.x, b.y, w} + seed; };
+        at[0] = point(base, zz);
+        if (type == 0 || type == 3 || type == 8 || type == 6 || type == 7) {
+            const V2 shift{5.2f, 1.3f};
+            at[1] = point(base + shift, zz);
+            if (!cycling)
+                return 2;
+            at[2] = point(base, zz2);
+            at[3] = point(base + shift, zz2);
+            return 4;
+        }
+        at[1] = point(base + V2{e, 0}, zz);
+        at[2] = point(base + V2{0, e}, zz);
+        return 3;
+    }
+    V4 turbulent(V2 uv, const float n[4]) const
+    {
+        const int type = int(pf(0, 0) + 0.5f);
+        V2 disp;
+        if (type == 0 || type == 3 || type == 8 || type == 6 || type == 7) {
+            float nx = n[0] * 2 - 1, ny = n[1] * 2 - 1;
+            if (pf(2, 1) > 0.5f) {
+                const float t = fract(pf(1, 2) / std::max(pf(2, 2), 1e-4f));
+                nx = mix(nx, n[2] * 2 - 1, t);
+                ny = mix(ny, n[3] * 2 - 1, t);
+            }
+            disp = type == 6 ? V2{0, ny} : type == 7 ? V2{nx, 0} : type == 8 ? V2{nx, nx} : V2{nx, ny};
+        } else {
+            const V2 g = V2{n[1] - n[0], n[2] - n[0]} / 0.02f * 0.25f;
+            disp = (type == 2 || type == 5) ? V2{-g.y, g.x} : g;
+        }
+        disp = disp * (pf(0, 1) * pinning(int(pf(2, 0) + 0.5f), uv));
+        const V2 q = V2{uv.x * aspect, uv.y} + disp;
+        const V2 c{q.x / aspect, q.y};
+        if (pf(2, 3) > 0.5f)
+            return (src(c + V2{-0.25f, -0.25f} * texel) + src(c + V2{0.25f, -0.25f} * texel)
+                    + src(c + V2{-0.25f, 0.25f} * texel) + src(c + V2{0.25f, 0.25f} * texel)) * 0.25f;
+        return src(c);
+    }
+    // VR Fractal Noise the same way: the one point, and the pixel.
+    V3 fractalPoint(V2 local) const
+    {
+        const V3 d = dirOf(local) * (4 / std::max(pf(1, 0), 0.01f));
+        return d + V3{pf(2, 2) * 11.3f, pf(1, 2), pf(2, 2) * 5.1f};
+    }
+    V4 fractal(V4 here, float n) const
+    {
+        const int type = int(pf(0, 1) + 0.5f);
+        if (type == 1) n = std::abs(n * 2 - 1);
+        else if (type == 2) n = std::pow(std::abs(n * 2 - 1), 0.5f);
+        else if (type == 3) n = 1 - std::abs(n * 2 - 1);
+        n = (n - 0.5f) * pf(0, 2) + 0.5f + pf(0, 3);
+        if (pf(1, 3) > 0.5f)
+            n = 1 - n;
+        n = clampf(n, 0, 1);
+        const int mode = int(pf(2, 1) + 0.5f);
+        const V3 c = mode == 0 ? splat(n) : blendFx(mode, straight(here), splat(n));
+        const float a = mode == 0 ? 1.0f : here.w;
+        return mix(here, v4(c * a, a), pf(2, 0));
+    }
+
+    // Lighting Effects' bump: the surface's direction at uv.
+    V3 bumpAt(V2 uv) const
+    {
+        const int channel = int(pf(17, 1) + 0.5f);
+        auto height = [&](V2 q) {
+            const V4 s = overlay->sample(q);
+            const V3 st = straight(s);
+            float h = channel == 0 ? st.x : channel == 1 ? st.y : channel == 2 ? st.z : channel == 3 ? s.w : luma(st);
+            if (channel != 3)
+                h *= s.w;
+            return pf(17, 3) > 0.5f ? h : 1 - h;
+        };
+        const float dx = height(uv + V2{texel.x, 0}) - height(uv - V2{texel.x, 0});
+        const float dy = height(uv + V2{0, texel.y}) - height(uv - V2{0, texel.y});
+        const float k = pf(17, 2) * 4;
+        const V3 n{-dx * k, -dy * k, 1};
+        return n / length(n);
+    }
+    // VR Gradients: the pixel under the gradient's color there.
+    V4 gradient(V2 uv, V4 here, V3 g) const
+    {
+        if (pf(1, 0) > 0) {
+            const V2 cell = floor(uv / (texel * std::max(pf(1, 1), 1.0f)));
+            g = g + (hash13({cell.x, cell.y, 11}) - 0.5f) * pf(1, 0);
+        }
+        g = clamp(g, 0, 1);
+        const int mode = int(pf(0, 3) + 0.5f);
+        const V3 c = mode == 0 ? g : blendFx(mode, straight(here), g);
+        const float a = mode == 0 ? 1.0f : here.w;
+        return mix(here, v4(c * a, a), pf(0, 2));
+    }
+
+    // Glow's second pass: the blurred light over the picture.
+    V4 glowOver(V4 sum, V4 base) const
+    {
+        const float k = clampf(sum.w, 0, 1);
+        V3 glow = sum.rgb();
+        if (pf(1, 2) > 0.5f)
+            glow = mix(pc(4), pc(3), smoothstep(0, 1, k)) * k;
+        glow = glow * pf(1, 1);
+        const V3 g = clamp(glow, 0, 1);
+        const float ga = std::max({g.x, g.y, g.z});
+        const int composite = int(pf(1, 3) + 0.5f), mode = int(pf(2, 0) + 0.5f);
+        if (composite == 0) {
+            const V3 b = base.rgb();
+            const V3 c = mode == 0 ? b + glow : mode == 1 ? b + g - b * g : vmax(b, g);
+            const float a = base.w + ga * (1 - base.w);
+            return v4(vmin(c, splat(a)), a);
+        } else if (composite == 1) {
+            return base + v4(g, ga) * (1 - base.w);
+        } else {
+            return v4(g, ga);
+        }
+    }
+
     // Corner Pin and Basic 3D.
     Q_ALWAYS_INLINE V4 perspective(V2 uv) const { return perspective(in, uv); }
     template <typename Sampler>
@@ -819,45 +1004,12 @@ struct Runner {
             }
             outc = outc / float(std::min(samples, 4));
         } else if (kind == Turbulent) {
-            const int type = int(pf(0, 0) + 0.5f);
-            const float size = std::max(pf(0, 2), 1e-4f);
-            float octaves = pf(0, 3);
-            if (type == 3 || type == 4 || type == 5)
-                octaves = std::max(1.0f, octaves - 1);
-            const V2 base = (P - pv(1)) / size;
-            const float z = pf(1, 2), cycle = pf(2, 2);
-            const V3 seed{pf(1, 3) * 13.7f, pf(1, 3) * 7.3f, 0};
-            const bool cycling = pf(2, 1) > 0.5f;
-            const float t = cycling ? fract(z / std::max(cycle, 1e-4f)) : 0.0f;
-            const float zz = cycling ? t * cycle : z;
-            const float zz2 = zz - cycle;
-            const float e = 0.02f;
-            auto at = [&](V2 b, float w) { return V3{b.x, b.y, w} + seed; };
-            V2 disp;
-            if (type == 0 || type == 3 || type == 8 || type == 6 || type == 7) {
-                const V2 shift{5.2f, 1.3f};
-                float nx = fbm(at(base, zz), octaves) * 2 - 1;
-                float ny = fbm(at(base + shift, zz), octaves) * 2 - 1;
-                if (cycling) {
-                    nx = mix(nx, fbm(at(base, zz2), octaves) * 2 - 1, t);
-                    ny = mix(ny, fbm(at(base + shift, zz2), octaves) * 2 - 1, t);
-                }
-                disp = type == 6 ? V2{0, ny} : type == 7 ? V2{nx, 0} : type == 8 ? V2{nx, nx} : V2{nx, ny};
-            } else {
-                const float n0 = fbm(at(base, zz), octaves);
-                const float gx = fbm(at(base + V2{e, 0}, zz), octaves) - n0;
-                const float gy = fbm(at(base + V2{0, e}, zz), octaves) - n0;
-                const V2 g = V2{gx, gy} / e * 0.25f;
-                disp = (type == 2 || type == 5) ? V2{-g.y, g.x} : g;
-            }
-            disp = disp * (pf(0, 1) * pinning(int(pf(2, 0) + 0.5f), uv));
-            const V2 q = P + disp;
-            outc = src({q.x / aspect, q.y});
-            if (pf(2, 3) > 0.5f) {
-                const V2 c{q.x / aspect, q.y};
-                outc = (src(c + V2{-0.25f, -0.25f} * texel) + src(c + V2{0.25f, -0.25f} * texel)
-                        + src(c + V2{-0.25f, 0.25f} * texel) + src(c + V2{0.25f, 0.25f} * texel)) * 0.25f;
-            }
+            V3 at[4];
+            float octaves, n[4] = {};
+            const int count = turbulence(uv, at, octaves);
+            for (int i = 0; i < count; ++i)
+                n[i] = fbm(at[i], octaves);
+            outc = turbulent(uv, n);
         } else if (kind == Ramp) {
             const V2 S{pf(0, 0), pf(0, 1)}, E{pf(0, 2), pf(0, 3)};
             const V2 se = E - S;
@@ -896,12 +1048,17 @@ struct Runner {
             const int lens = int(pf(0, 3) + 0.5f);
             const V2 d = P - c;
             const float r = length(d);
-            const float core = std::exp(-r * r / (0.0012f * (lens == 1 ? 0.6f : 1.0f)));
+            const float inCore = r * r / (0.0012f * (lens == 1 ? 0.6f : 1.0f));
+            const float core = inCore < 40 ? std::exp(-inCore) : 0.0f; // nothing past there
             const float glow = std::exp(-r / (lens == 2 ? 0.09f : 0.06f)) * 0.6f;
-            const float ang = std::atan2(d.y, d.x);
-            const float streaks = std::pow(std::abs(std::cos(ang * (lens == 1 ? 3.0f : 6.0f))), 40.0f) * std::exp(-r / 0.12f) * 0.5f;
+            // |cos(3 a)| or |cos(6 a)| to the 40th, a the angle here: from
+            // cos(a), by its multiple angles.
+            const float ca = r > 0 ? d.x / r : 1.0f, c3 = ca * (4 * ca * ca - 3);
+            const float rays = lens == 1 ? c3 : 2 * c3 * c3 - 1;
+            const float r2 = rays * rays, r4 = r2 * r2, r8 = r4 * r4, r16 = r8 * r8;
+            const float streaks = r16 * r16 * r8 * std::exp(-r / 0.12f) * 0.5f;
             const float ringD = (r - (lens == 2 ? 0.2f : 0.16f)) / 0.012f;
-            const float ring = std::exp(-ringD * ringD) * 0.12f;
+            const float ring = ringD * ringD < 40 ? std::exp(-ringD * ringD) * 0.12f : 0.0f;
             V3 flare = V3{1, 0.95f, 0.85f} * (core + glow + streaks) + V3{0.6f, 0.8f, 1} * ring;
             const V2 center{aspect * 0.5f, 0.5f};
             const V2 axis = center - c;
@@ -909,8 +1066,10 @@ struct Runner {
             for (int i = 0; i < 6; ++i) {
                 const float at = lens == 1 ? 0.4f + float(i) * 0.32f : lens == 2 ? 0.55f + float(i) * 0.27f : 0.3f + float(i) * 0.35f;
                 const float size = (lens == 2 ? 0.035f : 0.025f) + 0.02f * fract(float(i) * 0.618f);
-                const V2 g = c + axis * (at * 2);
-                const float gd = length(P - g);
+                const V2 g = c + axis * (at * 2), off = P - g;
+                if (off.x * off.x + off.y * off.y > size * size * 1.0001f)
+                    continue; // outside the ghost
+                const float gd = length(off);
                 const float ghost = smoothstep(size, size * 0.7f, gd) * 0.12f;
                 flare = flare + tints[i] * ghost;
             }
@@ -972,22 +1131,8 @@ struct Runner {
             // Bump: the input's channel as a height field; its slope tilts
             // the surface toward or away from each light.
             V3 normal{0, 0, 1};
-            if (pf(17, 0) > 0.5f && overlay) {
-                const int channel = int(pf(17, 1) + 0.5f);
-                auto height = [&](V2 q) {
-                    const V4 s = overlay->sample(q);
-                    const V3 st = straight(s);
-                    float h = channel == 0 ? st.x : channel == 1 ? st.y : channel == 2 ? st.z : channel == 3 ? s.w : luma(st);
-                    if (channel != 3)
-                        h *= s.w;
-                    return pf(17, 3) > 0.5f ? h : 1 - h;
-                };
-                const float dx = height(uv + V2{texel.x, 0}) - height(uv - V2{texel.x, 0});
-                const float dy = height(uv + V2{0, texel.y}) - height(uv - V2{0, texel.y});
-                const float k = pf(17, 2) * 4;
-                const V3 n{-dx * k, -dy * k, 1};
-                normal = n / length(n);
-            }
+            if (pf(17, 0) > 0.5f && overlay)
+                normal = bumpAt(uv);
             for (int i = 0; i < 5; ++i) {
                 const int a = 2 + 3 * i, b = 3 + 3 * i;
                 const V3 color = pc(4 + 3 * i);
@@ -1079,16 +1224,7 @@ struct Runner {
                     total += w;
                 }
                 if (total > 0) {
-                    V3 g = sum / total;
-                    if (pf(1, 0) > 0) {
-                        const V2 cell = floor(uv / (texel * std::max(pf(1, 1), 1.0f)));
-                        g = g + (hash13({cell.x, cell.y, 11}) - 0.5f) * pf(1, 0);
-                    }
-                    g = clamp(g, 0, 1);
-                    const int mode = int(pf(0, 3) + 0.5f);
-                    const V3 c = mode == 0 ? g : blendFx(mode, straight(here), g);
-                    const float a = mode == 0 ? 1.0f : here.w;
-                    outc = mix(here, v4(c * a, a), pf(0, 2));
+                    outc = gradient(uv, here, sum / total);
                 }
             } else if (kind == VrDenoise) {
                 const float radius = pf(0, 1), strength = pf(0, 2);
@@ -1132,21 +1268,7 @@ struct Runner {
                 }
                 outc = v4(clamp(c, 0, 1) * gs.w, gs.w);
             } else if (kind == VrFractal) {
-                const V3 d = dirOf(local) * (4 / std::max(pf(1, 0), 0.01f));
-                const V3 at = d + V3{pf(2, 2) * 11.3f, pf(1, 2), pf(2, 2) * 5.1f};
-                float n = fbm(at, pf(1, 1));
-                const int type = int(pf(0, 1) + 0.5f);
-                if (type == 1) n = std::abs(n * 2 - 1);
-                else if (type == 2) n = std::pow(std::abs(n * 2 - 1), 0.5f);
-                else if (type == 3) n = 1 - std::abs(n * 2 - 1);
-                n = (n - 0.5f) * pf(0, 2) + 0.5f + pf(0, 3);
-                if (pf(1, 3) > 0.5f)
-                    n = 1 - n;
-                n = clampf(n, 0, 1);
-                const int mode = int(pf(2, 1) + 0.5f);
-                const V3 c = mode == 0 ? splat(n) : blendFx(mode, straight(here), splat(n));
-                const float a = mode == 0 ? 1.0f : here.w;
-                outc = mix(here, v4(c * a, a), pf(2, 0));
+                outc = fractal(here, fbm(fractalPoint(local), pf(1, 1)));
             } else if (kind == VrGlow) {
                 const float radius = pf(0, 2);
                 V3 glow;
@@ -1272,25 +1394,7 @@ struct Runner {
             if (kind == GlowBlur) {
                 outc = sum;
             } else {
-                const V4 base = before ? before->sample(uv) : here;
-                const float k = clampf(sum.w, 0, 1);
-                V3 glow = sum.rgb();
-                if (pf(1, 2) > 0.5f)
-                    glow = mix(pc(4), pc(3), smoothstep(0, 1, k)) * k;
-                glow = glow * pf(1, 1);
-                const V3 g = clamp(glow, 0, 1);
-                const float ga = std::max({g.x, g.y, g.z});
-                const int composite = int(pf(1, 3) + 0.5f), mode = int(pf(2, 0) + 0.5f);
-                if (composite == 0) {
-                    const V3 b = base.rgb();
-                    const V3 c = mode == 0 ? b + glow : mode == 1 ? b + g - b * g : vmax(b, g);
-                    const float a = base.w + ga * (1 - base.w);
-                    outc = v4(vmin(c, splat(a)), a);
-                } else if (composite == 1) {
-                    outc = base + v4(g, ga) * (1 - base.w);
-                } else {
-                    outc = v4(g, ga);
-                }
+                outc = glowOver(sum, before ? before->sample(uv) : here);
             }
         } else if (kind == Particles) {
             // Particles: the picture drawn on the CPU over the layer, over
@@ -1955,20 +2059,41 @@ QImage drawCoverage(const Pass::Mask &mask, QSize size);
 QImage maskCoverage(const Pass::Mask &mask, QSize size)
 {
     // Found by comparing the masks themselves (each call serialized the whole
-    // mask, every point and handle, into a key before), among the last 16
-    // (6 thrashed once a frame held more masked layers than that).
+    // mask, every point and handle, into a key before), among the last ones.
+    // One list for every thread that paints: a list each held the same masks
+    // over again, 133 MB of 4K covers a thread. Bounded by size, with room
+    // for sixteen at 4K, and never under the four one pass can ask for.
     struct Entry { Pass::Mask mask; QSize size; QImage cover; };
-    thread_local QList<Entry> recent;
-    for (qsizetype i = 0; i < recent.size(); ++i)
-        if (recent[i].size == size && recent[i].mask == mask) {
-            if (i > 0)
+    static QList<Entry> recent;
+    static std::mutex mutex;
+    const auto find = [&]() -> QImage {
+        for (qsizetype i = 0; i < recent.size(); ++i)
+            if (recent[i].size == size && recent[i].mask == mask) {
                 recent.move(i, 0);
-            return recent.first().cover;
-        }
-    QImage cover = drawCoverage(mask, size);
+                return recent.first().cover;
+            }
+        return {};
+    };
+    {
+        const std::lock_guard lock(mutex);
+        if (const QImage kept = find(); !kept.isNull())
+            return kept;
+    }
+    const QImage cover = drawCoverage(mask, size);
+    const std::lock_guard lock(mutex);
+    // Drawn by another thread meanwhile: that one, so its key stays the same
+    // (the GPU uploads a cover again when its key changes).
+    if (const QImage kept = find(); !kept.isNull())
+        return kept;
     recent.prepend({mask, size, cover});
-    if (recent.size() > 16)
-        recent.removeLast();
+    qsizetype bytes = 0;
+    for (qsizetype i = 0; i < recent.size(); ++i) {
+        bytes += recent[i].cover.sizeInBytes();
+        if (i >= 64 || (i >= 4 && bytes > 160 * 1024 * 1024)) {
+            recent.resize(i);
+            break;
+        }
+    }
     return cover;
 }
 
@@ -2139,6 +2264,543 @@ namespace {
 // ways run the same per-pixel code, so they come out the same: only where
 // a float picture is kept between steps differs, and nothing is computed
 // across that step that a compiler could fuse differently.
+// The blurs, glows and keys that read the picture at the same places beside
+// every pixel, a run of pixels at a time (taprows.h). Runner::run() is the
+// same a pixel at a time, and what these are tested against; they differ by
+// rounding alone.
+A1_PIXEL_MATH_BEGIN
+// Runner::glowOver() for a run of pixels: the blurred glow in `sum`, over
+// (or behind, or instead of) `base`, into `sum`.
+A1_WIDE_LOOP void glowOverRow(const float *p, taprows::Span &sum, const taprows::Span &base, int n)
+{
+    float *__restrict r = sum.c[0], *__restrict g = sum.c[1], *__restrict b = sum.c[2], *__restrict a = sum.c[3];
+    const float intensity = p[5];
+    if (p[6] > 0.5f) { // its own colors, by how much glows
+        const float *const from = p + 16, *const to = p + 12;
+        for (int i = 0; i < n; ++i) {
+            float k = a[i] < 0 ? 0.0f : a[i];
+            k = k > 1 ? 1.0f : k;
+            const float t = k * k * (3 - 2 * k);
+            r[i] = (from[0] + (to[0] - from[0]) * t) * k;
+            g[i] = (from[1] + (to[1] - from[1]) * t) * k;
+            b[i] = (from[2] + (to[2] - from[2]) * t) * k;
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        r[i] *= intensity;
+        g[i] *= intensity;
+        b[i] *= intensity;
+        float top = r[i] < g[i] ? g[i] : r[i];
+        top = top < b[i] ? b[i] : top;
+        top = top < 0 ? 0.0f : top;
+        a[i] = top > 1 ? 1.0f : top;
+    }
+    const float *__restrict under = base.c[3];
+    const int composite = int(p[7] + 0.5f), mode = int(p[8] + 0.5f);
+    const bool over = composite == 0;
+    if (over)
+        for (int i = 0; i < n; ++i)
+            a[i] = under[i] + a[i] * (1 - under[i]);
+    for (int ch = 0; ch < 3; ++ch) {
+        float *__restrict c = sum.c[ch];
+        const float *__restrict from = base.c[ch];
+        if (!over || mode != 0) // all but adding take it as at most full
+            for (int i = 0; i < n; ++i) {
+                const float v = c[i] < 0 ? 0.0f : c[i];
+                c[i] = v > 1 ? 1.0f : v;
+            }
+        if (composite == 1)
+            for (int i = 0; i < n; ++i)
+                c[i] = from[i] + c[i] * (1 - under[i]);
+        else if (over && mode == 0)
+            for (int i = 0; i < n; ++i)
+                c[i] = from[i] + c[i];
+        else if (over && mode == 1)
+            for (int i = 0; i < n; ++i)
+                c[i] = from[i] + c[i] - from[i] * c[i];
+        else if (over)
+            for (int i = 0; i < n; ++i)
+                c[i] = c[i] < from[i] ? from[i] : c[i];
+        if (over)
+            for (int i = 0; i < n; ++i)
+                c[i] = c[i] > a[i] ? a[i] : c[i];
+    }
+    if (composite == 1)
+        for (int i = 0; i < n; ++i)
+            a[i] = under[i] + a[i] * (1 - under[i]);
+}
+// Pixels of a picture of bytes, 4 to a pixel, their channels in this order.
+A1_WIDE_LOOP void unpackRow(const uchar *__restrict from, const int *order, taprows::Span &out, int n)
+{
+    for (int ch = 0; ch < 4; ++ch) {
+        const uchar *__restrict c = from + order[ch];
+        float *__restrict to = out.c[ch];
+        for (int i = 0; i < n; ++i)
+            to[i] = float(int(c[i * 4])) * (1.0f / 255);
+    }
+}
+A1_PIXEL_MATH_END
+
+struct Rows {
+    using Span = taprows::Span;
+    const Runner &runner;
+    const taprows::Picture &in;
+    const int w, h;
+
+    static bool handles(int kind, const float *p, int w, int h)
+    {
+        switch (kind) {
+        case CameraBlur:
+        case Flicker:
+            return p[0] > 0;
+        case ColorKey:
+        case GlowBlur:
+        case Glow:
+            return true;
+        case VrBlur:
+        case VrDenoise:
+            return p[1] > 0 && wholeEyes(p, w, h);
+        case VrGlow:
+        case VrSharpen:
+            return wholeEyes(p, w, h);
+        default:
+            return false;
+        }
+    }
+    // Two eyes in one picture, each a whole number of pixels.
+    static bool wholeEyes(const float *p, int w, int h)
+    {
+        const int layout = int(p[0] + 0.5f);
+        return layout == 1 ? h % 2 == 0 : layout == 2 ? w % 2 == 0 : true;
+    }
+
+    // Lookup i of a disk's spiral.
+    static V2 spiral(int i)
+    {
+        static const auto at = [] {
+            std::array<V2, 96> points;
+            for (int i = 0; i < 96; ++i) {
+                const float a = float(i) * 2.39996323f;
+                points[size_t(i)] = {std::cos(a), std::sin(a)};
+            }
+            return points;
+        }();
+        return at[size_t(i)];
+    }
+
+    struct Eye { int x, y, w, h; };
+    Eye eye(int x, int y) const
+    {
+        const int layout = int(runner.pf(0, 0) + 0.5f);
+        if (layout == 1)
+            return {0, y < h / 2 ? 0 : h / 2, w, h / 2};
+        if (layout == 2)
+            return {x < w / 2 ? 0 : w / 2, 0, w / 2, h};
+        return {0, 0, w, h};
+    }
+    // Around the sphere, a circle's width grows toward the poles.
+    static float stretch(const Eye &e, int y) { return 1 / std::max(std::cos((0.5f - (y - e.y + 0.5f) / e.h) * PI), 0.05f); }
+
+    void vrDisk(const Eye &e, int x0, int y, int n, float radius, Span &sum) const
+    {
+        const float wide = stretch(e, y);
+        Span s;
+        in.tapAround(x0, y, n, 0, 0, e.x, e.y, e.w, e.h, sum);
+        float total = 1;
+        for (int i = 0; i < 48; ++i) {
+            const float r = std::sqrt((float(i) + 0.5f) / 48) * radius;
+            const V2 at = spiral(i);
+            const float weight = std::exp(-2 * (r * r) / std::max(radius * radius, 1e-8f));
+            in.tapAround(x0, y, n, at.x * wide * 0.5f * r * e.w, at.y * r * e.h, e.x, e.y, e.w, e.h, s);
+            taprows::add(sum, s, weight, n);
+            total += weight;
+        }
+        taprows::scale(sum, 1 / total, n);
+    }
+
+    // Pixels x0 .. x0 + n - 1 of row y, all in one eye.
+    void span(int x0, int y, int n, Span &out) const
+    {
+        const int kind = runner.pass.kind;
+        const float *p = runner.p;
+        Span s;
+        if (kind == CameraBlur) {
+            float total[taprows::kSpan] = {};
+            taprows::clear(out, n);
+            for (int i = 0; i < 96; ++i) {
+                const float r = std::sqrt((float(i) + 0.5f) / 96);
+                const V2 at = spiral(i);
+                in.tap(x0, y, n, at.x * r * p[0] * w, at.y * r * p[1] * h, s);
+                taprows::addLens(out, total, s, n);
+            }
+            for (float *c : out.c)
+                for (int i = 0; i < n; ++i)
+                    c[i] /= total[i];
+        } else if (kind == Flicker) {
+            taprows::clear(out, n);
+            float total = 0;
+            for (int i = -4; i <= 4; ++i) {
+                const float o = float(i) * 0.5f, weight = std::exp(-0.5f * o * o);
+                in.tap(x0, y, n, 0, o * p[0] * h, s);
+                taprows::add(out, s, weight, n);
+                total += weight;
+            }
+            taprows::scale(out, 1 / total, n);
+        } else if (kind == GlowBlur || kind == Glow) {
+            const int taps = std::min(160, 2 * int(p[2] + 0.5f)) + 1, middle = int(p[2] + 0.5f);
+            const float dx = p[0] * w, dy = p[1] * h;
+            float total = 0;
+            for (int j = 0; j < taps; ++j)
+                total += runner.taps[j];
+            // Down the picture only, each lookup is a share of two rows: the
+            // shares of a row that several fall on are added up first.
+            const int reach = int(std::ceil(dy * middle)) + 1;
+            if (kind == Glow && 2 * reach + 1 <= taprows::Picture::kMostRows) {
+                float weights[taprows::Picture::kMostRows] = {};
+                for (int j = 0; j < taps; ++j) {
+                    const float at = dy * (j - middle), up = std::floor(at);
+                    weights[int(up) + reach] += runner.taps[j] * (1 - (at - up)) / total;
+                    weights[int(up) + reach + 1] += runner.taps[j] * (at - up) / total;
+                }
+                in.column(x0, y, n, -reach, weights, 2 * reach + 1, out);
+            } else {
+                taprows::clear(out, n);
+                // The weights are the same both ways from the middle, which
+                // counts once: half of it each way.
+                bool paired = kind == GlowBlur && p[3] <= 0.5f;
+                for (int j = 0; paired && j <= middle; ++j)
+                    paired = in.addGlow(x0, y, n, dx * j, p[4], runner.taps[middle + j] * (j ? 1 : 0.5f), out);
+                for (int j = 0; !paired && j < taps; ++j) {
+                    in.tap(x0, y, n, kind == GlowBlur ? dx * (j - middle) : 0.0f, kind == GlowBlur ? 0.0f : dy * (j - middle), s);
+                    if (kind == GlowBlur)
+                        taprows::glowing(s, p[4], p[3] > 0.5f, n);
+                    taprows::add(out, s, runner.taps[j], n);
+                }
+                taprows::scale(out, 1 / total, n);
+            }
+            if (kind == Glow) {
+                const Img &under = runner.before ? *runner.before : runner.in;
+                if (under.bits) {
+                    const int order[4] = {under.r, under.g, under.b, under.a};
+                    unpackRow(under.bits + y * under.stride + x0 * 4, order, s, n);
+                } else {
+                    for (int i = 0; i < n; ++i) {
+                        const V4 c = under.at(x0 + i, y);
+                        s.c[0][i] = c.x;
+                        s.c[1][i] = c.y;
+                        s.c[2][i] = c.z;
+                        s.c[3][i] = c.w;
+                    }
+                }
+                glowOverRow(p, out, s, n);
+            }
+        } else if (kind == ColorKey) {
+            const float thin = std::abs(p[4]), feather = p[5];
+            float sum[taprows::kSpan] = {}, k[taprows::kSpan], beside[taprows::kSpan];
+            int lookups = 0;
+            for (int j = -2; j <= 2; ++j)
+                for (int i = -2; i <= 2; ++i) {
+                    if (feather <= 0 && (i != 0 || j != 0))
+                        continue;
+                    const V2 at = V2{float(i), float(j)} * (0.5f * feather);
+                    in.tap(x0, y, n, at.x, at.y, s);
+                    taprows::keyed(s, p, p[3], k, n);
+                    if (thin != 0)
+                        for (const V2 o : {V2{thin, 0}, V2{-thin, 0}, V2{0, thin}, V2{0, -thin}}) {
+                            in.tap(x0, y, n, at.x + o.x, at.y + o.y, s);
+                            taprows::keyed(s, p, p[3], beside, n);
+                            if (p[4] > 0)
+                                taprows::least(k, beside, n);
+                            else
+                                taprows::most(k, beside, 1, n);
+                        }
+                    taprows::addTo(sum, k, n);
+                    ++lookups;
+                }
+            in.tap(x0, y, n, 0, 0, out);
+            for (float *c : out.c)
+                for (int x = 0; x < n; ++x)
+                    c[x] *= sum[x] / lookups;
+        } else {
+            const Eye e = eye(x0, y);
+            if (kind == VrBlur) {
+                vrDisk(e, x0, y, n, p[1], out);
+            } else if (kind == VrSharpen) {
+                Span blurred;
+                vrDisk(e, x0, y, n, p[2], blurred);
+                taprows::straighten(blurred, n);
+                in.tap(x0, y, n, 0, 0, out);
+                taprows::straighten(out, n);
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int i = 0; i < n; ++i)
+                        out.c[ch][i] = clampf(out.c[ch][i] + (out.c[ch][i] - blurred.c[ch][i]) * p[1], 0, 1) * out.c[3][i];
+            } else if (kind == VrDenoise) {
+                const float radius = p[1], strength = p[2];
+                Span center;
+                in.tap(x0, y, n, 0, 0, out);
+                center = out;
+                taprows::straighten(center, n);
+                float total[taprows::kSpan];
+                std::fill(total, total + n, 1.0f);
+                for (int j = -3; j <= 3; ++j)
+                    for (int i = -3; i <= 3; ++i) {
+                        if (i == 0 && j == 0)
+                            continue;
+                        const V2 o = V2{float(i) * 0.5f, float(j)} * (radius / 3);
+                        in.tapAround(x0, y, n, o.x * e.w, o.y * e.h, e.x, e.y, e.w, e.h, s);
+                        taprows::addAlike(out, total, s, center, 1 / std::max(strength * strength, 1e-6f), std::exp(-0.25f * float(i * i + j * j)), n);
+                    }
+                for (float *c : out.c)
+                    for (int i = 0; i < n; ++i)
+                        c[i] /= total[i];
+            } else { // VrGlow
+                const float radius = p[2], wide = stretch(e, y);
+                Span glow;
+                taprows::clear(glow, n);
+                float total = 0;
+                for (int i = 0; i < 48; ++i) {
+                    const float r = std::sqrt((float(i) + 0.5f) / 48) * radius;
+                    const V2 at = spiral(i);
+                    const float weight = std::exp(-2 * (r * r) / std::max(radius * radius, 1e-8f));
+                    in.tapAround(x0, y, n, at.x * wide * 0.5f * r * e.w, at.y * r * e.h, e.x, e.y, e.w, e.h, s);
+                    taprows::addBrightStraight(glow, s, p[1], weight, n);
+                    total += weight;
+                }
+                in.tap(x0, y, n, 0, 0, out);
+                taprows::straighten(out, n);
+                const bool tinted = p[5] > 0.5f;
+                for (int i = 0; i < n; ++i) {
+                    V3 g = V3{glow.c[0][i], glow.c[1][i], glow.c[2][i]} / std::max(total, 1e-6f);
+                    const float gl = luma(g);
+                    g = tinted ? V3{p[6], p[7], p[8]} * gl : mix(splat(gl), g, p[4]);
+                    const V3 c = clamp(V3{out.c[0][i], out.c[1][i], out.c[2][i]} + g * p[3], 0, 1) * out.c[3][i];
+                    out.c[0][i] = c.x;
+                    out.c[1][i] = c.y;
+                    out.c[2][i] = c.z;
+                }
+            }
+        }
+    }
+    // The run of pixels from x0 that one span() can do.
+    int length(int x0) const { return std::min(taprows::kSpan, (x0 < w / 2 ? w / 2 : w) - x0); }
+};
+
+// Turbulent Displace and VR Fractal Noise for a run of up to a
+// taprows::kSpan pixels: the noise for all of them first, then each pixel.
+A1_WIDE_CALLS void noiseSpan(const Runner &runner, int x0, int y, int n, V2 size, V4 *row)
+{
+    float x[4][taprows::kSpan], yy[4][taprows::kSpan], z[4][taprows::kSpan], noise[4][taprows::kSpan];
+    V2 org, eye;
+    const auto uvOf = [&](int i) { return V2{x0 + i + 0.5f, y + 0.5f} / size; };
+    const bool turbulent = runner.pass.kind == Turbulent;
+    float octaves = runner.pf(1, 1);
+    int count = 1;
+    for (int i = 0; i < n; ++i) {
+        const V2 uv = uvOf(i);
+        V3 at[4];
+        if (turbulent) {
+            count = runner.turbulence(uv, at, octaves);
+        } else {
+            runner.eyeOf(uv, int(runner.pf(0, 0) + 0.5f), org, eye);
+            at[0] = runner.fractalPoint((uv - org) / eye);
+        }
+        for (int k = 0; k < count; ++k) {
+            x[k][i] = at[k].x;
+            yy[k][i] = at[k].y;
+            z[k][i] = at[k].z;
+        }
+    }
+    for (int k = 0; k < count; ++k)
+        fbmRow(x[k], yy[k], z[k], octaves, noise[k], n);
+    for (int i = 0; i < n; ++i) {
+        const float values[4] = {noise[0][i], count > 1 ? noise[1][i] : 0, count > 2 ? noise[2][i] : 0, count > 3 ? noise[3][i] : 0};
+        row[i] = turbulent ? runner.turbulent(uvOf(i), values) : runner.fractal(runner.src(uvOf(i)), values[0]);
+    }
+}
+
+A1_PIXEL_MATH_BEGIN
+// One of Lighting Effects' lights on n pixels: what it adds to the light
+// and to the shine, before its color.
+struct Light { int type; float x, y, c, s, wide, high, soft, strength; };
+A1_WIDE_LOOP void addLightOf(const Light &light, float x0, float step, float y, const float *__restrict nx, const float *__restrict ny,
+                             const float *__restrict nz, float *__restrict lit, float *__restrict shine, int n)
+{
+    const float cy = light.y - y;
+    const float edge = 1 / (1 - light.soft), aroundX = 1 / light.wide, aroundY = 1 / light.high;
+    for (int i = 0; i < n; ++i) {
+        const float cx = light.x - (x0 + float(i) * step);
+        const float lx = light.type == 1 ? -light.c : cx, ly = light.type == 1 ? -light.s : cy, lz = light.type == 1 ? 1.0f : 0.5f;
+        const float by = 1 / A1_SQRT(lx * lx + ly * ly + lz * lz);
+        const float up = lz * by, facing = (nx[i] * lx + ny[i] * ly + nz[i] * lz) * by;
+        const float shade = (facing > 0 ? facing : 0.0f) / (up > 1e-3f ? up : 1e-3f);
+        float t = 0;
+        if (light.type == 2)
+            t = A1_SQRT(cx * cx + cy * cy) * aroundX;
+        if (light.type == 3) {
+            const float ex = (cx * light.c + cy * light.s) * aroundX, ey = (cy * light.c - cx * light.s) * aroundY;
+            t = (A1_SQRT(ex * ex + ey * ey) - light.soft) * edge;
+        }
+        t = t < 0 ? 0.0f : t;
+        t = t > 1 ? 1.0f : t;
+        const float f = 1 - t * t * (3 - 2 * t), f2 = f * f, f4 = f2 * f2, k = light.strength * shade;
+        lit[i] = k * f;
+        shine[i] = k * (f4 * f4);
+    }
+}
+// VR Gradients: how much a point in direction (px, py, pz) counts for n
+// directions, its angle away to the power -k.
+A1_WIDE_LOOP void nearness(const float *__restrict dx, float dy, const float *__restrict dz, V3 point, float k, float *__restrict out, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        const float d = dx[i] * point.x + dy * point.y + dz[i] * point.z;
+        // acos(), to within a float's last digits.
+        float a = d < 0 ? -d : d;
+        a = a > 1 ? 1.0f : a;
+        float angle = A1_SQRT(1 - a)
+            * (1.5707963050f + a * (-0.2145988016f + a * (0.0889789874f + a * (-0.0501743046f + a * (0.0308918810f + a * (-0.0170881256f + a * (0.0066700901f + a * -0.0012624911f)))))));
+        angle = d < 0 ? PI - angle : angle;
+        angle = angle < 1e-3f ? 1e-3f : angle;
+        // angle^-k by way of its logarithm.
+        int bits;
+        std::memcpy(&bits, &angle, 4);
+        int whole = (bits >> 23) - 127;
+        bits = (bits & 0x7fffff) | 0x3f800000;
+        float m;
+        std::memcpy(&m, &bits, 4);
+        whole = m > 1.41421356f ? whole + 1 : whole;
+        m = m > 1.41421356f ? m * 0.5f : m;
+        const float t = (m - 1) / (m + 1), t2 = t * t;
+        const float ln = 2 * t * (1 + t2 * (1.0f / 3 + t2 * (0.2f + t2 * (1.0f / 7 + t2 * (1.0f / 9))))) + float(whole) * 0.69314718f;
+        float e = ln * -k;
+        e = e < -87 ? -87.0f : e;
+        e = e > 87 ? 87.0f : e;
+        const float nearest = e * 1.44269504f + (e < 0 ? -0.5f : 0.5f);
+        const int power = int(nearest);
+        const float q = e - float(power) * 0.693359375f + float(power) * 2.12194440e-4f;
+        const float ex = 1 + q * (1 + q * (0.5f + q * (1.6666666e-1f + q * (4.1665795e-2f + q * (8.3334519e-3f + q * 1.3981999e-3f)))));
+        const int scaled = (power + 127) << 23;
+        float two;
+        std::memcpy(&two, &scaled, 4);
+        out[i] = ex * two;
+    }
+}
+A1_PIXEL_MATH_END
+
+// Lighting Effects for a run of pixels, as Runner::run() does it for one.
+void litSpan(const Runner &runner, int x0, int y, int n, V2 size, V4 *row)
+{
+    constexpr int kSpan = taprows::kSpan;
+    float nx[kSpan], ny[kSpan], nz[kSpan], lit[kSpan], shine[kSpan];
+    V3 light[kSpan], spec[kSpan];
+    const auto uvOf = [&](int i) { return V2{x0 + i + 0.5f, y + 0.5f} / size; };
+    const bool bump = runner.pf(17, 0) > 0.5f && runner.overlay;
+    for (int i = 0; i < n; ++i) {
+        const V3 normal = bump ? runner.bumpAt(uvOf(i)) : V3{0, 0, 1};
+        nx[i] = normal.x;
+        ny[i] = normal.y;
+        nz[i] = normal.z;
+        light[i] = runner.pc(1) * runner.pf(0, 0);
+        spec[i] = {};
+    }
+    for (int l = 0; l < 5; ++l) {
+        const int a = 2 + 3 * l, b = 3 + 3 * l;
+        const float an = runner.pf(b, 2);
+        const Light one{int(runner.pf(a, 0) + 0.5f), runner.pf(a, 1), runner.pf(a, 2), std::cos(an), std::sin(an),
+                        std::max(runner.pf(b, 0), 1e-4f), std::max(runner.pf(b, 1), 1e-4f), clampf(runner.pf(b, 3), 0, 0.98f), runner.pf(a, 3)};
+        if (one.type == 0)
+            continue;
+        const float step = runner.aspect / size.x;
+        addLightOf(one, (x0 + 0.5f) * step, step, (y + 0.5f) / size.y, nx, ny, nz, lit, shine, n);
+        const V3 color = runner.pc(4 + 3 * l);
+        for (int i = 0; i < n; ++i) {
+            light[i] = light[i] + color * lit[i];
+            spec[i] = spec[i] + color * shine[i];
+        }
+    }
+    const float gloss = std::max(runner.pf(0, 1), 0.0f), material = clampf(runner.pf(0, 2), 0, 1), exposure = std::exp2(runner.pf(0, 3));
+    for (int i = 0; i < n; ++i) {
+        const V4 here = runner.in.at(x0 + i, y);
+        const V3 c = straight(here);
+        const V3 out = (c * light[i] + spec[i] * gloss * mix(splat(1), c, material)) * exposure;
+        row[i] = v4(clamp(out, 0, 1) * here.w, here.w);
+    }
+}
+
+// VR Gradients the same way.
+void gradientSpan(const Runner &runner, int x0, int y, int n, V2 size, V4 *row)
+{
+    constexpr int kSpan = taprows::kSpan;
+    float dx[kSpan], dz[kSpan], weight[kSpan], total[kSpan] = {};
+    V3 sum[kSpan] = {};
+    const int layout = int(runner.pf(0, 0) + 0.5f);
+    float dy = 0;
+    for (int i = 0; i < n; ++i) {
+        const V2 uv = V2{x0 + i + 0.5f, y + 0.5f} / size;
+        V2 org, eye;
+        runner.eyeOf(uv, layout, org, eye);
+        const V3 dir = dirOf((uv - org) / eye);
+        dx[i] = dir.x;
+        dy = dir.y; // one height for the row
+        dz[i] = dir.z;
+    }
+    bool any = false;
+    for (int k = 0; k < 5; ++k) {
+        if (runner.pf(2 + k, 2) < 0.5f)
+            continue;
+        any = true;
+        nearness(dx, dy, dz, dirOf(runner.pv(2 + k)), runner.pf(0, 1), weight, n);
+        const V3 color = runner.pc(7 + k);
+        for (int i = 0; i < n; ++i) {
+            sum[i] = sum[i] + color * weight[i];
+            total[i] += weight[i];
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const V4 here = runner.in.at(x0 + i, y);
+        row[i] = any ? runner.gradient(V2{x0 + i + 0.5f, y + 0.5f} / size, here, sum[i] / total[i]) : here;
+    }
+}
+
+// The kinds with a way to do a run of pixels at a time that isn't in Rows.
+bool bySpan(const Runner &runner)
+{
+    const int kind = runner.pass.kind;
+    return !runner.in.reference && (kind == Turbulent || kind == VrFractal || kind == Lighting || kind == VrGradients);
+}
+void wideSpan(const Runner &runner, int x0, int y, int n, V2 size, V4 *row)
+{
+    if (runner.pass.kind == Lighting)
+        litSpan(runner, x0, y, n, size, row);
+    else if (runner.pass.kind == VrGradients)
+        gradientSpan(runner, x0, y, n, size, row);
+    else
+        noiseSpan(runner, x0, y, n, size, row);
+}
+
+// The pass at pixels x0 .. x0 + n - 1 of row y, to 8 bits or to floats.
+A1_WIDE_CALLS void byteSpan(const Runner &runner, int x0, int y, int n, V2 size, uchar *row, bool argb)
+{
+    if (bySpan(runner)) {
+        V4 done[taprows::kSpan];
+        wideSpan(runner, x0, y, n, size, done);
+        for (int i = 0; i < n; ++i)
+            store(done[i], row + i * 4, argb);
+        return;
+    }
+    for (int i = 0; i < n; ++i)
+        store(runner.run(V2{x0 + i + 0.5f, y + 0.5f} / size), row + i * 4, argb);
+}
+A1_WIDE_CALLS void floatSpan(const Runner &runner, int x0, int y, int n, V2 size, V4 *row)
+{
+    if (bySpan(runner)) {
+        for (int i = 0; i < n; i += taprows::kSpan)
+            wideSpan(runner, x0 + i, y, std::min(taprows::kSpan, n - i), size, row + i);
+        return;
+    }
+    for (int i = 0; i < n; ++i)
+        row[i] = runner.run(V2{x0 + i + 0.5f, y + 0.5f} / size);
+}
+
 void run(QImage &image, const QVector<Pass> &passes, bool plain)
 {
     if (passes.isEmpty() || image.isNull())
@@ -2151,6 +2813,11 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
     const int w = current.w, h = current.h;
     Img before; // what came into the pass before, for a pass that reads it
     for (int index = 0; index < passes.size(); ++index) {
+        if (paintStopped()) { // the picture stays as it came
+            recycle(current);
+            recycle(before);
+            return;
+        }
         const Pass &pass = passes[index];
         QImage picture = pass.image;
         if (pass.input)
@@ -2180,6 +2847,21 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
         }
         const Img *overlay = overlayHeld.get();
         const bool modern = modernfx::isModernKind(pass.kind);
+        // What the floats came from, held until the pass is done with it.
+        const QImage cameAs = modern ? current.bytes : QImage();
+        modernfx::Bytes cameBytes;
+        if (!cameAs.isNull())
+            cameBytes = {cameAs.constBits(), cameAs.bytesPerLine(), current.r, current.g, current.b, current.a};
+        if (modern && !plain && current.bits && index + 1 == passes.size() && pass.mask.shape <= 0) {
+            QImage out(w, h, outputFormat(argb));
+            uchar *const bits = out.bits();
+            if (modernfx::runBytes(pass, cameBytes, w, h, overlay ? &overlay->px[0].x : nullptr, bits, out.bytesPerLine())) {
+                image = out;
+                recycle(current);
+                recycle(before);
+                return;
+            }
+        }
         if (modern && current.bits) {
             Img floated = toFloats(current); // it reads an array of floats
             recycle(current);
@@ -2194,7 +2876,15 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
                             float(w) / std::max(1, h), {1.0f / w, 1.0f / h},
                             pass.original && !before.empty() ? &before : nullptr, &cover, taps.data()};
         const V2 size{float(w), float(h)};
-        if (!plain && index + 1 == passes.size() && !modern && !pass.intermediate && pass.mask.shape <= 0) {
+        const bool byRows = !plain && Rows::handles(pass.kind, pass.p, w, h);
+        const taprows::Picture lookedUp = !byRows ? taprows::Picture()
+            : current.bits ? taprows::Picture::fromBytes(current.bits, current.stride, w, h, current.r, current.g, current.b, current.a)
+                           : taprows::Picture::fromFloats(&current.px[0].x, w, h);
+        const Rows byRow{runner, lookedUp, w, h};
+        // Glow's first pass keeps 8 bits a channel (as the GPU does), so it
+        // can go on as bytes.
+        const bool goesOn = pass.intermediate && byRows && pass.mask.shape <= 0 && index + 1 < passes.size();
+        if (!plain && !modern && (goesOn || (index + 1 == passes.size() && !pass.intermediate && pass.mask.shape <= 0))) {
             // The last pass writes 8 bits straight, in the layer's byte
             // order (the compositor then draws it without converting),
             // instead of a float picture that would then be converted.
@@ -2253,6 +2943,22 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
                             }
                     });
                 });
+            } else if (byRows) {
+                const Img layout = byteImg(out); // where each channel goes
+                const int order[4] = {layout.r, layout.g, layout.b, layout.a};
+                parallelFor(h, qint64(w) * h * 16, [&](int first, int last) {
+                    taprows::Span span;
+                    // Down each run of columns in turn, not across each row:
+                    // the rows a tall blur reads are then still at hand for
+                    // the next row down.
+                    for (int x0 = 0, n; x0 < w; x0 += n) {
+                        n = byRow.length(x0);
+                        for (int y = first; y < last; ++y) {
+                            byRow.span(x0, y, n, span);
+                            taprows::toBytes(span, bits + y * stride + x0 * 4, order[0], order[1], order[2], order[3], n);
+                        }
+                    }
+                });
             } else {
                 parallelFor(h, qint64(w) * h, [&](int first, int last) {
                     constexpr int span = 256;
@@ -2260,11 +2966,20 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
                     for (int y = first; y < last; ++y)
                         for (int x0 = 0; x0 < w; x0 += span) {
                             const int n = std::min(span, w - x0);
-                            for (int i = 0; i < n; ++i)
-                                store(runner.run(V2{x0 + i + 0.5f, y + 0.5f} / size), row + i * 4, argb);
+                            byteSpan(runner, x0, y, n, size, row, argb);
                             std::memcpy(bits + y * stride + x0 * 4, row, size_t(n) * 4);
                         }
                 });
+            }
+            if (goesOn) {
+                if (passes[index + 1].original) {
+                    recycle(before);
+                    before = std::move(current);
+                } else {
+                    recycle(current);
+                }
+                current = byteImg(out);
+                continue;
             }
             image = out;
             recycle(current);
@@ -2275,7 +2990,7 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
         next.reference = plain;
         static_assert(sizeof(V4) == 4 * sizeof(float), "an Img is RGBA floats");
         if (modern) {
-            modernfx::run(pass, &current.px[0].x, w, h, overlay ? &overlay->px[0].x : nullptr, &next.px[0].x);
+            modernfx::run(pass, &current.px[0].x, w, h, overlay ? &overlay->px[0].x : nullptr, &next.px[0].x, plain, cameBytes);
         } else if (meshed) {
             parallelFor(h, qint64(w) * h, [&](int first, int last) {
                 std::fill(next.px.begin() + ptrdiff_t(first) * w, next.px.begin() + ptrdiff_t(last) * w, V4{});
@@ -2285,11 +3000,20 @@ void run(QImage &image, const QVector<Pass> &passes, bool plain)
                 puppet::rasterize<false>(w, h, *pass.warp, draw);
             else
                 puppet::rasterize(w, h, *pass.warp, draw);
+        } else if (byRows) {
+            parallelFor(h, qint64(w) * h * 16, [&](int first, int last) {
+                taprows::Span span;
+                for (int y = first; y < last; ++y)
+                    for (int x0 = 0, n; x0 < w; x0 += n) {
+                        n = byRow.length(x0);
+                        byRow.span(x0, y, n, span);
+                        taprows::interleave(span, &next.px[size_t(y) * w + x0].x, n);
+                    }
+            });
         } else {
             parallelFor(h, qint64(w) * h, [&](int first, int last) {
                 for (int y = first; y < last; ++y)
-                    for (int x = 0; x < w; ++x)
-                        next.px[size_t(y) * w + x] = runner.run(V2{x + 0.5f, y + 0.5f} / size);
+                    floatSpan(runner, 0, y, w, size, &next.px[size_t(y) * w]);
             });
         }
         if (pass.intermediate) {

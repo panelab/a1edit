@@ -3,6 +3,7 @@
 
 #include "effects.h"
 
+#include <array>
 #include <QColor>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -2175,6 +2176,41 @@ int cachedLogTransferFor(const QString &path)
     return lastByPath.value(path, -1);
 }
 
+// The stretches of readable text in `bytes`, 8 characters and up, with a NUL
+// between them. What logTransferFor looks for has at least six readable
+// characters beside it, so it's all in here: a few KB of a camera file's 8 MB,
+// which was searched whole for each of 38 names (100 ms a file).
+QByteArray readableText(const QByteArray &bytes)
+{
+    constexpr qsizetype kLeast = 8;
+    static const std::array<bool, 256> readable = [] {
+        std::array<bool, 256> table{};
+        for (int c = 0; c < 256; ++c)
+            table[size_t(c)] = (c >= 0x20 && c < 0x7f) || c == '\t' || c == '\n' || c == '\r';
+        return table;
+    }();
+    const auto *data = reinterpret_cast<const uchar *>(bytes.constData());
+    const qsizetype size = bytes.size();
+    QByteArray text;
+    // Any such stretch covers a byte at a multiple of its least length.
+    for (qsizetype at = kLeast - 1; at < size; at += kLeast) {
+        if (!readable[data[at]])
+            continue;
+        qsizetype from = at, to = at + 1;
+        while (from > 0 && readable[data[from - 1]])
+            --from;
+        while (to < size && readable[data[to]])
+            ++to;
+        if (to - from >= kLeast) {
+            text.append(bytes.constData() + from, to - from);
+            text.append('\0');
+        }
+        // On to the first multiple past it.
+        at += (to - at) / kLeast * kLeast;
+    }
+    return text;
+}
+
 int logTransferFor(const QString &path)
 {
     static QMutex mutex;
@@ -2207,7 +2243,7 @@ int logTransferFor(const QString &path)
             file.seek(qMax(window, file.size() - window));
             bytes += file.read(window);
         }
-        const QByteArray lower = bytes.toLower();
+        const QByteArray lower = readableText(bytes).toLower();
         struct Mark { const char *text; int transfer; };
         // Longer names first, so "s-log3" isn't read as "s-log" or
         // "logc4" as "logc".

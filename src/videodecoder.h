@@ -45,6 +45,8 @@ void toSdr(float rgb[3], int transfer, const ToneMap &map = {});
 // The same from linear Rec. 2020 light relative to HDR Graphics White, to
 // linear Rec. 709 0..1 (before the display gamma).
 void toSdrFromLight(float light[3], const ToneMap &map = {});
+// The same for `n` pixels, a channel per array.
+void toSdrFromLight(float *r, float *g, float *b, int n, const ToneMap &map);
 // HDR timelines. A sequence's working color space as a transfer: 0 for
 // Rec. 709 (and anything else SDR), 1 PQ, 2 HLG.
 int workingTransfer(const QString &workingColorSpace);

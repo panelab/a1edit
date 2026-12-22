@@ -238,6 +238,13 @@ public:
     // RGBA frame afterwards (overlays, crop, alpha, a LUT, the limiter,
     // scaling, fields). GPU encoders only, unless A1EDIT_GPU_NV12=1 (tests).
     static bool nv12Fits(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
+    // An HDR frame (16-bit RGBA, already the PQ or HLG signal in Rec. 2020)
+    // as 10-bit 4:2:0 planes in the narrow range, chroma sited left, made
+    // on every core. ffmpeg's zscale did this on one: half of a 4K export.
+    static void hdrToYuv420p10(const quint16 *rgba, QSize size, quint16 *yuv);
+    // Whether HDR frames can go to ffmpeg that way: nothing in the chain
+    // needs them in RGB, and the encoder takes 10-bit 4:2:0.
+    static bool hdrYuvFits(const Preset &preset, const Settings &settings, QSize output, QSize rendered);
     // encoderInput false: the format the written stream decodes as, which
     // differs from the encoder's input for hardware ProRes (p210le in,
     // yuv422p10le out).

@@ -21,6 +21,8 @@ SOURCES += src/main.cpp
 # The QML is compiled to bytecode at build time, so a first launch (and the
 # first after an update) doesn't compile every .qml before the window shows.
 CONFIG += qtquickcompiler
+# Several pixels at a time in the software renderer, the same bits.
+!msvc: QMAKE_CXXFLAGS += -fno-math-errno -fno-trapping-math
 QMLCACHE_FLAGS += --only-bytecode
 
 # macOS: the bundle says why it wants the microphone, without which the

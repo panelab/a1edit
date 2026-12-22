@@ -15,7 +15,7 @@ std::atomic<int> mixdownGeneration{0};
 }
 
 AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bool raw)
-    : m_rate(sampleRate), m_out(raw ? std::clamp(channels, 1, 32) : channels == 6 ? 6 : 2), m_raw(raw)
+    : m_path(path), m_rate(sampleRate), m_out(raw ? std::clamp(channels, 1, 32) : channels == 6 ? 6 : 2), m_raw(raw)
 {
     // Compressed audio conformed earlier reads from its .cfa instead (a
     // stereo fold, so 5.1 reads decode the media itself).
@@ -61,6 +61,30 @@ AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bo
         conform::request(path, sampleRate);
 }
 
+bool AudioDecoder::reuse()
+{
+    // Conformed since it was opened: the .cfa reads faster.
+    if (!m_open || (m_out == 2 && !m_conformed && !conform::ready(m_path, m_rate).isEmpty()))
+        return false;
+    // A new codec, which is the cheap part: an old one carries state over a
+    // seek (AAC's noise generator), and the sound would depend on what
+    // happened to be read before.
+    const AVStream *stream = m_format->streams[m_stream];
+    AVCodecContext *codec = avcodec_alloc_context3(m_codec->codec);
+    if (!codec || avcodec_parameters_to_context(codec, stream->codecpar) < 0
+        || (codec->pkt_timebase = stream->time_base, avcodec_open2(codec, m_codec->codec, nullptr)) < 0) {
+        avcodec_free_context(&codec);
+        return false;
+    }
+    avcodec_free_context(&m_codec);
+    m_codec = codec;
+    swr_free(&m_swr);
+    m_pick = m_pickRight = -1;
+    m_surround = false;
+    m_reused = true;
+    return true;
+}
+
 AudioDecoder::~AudioDecoder()
 {
     swr_free(&m_swr);
@@ -75,10 +99,19 @@ AudioDecoder::~AudioDecoder()
 
 void AudioDecoder::seek(qint64 sample)
 {
+    m_reused = false;
     m_failures = 0;
     const qint64 us = av_rescale(qMax<qint64>(0, sample), 1'000'000, m_rate);
     const qint64 target = av_rescale_q(us, AV_TIME_BASE_Q, m_timeBase) + m_startPts;
-    if (av_seek_frame(m_format, m_stream, target, AVSEEK_FLAG_BACKWARD) < 0)
+    // Most compressed audio leans on the packets before it: started right at
+    // the cut, AAC played its first 12 ms wrong and MP3 its first 50. So it
+    // starts a little earlier, and read() leaves out what comes before.
+    const AVCodecDescriptor *about = avcodec_descriptor_get(m_codec->codec_id);
+    const bool leans = !about || !(about->props & AV_CODEC_PROP_LOSSLESS);
+    const qint64 early = leans ? av_rescale_q(100'000, AV_TIME_BASE_Q, m_timeBase) : 0;
+    if ((!early || av_seek_frame(m_format, m_stream, target - early, AVSEEK_FLAG_BACKWARD) < 0)
+        && (!early || target - early >= m_startPts || av_seek_frame(m_format, m_stream, m_startPts, AVSEEK_FLAG_BACKWARD) < 0)
+        && av_seek_frame(m_format, m_stream, target, AVSEEK_FLAG_BACKWARD) < 0)
         av_seek_frame(m_format, m_stream, target, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY);
     avcodec_flush_buffers(m_codec);
     if (m_swr) {
@@ -180,7 +213,7 @@ void AudioDecoder::setSurround(bool on)
     if (on == m_surround)
         return;
     m_surround = on;
-    if (m_open)
+    if (m_open && !m_reused)
         seek(m_fifoStart);
 }
 
@@ -191,7 +224,7 @@ void AudioDecoder::setPick(int channel, int right)
     m_pick = channel;
     m_pickRight = right;
     // What's buffered was folded the old way: decode it again.
-    if (m_open)
+    if (m_open && !m_reused)
         seek(m_fifoStart);
 }
 
@@ -355,7 +388,7 @@ void AudioDecoder::read(qint64 sample, int frames, float *out)
 
     const qint64 end = m_fifoStart + available();
     const bool fresh = !m_positioned && m_fifo.empty() && !m_eof && m_floor == 0 && sample != 0;
-    if (fresh || sample < m_floor || sample > end + m_rate)
+    if (fresh || m_reused || sample < m_floor || sample > end + m_rate)
         seek(sample);
 
     for (int i = 0; i < 100'000 && !m_eof && (!m_positioned || m_fifoStart + available() < sample + frames); ++i)

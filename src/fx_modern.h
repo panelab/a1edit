@@ -31,9 +31,22 @@ QVariantMap surprise(const QString &type, quint32 seed);
 // Whether a pass kind is one of these (modernfx.frag draws it).
 inline bool isModernKind(int kind) { return kind >= 100; }
 
+// The bytes a picture's floats came from: where its first row is, how far
+// apart the rows are, and which byte of a texel each channel is.
+struct Bytes {
+    const uchar *bits = nullptr;
+    qsizetype stride = 0;
+    int r = 0, g = 1, b = 2, a = 3;
+};
 // One pass over premultiplied RGBA floats (w * h * 4) on the CPU: `out`
 // gets the effect of `in`, with `overlay` (the same size, or null) as the
-// second picture. Rows run in parallel.
-void run(const layerfx::Pass &pass, const float *in, int w, int h, const float *overlay, float *out);
+// second picture. Rows run in parallel. `bytes`, when `in` came from 8 bits,
+// is quicker to look up. `plain` runs the shader's own lines for every
+// pixel, which the faster ways of some kinds are tested against.
+void run(const layerfx::Pass &pass, const float *in, int w, int h, const float *overlay, float *out, bool plain = false, const Bytes &bytes = {});
+// The same from 8 bits straight to 8 bits (`out`, laid out as `bytes` says
+// with rows `outStride` apart), without a float picture on either side, for
+// the kinds that can; false for the rest.
+bool runBytes(const layerfx::Pass &pass, const Bytes &bytes, int w, int h, const float *overlay, uchar *out, qsizetype outStride);
 
 }

@@ -212,6 +212,25 @@ inline int lumaOf(const uchar *px) { return int(0.2126f * px[0] + 0.7152f * px[1
 // traces and dense areas read.
 inline float glow(int count, float scale) { return 1.0f - std::exp(-count * scale); }
 
+// glow() of every count a plot has, worked out once (nearly all are the
+// same few small numbers); past the table's end, as asked.
+class Glow
+{
+public:
+    Glow(const std::vector<int> &counts, float scale) : m_scale(scale)
+    {
+        const int most = counts.empty() ? 0 : *std::max_element(counts.begin(), counts.end());
+        m_table.resize(size_t(std::min(most, 4095)) + 1);
+        for (size_t i = 0; i < m_table.size(); ++i)
+            m_table[i] = glow(int(i), scale);
+    }
+    float operator()(int count) const { return size_t(count) < m_table.size() ? m_table[size_t(count)] : glow(count, m_scale); }
+
+private:
+    std::vector<float> m_table;
+    float m_scale;
+};
+
 // Where a level lands on a waveform: 256 rows for 0..1 when clamped, 358
 // for -0.2..1.2 when not, the top row highest.
 struct Rows {
@@ -281,10 +300,11 @@ QImage ScopeItem::texture(const QImage &frame, const Options &options)
     }
     QImage plot(w, rowsN, QImage::Format_RGB32);
     const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    const Glow lit(counts, scale);
     for (int y = 0; y < rowsN; ++y) {
         QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
         for (int x = 0; x < w; ++x) {
-            const float v = glow(counts[size_t(y) * w + x], scale);
+            const float v = lit(counts[size_t(y) * w + x]);
             out[x] = qRgb(int(v * 255), int(v * 200), int(v * 120));
         }
     }
@@ -337,11 +357,12 @@ QImage ScopeItem::waveform(const QImage &frame, const QString &type, const Optio
     }
     QImage plot(w, rows.count, QImage::Format_RGB32);
     const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    const Glow lit(counts, scale);
     const bool ycNoChroma = type == "ycNoChroma"; // once, not per output pixel
     for (int y = 0; y < rows.count; ++y) {
         QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
         for (int x = 0; x < w; ++x) {
-            auto at = [&](int plane) { return glow(counts[(size_t(plane) * rows.count + y) * w + x], scale); };
+            auto at = [&](int plane) { return lit(counts[(size_t(plane) * rows.count + y) * w + x]); };
             if (rgb) {
                 out[x] = qRgb(int(at(0) * 255), int(at(1) * 255), int(at(2) * 255));
             } else if (yc) {
@@ -399,11 +420,12 @@ QImage ScopeItem::parade(const QImage &frame, const Options &options)
     // Three columns side by side: red, green, blue or Y, Cb, Cr.
     QImage plot(w * 3, rows.count, QImage::Format_RGB32);
     const float scale = float(options.brightness) * 40.0f / std::max(1, h);
+    const Glow lit(counts, scale);
     for (int y = 0; y < rows.count; ++y) {
         QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
         for (int c = 0; c < 3; ++c)
             for (int x = 0; x < w; ++x) {
-                const float v = glow(counts[(size_t(c) * rows.count + y) * w + x], scale);
+                const float v = lit(counts[(size_t(c) * rows.count + y) * w + x]);
                 const int bright = int(v * 255), soft = int(v * 90);
                 QRgb color;
                 if (white)
@@ -480,10 +502,11 @@ QImage ScopeItem::vectorscope(const QImage &frame, bool hls, const Options &opti
     }
     QImage plot(256, 256, QImage::Format_RGB32);
     const float scale = float(options.brightness) * 600.0f / std::max(1, frame.width() * frame.height());
+    const Glow lit(counts, scale);
     for (int y = 0; y < 256; ++y) {
         QRgb *out = reinterpret_cast<QRgb *>(plot.scanLine(y));
         for (int x = 0; x < 256; ++x) {
-            const float v = glow(counts[size_t(y) * 256 + x], scale);
+            const float v = lit(counts[size_t(y) * 256 + x]);
             out[x] = qRgb(int(v * 200), int(v * 255), int(v * 200));
         }
     }

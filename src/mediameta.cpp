@@ -469,6 +469,48 @@ QString captionsFor(const QString &path, bool *closed)
     return text;
 }
 
+// Whether the first few dozen pictures can have closed captions (A53) at all.
+static bool mayCarryCaptions(const QString &path, AVCodecID codec, int stream)
+{
+    switch (codec) {
+    // Nowhere to put them: no decoder of these ever hands any out.
+    case AV_CODEC_ID_PRORES:
+    case AV_CODEC_ID_DNXHD:
+    case AV_CODEC_ID_CFHD:
+    case AV_CODEC_ID_MJPEG:
+    case AV_CODEC_ID_VP8:
+    case AV_CODEC_ID_VP9:
+    case AV_CODEC_ID_PNG:
+    case AV_CODEC_ID_QTRLE:
+    case AV_CODEC_ID_RAWVIDEO:
+    case AV_CODEC_ID_V210:
+        return false;
+    // Always in a message that says GA94 (ATSC A/53), as it is in the file.
+    case AV_CODEC_ID_H264:
+    case AV_CODEC_ID_HEVC:
+        break;
+    default:
+        return true;
+    }
+    // Opened on its own: the caller decodes from the first packet.
+    AVFormatContext *format = nullptr;
+    if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
+        return true;
+    bool found = false;
+    AVPacket *packet = av_packet_alloc();
+    // 60 pictures, and the most a decoder holds back before the first.
+    // Streams found while reading (MPEG-TS) may not be numbered yet as the
+    // caller's are, so every packet is searched and the video ones counted.
+    for (int pictures = 0, all = 0; !found && pictures < 80 && all < 2000 && av_read_frame(format, packet) >= 0; ++all) {
+        pictures += packet->stream_index == stream;
+        found = QByteArray::fromRawData(reinterpret_cast<const char *>(packet->data), packet->size).contains("GA94");
+        av_packet_unref(packet);
+    }
+    av_packet_free(&packet);
+    avformat_close_input(&format);
+    return found;
+}
+
 static QString findCaptions(const QString &path, bool *closed)
 {
     if (closed)
@@ -504,7 +546,9 @@ static QString findCaptions(const QString &path, bool *closed)
         }
         // Closed captions ride in the video's frames (A53 side data): the
         // first few dozen frames say whether there are any.
-        if (video >= 0) {
+        // Decoding those is most of an import's work, so the packets are
+        // searched for the captions' signature first.
+        if (video >= 0 && mayCarryCaptions(path, format->streams[video]->codecpar->codec_id, video)) {
             const AVCodecParameters *par = format->streams[video]->codecpar;
             if (const AVCodec *codec = avcodec_find_decoder(par->codec_id)) {
                 AVCodecContext *context = avcodec_alloc_context3(codec);

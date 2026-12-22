@@ -61,6 +61,8 @@ struct ColorParams {
 // The numbers above (not the table) on one color, as the shader does them:
 // for writing a grade out as a .cube.
 void gradeColor(float &r, float &g, float &b, const ColorParams &c);
+// The same on `n` pixels, a channel per array: several at a time.
+void gradeColors(float *r, float *g, float *b, int n, const ColorParams &c);
 // Lumetri's vignette at (u, v) in 0..1 of the picture: what to scale it by.
 float colorVignette(float u, float v, const ColorParams &c, float aspect);
 
@@ -175,6 +177,10 @@ struct Layer {
         QPointF anchorOffset;        // added to anchor
     };
     QVector<Sample> motionSamples;
+    // Layers of one frame with the same number (not 0) show one picture in
+    // different places (Motion Tile's copies): the software renderer makes
+    // it once.
+    int samePicture = 0;
 };
 
 struct FrameLayers {

@@ -681,13 +681,30 @@ Clip *TimelineState::find(int id)
         ColorGroup *group = colorGroup(id);
         return group ? &group->op : nullptr;
     }
-    const int index = rowOf(id);
-    return index < 0 ? nullptr : &clips[index];
+    Clip *base = clips.data(); // detaches now, as &clips[row] would after
+    const int index = rowOf(base, id);
+    return index < 0 ? nullptr : base + index;
 }
 
-int TimelineState::rowOf(int id)
+const Clip *TimelineState::peek(int id)
 {
-    Clip *base = clips.data(); // detaches now, as &clips[row] would after
+    if (id == kStyleClip || isGroupClip(id))
+        return std::as_const(*this).find(id);
+    const Clip *base = clips.constData();
+    const int index = rowOf(base, id);
+    return index < 0 ? nullptr : base + index;
+}
+
+void TimelineState::keepOnly(int id)
+{
+    QVector<Clip> alone;
+    for (const Clip &clip : std::as_const(clips))
+        if (clip.id == id)
+            alone.append(clip);
+    clips = std::move(alone);
+}
+int TimelineState::rowOf(const Clip *base, int id)
+{
     RowIndex &index = m_rowIndex;
     if (index.data != base || index.size != clips.size()) {
         index.data = base;

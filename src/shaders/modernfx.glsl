@@ -16,6 +16,13 @@
 #ifndef MF_CONST
 #define MF_CONST
 #endif
+// The loops of lookups with a reach of their own at every pixel, under names
+// the CPU puts faster ones behind (fx_modern.cpp).
+#ifndef MF_DISK
+#define MF_DISK mfDisk
+#define MF_SWEEP mfSweep
+#define MF_RAYS mfRays
+#endif
 #define MF_PI 3.14159265359
 #define MF_TAU 6.28318530718
 
@@ -125,6 +132,25 @@ vec4 mfDisk(vec2 uv, float r) MF_CONST
     }
     return sum / 33.0;
 }
+// 32 samples along an arc around p[0].xy (104) or toward and away from it
+// (105), for a pixel `u` units from there.
+vec4 mfSweep(int kind, vec2 u, float amount) MF_CONST
+{
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 32; i++) {
+        float s = float(i) / 31.0;
+        vec2 q;
+        if (kind == 104) {
+            q = mfRot(u, amount * (s - 0.5));
+        } else {
+            float dir = p[1].z;
+            float k = dir < 0.5 ? s - 0.5 : (dir < 1.5 ? -s : s);
+            q = u * (1.0 + amount * k);
+        }
+        sum += src(vec2(q.x / info.y + p[0].x, q.y + p[0].y));
+    }
+    return sum / 32.0;
+}
 // What glows: the color above `threshold`, premultiplied, faded by alpha.
 vec3 mfBright(vec4 c, float threshold) MF_CONST
 {
@@ -141,6 +167,19 @@ vec3 mfGlowAt(vec2 uv, float r, float threshold) MF_CONST
     }
     return sum / 17.0;
 }
+// The light above p[1].x on 32 samples from `uv` toward p[0].xy.
+vec3 mfRays(vec2 uv) MF_CONST
+{
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 32; i++) {
+        float s = float(i) / 31.0;
+        float w = 1.0 - s * p[1].y;
+        sum += mfBright(src(mix(uv, vec2(p[0].x, p[0].y), s * p[0].z)), p[1].x) * w;
+        total += w;
+    }
+    return sum / max(total, 0.001);
+}
 // Light added over a premultiplied color; alpha grows with the light.
 vec4 mfAddLight(vec4 base, vec3 light) MF_CONST
 {
@@ -150,13 +189,23 @@ vec4 mfAddLight(vec4 base, vec3 light) MF_CONST
 
 // ---- Blur & Sharpen ------------------------------------------------------------------
 
+// Sharpen: more of what sets a pixel apart from the ring around it.
+vec4 mfSharpened(vec4 here, vec4 ring) MF_CONST
+{
+    vec4 detail = here - ring;
+    float edge = smoothstep(p[0].z, p[0].z + 0.04, abs(mfLuma(mfRgb(detail))));
+    vec4 c = here + detail * (p[0].x * edge);
+    return vec4(clamp(mfRgb(c), vec3(0.0), vec3(max(here.w, 0.0))), here.w);
+}
+
 vec4 mfBlurs(int kind, vec2 uv, vec4 here) MF_CONST
 {
     if (kind == 100) { // Bokeh Blur: a shaped iris (or a picture's shape), highlights bloom
         float r = p[0].x;
         if (r < 0.0001)
             return here;
-        float sides = p[0].y, rot = p[0].z, boost = p[0].w, threshold = p[1].y;
+        // Under 1: smoothstep() needs a way up, or white itself is 0 / 0.
+        float sides = p[0].y, rot = p[0].z, boost = p[0].w, threshold = min(p[1].y, 0.998);
         vec4 sum = vec4(0.0);
         float total = 0.0;
         if (p[1].x > 0.5) {
@@ -230,7 +279,7 @@ vec4 mfBlurs(int kind, vec2 uv, vec4 here) MF_CONST
         float l = mfLuma(mfRgb(p[0].z > 0.5 ? here : src1(uv)));
         if (p[0].y > 0.5) l = 1.0 - l;
         float r = p[0].x * l;
-        return r > 0.0001 ? mfDisk(uv, r) : here;
+        return r > 0.0001 ? MF_DISK(uv, r) : here;
     }
     if (kind == 103) { // Focus Blur: sharp inside an area, blurred outside
         vec2 u = mfRot(mfUnits(uv, vec2(p[0].x, p[0].y)), -p[1].w);
@@ -241,7 +290,7 @@ vec4 mfBlurs(int kind, vec2 uv, vec4 here) MF_CONST
         else if (mode < 1.5) d = (length(u / vec2(hw, hh)) - 1.0) * min(hw, hh);
         else d = abs(u.y) - hh;
         float r = p[1].x * smoothstep(0.0, max(p[1].y, 0.0001), d);
-        return r > 0.0001 ? mfDisk(uv, r) : here;
+        return r > 0.0001 ? MF_DISK(uv, r) : here;
     }
     if (kind == 104 || kind == 105) { // Radial Blur (spin), Zoom Blur
         vec2 o = vec2(p[0].x, p[0].y);
@@ -255,20 +304,7 @@ vec4 mfBlurs(int kind, vec2 uv, vec4 here) MF_CONST
         }
         if (abs(amount) < 0.00001)
             return here;
-        vec4 sum = vec4(0.0);
-        for (int i = 0; i < 32; i++) {
-            float s = float(i) / 31.0;
-            vec2 q;
-            if (kind == 104) {
-                q = mfRot(u, amount * (s - 0.5));
-            } else {
-                float dir = p[1].z;
-                float k = dir < 0.5 ? s - 0.5 : (dir < 1.5 ? -s : s);
-                q = u * (1.0 + amount * k);
-            }
-            sum += src(vec2(q.x / info.y + o.x, q.y + o.y));
-        }
-        return sum / 32.0;
+        return MF_SWEEP(kind, u, amount);
     }
     // 106 Sharpen: edge contrast against a ring around the pixel
     float r = max(p[0].y, info.w);
@@ -278,10 +314,7 @@ vec4 mfBlurs(int kind, vec2 uv, vec4 here) MF_CONST
         ring += src(uv + mfOff(vec2(cos(a), sin(a)) * r));
     }
     ring = ring / 8.0;
-    vec4 detail = here - ring;
-    float edge = smoothstep(p[0].z, p[0].z + 0.04, abs(mfLuma(mfRgb(detail))));
-    vec4 c = here + detail * (p[0].x * edge);
-    return vec4(clamp(mfRgb(c), vec3(0.0), vec3(max(here.w, 0.0))), here.w);
+    return mfSharpened(here, ring);
 }
 
 // ---- Color, Generate and Distort -----------------------------------------------------
@@ -444,16 +477,7 @@ vec4 mfLights(int kind, vec2 uv, vec4 here) MF_CONST
         return mix(here, split, p[0].w);
     }
     if (kind == 126) { // Volumetric Rays: light streams from the bright parts
-        vec2 o = vec2(p[0].x, p[0].y);
-        vec3 sum = vec3(0.0);
-        float total = 0.0;
-        for (int i = 0; i < 32; i++) {
-            float s = float(i) / 31.0;
-            float w = 1.0 - s * p[1].y;
-            sum += mfBright(src(mix(uv, o, s * p[0].z)), p[1].x) * w;
-            total += w;
-        }
-        return mfAddLight(here, sum / max(total, 0.001) * mfRgb(p[2]) * p[0].w * 2.0);
+        return mfAddLight(here, MF_RAYS(uv) * mfRgb(p[2]) * p[0].w * 2.0);
     }
     if (kind == 128) { // Light Sweep: a soft band of light crosses the layer
         vec2 d = vec2(cos(p[0].y), sin(p[0].y));
@@ -492,6 +516,43 @@ float mfAlphaAt(vec2 uv, float r) MF_CONST
     return sum / 9.0;
 }
 
+// Bevel Alpha (130) and Bevel & Emboss (136), lit by the alpha's slope.
+vec4 mfBevel(int kind, vec4 here, float gx, float gy) MF_CONST
+{
+    float depth = kind == 136 ? p[0].y : 1.0;
+    vec3 n = normalize(vec3(-gx * depth * 2.0, -gy * depth * 2.0, 1.0));
+    float angle = kind == 136 ? p[0].z : p[0].y;
+    vec3 light = normalize(vec3(cos(angle), sin(angle), 0.8));
+    float shade = dot(n, light) - light.z;
+    if (kind == 130) {
+        vec3 s = mfStraight(here);
+        vec3 lit = shade > 0.0 ? s + mfRgb(p[1]) * shade * p[0].z : s * (1.0 + shade * p[0].z);
+        return mfPremul(lit, here.w);
+    }
+    // 0 Inner Bevel (on the layer), 1 Outer Bevel (around it, under),
+    // 2 Emboss (both), 3 Pillow Emboss (lit one way inside, the other outside).
+    float style = p[3].x;
+    float inside = here.w;
+    float where = style < 0.5 ? inside : (style < 1.5 ? 1.0 - inside : 1.0);
+    if (style > 2.5)
+        shade = shade * (2.0 * inside - 1.0);
+    float hiA = clamp(max(shade, 0.0) * p[1].w * where * 4.0, 0.0, 1.0);
+    float loA = clamp(max(-shade, 0.0) * p[2].w * where * 4.0, 0.0, 1.0);
+    if (style > 0.5 && style < 1.5) {
+        vec4 under = vec4(mfRgb(p[1]) * hiA + mfRgb(p[2]) * loA * (1.0 - hiA), hiA + loA * (1.0 - hiA));
+        return mfOver(here, under);
+    }
+    vec3 s = mfRgb(here);
+    s = mix(s, mfRgb(p[1]) * here.w, hiA);
+    s = mix(s, mfRgb(p[2]) * here.w, loA);
+    vec4 c = vec4(s, here.w);
+    if (style > 1.5) {
+        vec4 under = vec4(mfRgb(p[1]) * hiA * (1.0 - inside) + mfRgb(p[2]) * loA * (1.0 - inside), (hiA + loA) * (1.0 - inside));
+        c = mfOver(c, vec4(min(mfRgb(under), vec3(1.0)), min(under.w, 1.0)));
+    }
+    return c;
+}
+
 vec4 mfStylize(int kind, vec2 uv, vec4 here) MF_CONST
 {
     if (kind == 130 || kind == 136) {
@@ -501,38 +562,7 @@ vec4 mfStylize(int kind, vec2 uv, vec4 here) MF_CONST
         vec2 dx = vec2(size / info.y, 0.0), dy = vec2(0.0, size);
         float gx = mfAlphaAt(uv + dx, soft) - mfAlphaAt(uv - dx, soft);
         float gy = mfAlphaAt(uv + dy, soft) - mfAlphaAt(uv - dy, soft);
-        float depth = kind == 136 ? p[0].y : 1.0;
-        vec3 n = normalize(vec3(-gx * depth * 2.0, -gy * depth * 2.0, 1.0));
-        float angle = kind == 136 ? p[0].z : p[0].y;
-        vec3 light = normalize(vec3(cos(angle), sin(angle), 0.8));
-        float shade = dot(n, light) - light.z;
-        if (kind == 130) {
-            vec3 s = mfStraight(here);
-            vec3 lit = shade > 0.0 ? s + mfRgb(p[1]) * shade * p[0].z : s * (1.0 + shade * p[0].z);
-            return mfPremul(lit, here.w);
-        }
-        // 0 Inner Bevel (on the layer), 1 Outer Bevel (around it, under),
-        // 2 Emboss (both), 3 Pillow Emboss (lit one way inside, the other outside).
-        float style = p[3].x;
-        float inside = here.w;
-        float where = style < 0.5 ? inside : (style < 1.5 ? 1.0 - inside : 1.0);
-        if (style > 2.5)
-            shade = shade * (2.0 * inside - 1.0);
-        float hiA = clamp(max(shade, 0.0) * p[1].w * where * 4.0, 0.0, 1.0);
-        float loA = clamp(max(-shade, 0.0) * p[2].w * where * 4.0, 0.0, 1.0);
-        if (style > 0.5 && style < 1.5) {
-            vec4 under = vec4(mfRgb(p[1]) * hiA + mfRgb(p[2]) * loA * (1.0 - hiA), hiA + loA * (1.0 - hiA));
-            return mfOver(here, under);
-        }
-        vec3 s = mfRgb(here);
-        s = mix(s, mfRgb(p[1]) * here.w, hiA);
-        s = mix(s, mfRgb(p[2]) * here.w, loA);
-        vec4 c = vec4(s, here.w);
-        if (style > 1.5) {
-            vec4 under = vec4(mfRgb(p[1]) * hiA * (1.0 - inside) + mfRgb(p[2]) * loA * (1.0 - inside), (hiA + loA) * (1.0 - inside));
-            c = mfOver(c, vec4(min(mfRgb(under), vec3(1.0)), min(under.w, 1.0)));
-        }
-        return c;
+        return mfBevel(kind, here, gx, gy);
     }
     if (kind == 131) { // Long Shadow: a flat shadow cast far along an angle
         vec2 dir = mfOff(vec2(cos(p[0].x), sin(p[0].x)) * p[0].y);

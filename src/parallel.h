@@ -31,6 +31,20 @@ inline QThreadPool *pixelPool()
     return pool;
 }
 
+// Set on a thread that paints a picture someone may stop wanting (a canceled
+// export): once the flag it points at is true, what's left of the picture's
+// layers and effects is skipped, and what comes back is thrown away.
+inline const std::atomic<bool> *&paintStop()
+{
+    thread_local const std::atomic<bool> *stop = nullptr;
+    return stop;
+}
+inline bool paintStopped()
+{
+    const std::atomic<bool> *stop = paintStop();
+    return stop && stop->load(std::memory_order_relaxed);
+}
+
 // Runs f(begin, end) over [0, count) split across the cores, for pixel
 // loops whose rows (or columns) don't depend on each other. `work` is about
 // how many pixels it touches: small jobs stay on the calling thread, where

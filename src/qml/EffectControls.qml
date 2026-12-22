@@ -3222,7 +3222,27 @@ Item {
             }
             return frames
         }
-        readonly property bool onKey: animated && keyFrames.some(k => Math.abs(k.frame - controls.playhead) < 0.5)
+        // The keys' frames in order (a pair's two lists follow each other in
+        // keyFrames), so a playhead step finds its place by halving.
+        readonly property var keyTimes: keyFrames.map(k => k.frame).sort((a, b) => a - b)
+        // How many keys are before `frame`.
+        function keysBefore(frame) {
+            let low = 0, high = keyTimes.length
+            while (low < high) {
+                const mid = (low + high) >> 1
+                if (keyTimes[mid] < frame)
+                    low = mid + 1
+                else
+                    high = mid
+            }
+            return low
+        }
+        readonly property bool onKey: {
+            if (!animated || keyTimes.length === 0)
+                return false
+            const at = keysBefore(controls.playhead)
+            return (at < keyTimes.length && keyTimes[at] - controls.playhead < 0.5) || (at > 0 && controls.playhead - keyTimes[at - 1] < 0.5)
+        }
         readonly property string expandKey: clipId + ":" + effectIndex + ":" + params.map(p => p ? p.key : "").join(",")
         // Twirled open: the graphs when keyframed, otherwise a slider (one value).
         readonly property bool twirls: row.kind === "param" && params.length === 1 && !!params[0] && isFinite(params[0].min) && isFinite(params[0].max) && params[0].max > params[0].min
@@ -4002,8 +4022,8 @@ Item {
         Row {
             objectName: "ecKeyNavigator"
             spacing: 0
-            readonly property bool hasPrev: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame < controls.playhead - 0.5)
-            readonly property bool hasNext: propertyRow.animated && propertyRow.keyFrames.some(k => k.frame > controls.playhead + 0.5)
+            readonly property bool hasPrev: propertyRow.animated && propertyRow.keyTimes.length > 0 && propertyRow.keyTimes[0] < controls.playhead - 0.5
+            readonly property bool hasNext: propertyRow.animated && propertyRow.keyTimes.length > 0 && propertyRow.keyTimes[propertyRow.keyTimes.length - 1] > controls.playhead + 0.5
             NavButton {
                 iconSize: 17
                 icon: "kfPrev"

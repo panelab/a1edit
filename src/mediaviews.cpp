@@ -489,7 +489,7 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
         const int clipId = mode.mid(4).toInt();
         SequenceSet copy = scene;
         TimelineState &s = copy.sequences[sequenceId];
-        s.clips.removeIf([clipId](const Clip &c) { return c.id != clipId; });
+        s.keepOnly(clipId);
         if (!s.clips.isEmpty()) {
             s.clips.first().enabled = true;
             if (s.validTrack(s.clips.first().track))
@@ -689,7 +689,11 @@ QVector<float> WaveformStore::peaks(const QString &path, int channel)
         m_running.insert(path);
         if (!m_pool) {
             m_pool = new QThreadPool(this);
-            m_pool->setMaxThreadCount(1);
+            // A card of clips side by side, where there are cores to spare
+            // and no hard disk to make seek between them (Settings drops
+            // the I/O pool for one).
+            m_pool->setMaxThreadCount(ioPool()->maxThreadCount() <= kIoThreadsRotational
+                                          ? 1 : std::clamp(QThread::idealThreadCount() / 3, 1, 4));
             m_pool->setThreadPriority(QThread::LowPriority);
         }
         // The .pek file's place is worked out on the worker (it stats the

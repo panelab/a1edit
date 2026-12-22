@@ -23,6 +23,9 @@ public:
     bool isOpen() const { return m_open; }
     int sampleRate() const { return m_rate; }
     bool atEnd() const { return m_eof && available() == 0; }
+    // Ready to read another part of the same file, as if just opened (which
+    // costs milliseconds). False when it has to be opened again after all.
+    bool reuse();
 
     int outputChannels() const { return m_out; }
     bool raw() const { return m_raw; }
@@ -61,7 +64,9 @@ private:
     void append(const AVFrame *frame);
     qint64 available() const { return qint64(m_fifo.size() / size_t(m_out)) - m_head; }
 
+    QString m_path;
     int m_rate;
+    bool m_reused = false; // the next read seeks, wherever it is
     int m_out = 2;
     bool m_raw = false;
     bool m_open = false;

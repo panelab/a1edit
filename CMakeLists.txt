@@ -307,8 +307,16 @@ endif()
 # two shapes of loop differently, so these are compiled without fusing.
 if(NOT MSVC)
     set_source_files_properties("${SRC}/layerfx_particles.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/tests/particles_reference.cpp"
-                                "${SRC}/layerfx.cpp" "${SRC}/fx_puppet.cpp"
+                                "${SRC}/fx_puppet.cpp"
                                 PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    # The software renderer's pixel loops (wideloop.h). Nothing in them reads
+    # errno after a math call or traps on one; both promises keep the compiler
+    # from doing several pixels at a time, and the results stay the same bits.
+    set_source_files_properties("${SRC}/compositor.cpp" "${SRC}/hdrsoft.cpp" "${SRC}/videodecoder.cpp"
+                                "${SRC}/fx_modern.cpp" "${SRC}/fx_stylize.cpp" "${SRC}/taprows.cpp"
+                                PROPERTIES COMPILE_OPTIONS "-fno-math-errno;-fno-trapping-math")
+    set_source_files_properties("${SRC}/layerfx.cpp"
+                                PROPERTIES COMPILE_OPTIONS "-ffp-contract=off;-fno-math-errno;-fno-trapping-math")
 endif()
 
 # ---- Tests ----------------------------------------------------------------------

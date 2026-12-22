@@ -734,7 +734,7 @@ bool MotionTools::trackPoint(int source, double frame, double x, double y, int t
     return runTrack(source, frame, 1,
         [state, source, at, x, y, where](const QImage &first, const Pictures &next, int count, const Progress &progress) {
             TimelineState alone = state;
-            alone.clips.removeIf([source](const Clip &c) { return c.id != source; });
+            alone.keepOnly(source);
             Compositor compositor(RenderOptions{false});
             const FrameLayers layers = compositor.layers(alone, qint64(at), 1.0);
             if (layers.layers.isEmpty())

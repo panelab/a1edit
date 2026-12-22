@@ -21,8 +21,13 @@
 #include "audiodsp.h"
 #include "gpurenderer.h"
 #include "gpuguard.h"
+#include "wideloop.h"
 
+#include <chrono>
+#include <deque>
+#include <future>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <variant>
 #include <QOffscreenSurface>
@@ -775,7 +780,9 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
               << QString("setfield=%1").arg(s.fieldOrder == "upper" ? "tff" : "bff");
     const QString pix = pixelFormat(preset, s);
     if (yuvFormat(pix) && preset.id != "jpeg") {
-        if (s.hdrFrames && hdrSpace(s) && takesHdr(preset.id)) {
+        if (yuvInput) {
+            // Converted already (rgbaToNv12, hdrToYuv420p10).
+        } else if (s.hdrFrames && hdrSpace(s) && takesHdr(preset.id)) {
             // Already the HDR signal in Rec. 2020: only RGB to YUV.
             const QString transfer = s.colorSpace == "rec2100pq" ? "smpte2084" : "arib-std-b67";
             chain << "format=gbrpf32le"
@@ -786,7 +793,7 @@ QString Exporter::videoFilters(const Preset &preset, const Settings &s, QSize ou
             chain << "format=gbrpf32le"
                   << QString("zscale=rangein=full:primariesin=709:transferin=709:matrixin=gbr:primaries=2020:transfer=%1"
                              ":matrix=2020_ncl:range=limited:npl=%2").arg(transfer).arg(s.hdrWhite);
-        } else if (!yuvInput) {
+        } else {
             chain << "scale=out_color_matrix=bt709:out_range=tv";
         }
         if (s.effects && s.videoLimiter) {
@@ -859,6 +866,77 @@ void Exporter::rgbaToNv12(const uchar *rgba, QSize size, uchar *nv12)
             }
         }
     });
+}
+
+namespace {
+// Fixed point: 2^21 over full-range 16 bits, to 10-bit narrow range, Rec. 2020
+// non-constant luminance (Kr 0.2627, Kb 0.0593). Under a tenth of a step off.
+constexpr double kTo10 = 2097152.0 / 65535;
+constexpr int kLumaR = int(0.2627 * 876 * kTo10 + 0.5), kLumaB = int(0.0593 * 876 * kTo10 + 0.5),
+              kLumaG = int(876 * kTo10 + 0.5) - kLumaR - kLumaB;
+constexpr int kHalf = int(448 * kTo10 + 0.5); // blue in Cb, red in Cr
+constexpr int kCbR = int(0.2627 / 0.9407 * 448 * kTo10 + 0.5), kCbG = kHalf - kCbR;
+constexpr int kCrB = int(0.0593 / 0.7373 * 448 * kTo10 + 0.5), kCrG = kHalf - kCrB;
+
+A1_WIDE_LOOP void lumaRow(const quint16 *__restrict in, quint16 *__restrict out, int w)
+{
+    for (int x = 0; x < w; ++x)
+        out[x] = quint16((kLumaR * int(in[x * 4]) + kLumaG * int(in[x * 4 + 1]) + kLumaB * int(in[x * 4 + 2]) + (64 << 21) + (1 << 20)) >> 21);
+}
+
+// Chroma of two rows, on every other column: the sample and its two
+// neighbours, 1 2 1 (sited left, as HDR10 and HLG streams are read).
+A1_WIDE_LOOP void chromaRow(const quint16 *__restrict top, const quint16 *__restrict bottom, quint16 *__restrict cb, quint16 *__restrict cr,
+                            int from, int to)
+{
+    for (int i = from; i < to; ++i) {
+        const int o = i * 8;
+        const int r = (top[o - 4] + 2 * top[o] + top[o + 4] + bottom[o - 4] + 2 * bottom[o] + bottom[o + 4] + 4) >> 3;
+        const int g = (top[o - 3] + 2 * top[o + 1] + top[o + 5] + bottom[o - 3] + 2 * bottom[o + 1] + bottom[o + 5] + 4) >> 3;
+        const int b = (top[o - 2] + 2 * top[o + 2] + top[o + 6] + bottom[o - 2] + 2 * bottom[o + 2] + bottom[o + 6] + 4) >> 3;
+        cb[i] = quint16(512 + ((kHalf * b - kCbR * r - kCbG * g + (1 << 20)) >> 21));
+        cr[i] = quint16(512 + ((kHalf * r - kCrB * b - kCrG * g + (1 << 20)) >> 21));
+    }
+}
+}
+
+void Exporter::hdrToYuv420p10(const quint16 *rgba, QSize size, quint16 *yuv)
+{
+    const int w = size.width(), h = size.height();
+    const qsizetype stride = qsizetype(w) * 4;
+    quint16 *const blue = yuv + qsizetype(w) * h, *const red = blue + qsizetype(w / 2) * (h / 2);
+    parallelFor(h / 2, qint64(w) * h, [&](int first, int last) {
+        for (int r = first; r < last; ++r) {
+            const quint16 *top = rgba + stride * (2 * r), *bottom = top + stride;
+            lumaRow(top, yuv + qsizetype(w) * (2 * r), w);
+            lumaRow(bottom, yuv + qsizetype(w) * (2 * r + 1), w);
+            quint16 *cb = blue + qsizetype(w / 2) * r, *cr = red + qsizetype(w / 2) * r;
+            // The first column has no left neighbour: itself again.
+            quint16 edge[2][12];
+            for (int k = 0; k < 12; ++k) {
+                edge[0][k] = top[k < 4 ? k : k - 4];
+                edge[1][k] = bottom[k < 4 ? k : k - 4];
+            }
+            chromaRow(edge[0] + 4, edge[1] + 4, cb, cr, 0, 1);
+            chromaRow(top, bottom, cb, cr, 1, w / 2);
+        }
+    });
+}
+
+bool Exporter::hdrYuvFits(const Preset &preset, const Settings &s, QSize output, QSize rendered)
+{
+    if (!s.hdrFrames || !hdrSpace(s) || !takesHdr(preset.id) || isVaapi(preset.id))
+        return false;
+    const QString pix = pixelFormat(preset, s);
+    if (pix != "yuv420p10le" && pix != "p010le")
+        return false;
+    if (s.alpha || s.alphaOnly || s.fieldOrder != "progressive" || rendered != output || rendered.width() % 2 || rendered.height() % 2)
+        return false;
+    if (s.cropLeft + s.cropTop + s.cropRight + s.cropBottom > 0)
+        return false;
+    if (s.effects && (!s.lut.isEmpty() || s.videoLimiter || !s.imageOverlay.isEmpty() || !s.nameOverlay.isEmpty() || s.timecodeOverlay))
+        return false;
+    return QSysInfo::ByteOrder == QSysInfo::LittleEndian;
 }
 
 bool Exporter::nv12Fits(const Preset &preset, const Settings &s, QSize output, QSize rendered)
@@ -1452,6 +1530,39 @@ void Exporter::range(const TimelineState &state, bool useInOut, const QVariantMa
         if (state.outPoint >= 0)
             *to = qMin(*to, state.outPoint);
     }
+}
+
+namespace {
+
+// The decoded pictures a frame's layers hold, each once, with about how many
+// bytes it takes.
+void sourcePictures(const FrameLayers &frame, QHash<const void *, qint64> *held)
+{
+    const auto inside = [held](const std::shared_ptr<FrameLayers> &layers) {
+        if (layers)
+            sourcePictures(*layers, held);
+    };
+    for (const Layer &layer : frame.layers) {
+        if (const VideoFrame *video = layer.frame.get()) {
+            const qint64 pixels = qint64(video->width) * video->height;
+            held->insert(video->frame.get(), video->format == VideoFrame::RGBA     ? pixels * 4
+                                             : video->format == VideoFrame::RGBA64 ? pixels * 8
+                                             : video->deep()                       ? pixels * 3
+                                                                                   : pixels * 3 / 2);
+        }
+        if (!layer.image.isNull())
+            held->insert(layer.image.constBits(), layer.image.sizeInBytes());
+        inside(layer.nested);
+        inside(layer.matte);
+        inside(layer.from);
+        inside(layer.to);
+        for (const StyleOp &op : layer.styles)
+            inside(op.map);
+        for (const layerfx::Pass &pass : layer.fx)
+            inside(pass.input);
+    }
+}
+
 }
 
 namespace {
@@ -3982,7 +4093,8 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     const bool nv12 = gpu && gpu->supportsNv12() && nv12Fits(*preset, settings, QSize(width, height), rendered);
     if (nv12)
         qInfo("Export frames go to ffmpeg as NV12 made on the GPU");
-    const QString chain = audioOnly ? QString() : videoFilters(*preset, settings, QSize(width, height), rendered, nv12);
+    const bool hdrYuv = !audioOnly && deep && hdrYuvFits(*preset, settings, QSize(width, height), rendered);
+    const QString chain = audioOnly ? QString() : videoFilters(*preset, settings, QSize(width, height), rendered, nv12 || hdrYuv);
     QStringList audioFilters;
     if (std::abs(tempo - 1) > 1e-6)
         audioFilters << QString("atempo=%1").arg(tempo, 0, 'f', 6);
@@ -3994,7 +4106,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         if (!audioOnly && isVaapi(presetId))
             a += {"-vaapi_device", QString::fromLatin1(ff::vaapiDevice())};
         if (!audioOnly)
-            a += {"-f", "rawvideo", "-pix_fmt", nv12 ? "nv12" : deep ? "rgba64le" : "rgba", "-s", QString("%1x%2").arg(rendered.width()).arg(rendered.height()),
+            a += {"-f", "rawvideo", "-pix_fmt", nv12 ? "nv12" : hdrYuv ? "yuv420p10le" : deep ? "rgba64le" : "rgba", "-s", QString("%1x%2").arg(rendered.width()).arg(rendered.height()),
                   "-framerate", QString("%1/%2").arg(qint64(fpsNum) * (interlaced ? 2 : 1)).arg(fpsDen), "-i", "pipe:0"};
         a += {"-f", "s16le", "-ar", QString::number(state.sampleRate()), "-ac", QString::number(settings.channels > 2 ? settings.channels : 2), "-i", audio.fileName()};
         if (withSides)
@@ -4186,7 +4298,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
         };
         if (!audioOnly) {
             Compositor compositor(renderOptions);
-            QByteArray rgba, nv12Buf;
+            QByteArray rgba, nv12Buf, hdrBuf;
             const int bytesPerPixel = deep ? 8 : 4;
             // The sequence frame on screen at an output frame's time.
             const auto frameAt = [&](qint64 index) {
@@ -4199,6 +4311,104 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     made.transparent = true;
                 return made;
             };
+            // One frame painted by the software renderer straight into the
+            // buffer that goes to ffmpeg (tightly packed, so it can be an
+            // image's memory). It touches nothing but its arguments: several
+            // frames are painted at once below.
+            const auto drawOnCpu = [&](const FrameLayers &layers, QByteArray *into) {
+                into->resize(qsizetype(rendered.width()) * rendered.height() * bytesPerPixel);
+                QImage canvas(reinterpret_cast<uchar *>(into->data()), rendered.width(), rendered.height(),
+                              qsizetype(rendered.width()) * bytesPerPixel, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
+                // An HDR sequence composites in its working space in 16
+                // bits (A1 147) and goes out in the export's transfer.
+                const bool hdrComposite = layers.working > 0 && deep;
+                const QSize pixels = viewport.size().toSize().expandedTo(QSize(1, 1));
+                QImage picture = hdrComposite ? hdrsoft::toOutput(Compositor::flattenHdr(layers, pixels), layers.working, outputTransfer,
+                                                                  layers.toneMap)
+                                 : deep       ? Compositor::flattenHdr(layers, pixels)
+                                              : Compositor::flatten(layers, pixels);
+                if (!alpha && picture.size() == rendered && viewport == QRectF(QPointF(0, 0), QSizeF(rendered))) {
+                    // The whole frame and opaque: copied, not painted.
+                    if (deep && picture.format() == QImage::Format_RGBA64_Premultiplied)
+                        picture.reinterpretAsFormat(QImage::Format_RGBA64);
+                    const QImage from = std::move(picture).convertToFormat(canvas.format());
+                    uchar *const to = canvas.bits();
+                    const qsizetype stride = canvas.bytesPerLine();
+                    parallelFor(from.height(), qint64(from.width()) * from.height(), [&](int first, int last) {
+                        for (int y = first; y < last; ++y)
+                            std::memcpy(to + y * stride, from.constScanLine(y), size_t(stride));
+                    });
+                } else {
+                    canvas.fill(alpha ? QColor(Qt::transparent) : QColor(Qt::black));
+                    QPainter painter(&canvas);
+                    painter.drawImage(viewport, picture);
+                }
+                // An SDR sequence's frames are lifted into the HDR
+                // signal the GPU's would be.
+                if (outputTransfer && !hdrComposite)
+                    hdr::sdrImageToHdr(reinterpret_cast<uchar *>(into->data()), qsizetype(rendered.width()) * rendered.height(),
+                                       outputTransfer, std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f));
+            };
+            const auto toHdrYuv = [&](const QByteArray &from, QByteArray *into) {
+                if (!hdrYuv)
+                    return;
+                into->resize(qsizetype(rendered.width()) * rendered.height() * 3);
+                hdrToYuv420p10(reinterpret_cast<const quint16 *>(from.constData()), rendered, reinterpret_cast<quint16 *>(into->data()));
+            };
+            // Without a GPU, frames are painted a few ahead, side by side:
+            // the layers still come one at a time and in order (decoders,
+            // plug-ins), and so do the frames written. One frame's painting
+            // alone keeps a few cores busy at best. As many as there are
+            // cores, within about 512 MB (a frame takes some four copies of
+            // itself while it's painted), or four within 1 GB: fewer leave
+            // cores idle, more take memory and save next to no time.
+            // The pictures the layers read count apart (sourcePictures): 8K
+            // media in a 1080p sequence is far more than what's painted.
+            struct Painted {
+                qint64 index = -1;
+                QHash<const void *, qint64> sources;
+                QByteArray picture, yuv;
+                std::future<void> done;
+            };
+            const qint64 frameBytes = qint64(rendered.width()) * rendered.height() * bytesPerPixel;
+            const qint64 paintBytes = std::max<qint64>(1, frameBytes * 4);
+            const int paintAhead = int(std::clamp<qint64>(std::max((qint64(1) << 29) / paintBytes, std::min<qint64>(4, (qint64(1) << 30) / paintBytes)),
+                                                          1, std::clamp(QThread::idealThreadCount(), 1, 8)));
+            std::deque<std::unique_ptr<Painted>> painting; // before the pool: the pool's end waits for its jobs
+            std::vector<std::unique_ptr<Painted>> spare; // their buffers, to paint into again
+            QThreadPool painters;
+            painters.setMaxThreadCount(paintAhead);
+            // However the export ends, frames still being painted are given
+            // up: the pool's end waited for up to eight whole frames.
+            std::atomic<bool> stopPainting{false};
+            const auto stopPainters = qScopeGuard([&] {
+                stopPainting = true;
+                painters.clear();
+                painters.waitForDone();
+            });
+            // Whether a frame's sources fit beside those in use: within
+            // 544 MB together (two 8K frames of 16-bit RGBA), a still on
+            // every frame counted once, and `more` for a frame that isn't
+            // decoded yet.
+            const auto sourcesFit = [&](QHash<const void *, qint64> held, qint64 more) {
+                for (const auto &job : painting)
+                    if (job->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                        held.insert(job->sources);
+                return painting.empty() || std::accumulate(held.cbegin(), held.cend(), more) <= qint64(544) << 20;
+            };
+            // What the last frame's sources took that the frame before it
+            // didn't have already: about what the next one's will.
+            QHash<const void *, qint64> lastSources;
+            qint64 lastNew = 0;
+            // How many are painted at once: more each time writing waits for
+            // one, fewer while ffmpeg has plenty left to read. An encoder
+            // slower than the painting (ProRes) gains nothing from more.
+            // Small frames cost little to hold: always two of them.
+            const int fewest = paintBytes > 48 << 20 ? 1 : std::min(2, paintAhead);
+            int wanted = fewest, behind = 0;
+            // What may wait for ffmpeg: four frames, within 24 to 64 MB.
+            const qint64 writtenBytes = qint64(rendered.width()) * rendered.height() * (hdrYuv ? 3 : bytesPerPixel);
+            const qint64 queueBytes = std::clamp<qint64>(writtenBytes * 4, 24 << 20, 64 << 20);
             // The next frame's layers, made while the GPU draws this one:
             // decoding and drawing overlap instead of taking turns (#107).
             // Still one frame at a time through the compositor, in order.
@@ -4206,56 +4416,106 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
             // Higher output rates and slow motion can request one sequence
             // picture several times. Output timecode changes on each copy.
             const bool repeatable = !(settings.effects && settings.timecodeOverlay && settings.timecodeSource == "output");
+            // The first output frame after `index` with another picture.
+            const auto after = [&](qint64 index) {
+                qint64 next = index + 1;
+                if (repeatable)
+                    while (next < renderFrames && next - index < 256 && frameAt(next) == frameAt(index))
+                        ++next;
+                return next;
+            };
             for (qint64 index = 0; index < renderFrames; ++index) {
                 reported = p0 + (p1 - p0) * double(index) / renderFrames;
                 if (!progress(reported))
                     return abort(tr("Export canceled."));
                 const qint64 frame = frameAt(index);
-                qint64 next = index + 1;
-                if (repeatable)
-                    while (next < renderFrames && next - index < 256 && frameAt(next) == frame)
-                        ++next;
-                FrameLayers layers = ahead ? std::move(*ahead) : layersAt(index);
-                ahead.reset();
+                const qint64 next = after(index);
+                if (!gpu) {
+                    for (qint64 at = painting.empty() ? index : after(painting.back()->index);
+                         at < renderFrames && int(painting.size()) < wanted; at = after(at)) {
+                        if (!ahead) {
+                            if (!sourcesFit({}, lastNew))
+                                break;
+                            ahead = layersAt(at);
+                        }
+                        QHash<const void *, qint64> sources;
+                        sourcePictures(*ahead, &sources);
+                        if (!sourcesFit(sources, 0))
+                            break; // its layers wait in `ahead`
+                        lastNew = 0;
+                        for (auto it = sources.cbegin(); it != sources.cend(); ++it)
+                            if (!lastSources.contains(it.key()))
+                                lastNew += it.value();
+                        lastSources = sources;
+                        std::unique_ptr<Painted> job;
+                        if (spare.empty()) {
+                            job = std::make_unique<Painted>();
+                        } else {
+                            job = std::move(spare.back());
+                            spare.pop_back();
+                        }
+                        job->index = at;
+                        auto layers = std::make_shared<FrameLayers>(std::move(*ahead));
+                        ahead.reset();
+                        job->sources = std::move(sources);
+                        auto paint = std::make_shared<std::packaged_task<void()>>(
+                            [&drawOnCpu, &toHdrYuv, &stopPainting, layers = std::move(layers), into = job.get()]() mutable {
+                                paintStop() = &stopPainting;
+                                const auto done = qScopeGuard([] { paintStop() = nullptr; });
+                                drawOnCpu(*layers, &into->picture);
+                                layers.reset(); // its sources go before the frame counts as done
+                                if (!paintStopped())
+                                    toHdrYuv(into->picture, &into->yuv);
+                            });
+                        job->done = paint->get_future();
+                        painting.push_back(std::move(job));
+                        painters.start([paint] { (*paint)(); });
+                        // The first is what's written next: once it's there,
+                        // writing it comes before starting more.
+                        if (painting.front()->done.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+                            break;
+                    }
+                    ffmpeg.waitForBytesWritten(0); // what it took since the last frame
+                    if (ffmpeg.bytesToWrite() > std::max(queueBytes * 5 / 8, writtenBytes * 3)) {
+                        if (++behind >= 4) {
+                            wanted = std::max(wanted - 1, fewest);
+                            behind = 0;
+                        }
+                    } else {
+                        behind = 0;
+                        if (painting.front()->done.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                            wanted = std::min(wanted + 1, paintAhead);
+                    }
+                    while (painting.front()->done.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+                        if (!keepWaiting())
+                            return abort(tr("Export canceled."));
+                    painting.front()->done.get();
+                    rgba.swap(painting.front()->picture);
+                    hdrBuf.swap(painting.front()->yuv);
+                    spare.push_back(std::move(painting.front()));
+                    painting.pop_front();
+                    while (!spare.empty() && int(spare.size() + painting.size()) > wanted)
+                        spare.pop_back();
+                }
+                FrameLayers layers;
+                if (gpu) {
+                    layers = ahead ? std::move(*ahead) : layersAt(index);
+                    ahead.reset();
+                }
                 const QColor clear = alpha ? QColor(Qt::transparent) : QColor(Qt::black);
+                const bool painted = !gpu;
                 bool drawn = false;
                 if (gpu && gpu->submit(layers, rendered, viewport, std::move(rgba), deep, clear, nv12)) {
                     if (next < renderFrames)
                         ahead = layersAt(next);
                     drawn = gpu->collect(&rgba, keepWaiting);
                 }
-                if (!drawn) {
-                    if (gpu && !keepWaiting()) // the GPU wait ended in a cancel
+                if (!drawn && !painted) {
+                    if (!keepWaiting()) // the GPU wait ended in a cancel
                         return abort(tr("Export canceled."));
                     gpu.reset();
-                    // Painted straight into the frame buffer that goes to
-                    // ffmpeg (a new full-frame image per frame, then a copy
-                    // row by row, before): the buffer is tightly packed, so
-                    // it can be the image's memory.
-                    rgba.resize(qsizetype(rendered.width()) * rendered.height() * bytesPerPixel);
-                    QImage canvas(reinterpret_cast<uchar *>(rgba.data()), rendered.width(), rendered.height(),
-                                  qsizetype(rendered.width()) * bytesPerPixel, deep ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
-                    canvas.fill(clear);
-                    // An HDR sequence composites in its working space in 16
-                    // bits (A1 147) and goes out in the export's transfer.
-                    const bool hdrComposite = layers.working > 0 && deep;
-                    {
-                        QPainter painter(&canvas);
-                        const QSize pixels = viewport.size().toSize().expandedTo(QSize(1, 1));
-                        if (hdrComposite)
-                            painter.drawImage(viewport, hdrsoft::toOutput(Compositor::flattenHdr(layers, pixels), layers.working,
-                                                                          outputTransfer, layers.toneMap));
-                        else if (deep)
-                            painter.drawImage(viewport, Compositor::flattenHdr(layers, pixels));
-                        else
-                            painter.drawImage(viewport, Compositor::flatten(layers, pixels));
-                    }
-                    // An SDR sequence's frames are lifted into the HDR
-                    // signal the GPU's would be.
-                    if (outputTransfer && !hdrComposite)
-                        hdr::sdrImageToHdr(reinterpret_cast<uchar *>(rgba.data()), qsizetype(rendered.width()) * rendered.height(),
-                                           outputTransfer, std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f));
-                } else if (alpha) {
+                    drawOnCpu(layers, &rgba);
+                } else if (drawn && alpha) {
                     if (deep)
                         unpremultiply<quint16>(rgba, 65535);
                     else
@@ -4331,14 +4591,16 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
                     nv12Buf.resize(pixels * 3 / 2);
                     rgbaToNv12(reinterpret_cast<const uchar *>(rgba.constData()), rendered, reinterpret_cast<uchar *>(nv12Buf.data()));
                 }
-                const QByteArray &picture = nv12 && !drawn ? nv12Buf : rgba;
-                const qsizetype bytes = nv12 ? pixels * 3 / 2 : pixels * bytesPerPixel;
+                if (!painted)
+                    toHdrYuv(rgba, &hdrBuf);
+                const QByteArray &picture = hdrYuv ? hdrBuf : nv12 && !drawn ? nv12Buf : rgba;
+                const qsizetype bytes = hdrYuv ? pixels * 3 : nv12 ? pixels * 3 / 2 : pixels * bytesPerPixel;
                 // Keep cancellation, progress and encoder backpressure per
                 // output frame even when the rendered buffer is reused.
                 for (;;) {
                     if (ffmpeg.state() != QProcess::Running || ffmpeg.write(picture.constData(), bytes) != bytes)
                         return stopped();
-                    const Fed fed = feed(64 * 1024 * 1024);
+                    const Fed fed = feed(queueBytes);
                     if (fed == Fed::Canceled)
                         return abort(tr("Export canceled."));
                     if (fed == Fed::Stopped)

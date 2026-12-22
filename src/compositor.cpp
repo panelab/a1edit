@@ -34,6 +34,7 @@
 #include "mediajobs.h"
 #include "videodecoder.h"
 #include "parallel.h"
+#include "wideloop.h"
 #include "pixelblur.h"
 
 #include <QCryptographicHash>
@@ -61,6 +62,7 @@
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <deque>
 #include <functional>
 #include <QMap>
@@ -551,8 +553,30 @@ AudioDecoder *Compositor::audio(qint64 key, const QString &path, int channels, b
     auto it = m_audio.find(key);
     if (it == m_audio.end() || it->second.path != path || stale(path, &it->second.epoch)
         || it->second.decoder->raw() != raw || (raw && it->second.decoder->outputChannels() != channels)) {
-        AudioEntry entry{std::make_unique<AudioDecoder>(path, m_rate, channels, raw), path, 0, g_fileEpoch.load()};
-        it = m_audio.insert_or_assign(key, std::move(entry)).first;
+        // A clip that's over leaves its decoder to the next one from the same
+        // file: a sequence cut from one recording opened it at every cut.
+        auto idle = m_audio.end();
+        for (auto other = m_audio.begin(); other != m_audio.end(); ++other) {
+            const AudioEntry &entry = other->second;
+            if (other->first != key && entry.used + 4 < m_tick && entry.path == path && entry.decoder->raw() == raw
+                && entry.decoder->outputChannels() == (raw ? std::clamp(channels, 1, 32) : channels == 6 ? 6 : 2)
+                && (idle == m_audio.end() || entry.used < idle->second.used))
+                idle = other;
+        }
+        // Its file changed since it was opened: gone, not handed on (asking
+        // marks it as told, so left here it would pass for a current one).
+        if (idle != m_audio.end() && stale(path, &idle->second.epoch)) {
+            m_audio.erase(idle);
+            idle = m_audio.end();
+        }
+        if (idle != m_audio.end() && idle->second.decoder->reuse()) {
+            AudioEntry entry = std::move(idle->second);
+            m_audio.erase(idle);
+            it = m_audio.insert_or_assign(key, std::move(entry)).first;
+        } else {
+            AudioEntry entry{std::make_unique<AudioDecoder>(path, m_rate, channels, raw), path, 0, g_fileEpoch.load()};
+            it = m_audio.insert_or_assign(key, std::move(entry)).first;
+        }
     }
     it->second.used = m_tick;
     return it->second.decoder.get();
@@ -815,6 +839,53 @@ QImage Compositor::offlineImage(const QString &name, QSize size)
 
 namespace {
 
+// How well `reference` lines up with eight places of `window`, `stride`
+// samples apart: for each, every other sample's products added up in order,
+// so eight at once give what one at a time does, to the bit.
+constexpr int kShiftsAtOnce = 8;
+A1_WIDE_LOOP void matchShifts(const float *__restrict window, const float *__restrict reference, int compare, int stride,
+                              double *__restrict sum, double *__restrict energy)
+{
+    double sums[kShiftsAtOnce] = {}, energies[kShiftsAtOnce];
+    std::fill(energies, energies + kShiftsAtOnce, 1e-9);
+    if (stride == 1) {
+        for (int i = 0; i < compare; i += 2)
+            for (int k = 0; k < kShiftsAtOnce; ++k) {
+                const float w = window[i + k];
+                sums[k] += w * reference[i];
+                energies[k] += w * w;
+            }
+    } else {
+        for (int i = 0; i < compare; i += 2)
+            for (int k = 0; k < kShiftsAtOnce; ++k) {
+                const float w = window[i + k * stride];
+                sums[k] += w * reference[i];
+                energies[k] += w * w;
+            }
+    }
+    std::copy(sums, sums + kShiftsAtOnce, sum);
+    std::copy(energies, energies + kShiftsAtOnce, energy);
+}
+
+// One step of sixteen lines blurred side by side: each running sum's rounded
+// mean out, then the byte ahead in and the one behind off. The mean is a
+// float's guess put right in whole numbers, so it's exact while the sums are
+// under 2^24 (a window of 65793).
+constexpr int kBlurLines = 16;
+A1_WIDE_LOOP void boxStep(int *__restrict sum, uchar *__restrict out, const uchar *__restrict add, const uchar *__restrict drop, int window)
+{
+    const float inverse = 1.0f / float(window);
+    const int half = window / 2;
+    for (int i = 0; i < kBlurLines * 4; ++i) {
+        const int n = sum[i] + half;
+        int q = int(float(n) * inverse);
+        q -= q * window > n ? 1 : 0;
+        q += (q + 1) * window <= n ? 1 : 0;
+        out[i] = uchar(q);
+        sum[i] += int(add[i]) - int(drop[i]);
+    }
+}
+
 // Three box blurs approximate a Gaussian; runs on premultiplied ARGB.
 void boxBlur(QImage &image, int radius)
 {
@@ -822,45 +893,52 @@ void boxBlur(QImage &image, int radius)
         return;
     image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const int w = image.width(), h = image.height();
+    // Far past any picture's size; a wider window's sums wouldn't fit.
+    radius = std::min(radius, 32000);
     // One detach, then raw rows: scanLine() on a shared image checks each call.
     uchar *bits = image.bits();
     const qsizetype stride = image.bytesPerLine();
-    const int window = radius * 2 + 1;
-    // Rounded mean (it darkened every pass when truncated). A multiply by a
-    // fixed-point reciprocal instead of a divide per byte: the same answer for
-    // every sum up to 255 * window while window <= 8193, checked exhaustively.
-    const bool reciprocal = window <= 8193;
-    const quint64 inverse = ((quint64(1) << 40) + window - 1) / window;
-    auto mean = [&](int sum) {
-        return reciprocal ? quint32((quint64(sum + window / 2) * inverse) >> 40) : quint32((sum + window / 2) / window);
-    };
-    auto pass = [&](bool horizontal) {
-        const int count = horizontal ? h : w, length = horizontal ? w : h;
-        parallelFor(count, qint64(w) * h, [&](int first, int last) {
-            std::vector<quint32> line(static_cast<size_t>(length));
-            for (int i = first; i < last; ++i) {
-                auto at = [&](int j) -> quint32 & {
-                    return horizontal ? reinterpret_cast<quint32 *>(bits + i * stride)[j]
-                                      : reinterpret_cast<quint32 *>(bits + j * stride)[i];
+    // Sixteen lines at a time, across or down: `block` holds them side by
+    // side, step after step. Down the picture one column at a time read and
+    // wrote 4 bytes of every cache line it touched.
+    const auto pass = [&](bool across) {
+        const int lines = across ? h : w, length = across ? w : h;
+        parallelFor((lines + kBlurLines - 1) / kBlurLines, qint64(w) * h, [&](int first, int last) {
+            std::vector<quint32> in(size_t(length) * kBlurLines), out(in.size());
+            for (int b = first; b < last; ++b) {
+                const int from = b * kBlurLines, count = std::min(lines, from + kBlurLines) - from;
+                const auto copy = [&](std::vector<quint32> &block, bool back) {
+                    if (across) {
+                        for (int k = 0; k < count; ++k) {
+                            quint32 *row = reinterpret_cast<quint32 *>(bits + (from + k) * stride);
+                            for (int j = 0; j < length; ++j)
+                                if (back)
+                                    row[j] = block[size_t(j) * kBlurLines + k];
+                                else
+                                    block[size_t(j) * kBlurLines + k] = row[j];
+                        }
+                    } else {
+                        for (int j = 0; j < length; ++j) {
+                            quint32 *row = reinterpret_cast<quint32 *>(bits + j * stride) + from;
+                            quint32 *step = &block[size_t(j) * kBlurLines];
+                            if (back)
+                                std::copy(step, step + count, row);
+                            else
+                                std::copy(row, row + count, step);
+                        }
+                    }
                 };
-                for (int j = 0; j < length; ++j)
-                    line[size_t(j)] = at(j);
-                int sum[4] = {0, 0, 0, 0};
+                copy(in, false);
+                const auto at = [&](int j) { return reinterpret_cast<const uchar *>(&in[size_t(qBound(0, j, length - 1)) * kBlurLines]); };
+                int sum[kBlurLines * 4] = {};
                 for (int j = -radius; j <= radius; ++j) {
-                    const quint32 p = line[size_t(qBound(0, j, length - 1))];
-                    for (int c = 0; c < 4; ++c)
-                        sum[c] += (p >> (c * 8)) & 0xff;
+                    const uchar *step = at(j);
+                    for (int i = 0; i < kBlurLines * 4; ++i)
+                        sum[i] += step[i];
                 }
-                for (int j = 0; j < length; ++j) {
-                    quint32 out = 0;
-                    for (int c = 0; c < 4; ++c)
-                        out |= mean(sum[c]) << (c * 8);
-                    at(j) = out;
-                    const quint32 add = line[size_t(qBound(0, j + radius + 1, length - 1))],
-                                  drop = line[size_t(qBound(0, j - radius, length - 1))];
-                    for (int c = 0; c < 4; ++c)
-                        sum[c] += int((add >> (c * 8)) & 0xff) - int((drop >> (c * 8)) & 0xff);
-                }
+                for (int j = 0; j < length; ++j)
+                    boxStep(sum, reinterpret_cast<uchar *>(&out[size_t(j) * kBlurLines]), at(j + radius + 1), at(j - radius), radius * 2 + 1);
+                copy(out, true);
             }
         });
     };
@@ -3489,6 +3567,8 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 const double delay = tile->param("copyDelay", time);
                 const QPointF step(tile->param("copyX", time), tile->param("copyY", time));
                 const double keep = 1 - std::clamp(tile->param("copyFade", time) / 100, 0.0, 1.0);
+                if (copies > 0)
+                    layer.samePicture = clip.id;
                 for (int i = copies; i >= 1; --i) {
                     Layer copy = layer;
                     const Layer::Sample change = motionblur::poseChange(*state, clip, shownFrame, time, -i * delay);
@@ -3876,6 +3956,17 @@ Compositor::MixPlan Compositor::mixPlan(const TimelineState &state, int sequence
 void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample, int frames, float *out,
                      QVector<float> *trackPeaks, int depth, int outChannels)
 {
+    // Asked for many times a chunk per clip: made once, not from text each time.
+    static const QString kVolume = QStringLiteral("volume"),
+                         kBypass = QStringLiteral("bypass"),
+                         kMute = QStringLiteral("mute"),
+                         kLevel = QStringLiteral("level"),
+                         kGainKey = QStringLiteral("gain"),
+                         kChannelGain = QStringLiteral("channelGain"),
+                         kLeft = QStringLiteral("left"),
+                         kRight = QStringLiteral("right"),
+                         kPanner = QStringLiteral("panner"),
+                         kPan = QStringLiteral("pan");
     const int outCh = std::clamp(outChannels, 2, 32);
     std::fill(out, out + size_t(frames) * outCh, 0.0f);
     const TimelineState *state = set.find(sequenceId);
@@ -3999,15 +4090,15 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             auto gainAt = [&](int at) {
                 const double frame = (from + at) / samplesPerFrame;
                 const double time = clip.sourceAt(frame);
-                const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
+                const bool bypass = clip.param(kVolume, kBypass, time, 0) >= 0.5;
                 // Mute (the Clip Mixer's, keyframable): silence, eased over
                 // the 64-sample ramp so it doesn't click.
-                if (clip.param("volume", "mute", time, 0) >= 0.5)
+                if (clip.param(kVolume, kMute, time, 0) >= 0.5)
                     return 0.0;
-                double gain = (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0))) * edgeState(*state, clip, frame, true).opacity;
+                double gain = (bypass ? 1.0 : dbToGain(clip.param(kVolume, kLevel, time, 0))) * edgeState(*state, clip, frame, true).opacity;
                 for (const Effect &effect : clip.effects)
-                    if (effect.enabled && effect.type == "gain")
-                        gain *= dbToGain(effect.param("gain", time));
+                    if (effect.enabled && effect.type == kGainKey)
+                        gain *= dbToGain(effect.param(kGainKey, time));
                 return gain;
             };
             double gainStart = gainAt(0);
@@ -4084,19 +4175,26 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 window.resize(size_t(compare + 2 * search) * 2);
                 readClipAudio(set, sequenceId, *state, clip, next, compare, reference.data(), depth);
                 readClipAudio(set, sequenceId, *state, clip, at - search, compare + 2 * search, window.data(), depth);
+                // Both added to mono, in place; room after the window for the
+                // last lot of shifts, whose extra ones don't count.
+                for (int i = 0; i < compare; ++i)
+                    reference[size_t(i)] = reference[size_t(i) * 2] + reference[size_t(i) * 2 + 1];
+                const int length = compare + 2 * search;
+                window.resize(size_t(std::max(length * 2, length + kShiftsAtOnce * stride)));
+                for (int i = 0; i < length; ++i)
+                    window[size_t(i)] = window[size_t(i) * 2] + window[size_t(i) * 2 + 1];
+                std::fill(window.begin() + length, window.end(), 0.0f);
                 double best = -1e30;
                 int shift = 0;
-                for (int d = 0; d <= 2 * search; d += stride) {
-                    double sum = 0, energy = 1e-9;
-                    for (int i = 0; i < compare; i += 2) {
-                        const float w = window[size_t(d + i) * 2] + window[size_t(d + i) * 2 + 1];
-                        sum += w * (reference[size_t(i) * 2] + reference[size_t(i) * 2 + 1]);
-                        energy += w * w;
-                    }
-                    const double score = sum / std::sqrt(energy);
-                    if (score > best) {
-                        best = score;
-                        shift = d - search;
+                for (int d = 0; d <= 2 * search; d += stride * kShiftsAtOnce) {
+                    double sum[kShiftsAtOnce], energy[kShiftsAtOnce];
+                    matchShifts(window.data() + d, reference.data(), compare, stride, sum, energy);
+                    for (int k = 0; k < kShiftsAtOnce && d + k * stride <= 2 * search; ++k) {
+                        const double score = sum[k] / std::sqrt(energy[k]);
+                        if (score > best) {
+                            best = score;
+                            shift = d + k * stride - search;
+                        }
                     }
                 }
                 return shift;
@@ -4291,21 +4389,21 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             // A tail keeps the gain the clip ended on.
             const double frame = double(std::min(from + at, spanTo - 1)) / samplesPerFrame;
             const double time = clip.sourceAt(frame);
-            const bool bypass = clip.param("volume", "bypass", time, 0) >= 0.5;
+            const bool bypass = clip.param(kVolume, kBypass, time, 0) >= 0.5;
             // Mute (the Clip Mixer's): silence, ramped like any gain.
-            const bool muted = clip.param("volume", "mute", time, 0) >= 0.5;
-            double gain = muted ? 0.0 : (bypass ? 1.0 : dbToGain(clip.param("volume", "level", time, 0)))
+            const bool muted = clip.param(kVolume, kMute, time, 0) >= 0.5;
+            double gain = muted ? 0.0 : (bypass ? 1.0 : dbToGain(clip.param(kVolume, kLevel, time, 0)))
                           * edgeState(*state, clip, frame, true).opacity;
             for (const Effect &effect : clip.effects)
-                if (effect.enabled && effect.type == "gain")
-                    gain *= dbToGain(effect.param("gain", time));
+                if (effect.enabled && effect.type == kGainKey)
+                    gain *= dbToGain(effect.param(kGainKey, time));
             double sideLeft = 1, sideRight = 1;
-            if (const Effect *sides = clip.effect("channelGain"); sides && sides->enabled && sides->param("bypass", time) < 0.5) {
-                sideLeft = dbToGain(sides->param("left", time));
-                sideRight = dbToGain(sides->param("right", time));
+            if (const Effect *sides = clip.effect(kChannelGain); sides && sides->enabled && sides->param(kBypass, time) < 0.5) {
+                sideLeft = dbToGain(sides->param(kLeft, time));
+                sideRight = dbToGain(sides->param(kRight, time));
             }
             double panLeft, panRight;
-            dsp::panGains(clip.param("panner", "pan", time, 0) / 100.0, panLaw, panLeft, panRight);
+            dsp::panGains(clip.param(kPanner, kPan, time, 0) / 100.0, panLaw, panLeft, panRight);
             left = float(gain * sideLeft * panLeft);
             right = float(gain * sideRight * panRight);
         };
@@ -4627,6 +4725,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
 
 namespace {
 
+A1_SAME_BITS_BEGIN
 inline float luma(float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
 inline float smooth(float a, float b, float x)
 {
@@ -4647,8 +4746,13 @@ void gradePixel(float &r, float &g, float &b, const ColorParams &c)
     const float exposure = exposureOut;
     if (c.exposure != 0 && colorpipe::options().linearEffects.load(std::memory_order_relaxed)) {
         // Color space aware: exposure scales light, not the encoded signal.
-        auto lin = [&](float &v) { v = std::pow(std::pow(std::max(v, 0.0f), 2.4f) * exposure, 1.0f / 2.4f); };
-        lin(r); lin(g); lin(b);
+        // (v^2.4 e)^(1/2.4) is v e^(1/2.4).
+        thread_local float gainIn = 0, gain = 1;
+        if (c.exposure != gainIn) {
+            gainIn = c.exposure;
+            gain = std::exp2(c.exposure / 2.4f);
+        }
+        r = std::max(r, 0.0f) * gain; g = std::max(g, 0.0f) * gain; b = std::max(b, 0.0f) * gain;
     } else {
         r *= exposure; g *= exposure; b *= exposure;
     }
@@ -4683,6 +4787,118 @@ void gradePixel(float &r, float &g, float &b, const ColorParams &c)
     }
     r = std::clamp(r, 0.0f, 1.0f); g = std::clamp(g, 0.0f, 1.0f); b = std::clamp(b, 0.0f, 1.0f);
 }
+
+// gradePixel() on a run of pixels, step for step, so both give the same
+// bits (gradeColorsMatchesOnePixel). What needs a power per pixel (gamma)
+// stays outside the loop that does several at once.
+struct GradeRun {
+    float exposure, highlights, shadows, contrast, whites, blacks, warm, tint, saturation, vibrance, bw, invert;
+    float black[3], white[3], tintAmount, brightness;
+};
+
+A1_PIXEL_MATH_BEGIN
+A1_WIDE_LOOP void gradeRun(float *__restrict r, float *__restrict g, float *__restrict b, int n, const GradeRun &numbers)
+{
+    const GradeRun c = numbers; // a copy: writing a pixel can't change it
+    const auto top = [](float x, float y) { return x < y ? y : x; };
+    const auto low = [](float x, float y) { return y < x ? y : x; };
+    const auto unit = [&](float v) { return low(top(v, 0.0f), 1.0f); };
+    const auto ease = [&](float from, float to, float x) {
+        const float t = unit((x - from) / (to - from));
+        return t * t * (3 - 2 * t);
+    };
+    for (int i = 0; i < n; ++i) {
+        float r1 = r[i] * c.exposure, g1 = g[i] * c.exposure, b1 = b[i] * c.exposure;
+        float l = 0.2126f * r1 + 0.7152f * g1 + 0.0722f * b1;
+        const float lift = c.highlights * ease(0.4f, 1.0f, l) + c.shadows * (1 - ease(0.0f, 0.6f, l));
+        r1 += lift; g1 += lift; b1 += lift;
+        r1 = (r1 - 0.5f) * c.contrast + 0.5f; g1 = (g1 - 0.5f) * c.contrast + 0.5f; b1 = (b1 - 0.5f) * c.contrast + 0.5f;
+        r1 = r1 * c.whites + c.blacks; g1 = g1 * c.whites + c.blacks; b1 = b1 * c.whites + c.blacks;
+        r1 += c.warm; b1 -= c.warm; g1 -= c.tint;
+        l = 0.2126f * r1 + 0.7152f * g1 + 0.0722f * b1;
+        r1 = l + (r1 - l) * c.saturation; g1 = l + (g1 - l) * c.saturation; b1 = l + (b1 - l) * c.saturation;
+        const float mx = top(top(r1, g1), b1), mn = low(low(r1, g1), b1);
+        const float vibrance = 1 + c.vibrance * (1 - unit(mx - mn));
+        r1 = l + (r1 - l) * vibrance; g1 = l + (g1 - l) * vibrance; b1 = l + (b1 - l) * vibrance;
+        r1 += (l - r1) * c.bw; g1 += (l - g1) * c.bw; b1 += (l - b1) * c.bw;
+        r1 += (1 - 2 * r1) * c.invert; g1 += (1 - 2 * g1) * c.invert; b1 += (1 - 2 * b1) * c.invert;
+        const float t = unit(l);
+        r1 += (c.black[0] + (c.white[0] - c.black[0]) * t - r1) * c.tintAmount;
+        g1 += (c.black[1] + (c.white[1] - c.black[1]) * t - g1) * c.tintAmount;
+        b1 += (c.black[2] + (c.white[2] - c.black[2]) * t - b1) * c.tintAmount;
+        r[i] = unit(r1 + c.brightness);
+        g[i] = unit(g1 + c.brightness);
+        b[i] = unit(b1 + c.brightness);
+    }
+}
+A1_PIXEL_MATH_END
+
+void gradePixels(float *r, float *g, float *b, int n, const ColorParams &c)
+{
+    GradeRun run{std::exp2(c.exposure), c.highlights * 0.005f, c.shadows * 0.005f, 1 + c.contrast * 0.01f, 1 + c.whites * 0.005f,
+                 c.blacks * 0.005f, c.temperature * 0.003f, c.tint * 0.003f, c.saturation * 0.01f, c.vibrance * 0.01f, c.bw, c.invert,
+                 {c.tintBlack.redF(), c.tintBlack.greenF(), c.tintBlack.blueF()},
+                 {c.tintWhite.redF(), c.tintWhite.greenF(), c.tintWhite.blueF()}, std::max(c.tintAmount, 0.0f), c.brightness};
+    if (c.exposure != 0 && colorpipe::options().linearEffects.load(std::memory_order_relaxed)) {
+        // Color space aware: exposure scales light, not the encoded signal.
+        // Decode, scale, encode is one gain on the signal, since
+        // (v^2.4 e)^(1/2.4) = v e^(1/2.4): no powers per pixel.
+        for (float *v : {r, g, b})
+            for (int i = 0; i < n; ++i)
+                v[i] = std::max(v[i], 0.0f);
+        run.exposure = std::exp2(c.exposure / 2.4f);
+    }
+    gradeRun(r, g, b, n, run);
+    if (std::abs(c.gamma - 1) > 1e-4) {
+        const float inverse = 1.0f / std::max(0.01f, c.gamma);
+        for (float *v : {r, g, b})
+            for (int i = 0; i < n; ++i)
+                v[i] = std::clamp(std::pow(v[i], inverse), 0.0f, 1.0f);
+    }
+}
+A1_SAME_BITS_END
+
+constexpr int kGradeRun = 64; // pixels graded together
+
+A1_PIXEL_MATH_BEGIN
+// RGBA to a channel per array, 0..1, straight; and back over what isn't
+// clear. The rounding is lround's, half away from zero.
+template <typename T>
+inline void spread(const T *__restrict p, float *__restrict r, float *__restrict g, float *__restrict b, float *__restrict a, int n,
+                   bool premultiplied)
+{
+    constexpr float full = float(std::numeric_limits<T>::max());
+    for (int i = 0; i < n; ++i) {
+        a[i] = p[i * 4 + 3] / full;
+        const float un = premultiplied && a[i] > 0 ? 1.0f / a[i] : 1.0f;
+        r[i] = p[i * 4] / full * un;
+        g[i] = p[i * 4 + 1] / full * un;
+        b[i] = p[i * 4 + 2] / full * un;
+    }
+}
+template <typename T>
+inline void gather(T *__restrict p, const float *__restrict r, const float *__restrict g, const float *__restrict b,
+                   const float *__restrict a, int n, bool premultiplied)
+{
+    constexpr float full = float(std::numeric_limits<T>::max());
+    const auto whole = [](float v) {
+        const int k = int(v);
+        return k + int(v - float(k) >= 0.5f);
+    };
+    for (int i = 0; i < n; ++i) {
+        const float scale = premultiplied ? a[i] : 1.0f;
+        const int r1 = whole(r[i] * scale * full), g1 = whole(g[i] * scale * full), b1 = whole(b[i] * scale * full);
+        const int drawn = -int(a[i] > 0); // every bit or none
+        p[i * 4] = T((r1 & drawn) | (p[i * 4] & ~drawn));
+        p[i * 4 + 1] = T((g1 & drawn) | (p[i * 4 + 1] & ~drawn));
+        p[i * 4 + 2] = T((b1 & drawn) | (p[i * 4 + 2] & ~drawn));
+    }
+}
+A1_WIDE_LOOP void spread8(const uchar *p, float *r, float *g, float *b, float *a, int n, bool pm) { spread(p, r, g, b, a, n, pm); }
+A1_WIDE_LOOP void spread16(const quint16 *p, float *r, float *g, float *b, float *a, int n, bool pm) { spread(p, r, g, b, a, n, pm); }
+A1_WIDE_LOOP void gather8(uchar *p, const float *r, const float *g, const float *b, const float *a, int n, bool pm) { gather(p, r, g, b, a, n, pm); }
+A1_WIDE_LOOP void gather16(quint16 *p, const float *r, const float *g, const float *b, const float *a, int n, bool pm) { gather(p, r, g, b, a, n, pm); }
+A1_PIXEL_MATH_END
 
 // How far out (0 the centre, 1 a corner) a point is for the vignette, by
 // its Roundness: the frame's oval at 0, a circle at 1, toward a rounded
@@ -5141,6 +5357,43 @@ static bool neutralGrade(const ColorParams &c)
            && c.styleVig == 0;
 }
 
+// The grade over a picture's rows: its numbers, its table, the vignettes.
+template <typename T, typename Spread, typename Gather>
+static void gradeRows(QImage &image, const ColorParams &color, bool premultiplied, Spread &&spread, Gather &&gather)
+{
+    uchar *bits = image.bits();
+    const qsizetype stride = image.bytesPerLine();
+    const int width = image.width(), height = image.height();
+    const float aspect = float(width) / std::max(1, height);
+    parallelFor(height, qint64(width) * height, [&](int first, int last) {
+        alignas(32) float r[kGradeRun], g[kGradeRun], b[kGradeRun], a[kGradeRun];
+        for (int y = first; y < last; ++y) {
+            T *row = reinterpret_cast<T *>(bits + y * stride);
+            const float v = (y + 0.5f) / height;
+            for (int x = 0; x < width; x += kGradeRun) {
+                T *p = row + x * 4;
+                const int n = std::min(kGradeRun, width - x);
+                spread(p, r, g, b, a, n, premultiplied);
+                gradePixels(r, g, b, n, color);
+                if (color.lut)
+                    for (int i = 0; i < n; ++i)
+                        if (a[i] > 0)
+                            color.lut->apply(r[i], g[i], b[i]);
+                if (color.lut || color.vignette != 0 || color.styleVig != 0)
+                    for (int i = 0; i < n; ++i) {
+                        const float u = (x + i + 0.5f) / width;
+                        const float k = vignetteFactor(u, v, color, aspect);
+                        r[i] = std::clamp(r[i] * k, 0.0f, 1.0f);
+                        g[i] = std::clamp(g[i] * k, 0.0f, 1.0f);
+                        b[i] = std::clamp(b[i] * k, 0.0f, 1.0f);
+                        styleVignette(u, v, color, aspect, r[i], g[i], b[i]);
+                    }
+                gather(p, r, g, b, a, n, premultiplied);
+            }
+        }
+    });
+}
+
 void Compositor::grade(QImage &image, const ColorParams &color)
 {
     const bool premultiplied = image.format() == QImage::Format_RGBA8888_Premultiplied;
@@ -5150,31 +5403,7 @@ void Compositor::grade(QImage &image, const ColorParams &color)
     // is skipped, the conversion above kept so the picture is the same.
     if (neutralGrade(color))
         return;
-    uchar *bits = image.bits();
-    const qsizetype stride = image.bytesPerLine();
-    const int width = image.width(), height = image.height();
-    parallelFor(height, qint64(width) * height, [&](int first, int last) {
-    for (int y = first; y < last; ++y) {
-        uchar *p = bits + y * stride;
-        for (int x = 0; x < width; ++x, p += 4) {
-            const float a = p[3] / 255.0f;
-            if (a <= 0)
-                continue;
-            const float unpremultiply = premultiplied ? 1.0f / a : 1.0f;
-            float r = p[0] / 255.0f * unpremultiply, g = p[1] / 255.0f * unpremultiply, b = p[2] / 255.0f * unpremultiply;
-            gradePixel(r, g, b, color);
-            if (color.lut)
-                color.lut->apply(r, g, b);
-            const float v = vignetteFactor((x + 0.5f) / width, (y + 0.5f) / height, color, float(width) / std::max(1, height));
-            r = std::clamp(r * v, 0.0f, 1.0f); g = std::clamp(g * v, 0.0f, 1.0f); b = std::clamp(b * v, 0.0f, 1.0f);
-            styleVignette((x + 0.5f) / width, (y + 0.5f) / height, color, float(width) / std::max(1, height), r, g, b);
-            const float scale = premultiplied ? a : 1.0f;
-            p[0] = uchar(std::lround(r * scale * 255));
-            p[1] = uchar(std::lround(g * scale * 255));
-            p[2] = uchar(std::lround(b * scale * 255));
-        }
-    }
-    });
+    gradeRows<uchar>(image, color, premultiplied, spread8, gather8);
 }
 
 void Compositor::gradeDeep(QImage &image, const ColorParams &color)
@@ -5183,35 +5412,7 @@ void Compositor::gradeDeep(QImage &image, const ColorParams &color)
         image = std::move(image).convertToFormat(QImage::Format_RGBA64_Premultiplied);
     if (neutralGrade(color))
         return;
-    uchar *bits = image.bits();
-    const qsizetype stride = image.bytesPerLine();
-    const int width = image.width(), height = image.height();
-    const float aspect = float(width) / std::max(1, height);
-    parallelFor(height, qint64(width) * height, [&](int first, int last) {
-        for (int y = first; y < last; ++y) {
-            quint16 *p = reinterpret_cast<quint16 *>(bits + y * stride);
-            for (int x = 0; x < width; ++x, p += 4) {
-                const float a = p[3] / 65535.0f;
-                if (a <= 0)
-                    continue;
-                const float un = 1.0f / (65535.0f * a);
-                float r = p[0] * un, g = p[1] * un, b = p[2] * un;
-                gradePixel(r, g, b, color);
-                if (color.lut)
-                    color.lut->apply(r, g, b);
-                const float u = (x + 0.5f) / width, v = (y + 0.5f) / height;
-                const float k = vignetteFactor(u, v, color, aspect);
-                r = std::clamp(r * k, 0.0f, 1.0f);
-                g = std::clamp(g * k, 0.0f, 1.0f);
-                b = std::clamp(b * k, 0.0f, 1.0f);
-                styleVignette(u, v, color, aspect, r, g, b);
-                const float scale = a * 65535.0f;
-                p[0] = quint16(std::lround(r * scale));
-                p[1] = quint16(std::lround(g * scale));
-                p[2] = quint16(std::lround(b * scale));
-            }
-        }
-    });
+    gradeRows<quint16>(image, color, true, spread16, gather16);
 }
 
 // QPainter has the separable modes; the rest draw Normal in the software
@@ -5273,6 +5474,18 @@ static QPainterPath layerMaskPath(const Layer &layer, const QRectF &rect)
     return maskShape;
 }
 
+// Whether a layer's 16-bit picture is decoded video (opaque) that lands on
+// the frame's own pixels one to one, plainly on top.
+static bool coversFrame(const Layer &layer, const QImage &source, QSize size, double sx, double sy)
+{
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-3; };
+    return layer.kind == Layer::Frame && layer.frame && layer.frame->format != VideoFrame::RGBA && layer.frame->format != VideoFrame::RGBA64
+        && layer.blend == 0 && layer.opacity >= 1 && layer.maskShape <= 0 && layer.crop.isNull() && layer.rotation == 0
+        && source.size() == size && (source.format() == QImage::Format_RGBA64 || source.format() == QImage::Format_RGBA64_Premultiplied)
+        && near(layer.size.width() * sx, size.width()) && near(layer.size.height() * sy, size.height())
+        && near(layer.center.x() * sx, size.width() / 2.0) && near(layer.center.y() * sy, size.height() / 2.0);
+}
+
 QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
 {
     const int working = frame.working;
@@ -5282,6 +5495,8 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
     const double sx = double(size.width()) / qMax(1, frame.width);
     const double sy = double(size.height()) / qMax(1, frame.height);
     for (const Layer &layer : frame.layers) {
+        if (paintStopped())
+            break;
         const QPainter::CompositionMode mode = blendModes().value(layer.blend, QPainter::CompositionMode_SourceOver);
         // A graded SDR layer stays 16 bits too (gradeDeep below): through
         // flatten() a Lumetri grade left a 16-bit export with 8.
@@ -5345,10 +5560,73 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
                                 Qt::IntersectClip);
         if (layer.maskShape > 0)
             painter.setClipPath(layerMaskPath(layer, rect), Qt::IntersectClip);
+        else if (coversFrame(layer, source, size, sx, sy)) {
+            // The clip is the whole picture, pixel for pixel (most frames of
+            // most sequences): it's taken as it is, and what's under it goes.
+            painter.restore();
+            painter.end();
+            if (source.format() != QImage::Format_RGBA64_Premultiplied)
+                source.reinterpretAsFormat(QImage::Format_RGBA64_Premultiplied); // opaque: the same either way
+            image = std::move(source);
+            painter.begin(&image);
+            continue;
+        }
         painter.drawImage(rect, source);
         painter.restore();
     }
+    painter.end();
     return image;
+}
+
+namespace {
+
+// The last soft (feathered or see-through) opacity masks as pictures, found
+// by everything they're drawn from and shared by the threads that paint:
+// one that stays put was drawn and blurred again for every frame.
+struct SoftMask {
+    using Key = std::tuple<QSize, QRectF, QMarginsF, bool, int, QRectF, double, double, bool, double, double, double, QVector<QPointF>,
+                           QVector<QPointF>, std::vector<layerfx::Pass::Mask>>;
+    static constexpr qsizetype kBytes = 128 * 1024 * 1024;
+
+    static QImage find(const Key &key)
+    {
+        const std::lock_guard lock(mutex());
+        auto &kept = pictures();
+        for (qsizetype i = 0; i < kept.size(); ++i)
+            if (kept[i].first == key) {
+                kept.move(i, 0);
+                return kept.first().second;
+            }
+        return {};
+    }
+    static void keep(const Key &key, const QImage &picture)
+    {
+        const std::lock_guard lock(mutex());
+        auto &kept = pictures();
+        kept.prepend({key, picture});
+        qsizetype bytes = 0;
+        for (qsizetype i = 0; i < kept.size(); ++i) {
+            bytes += kept[i].second.sizeInBytes();
+            if (i >= 16 || (i > 0 && bytes > kBytes)) {
+                kept.resize(i);
+                break;
+            }
+        }
+    }
+
+private:
+    static QList<std::pair<Key, QImage>> &pictures()
+    {
+        static QList<std::pair<Key, QImage>> list;
+        return list;
+    }
+    static std::mutex &mutex()
+    {
+        static std::mutex one;
+        return one;
+    }
+};
+
 }
 
 QImage Compositor::flatten(const FrameLayers &frame, QSize size)
@@ -5365,6 +5643,20 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
     const double sx = double(size.width()) / qMax(1, frame.width);
     const double sy = double(size.height()) / qMax(1, frame.height);
     const QHash<int, QPainter::CompositionMode> &modes = blendModes();
+
+    // The last picture several layers show (Layer::samePicture), finished
+    // but for where it goes.
+    struct {
+        std::optional<Layer> of;
+        QImage picture;
+        QRectF rect;
+    } shown;
+    const auto showsSame = [](const Layer &a, const Layer &b) {
+        return a.samePicture && a.samePicture == b.samePicture && a.kind == b.kind && a.frame == b.frame && a.nested == b.nested
+            && a.image.cacheKey() == b.image.cacheKey() && a.size == b.size && a.silhouette == b.silhouette && a.silhouetteColor == b.silhouetteColor
+            && a.blur == b.blur && a.blurAngle == b.blurAngle && a.pad == b.pad && a.crop == b.crop && a.maskShape == b.maskShape
+            && a.color.active == b.color.active && a.styles.constData() == b.styles.constData() && a.fx.constData() == b.fx.constData();
+    };
 
     // Draws one layer with `p`, which is set to the layer's opacity; the
     // caller has picked the blend mode.
@@ -5384,6 +5676,17 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
             p.fillRect(QRectF(-layer.size.width() / 2, -layer.size.height() / 2, layer.size.width(), layer.size.height()), layer.solid);
             return;
         }
+        const auto place = [&](const QImage &picture, const QRectF &rect) {
+            p.save();
+            p.scale(sx, sy);
+            p.translate(layer.center + layer.anchor);
+            p.rotate(layer.rotation);
+            p.translate(-layer.anchor);
+            p.drawImage(rect, picture);
+            p.restore();
+        };
+        if (shown.of && showsSame(*shown.of, layer))
+            return place(shown.picture, shown.rect);
         const QSize pixels = QSizeF(layer.size.width() * sx, layer.size.height() * sy).toSize().expandedTo(QSize(1, 1));
         QImage source;
         if (layer.kind == Layer::Solid) {
@@ -5446,6 +5749,17 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
         // into `picture`, which covers `rect`.
         auto maskInto = [&](QImage &picture, bool withCrop) {
             const double kx = picture.width() / std::max(1e-9, rect.width()), ky = picture.height() / std::max(1e-9, rect.height());
+            // A soft mask that stays put is drawn (and blurred) once.
+            const bool softMask = layer.maskShape > 0 && (layer.maskFeather > 0 || layer.maskOpacity < 0.999);
+            const SoftMask::Key key{picture.size(), rect, withCrop ? layer.crop : QMarginsF(), withCrop, layer.maskShape, layer.maskRect, layer.maskFeather, layer.maskExpansion,
+                                    layer.maskInvert, layer.maskOpacity, layer.maskRotation, layer.maskRoundness, layer.maskPoints, layer.maskHandles, layer.maskMore};
+            if (softMask)
+                if (const QImage kept = SoftMask::find(key); !kept.isNull()) {
+                    QPainter sp(&picture);
+                    sp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                    sp.drawImage(0, 0, kept);
+                    return;
+                }
             QImage keep(picture.size(), QImage::Format_ARGB32_Premultiplied);
             keep.fill(Qt::transparent);
             {
@@ -5461,7 +5775,7 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                     area = area.intersected(maskShape);
                 kp.fillPath(area, Qt::white);
             }
-            if (layer.maskShape > 0 && (layer.maskFeather > 0 || layer.maskOpacity < 0.999)) {
+            if (softMask) {
                 QImage soft(picture.size(), QImage::Format_ARGB32_Premultiplied);
                 soft.fill(Qt::transparent);
                 {
@@ -5480,6 +5794,8 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                 QPainter kp(&keep);
                 kp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
                 kp.drawImage(0, 0, soft);
+                kp.end();
+                SoftMask::keep(key, keep);
             }
             QPainter sp(&picture);
             sp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -5553,6 +5869,10 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
                 sp.fillRect(source.rect(), layer.silhouetteColor);
             }
         }
+        if (layer.samePicture && !layer.fx.isEmpty()) { // its crop and masks are in the picture
+            shown = {layer, source, drawRect};
+            return place(source, drawRect);
+        }
         p.save();
         p.scale(sx, sy);
         p.translate(layer.center + layer.anchor);
@@ -5575,6 +5895,8 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
     };
 
     for (const Layer &drawn : frame.layers) {
+        if (paintStopped())
+            break;
         // A motion-blurred layer draws as the average of its samples.
         Layer blurred;
         if (!drawn.motionSamples.isEmpty())
@@ -5637,6 +5959,11 @@ QImage Compositor::flatten(const FrameLayers &frame, QSize size)
 void gradeColor(float &r, float &g, float &b, const ColorParams &c)
 {
     gradePixel(r, g, b, c);
+}
+
+void gradeColors(float *r, float *g, float *b, int n, const ColorParams &c)
+{
+    gradePixels(r, g, b, n, c);
 }
 
 float colorVignette(float u, float v, const ColorParams &c, float aspect)

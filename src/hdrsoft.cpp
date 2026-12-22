@@ -3,9 +3,11 @@
 #include "colorlut.h"
 #include "compositor.h"
 #include "parallel.h"
+#include "wideloop.h"
 
 #include <QColor>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -61,7 +63,7 @@ struct Tables {
             hdr::encodeHdr(v, VideoFrame::Pq);
             pqEncode[size_t(i)] = v[0];
             hlgEncode[size_t(i)] = sceneToHlg(x * x); // square spacing over scene 0..1
-            gammaDown[size_t(i)] = std::pow(x, 1.0f / 2.4f);
+            gammaDown[size_t(i)] = std::pow(x, 4.0f / 2.4f); // quartic spacing over 0..1
             gammaUp[size_t(i)] = std::pow(x, 2.4f);
         }
     }
@@ -80,47 +82,158 @@ float lookup(const std::vector<float> &table, float x)
     return table[size_t(i)] + (table[size_t(i) + 1] - table[size_t(i)]) * f;
 }
 
-// Code values (0..65535) to light in nits, Rec. 2020.
-void decode(const quint16 in[3], float out[3], int transfer)
+// Linear 0..1 to the display gamma. The table is indexed on the fourth root:
+// spaced evenly in light, its first step alone ran from black to code 6 of
+// 255, and shadows came out as straight lines between the entries.
+float toGamma(const Tables &t, float x) { return lookup(t.gammaDown, std::sqrt(std::sqrt(std::max(x, 0.0f)))); }
+
+// The curves run on this many pixels at a time, a channel per array, so the
+// compiler can do several at once.
+constexpr int kBlock = 64;
+struct Block {
+    alignas(32) float c[3][kBlock];
+};
+
+A1_WIDE_LOOP void lookupBlock(const float *table, const float *in, float *out, int n)
+{
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i) {
+        const float x = in[i] < 0.0f ? 0.0f : in[i];
+        const float at = (x > 1.0f ? 1.0f : x) * kEncodeSteps;
+        const int k = int(at);
+        const float low = table[k];
+        out[i] = low + (table[k + 1] - low) * (at - float(k));
+    }
+}
+
+A1_WIDE_LOOP void fourthRoots(const float *in, float *out, float scale, int n)
+{
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i)
+        out[i] = std::sqrt(std::sqrt((in[i] > 0.0f ? in[i] : 0.0f) / scale));
+}
+
+A1_WIDE_LOOP void weigh(const Block &in, float *y, int n)
+{
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i)
+        y[i] = 0.2627f * in.c[0][i] + 0.6780f * in.c[1][i] + 0.0593f * in.c[2][i];
+}
+
+A1_WIDE_LOOP void scaleBlock(Block &b, const float *gain, float by, int n)
+{
+    for (float *c : {b.c[0], b.c[1], b.c[2]})
+        A1_INDEPENDENT
+        for (int i = 0; i < n; ++i)
+            c[i] *= by * gain[i];
+}
+
+A1_WIDE_LOOP void rootsTimes(float *c, const float *gain, int n)
+{
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i)
+        c[i] = std::sqrt(c[i] * gain[i]);
+}
+
+A1_WIDE_LOOP void toUnits(float *c, float unit, int n)
+{
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i)
+        c[i] = (c[i] > 0.0f ? c[i] : 0.0f) / unit;
+}
+
+// Codes 0..1 into every fourth 16-bit value (one channel of RGBA64).
+A1_WIDE_LOOP void storeCodes(const Block &b, quint16 *p, int n)
+{
+    alignas(32) int v[3][kBlock];
+    for (int k = 0; k < 3; ++k)
+        A1_INDEPENDENT
+        for (int i = 0; i < n; ++i) {
+            const float x = b.c[k][i] < 0.0f ? 0.0f : b.c[k][i];
+            v[k][i] = int((x > 1.0f ? 1.0f : x) * 65535.0f + 0.5f);
+        }
+    A1_INDEPENDENT
+    for (int i = 0; i < n; ++i) {
+        p[i * 4] = quint16(v[0][i]);
+        p[i * 4 + 1] = quint16(v[1][i]);
+        p[i * 4 + 2] = quint16(v[2][i]);
+    }
+}
+
+// Code values (0..65535, `step` apart) to light in nits, Rec. 2020.
+void decodeBlock(const Tables &t, const quint16 *p, int step, Block &out, int n, int transfer)
 {
     if (transfer == colorpipe::AcesCct) {
-        for (int i = 0; i < 3; ++i) out[i] = in[i] / 65535.f;
-        hdr::decodeHdr(out, transfer);
+        for (int i = 0; i < n; ++i) {
+            float v[3] = {p[i * step] / 65535.f, p[i * step + 1] / 65535.f, p[i * step + 2] / 65535.f};
+            hdr::decodeHdr(v, transfer);
+            for (int k = 0; k < 3; ++k)
+                out.c[k][i] = v[k];
+        }
         return;
     }
-    const Tables &t = tables();
-    if (transfer == VideoFrame::Pq) {
-        for (int i = 0; i < 3; ++i)
-            out[i] = t.pqNits[in[i]];
-        return;
+    const float *light = (transfer == VideoFrame::Pq ? t.pqNits : t.hlgScene).data();
+    for (int i = 0; i < n; ++i) {
+        out.c[0][i] = light[p[i * step]];
+        out.c[1][i] = light[p[i * step + 1]];
+        out.c[2][i] = light[p[i * step + 2]];
     }
-    for (int i = 0; i < 3; ++i)
-        out[i] = t.hlgScene[in[i]];
-    const float y = 0.2627f * out[0] + 0.6780f * out[1] + 0.0593f * out[2];
-    // y^0.2 from a table (a pow per pixel before).
-    const float gain = kPeak * (y < 1.0f / kEncodeSteps ? std::pow(std::max(y, 1e-6f), 0.2f) : lookup(t.hlgSystem, std::min(y, 1.0f)));
-    for (int i = 0; i < 3; ++i)
-        out[i] *= gain;
+    if (transfer == VideoFrame::Pq)
+        return;
+    alignas(32) float y[kBlock], gain[kBlock];
+    weigh(out, y, n);
+    lookupBlock(t.hlgSystem.data(), y, gain, n);
+    // y^0.2 climbs steeply near zero, where the exact power is kept.
+    static const float darkest = std::pow(1e-6f, 0.2f);
+    for (int i = 0; i < n; ++i)
+        if (y[i] < 1.0f / kEncodeSteps)
+            gain[i] = y[i] <= 1e-6f ? darkest : std::pow(y[i], 0.2f);
+    scaleBlock(out, gain, kPeak, n);
 }
 
 // Light in nits to code values 0..1.
-void encode(float rgb[3], int transfer)
+void encodeBlock(const Tables &t, Block &b, int n, int transfer)
 {
-    if (transfer == colorpipe::AcesCct)
-        return hdr::encodeHdr(rgb, transfer);
-    const Tables &t = tables();
-    if (transfer == VideoFrame::Pq) {
-        for (int i = 0; i < 3; ++i)
-            rgb[i] = lookup(t.pqEncode, std::sqrt(std::sqrt(std::max(rgb[i], 0.0f) / 10000.0f)));
+    if (transfer == colorpipe::AcesCct) {
+        for (int i = 0; i < n; ++i) {
+            float v[3] = {b.c[0][i], b.c[1][i], b.c[2][i]};
+            hdr::encodeHdr(v, transfer);
+            for (int k = 0; k < 3; ++k)
+                b.c[k][i] = v[k];
+        }
         return;
     }
-    float d[3] = {std::max(rgb[0], 0.0f) / kPeak, std::max(rgb[1], 0.0f) / kPeak, std::max(rgb[2], 0.0f) / kPeak};
-    const float yd = 0.2627f * d[0] + 0.6780f * d[1] + 0.0593f * d[2];
-    // yd^(1/1.2 - 1) from a table near zero it climbs steeply, so the
-    // smallest values keep the exact pow.
-    const float gain = yd > 0 ? (yd < 1.0f / kEncodeSteps ? std::pow(yd, 1.0f / 1.2f - 1.0f) : lookup(t.hlgInverse, std::min(yd, 1.0f))) : 0.0f;
-    for (int i = 0; i < 3; ++i)
-        rgb[i] = lookup(t.hlgEncode, std::sqrt(d[i] * gain));
+    if (transfer == VideoFrame::Pq) {
+        for (float *c : {b.c[0], b.c[1], b.c[2]}) {
+            fourthRoots(c, c, 10000.0f, n);
+            lookupBlock(t.pqEncode.data(), c, c, n);
+        }
+        return;
+    }
+    for (float *c : {b.c[0], b.c[1], b.c[2]})
+        toUnits(c, kPeak, n);
+    alignas(32) float y[kBlock], gain[kBlock];
+    weigh(b, y, n);
+    lookupBlock(t.hlgInverse.data(), y, gain, n);
+    // The same near zero for yd^(1/1.2 - 1).
+    for (int i = 0; i < n; ++i)
+        if (y[i] < 1.0f / kEncodeSteps)
+            gain[i] = y[i] > 0 ? std::pow(y[i], 1.0f / 1.2f - 1.0f) : 0.0f;
+    for (float *c : {b.c[0], b.c[1], b.c[2]}) {
+        rootsTimes(c, gain, n);
+        lookupBlock(t.hlgEncode.data(), c, c, n);
+    }
+}
+
+// Light (1 graphics white, Rec. 2020) through the tone map to Rec. 709 at
+// the display gamma, 0..1.
+void showBlock(const Tables &t, Block &b, int n, const hdr::ToneMap &map)
+{
+    hdr::toSdrFromLight(b.c[0], b.c[1], b.c[2], n, map);
+    for (float *c : {b.c[0], b.c[1], b.c[2]}) {
+        fourthRoots(c, c, 1.0f, n);
+        lookupBlock(t.gammaDown.data(), c, c, n);
+    }
 }
 
 quint16 code(float v) { return quint16(std::clamp(v, 0.0f, 1.0f) * 65535.0f + 0.5f); }
@@ -138,6 +251,22 @@ void eachPixel(QImage &image, F &&f)
             quint16 *p = reinterpret_cast<quint16 *>(bits + y * stride);
             for (int x = 0; x < w; ++x, p += 4)
                 f(p, x, y);
+        }
+    });
+}
+
+// The same a run of pixels at a time: f(first pixel, x, y, how many).
+template <typename F>
+void eachBlock(QImage &image, F &&f)
+{
+    const int w = image.width(), h = image.height();
+    uchar *bits = image.bits();
+    const qsizetype stride = image.bytesPerLine();
+    parallelFor(h, qint64(w) * h, [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            quint16 *p = reinterpret_cast<quint16 *>(bits + y * stride);
+            for (int x = 0; x < w; x += kBlock)
+                f(p + x * 4, x, y, std::min(kBlock, w - x));
         }
     });
 }
@@ -182,13 +311,12 @@ QImage frameToWorking(const VideoFrame &frame, QSize maxSize, int working, const
     } else if (transfer == VideoFrame::Sdr) {
         hdr::sdrImageToHdr(image.bits(), qsizetype(image.width()) * image.height(), working, graphicsWhite());
     } else if (transfer == VideoFrame::Pq || transfer == VideoFrame::Hlg || transfer == colorpipe::AcesCct) {
-        eachPixel(image, [&](quint16 *p, int, int) {
-            float l[3];
-            decode(p, l, transfer);
-            encode(l, working);
-            p[0] = code(l[0]);
-            p[1] = code(l[1]);
-            p[2] = code(l[2]);
+        const Tables &t = tables();
+        eachBlock(image, [&](quint16 *p, int, int, int n) {
+            Block b;
+            decodeBlock(t, p, 4, b, n, transfer);
+            encodeBlock(t, b, n, working);
+            storeCodes(b, p, n);
         });
     } else {
         // Camera log: to Rec. 709 as the monitors show it, then lifted.
@@ -300,98 +428,158 @@ void grade(QImage &image, const ColorParams &c, int working)
     const Tables &t = tables();
     const int w = image.width(), h = image.height();
     const float aspect = float(w) / std::max(1, h);
-    eachPixel(image, [&](quint16 *p, int x, int y) {
-        const float a = p[3] / 65535.0f;
-        if (a <= 0)
-            return;
-        const bool opaque = p[3] == 65535;
-        const float un = 1.0f / a;
-        const quint16 in[3] = {opaque ? p[0] : code(p[0] / 65535.0f * un), opaque ? p[1] : code(p[1] / 65535.0f * un),
-                               opaque ? p[2] : code(p[2] / 65535.0f * un)};
-        float l[3];
-        decode(in, l, working);
+    eachBlock(image, [&](quint16 *px, int x0, int y, int n) {
+        quint16 in[kBlock * 3];
+        for (int i = 0; i < n; ++i) {
+            const quint16 *p = px + i * 4;
+            const bool opaque = p[3] == 65535 || p[3] == 0;
+            const float un = opaque ? 1.0f : 1.0f / (p[3] / 65535.0f);
+            for (int k = 0; k < 3; ++k)
+                in[i * 3 + k] = opaque ? p[k] : code(p[k] / 65535.0f * un);
+        }
+        Block light, base, above;
+        decodeBlock(t, in, 3, light, n, working);
         // Up to HDR White graded as SDR (gamma-encoded for the sliders);
         // above it scaled by Exposure and HDR Specular.
-        float base[3], above[3];
-        for (int i = 0; i < 3; ++i) {
-            const float v = l[i] / white;
-            base[i] = lookup(t.gammaDown, std::min(v, 1.0f));
-            above[i] = std::max(v - 1.0f, 0.0f);
+        for (int k = 0; k < 3; ++k) {
+            for (int i = 0; i < n; ++i) {
+                const float v = light.c[k][i] / white;
+                base.c[k][i] = std::min(v, 1.0f);
+                above.c[k][i] = std::max(v - 1.0f, 0.0f);
+            }
+            fourthRoots(base.c[k], base.c[k], 1.0f, n);
+            lookupBlock(t.gammaDown.data(), base.c[k], base.c[k], n);
         }
         if (working == colorpipe::AcesCct) {
             // Run the controls in AP1. Keep the highlight split and look
             // conversion in the common linear Rec. 2020 domain.
-            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
-            base[0] = lookup(t.gammaDown, .974903f*r + .019578f*g + .005519f*b);
-            base[1] = lookup(t.gammaDown, .002170f*r + .995587f*g + .002243f*b);
-            base[2] = lookup(t.gammaDown, .004781f*r + .024553f*g + .970666f*b);
+            for (int i = 0; i < n; ++i) {
+                const float r = lookup(t.gammaUp, base.c[0][i]), g = lookup(t.gammaUp, base.c[1][i]), b = lookup(t.gammaUp, base.c[2][i]);
+                base.c[0][i] = toGamma(t, .974903f*r + .019578f*g + .005519f*b);
+                base.c[1][i] = toGamma(t, .002170f*r + .995587f*g + .002243f*b);
+                base.c[2][i] = toGamma(t, .004781f*r + .024553f*g + .970666f*b);
+            }
         }
-        gradeColor(base[0], base[1], base[2], c);
+        gradeColors(base.c[0], base.c[1], base.c[2], n, c);
         if (working == colorpipe::AcesCct) {
-            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
-            base[0] = lookup(t.gammaDown, 1.025816f*r - .020030f*g - .005786f*b);
-            base[1] = lookup(t.gammaDown, -.002225f*r + 1.004534f*g - .002309f*b);
-            base[2] = lookup(t.gammaDown, -.004997f*r - .025311f*g + 1.030308f*b);
+            for (int i = 0; i < n; ++i) {
+                const float r = lookup(t.gammaUp, base.c[0][i]), g = lookup(t.gammaUp, base.c[1][i]), b = lookup(t.gammaUp, base.c[2][i]);
+                base.c[0][i] = toGamma(t, 1.025816f*r - .020030f*g - .005786f*b);
+                base.c[1][i] = toGamma(t, -.002225f*r + 1.004534f*g - .002309f*b);
+                base.c[2][i] = toGamma(t, -.004997f*r - .025311f*g + 1.030308f*b);
+            }
         }
         if (c.lut) {
             // Display looks expect Rec. 709. Apply only their delta, retaining
             // wide-gamut residuals and the separate highlight component.
-            const float r = lookup(t.gammaUp, base[0]), g = lookup(t.gammaUp, base[1]), b = lookup(t.gammaUp, base[2]);
-            float sample[3] = {1.6605f*r-.5876f*g-.0728f*b, -.1246f*r+1.1329f*g-.0083f*b, -.0182f*r-.1006f*g+1.1187f*b};
-            float before[3];
-            for (int i = 0; i < 3; ++i) {
-                before[i] = std::clamp(sample[i], 0.f, 1.f);
-                sample[i] = lookup(t.gammaDown, before[i]);
+            for (int i = 0; i < n; ++i) {
+                const float r = lookup(t.gammaUp, base.c[0][i]), g = lookup(t.gammaUp, base.c[1][i]), b = lookup(t.gammaUp, base.c[2][i]);
+                float sample[3] = {1.6605f*r-.5876f*g-.0728f*b, -.1246f*r+1.1329f*g-.0083f*b, -.0182f*r-.1006f*g+1.1187f*b};
+                float before[3];
+                for (int k = 0; k < 3; ++k) {
+                    before[k] = std::clamp(sample[k], 0.f, 1.f);
+                    sample[k] = toGamma(t, before[k]);
+                }
+                c.lut->apply(sample[0], sample[1], sample[2]);
+                for (int k = 0; k < 3; ++k) sample[k] = lookup(t.gammaUp, sample[k]) - before[k];
+                base.c[0][i] = toGamma(t, r + .6274f*sample[0]+.3293f*sample[1]+.0433f*sample[2]);
+                base.c[1][i] = toGamma(t, g + .0691f*sample[0]+.9195f*sample[1]+.0114f*sample[2]);
+                base.c[2][i] = toGamma(t, b + .0164f*sample[0]+.0880f*sample[1]+.8956f*sample[2]);
             }
-            c.lut->apply(sample[0], sample[1], sample[2]);
-            for (int i = 0; i < 3; ++i) sample[i] = lookup(t.gammaUp, sample[i]) - before[i];
-            base[0] = lookup(t.gammaDown, r + .6274f*sample[0]+.3293f*sample[1]+.0433f*sample[2]);
-            base[1] = lookup(t.gammaDown, g + .0691f*sample[0]+.9195f*sample[1]+.0114f*sample[2]);
-            base[2] = lookup(t.gammaDown, b + .0164f*sample[0]+.0880f*sample[1]+.8956f*sample[2]);
         }
-        const float vignette = c.vignette != 0 ? colorVignette((x + 0.5f) / w, (y + 0.5f) / h, c, aspect) : 1.0f;
-        for (int i = 0; i < 3; ++i) {
-            float v = lookup(t.gammaUp, base[i]) + above[i] * gain;
-            if (top > 0 && v > 1.0f)
-                v = 1.0f + top * (1.0f - std::exp(-(v - 1.0f) / top));
-            l[i] = v * vignette * white;
+        for (int k = 0; k < 3; ++k) {
+            lookupBlock(t.gammaUp.data(), base.c[k], base.c[k], n);
+            for (int i = 0; i < n; ++i) {
+                float v = base.c[k][i] + above.c[k][i] * gain;
+                if (top > 0 && v > 1.0f)
+                    v = 1.0f + top * (1.0f - std::exp(-(v - 1.0f) / top));
+                light.c[k][i] = v * white;
+            }
         }
-        encode(l, working);
-        p[0] = code(l[0] * a);
-        p[1] = code(l[1] * a);
-        p[2] = code(l[2] * a);
+        if (c.vignette != 0)
+            for (int i = 0; i < n; ++i) {
+                const float vignette = colorVignette((x0 + i + 0.5f) / w, (y + 0.5f) / h, c, aspect);
+                for (int k = 0; k < 3; ++k)
+                    light.c[k][i] *= vignette;
+            }
+        encodeBlock(t, light, n, working);
+        for (int i = 0; i < n; ++i) {
+            quint16 *p = px + i * 4;
+            const float a = p[3] / 65535.0f;
+            for (int k = 0; k < 3; ++k)
+                p[k] = code(light.c[k][i] * a); // a clear pixel stays clear
+        }
     });
 }
 
-QImage toOutput(const QImage &composite, int working, int output, const hdr::ToneMap &map)
+// Straight alpha for a premultiplied composite. An opaque one, nearly every
+// frame, is the same either way and keeps its memory.
+static QImage straightened(QImage image)
 {
-    QImage image = composite.convertToFormat(QImage::Format_RGBA64);
+    if (image.format() != QImage::Format_RGBA64_Premultiplied)
+        return std::move(image).convertToFormat(QImage::Format_RGBA64);
+    std::atomic<bool> opaque{true};
+    const QImage &seen = image;
+    parallelFor(seen.height(), qint64(seen.width()) * seen.height(), [&](int first, int last) {
+        for (int y = first; y < last && opaque.load(std::memory_order_relaxed); ++y) {
+            const quint16 *p = reinterpret_cast<const quint16 *>(seen.constScanLine(y));
+            quint16 all = 65535;
+            for (int x = 0; x < seen.width(); ++x)
+                all &= p[x * 4 + 3];
+            if (all != 65535)
+                opaque = false;
+        }
+    });
+    if (opaque) {
+        image.reinterpretAsFormat(QImage::Format_RGBA64);
+        return image;
+    }
+    return std::move(image).convertToFormat(QImage::Format_RGBA64);
+}
+
+QImage toOutput(QImage composite, int working, int output, const hdr::ToneMap &map)
+{
+    QImage image = straightened(std::move(composite));
     if (output == working)
         return image;
     const Tables &t = tables();
     const float white = graphicsWhite();
-    eachPixel(image, [&](quint16 *p, int, int) {
+    eachBlock(image, [&](quint16 *p, int, int, int n) {
+        Block b;
+        decodeBlock(t, p, 4, b, n, working);
         if (output == 0) {
             // Light from the tables, the tone map, then the display gamma
             // from a table too: hdr::toSdr without its powers.
-            float l[3];
-            decode(p, l, working);
-            for (float &v : l)
-                v /= white;
-            hdr::toSdrFromLight(l, map);
-            p[0] = code(lookup(t.gammaDown, l[0]));
-            p[1] = code(lookup(t.gammaDown, l[1]));
-            p[2] = code(lookup(t.gammaDown, l[2]));
-            return;
+            for (float *c : {b.c[0], b.c[1], b.c[2]})
+                for (int i = 0; i < n; ++i)
+                    c[i] /= white;
+            showBlock(t, b, n, map);
+        } else {
+            encodeBlock(t, b, n, output);
         }
-        float l[3];
-        decode(p, l, working);
-        encode(l, output);
-        p[0] = code(l[0]);
-        p[1] = code(l[1]);
-        p[2] = code(l[2]);
+        storeCodes(b, p, n);
     });
     return image;
+}
+
+void showRow(const quint16 *in, uchar *out, int width, int transfer, const hdr::ToneMap &map)
+{
+    const Tables &t = tables();
+    const float white = graphicsWhite();
+    for (int x = 0; x < width; x += kBlock, in += kBlock * 4, out += kBlock * 4) {
+        const int n = std::min(kBlock, width - x);
+        Block b;
+        decodeBlock(t, in, 4, b, n, transfer);
+        for (float *c : {b.c[0], b.c[1], b.c[2]})
+            for (int i = 0; i < n; ++i)
+                c[i] /= white;
+        showBlock(t, b, n, map);
+        for (int i = 0; i < n; ++i) {
+            for (int k = 0; k < 3; ++k)
+                out[i * 4 + k] = uchar(b.c[k][i] * 255.0f + 0.5f);
+            out[i * 4 + 3] = 255;
+        }
+    }
 }
 
 }

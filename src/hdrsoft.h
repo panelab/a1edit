@@ -31,6 +31,10 @@ QColor colorToWorking(const QColor &sdr, int working, const hdr::ToneMap &map = 
 void grade(QImage &image, const ColorParams &color, int working);
 // The composite to `output`: 0 SDR Rec. 709 (tone-mapped by `map`), an HDR
 // transfer otherwise. Straight alpha, Format_RGBA64.
-QImage toOutput(const QImage &image, int working, int output, const hdr::ToneMap &map);
+// Hand the picture over (std::move, a temporary) and its memory is reused.
+QImage toOutput(QImage image, int working, int output, const hdr::ToneMap &map);
+// A row of a PQ or HLG frame's 16-bit RGBA to 8-bit Rec. 709: hdr::toSdr
+// from tables, several pixels at a time.
+void showRow(const quint16 *in, uchar *out, int width, int transfer, const hdr::ToneMap &map);
 
 }

@@ -8,8 +8,10 @@
 #include "mediainfo.h"
 
 #include "colorlut.h"
+#include "hdrsoft.h"
 #include "imageseq.h"
 #include "parallel.h"
+#include "wideloop.h"
 #include "rawsdk.h"
 
 #include <QMutex>
@@ -343,6 +345,13 @@ bool VideoDecoder::openCodec(bool hardware)
                 threads = qMin(threads, qMax(1, cores / 2));
             else
                 threads = qMax(threads, 2);
+            // Each frame thread holds a picture of its own: 8K in 16 bits
+            // with alpha is 265 MB, and eight of them took over 2 GB. The
+            // threads together stay within about 1.3 GB.
+            const AVPixFmtDescriptor *format = av_pix_fmt_desc_get(m_codec->pix_fmt);
+            const qint64 frameBytes = format ? qint64(m_codec->width) * m_codec->height * av_get_bits_per_pixel(format) / 8 : 0;
+            if (frameBytes > 0)
+                threads = qMin(threads, qMax(2, int((qint64(1360) << 20) / frameBytes)));
         }
         m_codec->thread_count = threads;
         m_codec->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
@@ -1214,6 +1223,56 @@ void toSdrFromLight(float l[3], const ToneMap &map)
         l[i] = std::clamp(c[i], 0.0f, 1.0f);
 }
 
+// Neutral without SDR Conform's contrast or Highlight Saturation (what
+// sequences start with), step for step as above.
+A1_PIXEL_MATH_BEGIN
+A1_WIDE_LOOP static void neutralFromLight(float *__restrict r, float *__restrict g, float *__restrict b, int n, float gain, float knee,
+                                          float white, bool compress)
+{
+    const auto top = [](float x, float y) { return x < y ? y : x; };
+    const auto low = [](float x, float y) { return y < x ? y : x; };
+    for (int i = 0; i < n; ++i) {
+        float c0 = 1.6605f * r[i] - 0.5876f * g[i] - 0.0728f * b[i];
+        float c1 = -0.1246f * r[i] + 1.1329f * g[i] - 0.0083f * b[i];
+        float c2 = -0.0182f * r[i] - 0.1006f * g[i] + 1.1187f * b[i];
+        const float y = 0.2126f * c0 + 0.7152f * c1 + 0.0722f * c2;
+        const float mn = low(low(c0, c1), c2);
+        const bool pull = compress & (mn < 0) & (y > 0);
+        const float t = 0.92f * y / (pull ? y - mn : 1.0f);
+        c0 = pull ? y + (c0 - y) * t : c0;
+        c1 = pull ? y + (c1 - y) * t : c1;
+        c2 = pull ? y + (c2 - y) * t : c2;
+        c0 = top(c0, 0.0f) * gain;
+        c1 = top(c1, 0.0f) * gain;
+        c2 = top(c2, 0.0f) * gain;
+        const float m = top(top(c0, c1), c2);
+        const float u = (m - knee) / (1.0f - knee);
+        const float mapped = knee + (1.0f - knee) * u * (1.0f + u / (white * white)) / (1.0f + u);
+        const float scale = m > knee ? mapped / (m > knee ? m : 1.0f) : 1.0f;
+        r[i] = low(top(c0 * scale, 0.0f), 1.0f);
+        g[i] = low(top(c1 * scale, 0.0f), 1.0f);
+        b[i] = low(top(c2 * scale, 0.0f), 1.0f);
+    }
+}
+A1_PIXEL_MATH_END
+
+void toSdrFromLight(float *r, float *g, float *b, int n, const ToneMap &map)
+{
+    if (map.method == ToneMap::Neutral && map.contrast == 0 && map.highlightSat >= 1) {
+        const float reference = std::clamp(colorpipe::options().hdrWhite.load(), 50.0f, 1000.0f);
+        const float knee = std::clamp(map.knee, 0.3f, 0.98f);
+        neutralFromLight(r, g, b, n, map.gain, knee, std::max(1.01f, (kPeak / reference - knee) / (1.0f - knee)), map.gamutCompress);
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        float l[3] = {r[i], g[i], b[i]};
+        toSdrFromLight(l, map);
+        r[i] = l[0];
+        g[i] = l[1];
+        b[i] = l[2];
+    }
+}
+
 int workingTransfer(const QString &space)
 {
     if (space == QLatin1String("acescct")) return colorpipe::AcesCct;
@@ -1490,6 +1549,10 @@ QImage VideoFrame::convertImage(QSize maxSize, const hdr::ToneMap &map, bool sig
             for (int y = from; y < to; ++y) {
                 const quint16 *in = reinterpret_cast<const quint16 *>(deep.constScanLine(y));
                 uchar *out = outBase + y * outStride;
+                if (transfer == Pq || transfer == Hlg) {
+                    hdrsoft::showRow(in, out, deep.width(), transfer, map);
+                    continue;
+                }
                 for (int x = 0; x < deep.width(); ++x, in += 4, out += 4) {
                     float rgb[3] = {in[0] / 65535.0f, in[1] / 65535.0f, in[2] / 65535.0f};
                     hdr::toSdr(rgb, transfer, map);

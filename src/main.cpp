@@ -1071,22 +1071,35 @@ int main(int argc, char *argv[])
         const SequenceSet scene = timeline.scene();
         // The monitors compile a transition shader's pipelines ahead of
         // playback only once a sequence has a transition it draws (#111).
+        // Kept per sequence: only the ones an edit touched are looked through.
+        static QHash<int, QPair<QVector<Clip>, int>> known;
+        QHash<int, QPair<QVector<Clip>, int>> now;
         int families = 0;
-        auto note = [&](qint64 length, const QString &type, const QVariantMap &settings) {
-            if (length <= 0)
-                return;
-            const QString drawn = transitions::drawnType(type, settings);
-            if (transitions::twoSided(drawn))
-                if (const transitions::Info *info = transitions::find(drawn))
-                    families |= 1 << transitions::shaderFamily(info->kind);
-        };
-        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend() && families != 7; ++it)
-            for (const Clip &clip : it->clips) {
-                note(clip.transIn, clip.transInType, clip.transInSettings);
-                note(clip.transOut, clip.transOutType, clip.transOutSettings);
-                if (families == 7)
-                    break;
+        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend(); ++it) {
+            const auto before = known.constFind(it.key());
+            int mine = 0;
+            if (before != known.constEnd() && before->first.isSharedWith(it->clips)) {
+                mine = before->second;
+            } else {
+                auto note = [&](qint64 length, const QString &type, const QVariantMap &settings) {
+                    if (length <= 0)
+                        return;
+                    const QString drawn = transitions::drawnType(type, settings);
+                    if (transitions::twoSided(drawn))
+                        if (const transitions::Info *info = transitions::find(drawn))
+                            mine |= 1 << transitions::shaderFamily(info->kind);
+                };
+                for (const Clip &clip : it->clips) {
+                    note(clip.transIn, clip.transInType, clip.transInSettings);
+                    note(clip.transOut, clip.transOutType, clip.transOutSettings);
+                    if (mine == 7)
+                        break;
+                }
             }
+            now.insert(it.key(), {it->clips, mine});
+            families |= mine;
+        }
+        known = now;
         GpuRenderer::setTransitionFamilies(families);
         program.setScene(scene);
         exporter.setScene(scene);

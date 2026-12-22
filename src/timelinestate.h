@@ -505,6 +505,13 @@ struct TimelineState {
     int indexOf(int id) const;
     Clip *find(int id);
     const Clip *find(int id) const;
+    // find() to read only, for a state that can change: the non-const find()
+    // copies every clip first when the list is shared, as it is right after
+    // each edit. Uses the same index.
+    const Clip *peek(int id);
+    // The other clips gone, or all of them when `id` isn't one. Only that one
+    // is copied: removeIf() on a shared list first copies every clip.
+    void keepOnly(int id);
     QList<int> withLinked(const QList<int> &ids) const;
     // A find() to call `lookups` times: indexes the clips first when that's
     // many (it points into `clips`, so only until they change).
@@ -672,7 +679,7 @@ private:
         }
     };
     RowIndex m_rowIndex;
-    int rowOf(int id);
+    int rowOf(const Clip *base, int id);
 
     // Where clips are, for the lookups that scanned every clip on every
     // call (clipAt per frame and hover, adjacentBefore/After per drag step,

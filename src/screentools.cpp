@@ -223,7 +223,7 @@ QVariantMap ScreenTools::pictureRect(int clipId, qint64 frame) const
     // after its canvas: its own layer is where the picture is.
     SequenceSet set = m_timeline->scene();
     TimelineState &state = set.sequences[set.root];
-    state.clips.removeIf([clipId](const Clip &c) { return c.id != clipId; });
+    state.keepOnly(clipId);
     if (Clip *copy = state.find(clipId))
         copy->effects.removeIf([](const Effect &e) { return e.type == "smartZoom" || e.type == "cursorFx" || e.type == "keystrokes"; });
     Compositor compositor(RenderOptions{false});

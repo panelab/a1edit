@@ -56,7 +56,9 @@ QVector<StyleOp> make(const Effect &effect, double time, double frame, double fp
 std::shared_ptr<FrameLayers> imageMap(const QImage &image, QSizeF size);
 
 // The software path: every pass over a premultiplied RGBA8888 picture.
-void apply(QImage &image, const QVector<StyleOp> &ops);
+// `plain` works every op out a pixel at a time, which the faster ways of
+// some are tested against.
+void apply(QImage &image, const QVector<StyleOp> &ops, bool plain = false);
 
 // Whether Strobe Light flashes at `seconds` (its random flashes are fixed
 // per period, so playback and export agree).

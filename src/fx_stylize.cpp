@@ -1,4 +1,6 @@
 #include "parallel.h"
+#include "taprows.h"
+#include "wideloop.h"
 #include "fx_stylize.h"
 
 #include "compositor.h"
@@ -18,6 +20,8 @@
 #include <algorithm>
 #include <cmath>
 #include <QThread>
+#include <array>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -79,7 +83,17 @@ float valueNoise(float x, float y)
     float fx = x - ix, fy = y - iy;
     fx = fx * fx * (3 - 2 * fx);
     fy = fy * fy * (3 - 2 * fy);
-    const float a = hash12(ix, iy), b = hash12(ix + 1, iy), c = hash12(ix, iy + 1), d = hash12(ix + 1, iy + 1);
+    // hash12() of the cell's four corners, each axis's part done once for
+    // the two corners that share it.
+    const float px[2] = {fract(ix * 0.1031f), fract((ix + 1) * 0.1031f)}, py[2] = {fract(iy * 0.1031f), fract((iy + 1) * 0.1031f)};
+    float h[4];
+    for (int k = 0; k < 4; ++k) {
+        const float cx = px[k & 1], cy = py[k >> 1];
+        const float e = cx * (cy + 33.33f) + cy * (cx + 33.33f) + cx * (cx + 33.33f);
+        const float v = ((cx + e) + (cy + e)) * (cx + e);
+        h[k] = v - std::floor(v);
+    }
+    const float a = h[0], b = h[1], c = h[2], d = h[3];
     const float top = a + (b - a) * fx, bottom = c + (d - c) * fx;
     return top + (bottom - top) * fy;
 }
@@ -223,7 +237,13 @@ V4 mix4(const V4 &a, const V4 &b, float t) { return a + (b - a) * t; }
 struct Sampler {
     const QImage &image;
     int w, h;
-    explicit Sampler(const QImage &i) : image(i), w(i.width()), h(i.height()) {}
+    const uchar *bits;
+    qsizetype stride;
+    explicit Sampler(const QImage &i) : image(i), w(i.width()), h(i.height()), bits(i.constBits()), stride(i.bytesPerLine()) {}
+#if defined(__GNUC__)
+    typedef float F4 __attribute__((vector_size(16)));
+    Q_ALWAYS_INLINE static F4 four(const uchar *p) { return F4{float(p[0]), float(p[1]), float(p[2]), float(p[3])} / 255.0f; }
+#endif
     V4 texel(int x, int y) const
     {
         const uchar *p = image.constScanLine(std::clamp(y, 0, h - 1)) + std::clamp(x, 0, w - 1) * 4;
@@ -234,6 +254,16 @@ struct Sampler {
         const float x = u * w - 0.5f, y = v * h - 0.5f;
         const int x0 = int(std::floor(x)), y0 = int(std::floor(y));
         const float fx = x - x0, fy = y - y0;
+#if defined(__GNUC__)
+        // The four channels at once, each as below.
+        const int left = std::clamp(x0, 0, w - 1) * 4, right = std::clamp(x0 + 1, 0, w - 1) * 4;
+        const uchar *upper = bits + std::clamp(y0, 0, h - 1) * stride, *lower = bits + std::clamp(y0 + 1, 0, h - 1) * stride;
+        const F4 between = (four(upper + left) * (1 - fx) + four(upper + right) * fx) * (1 - fy)
+            + (four(lower + left) * (1 - fx) + four(lower + right) * fx) * fy;
+        V4 out;
+        std::memcpy(&out, &between, sizeof out);
+        return out;
+#endif
         const V4 top = texel(x0, y0) * (1 - fx) + texel(x0 + 1, y0) * fx;
         const V4 bottom = texel(x0, y0 + 1) * (1 - fx) + texel(x0 + 1, y0 + 1) * fx;
         return top * (1 - fy) + bottom * fy;
@@ -584,10 +614,19 @@ V4 runPixel(const StyleOp &op, const Sampler &S, const Sampler *M, float u, floa
         float g = luma(straight((*M)(u, v)));
         if (p[2] > 0.5f)
             g = 1 - g;
+        // Where on the disk each lookup is, the same for every pixel.
+        static const auto disk = [] {
+            std::array<std::array<float, 3>, 24> at{};
+            for (int i = 1; i < 24; ++i) {
+                const float a = float(i) * 2.39996323f;
+                at[size_t(i)] = {std::cos(a), std::sin(a), std::sqrt(float(i) / 23)};
+            }
+            return at;
+        }();
         V4 sum = orig;
         for (int i = 1; i < 24; ++i) {
-            const float f = std::sqrt(float(i) / 23), a = float(i) * 2.39996323f;
-            sum += S(u + std::cos(a) * p[0] * g * f, v + std::sin(a) * p[1] * g * f);
+            const auto &[c, s, f] = disk[size_t(i)];
+            sum += S(u + c * p[0] * g * f, v + s * p[1] * g * f);
         }
         return sum * (1.0f / 24);
     }
@@ -689,13 +728,8 @@ V4 runPixel(const StyleOp &op, const Sampler &S, const Sampler *M, float u, floa
         return premultiplied(ch(cr, so.r), ch(cg, so.g), ch(cb, so.b), a);
     }
     case StyleOp::EyedropperFill: {
-        V4 sum;
-        for (int j = -2; j <= 2; ++j)
-            for (int i = -2; i <= 2; ++i)
-                sum += S(p[0] + i * 0.5f * p[2], p[1] + j * 0.5f * p[3]);
-        const V4 fill = straight(sum * (1.0f / 25));
         const float a = p[4] > 0.5f ? orig.a : 1.0f;
-        return mix4(premultiplied(fill.r, fill.g, fill.b, a), orig, p[5]);
+        return mix4(premultiplied(p[6], p[7], p[8], a), orig, p[5]); // the color apply() picked up
     }
     case StyleOp::ImageMatte: {
         const V4 m = M ? (*M)(u, v) : V4{};
@@ -1613,7 +1647,451 @@ QVector<StyleOp> make(const Effect &e, double time, double frame, double fps, QS
     return {op};
 }
 
-void apply(QImage &image, const QVector<StyleOp> &ops)
+// Eyedropper Fill's color: the picture's around its point, the same for
+// every pixel, left in p[6] to p[8].
+static void pickFill(StyleOp &op, const Sampler &S)
+{
+    V4 sum;
+    for (int j = -2; j <= 2; ++j)
+        for (int i = -2; i <= 2; ++i)
+            sum += S(op.p[0] + i * 0.5f * op.p[2], op.p[1] + j * 0.5f * op.p[3]);
+    const V4 fill = straight(sum * (1.0f / 25));
+    op.p[6] = fill.r;
+    op.p[7] = fill.g;
+    op.p[8] = fill.b;
+}
+
+// The ops that look the picture up at the same places beside every pixel.
+static bool byRows(int kind)
+{
+    switch (kind) {
+    case StyleOp::AlphaGlow:
+    case StyleOp::ChannelBlur:
+    case StyleOp::Convolution:
+    case StyleOp::Median:
+    case StyleOp::Unsharp:
+    case StyleOp::DirectionalBlur:
+    case StyleOp::Emboss:
+    case StyleOp::ColorEmboss:
+    case StyleOp::FindEdges:
+    case StyleOp::BevelAlpha:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Those ops a run of pixels at a time (taprows.h), as runPixel() does them
+// one at a time but for rounding.
+A1_WIDE_LOOP static void lookupRows(const StyleOp &op, const taprows::Picture &in, int from, int to, uchar *bits, qsizetype stride)
+{
+    using taprows::Span;
+    const float *p = op.p;
+    const int w = in.width(), h = in.height();
+    Span out, s, orig;
+    for (int y = from; y < to; ++y)
+        for (int x = 0; x < w; x += taprows::kSpan) {
+            const int n = std::min(taprows::kSpan, w - x);
+            const auto lumaOf = [](const Span &c, int k) { return luma(c.c[0][k], c.c[1][k], c.c[2][k]); };
+            if (op.kind == StyleOp::Convolution) {
+                in.tap(x, y, n, 0, 0, orig);
+                taprows::clear(out, n);
+                for (int j = -1, k = 0; j <= 1; ++j)
+                    for (int i = -1; i <= 1; ++i, ++k) {
+                        in.tap(x, y, n, float(i), float(j), s);
+                        taprows::add(out, s, p[k], n);
+                    }
+                const float scale = std::abs(p[10]) > 0.0001f ? p[10] : 1.0f;
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int k = 0; k < n; ++k)
+                        out.c[ch][k] = std::min(clamp01(out.c[ch][k] / scale + p[9]), orig.c[3][k]);
+                std::copy(orig.c[3], orig.c[3] + n, out.c[3]);
+            } else if (op.kind == StyleOp::Median) {
+                Span v[9];
+                for (int j = -1, k = 0; j <= 1; ++j)
+                    for (int i = -1; i <= 1; ++i, ++k)
+                        in.tap(x, y, n, i * p[0] * w, j * p[1] * h, v[k]);
+                orig = v[4];
+                for (int ch = 0; ch < 4; ++ch) {
+                    const auto low = [&](int into, int a, int b) {
+                        float *t = v[into].c[ch];
+                        const float *c = v[a].c[ch], *d = v[b].c[ch];
+                        for (int k = 0; k < n; ++k)
+                            t[k] = std::min(c[k], d[k]);
+                    };
+                    const auto high = [&](int into, int a, int b) {
+                        float *t = v[into].c[ch];
+                        const float *c = v[a].c[ch], *d = v[b].c[ch];
+                        for (int k = 0; k < n; ++k)
+                            t[k] = std::max(c[k], d[k]);
+                    };
+                    const auto sort = [&](int a, int b) {
+                        float *c = v[a].c[ch], *d = v[b].c[ch];
+                        for (int k = 0; k < n; ++k) {
+                            const float least = std::min(c[k], d[k]), greatest = std::max(c[k], d[k]);
+                            c[k] = least;
+                            d[k] = greatest;
+                        }
+                    };
+                    sort(1, 2), sort(4, 5), sort(7, 8);
+                    sort(0, 1), sort(3, 4), sort(6, 7);
+                    sort(1, 2), sort(4, 5), sort(7, 8);
+                    high(3, 0, 3);
+                    low(5, 5, 8);
+                    sort(4, 7);
+                    high(6, 3, 6);
+                    high(4, 1, 4);
+                    low(2, 2, 5);
+                    low(4, 4, 7);
+                    sort(4, 2);
+                    high(4, 6, 4);
+                    low(4, 4, 2);
+                }
+                out = v[4];
+                if (p[2] >= 0)
+                    for (int k = 0; k < n; ++k)
+                        if (std::abs(lumaOf(out, k) - lumaOf(orig, k)) <= p[2])
+                            for (int ch = 0; ch < 4; ++ch)
+                                out.c[ch][k] = orig.c[ch][k];
+            } else if (op.kind == StyleOp::Unsharp) {
+                const float sigma = std::max(p[1], 0.1f);
+                float total = 0;
+                taprows::clear(out, n);
+                for (int j = -3; j <= 3; ++j)
+                    for (int i = -3; i <= 3; ++i) {
+                        const float ox = i * 0.75f, oy = j * 0.75f, weight = std::exp(-0.5f * (ox * ox + oy * oy));
+                        in.tap(x, y, n, ox * sigma, oy * sigma, s);
+                        taprows::add(out, s, weight, n);
+                        total += weight;
+                    }
+                taprows::scale(out, 1 / total, n);
+                in.tap(x, y, n, 0, 0, orig);
+                for (int k = 0; k < n; ++k) {
+                    const float r = orig.c[0][k] - out.c[0][k], g = orig.c[1][k] - out.c[1][k], b = orig.c[2][k] - out.c[2][k], a = orig.c[3][k];
+                    const float by = std::abs(luma(r, g, b)) <= p[2] ? 0.0f : p[0];
+                    out.c[0][k] = by == 0 ? orig.c[0][k] : std::clamp(orig.c[0][k] + r * by, 0.0f, a);
+                    out.c[1][k] = by == 0 ? orig.c[1][k] : std::clamp(orig.c[1][k] + g * by, 0.0f, a);
+                    out.c[2][k] = by == 0 ? orig.c[2][k] : std::clamp(orig.c[2][k] + b * by, 0.0f, a);
+                    out.c[3][k] = a;
+                }
+            } else if (op.kind == StyleOp::DirectionalBlur) {
+                const float dx = std::cos(p[2]) * p[0] * w, dy = std::sin(p[2]) * p[1] * h;
+                taprows::clear(out, n);
+                for (int i = 0; i < 17; ++i) {
+                    in.tap(x, y, n, dx * (i / 16.0f - 0.5f), dy * (i / 16.0f - 0.5f), s);
+                    taprows::add(out, s, 1 / 17.0f, n);
+                }
+            } else if (op.kind == StyleOp::Emboss || op.kind == StyleOp::ColorEmboss) {
+                const float dx = std::cos(p[0]) * p[1] * w, dy = -std::sin(p[0]) * p[2] * h;
+                Span other;
+                in.tap(x, y, n, dx, dy, s);
+                in.tap(x, y, n, -dx, -dy, other);
+                in.tap(x, y, n, 0, 0, out);
+                taprows::straighten(s, n);
+                taprows::straighten(other, n);
+                taprows::straighten(out, n);
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int k = 0; k < n; ++k)
+                        s.c[ch][k] -= other.c[ch][k];
+                float relief[taprows::kSpan];
+                for (int k = 0; k < n; ++k)
+                    relief[k] = 0.5f + lumaOf(s, k) * p[3];
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int k = 0; k < n; ++k) {
+                        const float o = out.c[ch][k], e = op.kind == StyleOp::Emboss ? relief[k] : clamp01(o + s.c[ch][k] * p[3]);
+                        out.c[ch][k] = clamp01(e + (o - e) * p[4]) * out.c[3][k];
+                    }
+            } else if (op.kind == StyleOp::FindEdges) {
+                Span gy;
+                taprows::clear(s, n);
+                taprows::clear(gy, n);
+                Span one;
+                for (int j = -1; j <= 1; ++j)
+                    for (int i = -1; i <= 1; ++i) {
+                        if (i == 0 && j == 0)
+                            continue;
+                        in.tap(x, y, n, float(i), float(j), one);
+                        if (i != 0)
+                            taprows::add(s, one, float(i * (j == 0 ? 2 : 1)), n);
+                        if (j != 0)
+                            taprows::add(gy, one, float(j * (i == 0 ? 2 : 1)), n);
+                    }
+                in.tap(x, y, n, 0, 0, out);
+                taprows::straighten(out, n);
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int k = 0; k < n; ++k) {
+                        const float gx = s.c[ch][k], down = gy.c[ch][k];
+                        const float e = clamp01(std::sqrt(gx * gx + down * down)), line = p[0] > 0.5f ? e : 1 - e;
+                        out.c[ch][k] = (line + (out.c[ch][k] - line) * p[1]) * out.c[3][k];
+                    }
+            } else if (op.kind == StyleOp::BevelAlpha) {
+                float nx[taprows::kSpan], ny[taprows::kSpan];
+                in.tap(x, y, n, p[0] * w, 0, s, taprows::Alpha);
+                in.tap(x, y, n, -p[0] * w, 0, orig, taprows::Alpha);
+                for (int k = 0; k < n; ++k)
+                    nx[k] = orig.c[3][k] - s.c[3][k];
+                in.tap(x, y, n, 0, p[1] * h, s, taprows::Alpha);
+                in.tap(x, y, n, 0, -p[1] * h, orig, taprows::Alpha);
+                for (int k = 0; k < n; ++k)
+                    ny[k] = orig.c[3][k] - s.c[3][k];
+                in.tap(x, y, n, 0, 0, out);
+                taprows::straighten(out, n);
+                const float across = std::sin(p[2]) * p[3], down = std::cos(p[2]) * p[3];
+                const float light[3] = {op.c1.redF(), op.c1.greenF(), op.c1.blueF()};
+                for (int ch = 0; ch < 3; ++ch)
+                    for (int k = 0; k < n; ++k) {
+                        const float lit = nx[k] * across - ny[k] * down, c = out.c[ch][k];
+                        out.c[ch][k] = clamp01(c + light[ch] * std::max(lit, 0.0f) - c * std::max(-lit, 0.0f)) * out.c[3][k];
+                    }
+            } else if (op.kind == StyleOp::ChannelBlur) {
+                taprows::clear(out, n);
+                float total[4] = {};
+                for (int ch = 0; ch < 4; ++ch)
+                    for (int i = -8; i <= 8; ++i) {
+                        const float at = float(i) / 8 * p[ch], sigma = std::max(p[ch] / 3, 0.0001f);
+                        const float weight = std::exp(-0.5f * at * at / (sigma * sigma));
+                        in.tap(x, y, n, p[4] * at * w, p[5] * at * h, s, 1 << ch);
+                        for (int k = 0; k < n; ++k)
+                            out.c[ch][k] += s.c[ch][k] * weight;
+                        total[ch] += weight;
+                    }
+                for (int ch = 3; ch >= 0; --ch)
+                    for (int k = 0; k < n; ++k)
+                        out.c[ch][k] = std::min(out.c[ch][k] / total[ch], out.c[3][k] / (ch == 3 ? total[3] : 1.0f));
+            } else {
+                float glow[taprows::kSpan] = {};
+                for (int r = 1; r <= 6; ++r)
+                    for (int k = 0; k < 12; ++k) {
+                        const float a = float(k) * 0.52359877559f + float(r) * 0.3f;
+                        in.tap(x, y, n, std::cos(a) * p[0] * (float(r) / 6) * w, std::sin(a) * p[1] * (float(r) / 6) * h, s, taprows::Alpha);
+                        taprows::most(glow, s.c[3], p[4] > 0.5f ? 1 - (float(r) - 0.5f) / 6 : 1.0f, n);
+                    }
+                in.tap(x, y, n, 0, 0, out);
+                const float start[3] = {op.c1.redF(), op.c1.greenF(), op.c1.blueF()}, end[3] = {op.c2.redF(), op.c2.greenF(), op.c2.blueF()};
+                for (int k = 0; k < n; ++k) {
+                    const float g = clamp01(glow[k] * p[2]), under = (1 - out.c[3][k]) * g;
+                    for (int ch = 0; ch < 3; ++ch)
+                        out.c[ch][k] += (p[3] > 0.5f ? end[ch] + (start[ch] - end[ch]) * g : start[ch]) * under;
+                    out.c[3][k] += under;
+                }
+            }
+            uchar *to8 = bits + y * stride + x * 4;
+            for (int k = 0; k < n; ++k)
+                for (int ch = 0; ch < 4; ++ch)
+                    to8[k * 4 + ch] = uchar(int(clamp01(out.c[ch][k]) * 255 + 0.5f));
+        }
+}
+
+A1_PIXEL_MATH_BEGIN
+// Cell Pattern: the distance from n pixels of a cell to the nearest of nine
+// points and the next nearest, and which is nearest.
+A1_WIDE_LOOP static void nearest(const float *__restrict px, float py, const float *__restrict ptx, const float *__restrict pty,
+                                 float *__restrict f1, float *__restrict f2, int *__restrict which, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        f1[i] = f2[i] = 64;
+        which[i] = -1;
+    }
+    for (int k = 0; k < 9; ++k) {
+        const float cx = ptx[k], cy = (py - pty[k]) * (py - pty[k]);
+        for (int i = 0; i < n; ++i) {
+            const float x = px[i] - cx, d = x * x + cy, first = f1[i], second = f2[i];
+            f1[i] = d < first ? d : first;
+            f2[i] = d < first ? first : d < second ? d : second;
+            which[i] = d < first ? k : which[i];
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        f1[i] = A1_SQRT(f1[i]);
+        f2[i] = A1_SQRT(f2[i]);
+    }
+}
+A1_PIXEL_MATH_END
+
+// fbm() at n places at once. x and y are used up.
+static void fbmRow(float *x, float *y, float octaves, float *out, int n)
+{
+    float one[taprows::kSpan], amp = 0.5f, total = 0;
+    std::fill(out, out + n, 0.0f);
+    for (int o = 0; o < 4 && float(o) < octaves; ++o) {
+        taprows::noise(x, y, n, one);
+        for (int i = 0; i < n; ++i) {
+            out[i] += one[i] * amp;
+            x[i] = x[i] * 2.03f + 17;
+            y[i] = y[i] * 2.03f + 9;
+        }
+        total += amp;
+        amp *= 0.5f;
+    }
+    for (int i = 0; i < n; ++i)
+        out[i] /= std::max(total, 0.0001f);
+}
+
+// The ops spanRows() does, as runPixel() does them but for rounding.
+static bool bySpans(int kind, bool mapped)
+{
+    return kind == StyleOp::BrushStrokes || kind == StyleOp::RoughenEdges || kind == StyleOp::CellPattern || (kind == StyleOp::CompoundBlur && mapped);
+}
+static void spanRows(const StyleOp &op, const taprows::Texels &in, const Sampler &S, const Sampler *M, int from, int to, uchar *bits, qsizetype stride)
+{
+    using taprows::Span;
+    constexpr int kSpan = taprows::kSpan;
+    const float *p = op.p;
+    const int w = S.w, h = S.h;
+    float x[kSpan], y[kSpan], dx[kSpan], dy[kSpan];
+    Span out, s;
+    for (int row = from; row < to; ++row) {
+        const uchar *const line = S.bits + row * S.stride;
+        const float v = (row + 0.5f) / h;
+        for (int x0 = 0; x0 < w; x0 += kSpan) {
+            const int n = std::min(kSpan, w - x0);
+            uchar *const to8 = bits + row * stride + x0 * 4;
+            const auto u = [&](int i) { return (x0 + i + 0.5f) / w; };
+            const auto orig = [&](int i) {
+                const uchar *c = line + (x0 + i) * 4;
+                return V4{c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, c[3] / 255.0f};
+            };
+            const auto put = [&](int i, const V4 &c) {
+                to8[i * 4 + 0] = uchar(int(clamp01(c.r) * 255 + 0.5f));
+                to8[i * 4 + 1] = uchar(int(clamp01(c.g) * 255 + 0.5f));
+                to8[i * 4 + 2] = uchar(int(clamp01(c.b) * 255 + 0.5f));
+                to8[i * 4 + 3] = uchar(int(clamp01(c.a) * 255 + 0.5f));
+            };
+            if (op.kind == StyleOp::BrushStrokes) {
+                // One angle to a cell of the picture.
+                const float cv = std::floor(v / std::max(p[2], 0.0001f));
+                float cell = -1e9f, du = 0, dv = 0;
+                for (int i = 0; i < n; ++i) {
+                    const float cu = std::floor(u(i) / std::max(p[1], 0.0001f));
+                    if (cu != cell) {
+                        cell = cu;
+                        const float a = p[0] + (hash12(cu + p[7], cv + p[7]) - 0.5f) * p[5] * 1.5f;
+                        du = std::cos(a) * p[3] * w;
+                        dv = -std::sin(a) * p[4] * h;
+                    }
+                    dx[i] = du;
+                    dy[i] = dv;
+                }
+                taprows::clear(out, n);
+                for (int k = -3; k <= 3; ++k) {
+                    for (int i = 0; i < n; ++i) {
+                        x[i] = float(x0 + i) + dx[i] * (float(k) / 6);
+                        y[i] = float(row) + dy[i] * (float(k) / 6);
+                    }
+                    in.at(x, y, n, s);
+                    taprows::add(out, s, 1.0f / 7, n);
+                }
+                for (int i = 0; i < n; ++i) {
+                    const V4 sum{out.c[0][i], out.c[1][i], out.c[2][i], out.c[3][i]};
+                    put(i, sum + (orig(i) - sum) * p[6]);
+                }
+            } else if (op.kind == StyleOp::CompoundBlur) {
+                for (int i = 0; i < n; ++i) {
+                    float g = luma(straight((*M)(u(i), v)));
+                    if (p[2] > 0.5f)
+                        g = 1 - g;
+                    dx[i] = p[0] * g * w;
+                    dy[i] = p[1] * g * h;
+                }
+                taprows::clear(out, n);
+                for (int k = 0; k < 24; ++k) { // 0 is the pixel itself
+                    const float a = float(k) * 2.39996323f, f = std::sqrt(float(k) / 23), c = std::cos(a) * f, t = std::sin(a) * f;
+                    for (int i = 0; i < n; ++i) {
+                        x[i] = float(x0 + i) + c * dx[i];
+                        y[i] = float(row) + t * dy[i];
+                    }
+                    in.at(x, y, n, s);
+                    taprows::add(out, s, 1.0f / 24, n);
+                }
+                for (int i = 0; i < n; ++i)
+                    put(i, V4{out.c[0][i], out.c[1][i], out.c[2][i], out.c[3][i]});
+            } else if (op.kind == StyleOp::RoughenEdges) {
+                const float soft = (1 - clamp01(p[2])) * 0.5f + 0.02f;
+                float d[kSpan], n1[kSpan], n2[kSpan], inside = 1e9f;
+                for (int i = 0; i < n; ++i) {
+                    d[i] = edgeDistance(u(i), v, p[0], p[1]);
+                    inside = std::min(inside, d[i]);
+                }
+                // Past the noise's reach an opaque picture stays as it is.
+                if (in.isOpaque() && inside >= 1 + soft) {
+                    std::memcpy(to8, line + x0 * 4, size_t(n) * 4);
+                    continue;
+                }
+                const float sv = v / std::max(p[4], 0.0001f);
+                for (int i = 0; i < n; ++i) {
+                    x[i] = dx[i] = u(i) / std::max(p[3], 0.0001f);
+                    x[i] += p[5] * 3.7f;
+                    y[i] = sv + p[5] * 3.7f;
+                }
+                fbmRow(x, y, p[6], n1, n);
+                if (in.isOpaque()) {
+                    std::fill(s.c[3], s.c[3] + n, 1.0f);
+                } else {
+                    for (int i = 0; i < n; ++i) {
+                        x[i] = dx[i] + 5.2f;
+                        y[i] = sv + 5.2f;
+                    }
+                    fbmRow(x, y, p[6], n2, n);
+                    for (int i = 0; i < n; ++i) {
+                        x[i] = float(x0 + i) + (n1[i] - 0.5f) * p[0] * w;
+                        y[i] = float(row) + (n2[i] - 0.5f) * p[1] * h;
+                    }
+                    in.at(x, y, n, s, taprows::Alpha);
+                }
+                for (int i = 0; i < n; ++i) {
+                    const V4 c = orig(i);
+                    put(i, c * (smoothstep(n1[i] - soft, n1[i] + soft, d[i]) * (c.a > 0 ? std::min(s.c[3][i] / c.a, 1.0f) : 0.0f)));
+                }
+            } else { // CellPattern
+                const float py = v * p[2] / std::max(p[0], 1.0f), by = std::floor(py);
+                const int type = int(p[4] + 0.5f);
+                float f1[kSpan], f2[kSpan];
+                int which[kSpan];
+                for (int i = 0; i < n; ++i)
+                    x[i] = u(i) * p[1] / std::max(p[0], 1.0f);
+                for (int first = 0, last; first < n; first = last) {
+                    // The pixels of one cell share the nine points around it.
+                    const float bx = std::floor(x[first]);
+                    for (last = first + 1; last < n && std::floor(x[last]) == bx;)
+                        ++last;
+                    float ptx[9], pty[9], id[9] = {};
+                    for (int k = 0; k < 9; ++k) {
+                        const float cx = bx + float(k % 3 - 1), cy = by + float(k / 3 - 1);
+                        ptx[k] = cx + hash12(cx + p[3] * 13, cy + p[3] * 13);
+                        pty[k] = cy + hash12(cx + 31 + p[3] * 13, cy + 31 + p[3] * 13);
+                        if (type == 1)
+                            id[k] = hash12(cx + 71, cy + 71);
+                    }
+                    nearest(x + first, py, ptx, pty, f1, f2, which, last - first);
+                    for (int i = first; i < last; ++i) {
+                        const int k = i - first;
+                        float g = type == 1 ? id[std::max(which[k], 0)] : type == 2 ? clamp01((f2[k] - f1[k]) * 2) : clamp01(1 - f1[k]);
+                        g = clamp01((g - 0.5f) * p[5] + 0.5f);
+                        put(i, overlay(orig(i), g, g, g, 1, p[6], int(p[7] + 0.5f)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rows from .. to - 1 of an op, a pixel at a time.
+A1_WIDE_CALLS static void pixelRows(const StyleOp &op, const Sampler &S, const Sampler *M, int w, int h, int from, int to, uchar *bits, qsizetype stride)
+{
+    for (int y = from; y < to; ++y) {
+        uchar *out = bits + y * stride;
+        for (int x = 0; x < w; ++x) {
+            const V4 c = runPixel(op, S, M, (x + 0.5f) / w, (y + 0.5f) / h);
+            // Rounded by adding a half (lround is a library call per channel).
+            out[x * 4 + 0] = uchar(int(clamp01(c.r) * 255 + 0.5f));
+            out[x * 4 + 1] = uchar(int(clamp01(c.g) * 255 + 0.5f));
+            out[x * 4 + 2] = uchar(int(clamp01(c.b) * 255 + 0.5f));
+            out[x * 4 + 3] = uchar(int(clamp01(c.a) * 255 + 0.5f));
+        }
+    }
+}
+
+void apply(QImage &image, const QVector<StyleOp> &ops, bool plain)
 {
     if (ops.isEmpty() || image.isNull())
         return;
@@ -1624,7 +2102,9 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
     // `image` copied it before), and the spare buffer stays for the next op
     // and the next frame while nobody else holds it.
     thread_local QImage spare;
-    for (const StyleOp &op : ops) {
+    for (StyleOp op : ops) {
+        if (paintStopped())
+            return;
         QImage mapImage;
         if (op.map)
             mapImage = Compositor::flatten(*op.map, image.size()).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
@@ -1639,22 +2119,24 @@ void apply(QImage &image, const QVector<StyleOp> &ops)
         if (target.colorSpace() != image.colorSpace())
             target.setColorSpace(image.colorSpace());
         const QImage &source = image;
-        const Sampler S(source);
+        Sampler S(source);
         const Sampler M(mapImage.isNull() ? source : mapImage);
         uchar *const bits = target.bits();
         const qsizetype stride = target.bytesPerLine();
+        const Sampler *map = mapImage.isNull() ? nullptr : &M;
+        if (op.kind == StyleOp::EyedropperFill)
+            pickFill(op, S);
+        const bool lookups = !plain && byRows(op.kind);
+        const taprows::Picture picture = lookups ? taprows::Picture::fromBytes(source.constBits(), source.bytesPerLine(), w, h, 0, 1, 2, 3) : taprows::Picture();
+        const bool spans = !plain && bySpans(op.kind, map != nullptr);
+        const taprows::Texels texels = spans ? taprows::Texels::fromBytes(source.constBits(), source.bytesPerLine(), w, h, 0, 1, 2, 3) : taprows::Texels();
         auto rows = [&](int from, int to) {
-            for (int y = from; y < to; ++y) {
-                uchar *out = bits + y * stride;
-                for (int x = 0; x < w; ++x) {
-                    const V4 c = runPixel(op, S, mapImage.isNull() ? nullptr : &M, (x + 0.5f) / w, (y + 0.5f) / h);
-                    // Rounded by adding a half (lround is a library call per channel).
-                    out[x * 4 + 0] = uchar(int(clamp01(c.r) * 255 + 0.5f));
-                    out[x * 4 + 1] = uchar(int(clamp01(c.g) * 255 + 0.5f));
-                    out[x * 4 + 2] = uchar(int(clamp01(c.b) * 255 + 0.5f));
-                    out[x * 4 + 3] = uchar(int(clamp01(c.a) * 255 + 0.5f));
-                }
-            }
+            if (spans)
+                spanRows(op, texels, S, map, from, to, bits, stride);
+            else if (lookups)
+                lookupRows(op, picture, from, to, bits, stride);
+            else
+                pixelRows(op, S, map, w, h, from, to, bits, stride);
         };
         // Every pixel stands alone, so big pictures go in bands over the
         // cores (the shared pool: new threads per op per frame before).
