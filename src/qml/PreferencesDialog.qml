@@ -50,8 +50,8 @@ PDialog {
     Connections {
         target: prefs
         enabled: dialog.visible
-        // (Layouts, recents and windows are written as you work, not here.)
-        function onChanged(key) { if (!/^(workspace|recent|window|last)/.test(key)) dialog.touched[key] = true }
+        // (Layouts, recents, windows and saved themes are written as you work, not here.)
+        function onChanged(key) { if (!/^(workspace|recent|window|last|appearanceSavedLooks)/.test(key)) dialog.touched[key] = true }
     }
 
     // Units shown for audio times (Project Settings > General > Audio
@@ -389,62 +389,13 @@ PDialog {
                 }
                 ColumnLayout { // Appearance
                     spacing: 10
-                    Heading { text: qsTr("Color Theme") }
-                    RowLayout {
-                        Layout.leftMargin: 20
-                        spacing: 16
-                        Repeater {
-                            model: [["darkest", qsTr("Darkest"), "#0f0f0f", "#1d1d1d", "#e6e6e6"],
-                                    ["dark", qsTr("Dark"), "#121212", "#232323", "#ececec"],
-                                    ["light", qsTr("Light"), "#dcdcdc", "#f4f4f4", "#1c1c1c"]]
-                            ColumnLayout {
-                                required property var modelData
-                                spacing: 6
-                                Rectangle {
-                                    objectName: "theme_" + parent.modelData[0]
-                                    implicitWidth: 150
-                                    implicitHeight: 92
-                                    radius: 6
-                                    color: parent.modelData[2]
-                                    border.width: prefs.appearanceTheme === parent.modelData[0] ? 2 : 1
-                                    border.color: prefs.appearanceTheme === parent.modelData[0] ? Style.accent : Style.fieldBorder
-                                    // A miniature of the panels in that theme.
-                                    Rectangle { x: 10; y: 10; width: 60; height: parent.height - 20; radius: 3; color: parent.parent.modelData[3] }
-                                    Rectangle { x: 76; y: 10; width: parent.width - 86; height: 34; radius: 3; color: parent.parent.modelData[3] }
-                                    Rectangle { x: 76; y: 50; width: parent.width - 86; height: parent.height - 60; radius: 3; color: parent.parent.modelData[3] }
-                                    Repeater {
-                                        model: 3
-                                        Rectangle { required property int index; x: 16; y: 18 + index * 12; width: 40 - index * 8; height: 4; radius: 2; color: parent.parent.modelData[4]; opacity: 0.6 }
-                                    }
-                                    Rectangle { x: 82; y: 58; width: 34; height: 8; radius: 2; color: "#1e4a65" }
-                                    Rectangle { x: 118; y: 58; width: 18; height: 8; radius: 2; color: "#355517" }
-                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: prefs.set("appearanceTheme", parent.parent.modelData[0]) }
-                                }
-                                Value { Layout.alignment: Qt.AlignHCenter; text: parent.modelData[1] }
-                            }
-                        }
-                    }
+                    ThemePicker { objectName: "themePicker"; Layout.fillWidth: true }
+                    Row2 { label: qsTr("Interface font size:"); NumberField { key: "appearanceFontSize"; from: 10; to: 18; suffix: qsTr("px") } }
                     Row2 {
                         label: qsTr("Brightness:")
-                        enabled: prefs.appearanceTheme !== "light"
+                        enabled: !Style.light || Style.tinted
                         PSlider { Layout.preferredWidth: 220; from: -1; to: 2; stepSize: 1; value: prefs.appearanceBrightness; onMoved: prefs.set("appearanceBrightness", value) }
                         Text { text: [qsTr("Darker"), qsTr("Default"), qsTr("Lighter"), qsTr("Lightest")][prefs.appearanceBrightness + 1]; color: Style.textDim; renderType: Text.NativeRendering }
-                    }
-                    Row2 { label: qsTr("Interactive controls:"); Choice { key: "appearanceHighlight"; values: ["blue", "accent"]; labels: [qsTr("A1 Ocean"), qsTr("Omarchy Accent")] } }
-                    // Highlight Color: a sample in the two colours, and how
-                    // light each is.
-                    Row2 {
-                        label: qsTr("Highlight color:")
-                        Rectangle {
-                            objectName: "highlightSample"
-                            implicitWidth: 120
-                            implicitHeight: 26
-                            radius: Style.radius
-                            color: Qt.alpha(Style.accent, 0.16)
-                            border.color: Style.focus
-                            border.width: 1
-                            Text { anchors.centerIn: parent; text: qsTr("Sample"); color: Style.accent; font.family: Style.font; font.pixelSize: Style.body; font.bold: true; renderType: Text.NativeRendering }
-                        }
                     }
                     Repeater {
                         model: [{ key: "appearanceInteractiveLevel", label: qsTr("Interactive controls brightness:") },
@@ -476,7 +427,6 @@ PDialog {
                     }
                     Note { text: qsTr("Raises the contrast of text, lines and field borders against the panels.") }
                     Row2 { label: qsTr("Contrast:"); Choice { key: "appearanceContrast"; values: ["low", "normal", "high"]; labels: [qsTr("Low Contrast"), qsTr("Normal"), qsTr("High Contrast")] } }
-                    Row2 { label: qsTr("Interface font size:"); NumberField { key: "appearanceFontSize"; from: 10; to: 18; suffix: qsTr("px") } }
                     Row2 {
                         label: qsTr("Panel corner radius:")
                         RowLayout {
