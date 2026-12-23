@@ -120,6 +120,9 @@ for (file, MODEL_FILES): RESOURCE_LINES += "<file alias=\"models/$$basename(file
 # The first-start benchmark's clips (machinebench.cpp), already compressed.
 BENCH_FILES = $$files($$PWD/bench/*.mp4)
 for (file, BENCH_FILES): RESOURCE_LINES += "<file alias=\"bench/$$basename(file)\" compression-algorithm=\"none\">$$file</file>"
+# The interface's fonts (interfacefont.cpp), OFL: licenses/OFL-*.txt.
+FONT_FILES = $$files($$PWD/fonts/*.ttf)
+for (file, FONT_FILES): RESOURCE_LINES += "<file alias=\"fonts/$$basename(file)\">$$file</file>"
 RESOURCE_LINES += "<file alias=\"skill/SKILL.md\">$$PWD/skill/SKILL.md</file>"
 RESOURCE_LINES += "<file alias=\"help/README.md\">$$PWD/../README.md</file>"
 RESOURCE_LINES += "<file alias=\"icon.svg\">$$PWD/icon.svg</file>"

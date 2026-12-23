@@ -511,6 +511,16 @@ static QVariantMap buildDefaults(const QString &cache)
         {"generalMaskTrackerPreview", true},
         // Appearance: darkest, dark or light.
         {"appearanceTheme", "dark"},
+        // The look last picked (ThemePicker.qml), the colors chosen over the
+        // theme's own (panel, window, text... as "#rrggbb") and the primary
+        // color, for appearanceHighlight "custom".
+        {"appearanceLook", ""},
+        {"appearanceColors", QVariantMap()},
+        {"appearanceAccent", "#087f90"},
+        // "" the platform's best, "system", or a family (interfacefont.h).
+        {"appearanceFont", ""},
+        // Looks saved by name: [{name, look}].
+        {"appearanceSavedLooks", QVariantList()},
         // Audio
         // Conform and peak files for several media at once (Premiere 25.x).
         {"audioMultithreadWaveforms", true},

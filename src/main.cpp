@@ -107,6 +107,7 @@
 #include "pointerscrub.h"
 #include "srtstream.h"
 #include "theme.h"
+#include "interfacefont.h"
 #include "timeline.h"
 #include "translator.h"
 #include "transitions.h"
@@ -516,32 +517,32 @@ int main(int argc, char *argv[])
     // default distance-field text looks soft.
     QQuickStyle::setStyle("Basic");
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
-    // The system's own interface font, as native apps (and Premiere, with
-    // Adobe Clean) use one: SF Pro on macOS, Segoe UI on Windows; Noto Sans
-    // on Linux, where desktops differ.
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-    font.setPixelSize(11);
+    // The interface's font (interfacefont.h): SF Pro on macOS, the bundled
+    // Inter on Windows and Linux, or the one chosen in Preferences, which
+    // sets it once they are read, below.
+    QFont interfaceBase = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    interfaceBase.setPixelSize(11);
 #if defined(Q_OS_WIN)
     // DirectWrite: full hinting means GDI-classic rendering, which widens
     // and unevens the spacing at 11px (Explorer and Edge stopped drawing
     // that way). Vertical hinting is ClearType natural: stems and the
     // x-height snap to the pixel grid, letters keep their designed widths.
-    font.setHintingPreference(QFont::PreferVerticalHinting);
+    interfaceBase.setHintingPreference(QFont::PreferVerticalHinting);
 #endif
     // macOS: Core Text ignores hinting and draws as every native app does.
+    // Linux: fontconfig's hinting, as the rest of the desktop draws with;
+    // full hinting forced on top of it snaps glyphs and spaces them unevenly.
+    InterfaceFont interfaceFont(interfaceBase, [interfaceBase] {
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+        return interfaceBase.family();
 #else
-    // Linux: the desktop's interface font when it says which, and
-    // fontconfig's hinting, as the rest of the desktop draws with; full
-    // hinting forced on top of it snaps glyphs and spaces them unevenly.
-    QFont font(desktopInterfaceFont());
-    font.setPixelSize(11);
-    // The family fontconfig really draws with: where Noto Sans isn't
-    // installed it substitutes one (DejaVu Sans), and Canvas text, which
-    // only takes installed families, warned on every font it set.
-    font.setFamily(QFontInfo(font).family());
+        // The desktop's interface font when it says which. The family
+        // fontconfig really draws with: where Noto Sans isn't installed it
+        // substitutes one (DejaVu Sans), and Canvas text, which only takes
+        // installed families, warned on every font it set.
+        return QFontInfo(QFont(desktopInterfaceFont())).family();
 #endif
-    app.setFont(font);
+    });
 
     Translator translator;
     app.installTranslator(&translator);
@@ -555,6 +556,11 @@ int main(int argc, char *argv[])
     ioPool();
     processPool();
     Settings prefs;
+    interfaceFont.choose(prefs.get("appearanceFont").toString());
+    QObject::connect(&prefs, &Settings::changed, &interfaceFont, [&](const QString &key) {
+        if (key == QLatin1String("appearanceFont"))
+            interfaceFont.choose(prefs.get(key).toString());
+    });
     // Before any window: the interface draws in software where the only
     // "GPU" is a CPU rasterizer (interfacebackend.h), or where the crash
     // guard above already ruled the GPU out; probing that GPU again could
@@ -1291,6 +1297,8 @@ int main(int argc, char *argv[])
     QQmlContext *context = engine.rootContext();
     context->setContextProperty("translator", &translator);
     context->setContextProperty("theme", &theme);
+    context->setContextProperty("interfaceFont", &interfaceFont);
+    interfaceFont.setRoots([&engine] { return engine.rootObjects(); });
     context->setContextProperty("desktopAccess", &desktopAccess);
     context->setContextProperty("pointerScrub", &pointerScrub);
     context->setContextProperty("srtStream", &srtStream);

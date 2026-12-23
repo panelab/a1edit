@@ -192,8 +192,9 @@ file(GLOB TEMPLATE_FILES CONFIGURE_DEPENDS "${SRC}/templates/*.json")
 file(GLOB LOOK_FILES CONFIGURE_DEPENDS "${SRC}/looks/*.cube")
 file(GLOB MODEL_FILES CONFIGURE_DEPENDS "${SRC}/models/*.xml") # the face cascade (facefind.cpp)
 file(GLOB BENCH_FILES CONFIGURE_DEPENDS "${SRC}/bench/*.mp4") # the first-start benchmark (machinebench.cpp)
+file(GLOB FONT_FILES CONFIGURE_DEPENDS "${SRC}/fonts/*.ttf") # the interface's fonts (interfacefont.cpp)
 file(GLOB SHADER_FILES CONFIGURE_DEPENDS "${SRC}/shaders/*.vert" "${SRC}/shaders/*.frag")
-set(DATA_FILES ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} ${BENCH_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
+set(DATA_FILES ${I18N_FILES} ${TEMPLATE_FILES} ${LOOK_FILES} ${MODEL_FILES} ${BENCH_FILES} ${FONT_FILES} "${SRC}/skill/SKILL.md" "${SRC}/icon.svg")
 set(ASSET_FILES ${QML_FILES} ${DATA_FILES})
 
 # Resources go on each executable so nothing depends on static

@@ -1,6 +1,7 @@
 #include "captionanim.h"
 
 #include "effects.h"
+#include "interfacefont.h"
 
 #include <QFontDatabase>
 #include <QFontMetricsF>
@@ -76,7 +77,7 @@ QFont fontFor(const CaptionStyle &style, int height)
     QString family = style.font;
     if (style.id == 0 && !effects::graphicsOptions().captionFont.isEmpty())
         family = effects::graphicsOptions().captionFont;
-    QFont font(QFontDatabase::hasFamily(family) ? family : QStringLiteral("Noto Sans"));
+    QFont font(QFontDatabase::hasFamily(family) || InterfaceFont::loadBundled(family) ? family : QStringLiteral("Noto Sans"));
     font.setPixelSize(std::max(6, int(height * style.size / 100.0)));
     font.setWeight(style.bold ? QFont::Bold : QFont::Medium);
     font.setItalic(style.italic);

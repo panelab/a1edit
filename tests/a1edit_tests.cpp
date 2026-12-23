@@ -124,6 +124,7 @@
 #include "teammerge.h"
 #include "teamproject.h"
 #include "theme.h"
+#include "interfacefont.h"
 #include "textviewportsweep.h"
 #include "childwindowstacking.h"
 #include <private/qquickwindow_p.h>
@@ -27273,6 +27274,43 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#112233"));
         QCOMPARE(theme.accentForeground(), QString("white"));
+    }
+
+    void interfaceFontResolves()
+    {
+        const QFont before = QGuiApplication::font();
+        int asked = 0;
+        QFont base;
+        base.setPixelSize(11);
+        InterfaceFont font(base, [&] { ++asked; return QStringLiteral("Desktop Sans"); });
+#ifndef Q_OS_MACOS
+        font.choose(QString());
+        QCOMPARE(font.family(), QString("Inter"));
+        QCOMPARE(asked, 0); // the desktop is asked only when its font is wanted
+#endif
+        // Every bundled family is in the build, under the name it is asked by,
+        // with the interface's three weights.
+        for (const QString &family : InterfaceFont::bundledFamilies()) {
+            QCOMPARE(font.resolve(family), family);
+            QVERIFY2(QFontDatabase::hasFamily(family), qPrintable(family));
+            for (const QFont::Weight weight : {QFont::Normal, QFont::DemiBold, QFont::Bold}) {
+                QFont wanted(family);
+                wanted.setWeight(weight);
+                const QFontInfo info(wanted);
+                QCOMPARE(info.family(), family);
+                QCOMPARE(info.weight(), int(weight));
+            }
+        }
+        QCOMPARE(font.resolve("system"), QString("Desktop Sans"));
+        QCOMPARE(font.resolve("No Such Family 9"), QString("Desktop Sans"));
+        QVERIFY(!InterfaceFont::loadBundled("No Such Family 9"));
+        QSignalSpy changed(&font, &InterfaceFont::familyChanged);
+        font.choose("Open Sans");
+        font.choose("Open Sans");
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(QGuiApplication::font().family(), QString("Open Sans"));
+        QCOMPARE(QGuiApplication::font().pixelSize(), 11);
+        QGuiApplication::setFont(before);
     }
 
     void translatorFallsBackToEnglish()

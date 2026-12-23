@@ -4,6 +4,7 @@
 #include "fx_modern.h"
 #include "ofxhost.h"
 #include "imageedit.h"
+#include "interfacefont.h"
 #include "shapelayer.h"
 #include "textpath.h"
 #include "captionanim.h"
@@ -415,7 +416,7 @@ static bool fontInstalled(const QString &family)
     if (const auto it = known.constFind(family); it != known.constEnd() && (it->first || now - it->second < 5000))
         return it->first;
     lock.unlock();
-    const bool installed = QFontDatabase::hasFamily(family);
+    const bool installed = QFontDatabase::hasFamily(family) || InterfaceFont::loadBundled(family);
     lock.relock();
     known.insert(family, {installed, now});
     return installed;
