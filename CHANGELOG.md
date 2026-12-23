@@ -6,6 +6,38 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.8-beta] - 2026-12-23
+
+Themes, colors and an interface font of your own, readable on any accent.
+
+### Added
+
+- Preferences > Appearance: pick any primary color, and the colors of the
+  panels, background, text, focus outline, timeline, playhead, clips and
+  selected clip, each with an eyedropper. Themes can be saved, imported and
+  exported.
+- Themes that look like Premiere Pro, Final Cut Pro and DaVinci Resolve,
+  their colors, clip colors, corners and font included.
+- The interface font can be chosen. Inter, Source Sans 3 and Open Sans come
+  with A1Edit.
+
+### Changed
+
+- Windows and Linux use Inter for the interface instead of whatever font the
+  system had. "System Font" in Preferences > Appearance brings that back.
+
+### Fixed
+
+- Menus, dropdowns, buttons and badges were unreadable with a pale accent
+  (white text on it). Their text now turns dark on pale colors, and an accent
+  used as text or an outline stays visible on any panel color.
+
+### Performance
+
+- A step of the Brightness slider on a 720-clip project: 6.8 to 5.8 ms.
+- First start to the first frame on Linux: 1.4 to 1.2 s, as the interface no
+  longer asks the desktop for its font unless that font is chosen.
+
 ## [0.0.7-beta] - 2026-12-22
 
 A steady timeline while zooming, and much faster effects and exports.
@@ -262,7 +294,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...HEAD
+[0.0.8-beta]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...v0.0.8-beta
 [0.0.7-beta]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...v0.0.7-beta
 [0.0.6-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.6-beta
 [0.0.5-beta]: https://github.com/panelab/a1edit/compare/v0.0.4-beta...v0.0.5-beta

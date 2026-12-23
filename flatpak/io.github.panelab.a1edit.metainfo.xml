@@ -84,6 +84,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.0.8~beta" date="2026-12-23" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.8-beta</url>
+      <description>
+        <p>Themes in the style of Premiere Pro, Final Cut Pro and DaVinci Resolve, colors and an interface font of your own, and text that stays readable on any accent color.</p>
+      </description>
+    </release>
     <release version="0.0.7~beta" date="2026-12-22" type="development">
       <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.7-beta</url>
       <description>
