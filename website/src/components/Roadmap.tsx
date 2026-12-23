@@ -19,12 +19,12 @@ const STAGES: Stage[] = [
   {
     key: "now",
     title: "Latest release",
-    when: `${VERSION_TAG} · Dec 22`,
+    when: `${VERSION_TAG} · Dec 23`,
     tone: "now",
     items: [
-      "Timeline stays steady while zooming, also during playback",
-      "Much faster CPU effects, such as Glow and Camera Blur",
-      "Faster HDR, 720p and H.264 exports on the CPU",
+      "Themes in the style of Premiere Pro, Final Cut Pro and DaVinci Resolve",
+      "Your own colors and interface font",
+      "Menus and buttons stay readable on any accent color",
     ],
   },
   {
