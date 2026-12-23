@@ -119,9 +119,9 @@ ComboBox {
     }
     background: Rectangle {
         radius: 4
-        color: box.down ? Style.pressed : box.hovered ? Style.hover : box.boxed ? Style.gray(0.115) : "transparent"
+        color: box.down ? Style.pressed : box.hovered ? Style.hover : box.boxed ? Style.boxFill : "transparent"
         border.width: box.hovered || box.boxed || box.visualFocus ? 1 : 0
-        border.color: box.visualFocus ? Style.focus : box.hovered ? Style.gray(0.50) : Style.gray(0.38)
+        border.color: box.visualFocus ? Style.focus : box.hovered ? Style.gray(0.50) : Style.boxEdge
         opacity: box.enabled ? 1 : 0.5
     }
     // The same rows as PMenu: lit blue under the pointer, the current

@@ -3444,7 +3444,7 @@ Item {
                 width: Math.max(80, propertyRow.leftW - 64)
                 height: 20
                 radius: 4
-                color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.gray(0.2)
+                color: picked ? Style.gray(0.3) : headerHover.containsMouse ? Style.hover : Style.rowHeader
                 Icon { hostWindow: controls.hostWindow;
                     id: maskTwirl
                     x: 4
@@ -3884,7 +3884,7 @@ Item {
                         iconSize: 17
                         icon: "kfPrev"
                         enabled: pathKeys.frames.some(f => f < controls.playhead - 0.5)
-                        ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                        ink: enabled ? Style.keyInk : Style.keyInkOff
                         tip: qsTr("Go to Previous Keyframe")
                         onClicked: { const f = pathKeys.frames.filter(f => f < program.position - 0.5); if (f.length) program.seek(Math.max(...f)) }
                     }
@@ -3893,7 +3893,7 @@ Item {
                         icon: pathKeys.onKey ? "kfLinear" : "keyframeOutline"
                         iconSize: 13
                         enabled: !propertyRow.locked
-                        ink: pathKeys.onKey ? Style.accentInk : Style.gray(0.62)
+                        ink: pathKeys.onKey ? Style.accentInk : Style.keyInk
                         tip: qsTr("Add/Remove Keyframe")
                         onClicked: timeline.toggleMaskPathKey(propertyRow.clipId, program.position, propertyRow.effectIndex, pathKeys.slot)
                     }
@@ -3901,7 +3901,7 @@ Item {
                         iconSize: 17
                         icon: "kfNext"
                         enabled: pathKeys.frames.some(f => f > controls.playhead + 0.5)
-                        ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                        ink: enabled ? Style.keyInk : Style.keyInkOff
                         tip: qsTr("Go to Next Keyframe")
                         onClicked: { const f = pathKeys.frames.filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
                     }
@@ -4028,7 +4028,7 @@ Item {
                 iconSize: 17
                 icon: "kfPrev"
                 enabled: parent.hasPrev
-                ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                ink: enabled ? Style.keyInk : Style.keyInkOff
                 tip: qsTr("Go to Previous Keyframe")
                 // This property's own keys (timeline.nextKey looked at every
                 // property of the clip, so the arrow landed on others').
@@ -4039,7 +4039,7 @@ Item {
                 icon: propertyRow.onKey ? "kfLinear" : "keyframeOutline"
                 iconSize: 13
                 enabled: !propertyRow.locked
-                ink: propertyRow.onKey ? Style.accentInk : Style.gray(0.62)
+                ink: propertyRow.onKey ? Style.accentInk : Style.keyInk
                 tip: qsTr("Add/Remove Keyframe")
                 onClicked: propertyRow.toggleKeyAll()
             }
@@ -4047,7 +4047,7 @@ Item {
                 iconSize: 17
                 icon: "kfNext"
                 enabled: parent.hasNext
-                ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                ink: enabled ? Style.keyInk : Style.keyInkOff
                 tip: qsTr("Go to Next Keyframe")
                 onClicked: { const f = propertyRow.keyFrames.map(k => k.frame).filter(f => f > program.position + 0.5); if (f.length) program.seek(Math.min(...f)) }
             }
@@ -4579,7 +4579,7 @@ Item {
                     iconSize: 17
                     icon: "kfPrev"
                     enabled: parent.hasPrev
-                    ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                    ink: enabled ? Style.keyInk : Style.keyInkOff
                     tip: qsTr("Go to Previous Keyframe")
                     onClicked: program.seek(Math.max(...colorRoot.keys.filter(f => f < program.position - 0.5)))
                 }
@@ -4587,7 +4587,7 @@ Item {
                     objectName: "ecColorAddKey"
                     icon: colorRoot.onKey ? "kfLinear" : "keyframeOutline"
                     iconSize: 13
-                    ink: colorRoot.onKey ? Style.accentInk : Style.gray(0.62)
+                    ink: colorRoot.onKey ? Style.accentInk : Style.keyInk
                     tip: qsTr("Add/Remove Keyframe")
                     onClicked: colorRoot.onKey ? timeline.removeColorKey(colorRoot.clipId, colorRoot.effectIndex, colorRoot.entry.key, program.position)
                                                : timeline.setColor(colorRoot.clipId, colorRoot.effectIndex, colorRoot.entry.key, colorRoot.entry.value, program.position)
@@ -4596,7 +4596,7 @@ Item {
                     iconSize: 17
                     icon: "kfNext"
                     enabled: parent.hasNext
-                    ink: enabled ? Style.gray(0.62) : Style.gray(0.3)
+                    ink: enabled ? Style.keyInk : Style.keyInkOff
                     tip: qsTr("Go to Next Keyframe")
                     onClicked: program.seek(Math.min(...colorRoot.keys.filter(f => f > program.position + 0.5)))
                 }

@@ -24,9 +24,9 @@ CheckBox {
         implicitWidth: 16
         implicitHeight: 16
         radius: 3
-        color: box.checked ? (box.hovered ? Style.strong : Style.gray(0.84)) : box.hovered ? Style.hover : "transparent"
+        color: box.checked ? (box.hovered ? Style.strong : Style.checkFill) : box.hovered ? Style.hover : "transparent"
         border.width: box.checked ? 0 : 2
-        border.color: box.visualFocus ? Style.focus : box.hovered ? Style.gray(0.75) : Style.gray(0.62)
+        border.color: box.visualFocus ? Style.focus : box.hovered ? Style.gray(0.75) : Style.checkEdge
         opacity: box.enabled ? 1 : 0.45
         Icon {
             anchors.centerIn: parent

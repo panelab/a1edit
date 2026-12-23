@@ -610,8 +610,8 @@ Item {
         width: 20
         height: 18
         radius: 4
-        color: on ? onColor : toggleMouse.containsMouse ? Style.hover : Style.gray(0.115)
-        border.color: on ? onColor : Style.gray(0.38)
+        color: on ? onColor : toggleMouse.containsMouse ? Style.hover : Style.boxFill
+        border.color: on ? onColor : Style.boxEdge
         Text { anchors.centerIn: parent; text: toggle.label; color: toggle.on ? Style.inkOn(toggle.onColor) : Style.text; font.family: Style.font; font.pixelSize: Math.max(8, Style.small - 1); font.weight: Font.DemiBold }
         MouseArea { id: toggleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: toggle.clicked() }
         PTip { text: toggle.tip; visible: toggleMouse.containsMouse && toggle.tip !== "" }

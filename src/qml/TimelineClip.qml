@@ -1642,7 +1642,7 @@ Item {
                     hostWindow: panel.hostWindow
                     name: dot.shape
                     size: dotHover.hovered || dotMouse.pressed ? 13 : 11
-                    color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.gray(0.9)
+                    color: dotMouse.pressed || dot.picked ? Style.accent : dotHover.hovered ? "#ffffff" : Style.keyDot
                 }
                 HoverHandler { id: dotHover }
                 MouseArea {

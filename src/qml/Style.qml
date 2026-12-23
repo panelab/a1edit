@@ -51,7 +51,17 @@ QtObject {
     // The neutral ramp: 0.137 is the panels, below it wells and lines, above
     // it raised and hovered things. A chosen panel color bends the whole ramp
     // to its own hue, with the same steps.
+    // Well over a thousand bindings ask at once when the theme changes, for a
+    // few dozen steps: each step is worked out once per theme.
+    readonly property var ramp: { lift; surface; tinted; light; return new Map() }
     function gray(v) {
+        const known = ramp
+        let c = known.get(v)
+        if (c === undefined)
+            known.set(v, c = shade(v))
+        return c
+    }
+    function shade(v) {
         if (tinted) {
             const t = v + lift - 0.137
             if (light)
@@ -107,6 +117,18 @@ QtObject {
     readonly property color hover: gray(0.235)
     readonly property color pressed: gray(0.290)
     readonly property color menu: gray(0.165)
+    // The shared controls and Effect Controls' rows, hundreds of each at a
+    // time: properties, as a binding reads those without a function call.
+    readonly property color buttonEdge: gray(0.37)
+    readonly property color boxEdge: gray(0.38)
+    readonly property color boxFill: gray(0.115)
+    readonly property color checkEdge: gray(0.62)
+    readonly property color checkFill: gray(0.84)
+    readonly property color keyInk: gray(0.62)
+    readonly property color keyInkOff: gray(0.3)
+    readonly property color rowHeader: gray(0.2)
+    readonly property color keyDot: gray(0.9)
+    readonly property color scrollThumb: gray(0.38)
     // macOS's own menus, opaque: a hairline rim inside a dark outline, rows a
     // little larger than the panels' text, shortcuts and arrows in the
     // secondary label colour.

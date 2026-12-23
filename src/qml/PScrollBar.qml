@@ -17,7 +17,7 @@ ScrollBar {
         implicitWidth: bar.lit ? 8 : 5
         implicitHeight: bar.lit ? 8 : 5
         radius: Math.min(width, height) / 2
-        color: bar.pressed ? Style.gray(0.62) : bar.lit ? Style.gray(0.52) : Style.gray(0.38)
+        color: bar.pressed ? Style.gray(0.62) : bar.lit ? Style.gray(0.52) : Style.scrollThumb
         opacity: bar.policy === ScrollBar.AlwaysOn || bar.size < 1 ? 1 : 0
         Behavior on implicitWidth { NumberAnimation { duration: Style.motion(90) } }
         Behavior on implicitHeight { NumberAnimation { duration: Style.motion(90) } }
