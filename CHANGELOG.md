@@ -6,6 +6,20 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.9-beta] - 2026-12-23
+
+### Changed
+
+- Import media in the background when dropping files on the timeline. Generate bin thumbnails and audio waveforms with less decoding.
+- Press Shift+Enter to enter a nested sequence or cycle open sequence tabs. Tabs keep their width when selected.
+- Highlight matching gaps across linked tracks and use square corners throughout the timeline.
+
+### Fixed
+
+- Improve Pen tool placement and keep mask feathering, inversion and opacity consistent between preview and export.
+- Bundle Qt's offscreen plugin for Linux command-line use without a display.
+- Skip duplicate winget submissions when a release job runs again.
+
 ## [0.0.8-beta] - 2026-12-23
 
 Themes, colors and an interface font of your own, readable on any accent.
@@ -294,7 +308,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...HEAD
+[0.0.9-beta]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...v0.0.9-beta
 [0.0.8-beta]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...v0.0.8-beta
 [0.0.7-beta]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...v0.0.7-beta
 [0.0.6-beta]: https://github.com/panelab/a1edit/releases/tag/v0.0.6-beta

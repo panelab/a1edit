@@ -176,6 +176,39 @@ ApplicationWindow {
         timeline.openSequence(nest)
         program.seek(inside)
     }
+    // Shift+Enter on the Timeline: step into a selected nested sequence (or
+    // one under the playhead); if none is there, move to the next open
+    // sequence tab so repeated presses keep navigating through nests/tabs.
+    function navigateNestOrSequence() {
+        const picked = timeline.selection.find(id => timeline.clipKind(id) === "sequence")
+        if (picked) {
+            win.openNested(picked)
+            return
+        }
+        const pos = program.position
+        const targeted = timeline.targetedTracks || []
+        for (const t of targeted) {
+            const id = timeline.clipAt(t, pos)
+            if (id > 0 && timeline.clipKind(id) === "sequence") {
+                win.openNested(id)
+                return
+            }
+        }
+        for (const t of timeline.tracks) {
+            const id = timeline.clipAt(t.index, pos)
+            if (id > 0 && timeline.clipKind(id) === "sequence") {
+                win.openNested(id)
+                return
+            }
+        }
+        const open = timeline.openSequences
+        if (open.length > 1) {
+            const cur = open.findIndex(s => s.id === timeline.activeSequence)
+            const next = open[(cur + 1 + open.length) % open.length]
+            if (next)
+                timeline.openSequence(next.id)
+        }
+    }
     // Each sequence keeps its own playhead: switching tabs returns to where
     // that sequence was left, and one opened for the first time starts at 0.
     // Keyed by project too, since project tabs reuse sequence ids.
@@ -1000,9 +1033,9 @@ ApplicationWindow {
             { id: "select.transitionsOnTrack", label: qsTr("Select Transitions on Targeted Track"), category: qsTr("Edit"), keys: [],
               run: () => { const t = timeline.videoTarget >= 0 ? timeline.videoTarget : timeline.audioTarget; const list = t >= 0 ? timeline.transitionsOnTrack(t) : []; timeline.clearSelection(); Ui.selectedTransitions = list; Ui.selectedTransition = list.length > 0 ? list[0] : null; if (list.length > 0) toast.show(qsTr("Selected %1 transition(s) on track.").arg(list.length)) } },
             { id: "select.nextGap", label: qsTr("Select Next Gap"), category: qsTr("Sequence"), keys: [],
-              run: () => { const g = timeline.stepGap(program.position, true); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
+              run: () => { const g = timeline.stepGap(program.position, true); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = timelinePanel.makeGap(g.track, g, false); program.seek(g.start) } } },
             { id: "select.previousGap", label: qsTr("Select Previous Gap"), category: qsTr("Sequence"), keys: [],
-              run: () => { const g = timeline.stepGap(program.position, false); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = { track: g.track, row: timelinePanel.rowOfTrack[g.track], start: g.start, end: g.end }; program.seek(g.start) } } },
+              run: () => { const g = timeline.stepGap(program.position, false); if (g.start !== undefined) { timeline.clearSelection(); Ui.selectedGap = timelinePanel.makeGap(g.track, g, false); program.seek(g.start) } } },
             { id: "edit.deselectAll", label: qsTr("Deselect All"), category: qsTr("Edit"), keys: ["Ctrl+Shift+A"],
               run: () => { const bin = win.activeBin(); if (bin) { bin.setSelection([]); return } Ui.selectedTransitions = []; Ui.selectedTransition = null; Ui.selectedGap = null; timeline.clearSelection() } },
             // ---- Menus, project panel and workspaces (see EditorOps.qml) ----
@@ -1567,6 +1600,8 @@ ApplicationWindow {
             { id: "sequence.revealNested", label: qsTr("Reveal Nested Sequence"), category: qsTr("Sequence"), keys: ["Ctrl+Shift+F"],
               enabled: () => timeline.selection.some(id => timeline.clipKind(id) === "sequence"),
               run: () => win.openNested(timeline.selection.find(id => timeline.clipKind(id) === "sequence")) },
+            { id: "sequence.navigateNested", label: qsTr("Step Into Nested / Next Sequence"), category: qsTr("Sequence"), keys: ["Shift+Return", "Shift+Enter"],
+              run: () => win.navigateNestOrSequence() },
             { id: "sequence.nextCaption", label: qsTr("Go to Next Caption Segment"), category: qsTr("Captions"), keys: ["Ctrl+Alt+Down"], enabled: () => timeline.captions.length > 0,
               run: () => { const c = timeline.captions.find(c => c.start > program.position); if (c) { program.seek(c.start); Ui.selectedCaption = c.id } } },
             { id: "sequence.previousCaption", label: qsTr("Go to Previous Caption Segment"), category: qsTr("Captions"), keys: ["Ctrl+Alt+Up"], enabled: () => timeline.captions.length > 0,
@@ -2572,7 +2607,7 @@ ApplicationWindow {
                 timeline.clearSelection()
                 const gap = timeline.gapAtPlayhead(program.position)
                 if (gap.start !== undefined)
-                    Ui.selectedGap = { track: gap.track, row: timelinePanel.rowOfTrack[gap.track], start: gap.start, end: gap.end }
+                    Ui.selectedGap = timelinePanel.makeGap(gap.track, gap, false)
                 else
                     Ui.selectedGap = null
             }
@@ -4068,6 +4103,7 @@ ApplicationWindow {
 
     component TimelinePanels: Panel {
         panelId: "timeline"
+        square: true
         // One tab per open sequence, as in Premiere.
         titles: timeline.openSequences.map(s => s.name)
         current: Math.max(0, timeline.openSequences.findIndex(s => s.id === timeline.activeSequence))

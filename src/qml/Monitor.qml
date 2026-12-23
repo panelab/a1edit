@@ -215,8 +215,9 @@ Item {
         if (!Ui.colorPanel || fx < 0 || fy < 0 || fx > 1 || fy > 1)
             return false
         const added = Ui.colorPanel.addMask(Ui.tool, fx, fy, w > 4 && h > 4 ? { x: fx, y: fy, w: w / r.width, h: h / r.height } : null)
-        // The Pen's first click is its first point.
+        // The Pen's first click is its first point (refresh geo first so toLayer never produces NaN).
         if (added && Ui.tool === "maskPen" && maskOverlay.drawing) {
+            maskOverlay.refresh()
             maskOverlay.drawn = [maskOverlay.toLayer(x, y)]
             maskOverlay.forceActiveFocus()
         }
@@ -269,8 +270,10 @@ Item {
             timeline.selectIds([id])
             Ui.pickMask(id, at.effect, at.slot)
             Ui.maskDrawClip = id
-            // The Pen's first click is its first point.
-            maskOverlay.drawn = [maskOverlay.toLayer(x, y)]
+            maskOverlay.refresh()
+            // The Pen's first click is its first point (use already-fetched layer geometry so it never NaNs).
+            const p0 = layerFraction(g, x, y)
+            maskOverlay.drawn = [{ x: p0.x, y: p0.y, hx: 0, hy: 0, ix: 0, iy: 0 }]
             maskOverlay.forceActiveFocus()
             return true
         }
@@ -763,7 +766,7 @@ Item {
                 visible: monitor.shapeDraw.x >= 0
                 x: monitor.shapeDraw.x; y: monitor.shapeDraw.y
                 width: monitor.shapeDraw.width; height: monitor.shapeDraw.height
-                radius: Ui.tool === "ellipse" || Ui.tool === "maskEllipse" ? Math.min(width, height) / 2 : 0
+                radius: Ui.tool === "ellipse" || Ui.tool === "maskEllipse" || Ui.tool === "opacityEllipse" ? Math.min(width, height) / 2 : 0
                 color: "transparent"
                 border.color: Style.accent
                 border.width: 1
@@ -2323,6 +2326,12 @@ Item {
                 property int restAt: 0
                 Component.onCompleted: restAt = program.position
                 readonly property bool drawing: Ui.maskDrawClip > 0
+                // While a shape/object mask-creation tool is active, hide edit handles
+                // so drawing a second mask over an existing one doesn't grab the first.
+                // Pen tools keep vertex/handle editing live on the finished path.
+                readonly property bool maskCreateTool: Ui.tool === "opacityEllipse" || Ui.tool === "opacityRect"
+                                                    || Ui.tool === "maskEllipse" || Ui.tool === "maskRect"
+                                                    || Ui.tool === "objectMask"
                 readonly property int effect: Ui.maskClip === clipId ? Ui.maskEffect : -1
                 // Which of its masks: the one picked, else its first.
                 readonly property int pickedSlot: Ui.maskClip === clipId ? Ui.maskSlot : 1
@@ -2588,8 +2597,10 @@ Item {
                         info = next
                         infoText = text
                     }
+                    const prevFeather = feather, prevExpansion = expansion, prevRotation = maskRotation
                     readValues()
-                    if (moved) {
+                    const valuesMoved = prevFeather !== feather || prevExpansion !== expansion || prevRotation !== maskRotation
+                    if (moved || valuesMoved) {
                         paintedGeo = geo
                         canvas.showing = true
                         canvas.requestPaint()
@@ -2765,13 +2776,30 @@ Item {
                         ctx.lineWidth = 1.5
                         path(pts)
                         ctx.stroke()
-                        // The feather's reach, dashed, outside the edge.
-                        const reach = (o.feather + Math.max(0, o.expansion)) * o.s
-                        if (reach > 1) {
+                        // Expansion boundary (when non-zero) and dashed feather reach,
+                        // clamped cleanly so negative expansion never flips vertices past center.
+                        const offsetPts = (deltaPx) => {
                             const c = o.viewCenter
+                            return pts.map(q => {
+                                const dx = q.x - c.x, dy = q.y - c.y, l = Math.max(1, Math.hypot(dx, dy))
+                                const nextL = Math.max(1, l + deltaPx)
+                                return Qt.point(c.x + dx * nextL / l, c.y + dy * nextL / l)
+                            })
+                        }
+                        if (Math.abs(o.expansion * o.s) > 1) {
+                            ctx.strokeStyle = "rgba(245,197,24,0.6)"
+                            ctx.setLineDash([2, 2])
+                            ctx.lineWidth = 1
+                            path(offsetPts(o.expansion * o.s))
+                            ctx.stroke()
+                            ctx.setLineDash([])
+                            ctx.strokeStyle = "#f5c518"
+                        }
+                        const featherReach = o.feather * o.s
+                        if (featherReach > 1) {
                             ctx.setLineDash([4, 3])
                             ctx.lineWidth = 1
-                            path(pts.map(q => { const dx = q.x - c.x, dy = q.y - c.y, l = Math.max(1, Math.hypot(dx, dy)); return Qt.point(c.x + dx * (l + reach) / l, c.y + dy * (l + reach) / l) }))
+                            path(offsetPts(o.expansion * o.s + featherReach))
                             ctx.stroke()
                             ctx.setLineDash([])
                         }
@@ -2919,7 +2947,7 @@ Item {
                     id: editMouse
                     objectName: "maskEditArea"
                     anchors.fill: parent
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && !maskOverlay.maskCreateTool
                     preventStealing: true
                     property string what: "" // "point", "move", "feather", "expansion"
                     property point start
@@ -3119,8 +3147,8 @@ Item {
                             }
                             return
                         }
-                        // Away from the outline the Pen can start a graphic, even inside the mask.
-                        if (o.penEdit) {
+                        // Away from the outline the Pen can start a graphic or new pen mask, even inside an existing mask.
+                        if (o.penEdit || Ui.tool === "opacityPen" || Ui.tool === "maskPen") {
                             event.accepted = false
                             return
                         }
@@ -3313,7 +3341,7 @@ Item {
                 Rectangle {
                     id: centerHandle
                     objectName: "maskCenter"
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && !!maskOverlay.info.center
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && !maskOverlay.maskCreateTool && !!maskOverlay.info.center
                     readonly property point at: maskOverlay.viewCenter
                     x: at.x - 6; y: at.y - 6; width: 12; height: 12; radius: 6
                     color: "transparent"; border.color: "#f5c518"; border.width: 2
@@ -3324,7 +3352,7 @@ Item {
                 Item {
                     id: edgeHandles
                     anchors.fill: parent
-                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && maskOverlay.viewOutline.length > 2
+                    visible: !maskOverlay.drawing && maskOverlay.info.shape > 0 && !monitor.penPoints.length && !maskOverlay.maskCreateTool && maskOverlay.viewOutline.length > 2
                     readonly property real expansionY: maskOverlay.viewTop.y - maskOverlay.expansion * maskOverlay.s
                     readonly property real featherY: expansionY - 12 - maskOverlay.feather * maskOverlay.s
                     Rectangle {

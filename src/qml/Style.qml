@@ -226,7 +226,8 @@ QtObject {
     readonly property color captionEdge: light ? "#55647a" : "#5d6b7e"
     readonly property color captionText: "#14181e"
     readonly property color muteOn: "#c9a227"
-    readonly property color gapPicked: light ? "#9a9a9a" : "#c4c4c4"
+    readonly property color gapPicked: Qt.alpha(accent, light ? 0.16 : 0.22)
+    readonly property color gapPickedBorder: Qt.alpha(accent, light ? 0.80 : 0.90)
     readonly property color ghostEdge: light ? "#1a1a1a" : "white"
     readonly property color ghostFill: light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.12)
     readonly property color splitHover: light ? "#b8b8b8" : "#3a3a3a"

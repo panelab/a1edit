@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opens (or updates) the pull request that adds one A1Edit version to
+# Opens (or with --update, updates) the pull request that adds one A1Edit version to
 # winget (microsoft/winget-pkgs), from the manifests bin/package-manifests
 # wrote:
 #
@@ -14,8 +14,14 @@
 # installer and a moderator merges it.
 set -euo pipefail
 
-DIR="${1:?usage: bin/winget-submit <manifest-dir> <version>}"
-VERSION="${2:?usage: bin/winget-submit <manifest-dir> <version>}"
+UPDATE=0
+if [ "${1:-}" = "--update" ]; then
+    UPDATE=1
+    shift
+fi
+
+DIR="${1:?usage: bin/winget-submit [--update] <manifest-dir> <version>}"
+VERSION="${2:?usage: bin/winget-submit [--update] <manifest-dir> <version>}"
 ID="PaneLabs.A1Edit"
 UPSTREAM="microsoft/winget-pkgs"
 PKG_PATH="manifests/p/PaneLabs/A1Edit"
@@ -23,6 +29,26 @@ PKG_PATH="manifests/p/PaneLabs/A1Edit"
 me="$(gh api user --jq .login)"
 fork="$me/winget-pkgs"
 branch="$ID-$VERSION"
+
+# Already published in upstream winget-pkgs: nothing to submit.
+if gh api "repos/$UPSTREAM/contents/$PKG_PATH/$VERSION" >/dev/null 2>&1; then
+    echo "$ID $VERSION is already in $UPSTREAM; skipping."
+    exit 0
+fi
+
+# Check for an existing open or merged PR via REST (avoids GraphQL flakes on
+# workflow reruns, e.g. when a late platform job finishes after Windows).
+open_pr="$(gh api "repos/$UPSTREAM/pulls?head=$me:$branch&state=open" --jq '.[0].html_url // empty')"
+if [ -n "$open_pr" ] && [ "$UPDATE" -eq 0 ]; then
+    echo "Winget PR already open: $open_pr (skipping)"
+    exit 0
+fi
+
+merged_pr="$(gh api "repos/$UPSTREAM/pulls?head=$me:$branch&state=closed" --jq '[.[] | select(.merged_at != null)][0].html_url // empty')"
+if [ -n "$merged_pr" ]; then
+    echo "Winget PR already merged: $merged_pr (skipping)"
+    exit 0
+fi
 
 if ! gh api "repos/$fork" >/dev/null 2>&1; then
     echo "Forking $UPSTREAM to $fork"
@@ -58,7 +84,7 @@ for file in "$DIR"/*.yaml; do
     echo "Wrote $target"
 done
 
-existing="$(gh pr list -R "$UPSTREAM" --head "$branch" --author "$me" --state open --json url --jq '.[0].url // empty')"
+existing="${open_pr:-$(gh api "repos/$UPSTREAM/pulls?head=$me:$branch&state=open" --jq '.[0].html_url // empty')}"
 if [ -n "$existing" ]; then
     echo "Updated $existing"
 else

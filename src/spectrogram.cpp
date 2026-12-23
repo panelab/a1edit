@@ -167,7 +167,7 @@ SpectrogramStore::Data SpectrogramStore::computeFrom(const std::vector<float> &s
 // gigabyte for an hour, more while the vector grew).
 SpectrogramStore::Data SpectrogramStore::compute(const QString &path, int fftSize)
 {
-    AudioDecoder decoder(path, kRate);
+    AudioDecoder decoder(path, kRate, 2, false, false);
     if (!decoder.isOpen())
         return {};
     FrameAnalyzer analyzer(fftSize);

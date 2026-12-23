@@ -14,7 +14,7 @@ public:
     // (L, R, C, LFE, Ls, Rs) for a 5.1 track in a 5.1 sequence. With `raw`,
     // `channels` source channels come out in their own order (an Adaptive
     // track routes them), missing ones silent.
-    explicit AudioDecoder(const QString &path, int sampleRate = 48000, int channels = 2, bool raw = false);
+    explicit AudioDecoder(const QString &path, int sampleRate = 48000, int channels = 2, bool raw = false, bool allowConform = true);
     ~AudioDecoder();
 
     AudioDecoder(const AudioDecoder &) = delete;

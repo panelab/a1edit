@@ -648,16 +648,20 @@ void MediaPool::startProbes(const QStringList &paths)
         // they queued behind card joins and caption extraction.
         ioPool()->start([self, path] {
             const MediaInfo info = MediaInfo::probe(path);
-            // The camera log encoding is looked up here too (it reads up to
-            // 8 MB of the file), not on the render thread at the first frame.
-            if (info.valid && info.hasVideo && !info.isStill)
-                colorpipe::logTransferFor(path);
             if (!self)
                 return;
             QMetaObject::invokeMethod(self, [self, info] {
                 if (self)
                     self->arrive(info);
             }, Qt::QueuedConnection);
+            // Defer camera log metadata sniffing (which scans up to 8 MB) to
+            // backgroundPool() after arrival so importing a clip appears instantly.
+            if (info.valid && info.hasVideo && !info.isStill && colorpipe::options().manageLog.load()) {
+                backgroundPool()->start([path] {
+                    becomeBackgroundThread();
+                    colorpipe::logTransferFor(path);
+                });
+            }
         });
     }
     if (!paths.isEmpty())
@@ -685,7 +689,7 @@ void MediaPool::arrive(const MediaInfo &info)
     if (!m_arriveTimer) {
         m_arriveTimer = new QTimer(this);
         m_arriveTimer->setSingleShot(true);
-        m_arriveTimer->setInterval(80);
+        m_arriveTimer->setInterval(25);
         connect(m_arriveTimer, &QTimer::timeout, this, &MediaPool::flushArrived);
     }
     if (!m_arriveTimer->isActive())
@@ -714,9 +718,16 @@ void MediaPool::flushArrived()
     }
     if (!fresh.isEmpty()) {
         const int first = int(m_items.size());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        qint64 lastStamp = m_items.isEmpty() ? 0 : m_items.last().importedAt;
         beginInsertRows({}, first, first + int(fresh.size()) - 1);
         for (const MediaInfo &info : std::as_const(fresh)) {
-            m_items.append(Item{info});
+            Item entry{info};
+            entry.importedAt = qMax(now, lastStamp + 1);
+            lastStamp = entry.importedAt;
+            const QFileInfo fi(info.path);
+            entry.modifiedAt = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : entry.importedAt;
+            m_items.append(std::move(entry));
             m_rowCache.insert(info.path, int(m_items.size()) - 1);
         }
         endInsertRows();
@@ -742,6 +753,122 @@ void MediaPool::flushArrived()
 bool MediaPool::addNow(const QString &path, int bin)
 {
     return addProbed(MediaInfo::probe(path), bin);
+}
+
+void MediaPool::addBatchLater(const QVariantList &pathsOrUrls, int bin, const QJSValue &done)
+{
+    QStringList ordered;
+    ordered.reserve(pathsOrUrls.size());
+    QStringList missing;
+    QSet<QString> missingSet;
+    for (const QVariant &value : pathsOrUrls) {
+        const QString text = value.toString();
+        const QUrl url = value.toUrl();
+        const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : text.startsWith("file:") ? QUrl(text).toLocalFile() : text);
+        const QString path = info.absoluteFilePath();
+        if (path.isEmpty())
+            continue;
+        ordered.append(path);
+        if (rowOf(path) < 0 && !missingSet.contains(path)) {
+            missingSet.insert(path);
+            missing.append(path);
+        }
+    }
+    if (missing.isEmpty()) {
+        if (done.isCallable()) {
+            QStringList ready;
+            for (const QString &p : std::as_const(ordered))
+                if (const MediaInfo *mi = info(p); mi && mi->valid)
+                    ready.append(p);
+            QJSValue cb = done;
+            cb.call({QJSValue(ready.join(QLatin1Char('\n')))});
+        }
+        return;
+    }
+    const int total = int(missing.size());
+    m_pending += total;
+    emit pendingChanged();
+    const quint64 batchId = m_nextBatchId++;
+    if (done.isCallable())
+        m_batchCallbacks.insert(batchId, done);
+    struct State {
+        QMutex mutex;
+        int remaining = 0;
+        QHash<QString, MediaInfo> probed;
+    };
+    auto state = std::make_shared<State>();
+    state->remaining = total;
+    QPointer<MediaPool> self(this);
+    for (const QString &path : std::as_const(missing)) {
+        ioPool()->start([self, path, bin, ordered, state, batchId, total]() {
+            const MediaInfo probed = MediaInfo::probe(path);
+            bool finished = false;
+            {
+                QMutexLocker lock(&state->mutex);
+                state->probed.insert(path, probed);
+                finished = (--state->remaining == 0);
+            }
+            if (probed.valid && probed.hasVideo && !probed.isStill && colorpipe::options().manageLog.load()) {
+                backgroundPool()->start([path] {
+                    becomeBackgroundThread();
+                    colorpipe::logTransferFor(path);
+                });
+            }
+            if (!finished || !self)
+                return;
+            QMetaObject::invokeMethod(self, [self, bin, ordered, state, batchId, total]() {
+                if (!self)
+                    return;
+                self->m_pending = qMax(0, self->m_pending - total);
+                QStringList added;
+                QVector<MediaInfo> fresh;
+                for (const QString &p : std::as_const(ordered)) {
+                    const auto it = state->probed.constFind(p);
+                    if (it == state->probed.constEnd())
+                        continue;
+                    if (!it->valid) {
+                        emit self->message(it->error);
+                        continue;
+                    }
+                    if (self->rowOf(it->path) < 0) {
+                        fresh.append(*it);
+                        added.append(it->path);
+                    }
+                }
+                if (!fresh.isEmpty()) {
+                    const int first = int(self->m_items.size());
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    qint64 lastStamp = self->m_items.isEmpty() ? 0 : self->m_items.last().importedAt;
+                    self->beginInsertRows({}, first, first + int(fresh.size()) - 1);
+                    for (const MediaInfo &mi : std::as_const(fresh)) {
+                        Item entry{mi};
+                        entry.importedAt = qMax(now, lastStamp + 1);
+                        lastStamp = entry.importedAt;
+                        const QFileInfo fi(mi.path);
+                        entry.modifiedAt = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : entry.importedAt;
+                        self->m_items.append(std::move(entry));
+                        self->m_rowCache.insert(mi.path, int(self->m_items.size()) - 1);
+                    }
+                    self->endInsertRows();
+                    emit self->countChanged();
+                    self->bump();
+                    if (bin)
+                        self->moveToBin(added, bin);
+                    emit self->edited();
+                    emit self->imported(added);
+                }
+                emit self->pendingChanged();
+                QJSValue cb = self->m_batchCallbacks.take(batchId);
+                if (cb.isCallable()) {
+                    QStringList ready;
+                    for (const QString &p : std::as_const(ordered))
+                        if (const MediaInfo *mi = self->info(p); mi && mi->valid)
+                            ready.append(p);
+                    cb.call({QJSValue(ready.join(QLatin1Char('\n')))});
+                }
+            }, Qt::QueuedConnection);
+        });
+    }
 }
 
 void MediaPool::addLater(const QString &path, int bin, const std::function<void(bool)> &done)

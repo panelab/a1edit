@@ -5303,7 +5303,7 @@ bool Timeline::rippleDeleteGap(int track, qint64 frame)
 
 QVariantMap Timeline::gapAt(int track, qint64 frame) const
 {
-    if (track < 0 || m_state.clipAt(track, frame))
+    if (track < 0 || !m_state.validTrack(track) || m_state.clipAt(track, frame))
         return {};
     qint64 from = 0, to = -1;
     for (const Clip &clip : m_state.clips) {
@@ -5316,7 +5316,45 @@ QVariantMap Timeline::gapAt(int track, qint64 frame) const
     }
     if (to <= from)
         return {};
-    return {{"start", from}, {"end", to}};
+
+    // Collect tracks sharing this empty gap: the clicked track plus editable
+    // tracks that are empty across (from, to) and either hold a clip linked to
+    // a bordering clip (when Linked Selection is on) or are sync-locked with
+    // this track and carry clips (matching rippleDeleteGap).
+    QSet<int> borderLinks;
+    if (m_linkedSelection) {
+        for (const Clip &clip : m_state.clips)
+            if (clip.track == track && clip.link != 0 && (clip.end() == from || clip.start == to))
+                borderLinks.insert(clip.link);
+    }
+    const bool trackSync = m_state.tracks[track].syncLock;
+    QSet<int> linkedTracks, populatedTracks, overlappingTracks;
+    for (const Clip &clip : m_state.clips) {
+        populatedTracks.insert(clip.track);
+        if (clip.start < to && clip.end() > from)
+            overlappingTracks.insert(clip.track);
+        if (clip.link != 0 && borderLinks.contains(clip.link))
+            linkedTracks.insert(clip.track);
+    }
+    bool syncBlocked = false;
+    if (trackSync) {
+        for (int t = 0; t < int(m_state.tracks.size()); ++t)
+            if (t != track && m_state.editable(t) && m_state.tracks[t].syncLock && overlappingTracks.contains(t)) {
+                syncBlocked = true;
+                break;
+            }
+    }
+    QVariantList tracks;
+    tracks.append(track);
+    for (int t = 0; t < int(m_state.tracks.size()); ++t) {
+        if (t == track || !m_state.editable(t) || overlappingTracks.contains(t))
+            continue;
+        const bool isLinkedPartner = linkedTracks.contains(t);
+        const bool isSyncPartner = trackSync && !syncBlocked && m_state.tracks[t].syncLock && populatedTracks.contains(t);
+        if (isLinkedPartner || isSyncPartner)
+            tracks.append(t);
+    }
+    return {{"start", from}, {"end", to}, {"tracks", tracks}};
 }
 
 bool Timeline::liftInOut(bool extract)
@@ -13060,14 +13098,14 @@ QVariantMap Timeline::gapAtPlayhead(qint64 frame) const
             continue;
         const QVariantMap g = gapAt(t, frame);
         if (!g.isEmpty())
-            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}};
+            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}, {"tracks", g.value("tracks")}};
     }
     for (int t = 0; t < int(m_state.tracks.size()); ++t) {
         if (!m_state.editable(t))
             continue;
         const QVariantMap g = gapAt(t, frame);
         if (!g.isEmpty())
-            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}};
+            return QVariantMap{{"track", t}, {"start", g.value("start")}, {"end", g.value("end")}, {"tracks", g.value("tracks")}};
     }
     return {};
 }
@@ -13101,7 +13139,7 @@ QVariantMap Timeline::stepGap(qint64 frame, bool forward, int track) const
     const QVariantMap g = gapAt(bestTrack, bestStart);
     if (g.isEmpty())
         return {};
-    return QVariantMap{{"track", bestTrack}, {"start", g.value("start")}, {"end", g.value("end")}};
+    return QVariantMap{{"track", bestTrack}, {"start", g.value("start")}, {"end", g.value("end")}, {"tracks", g.value("tracks")}};
 }
 
 int Timeline::selectTrack(int track)

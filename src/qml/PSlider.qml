@@ -10,6 +10,7 @@ Slider {
     property var trackColors: []
     property bool centered: false
     property bool filled: true
+    property bool square: false
     // Smaller in dense bars (the Project panel's).
     property real handleSize: 15
     // Double-click puts it back to `resetValue` (when set); Shift-drag moves
@@ -56,7 +57,7 @@ Slider {
         height: 3
         Rectangle {
             anchors.fill: parent
-            radius: 1.5
+            radius: slider.square ? 0 : 1.5
             color: Style.gray(0.30)
             gradient: slider.trackColors.length > 1 ? trackGradient : null
             Gradient {
@@ -74,7 +75,7 @@ Slider {
             x: slider.horizontal ? a * parent.width : 0
             width: slider.horizontal ? (b - a) * parent.width : parent.width
             height: parent.height
-            radius: 1.5
+            radius: slider.square ? 0 : 1.5
             color: Style.accent
         }
     }
@@ -83,7 +84,7 @@ Slider {
         y: slider.topPadding + slider.availableHeight / 2 - height / 2
         width: slider.handleSize
         height: slider.handleSize
-        radius: slider.handleSize / 2
+        radius: slider.square ? 0 : slider.handleSize / 2
         color: Style.panel
         border.width: slider.handleSize < 13 ? 1.5 : 2
         border.color: slider.pressed || slider.hovered ? Style.strong : Style.gray(0.80)

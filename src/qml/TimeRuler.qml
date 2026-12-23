@@ -193,7 +193,7 @@ Item {
             y: parent.height - 16
             width: 12
             height: 8
-            radius: 2
+            radius: 0
             color: Style.playhead
         }
         Rectangle {
@@ -285,7 +285,7 @@ Item {
                     checkable: true
                     checked: { const m = timeline.markers.find(x => x.frame === ruler.menuMarker); return !!m && (m.color || 0) === index }
                     onTriggered: ruler.colorPicked(index)
-                    Rectangle { x: 26; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 2; color: Style.markerColor(index) }
+                    Rectangle { x: 26; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 0; color: Style.markerColor(index) }
                 }
             }
         }
@@ -469,7 +469,7 @@ Item {
             }
             readonly property bool picked: Ui.pickedMarkers.indexOf(tag.modelData.frame) >= 0
             // Picked: a white rim around the tag.
-            Rectangle { visible: tag.picked; x: -6; y: -1.5; width: 12; height: 9.5; radius: 1; color: Style.strong }
+            Rectangle { visible: tag.picked; x: -6; y: -1.5; width: 12; height: 9.5; radius: 0; color: Style.strong }
             Rectangle { visible: tag.picked; x: -4.6; y: 2.6; width: 9.2; height: 9.2; rotation: 45; color: Style.strong }
             Rectangle { x: -4.5; width: 9; height: 7; color: tag.tint }
             Rectangle { x: -3.2; y: 3.6; width: 6.4; height: 6.4; rotation: 45; color: tag.tint }
@@ -577,9 +577,10 @@ Item {
         x: ruler.playheadOffLeft ? 4 : ruler.width - width - 4
         width: 24
         height: 16
-        radius: 8
+        radius: 0
         z: 30
         color: offPillMouse.containsMouse ? Style.accent : Qt.alpha(Style.accent, 0.82)
+        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
         Text {
             anchors.centerIn: parent
             text: ruler.playheadOffLeft ? "◀" : "▶"

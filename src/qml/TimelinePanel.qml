@@ -986,6 +986,22 @@ Item {
                 fitClipDialog.ask(overwrite, sourceFrames, sequenceFrames)
         }
     }
+    // Build a selected-gap descriptor covering the clicked track and any
+    // linked/sync-locked partner tracks that share the empty range.
+    function makeGap(track, gap, singleOnly) {
+        const primaryRow = rowOfTrack[track]
+        let rows = []
+        if (!singleOnly && gap && gap.tracks && gap.tracks.length > 0) {
+            for (const t of gap.tracks) {
+                const r = rowOfTrack[t]
+                if (r !== undefined && r >= 0 && rows.indexOf(r) < 0)
+                    rows.push(r)
+            }
+        }
+        if (rows.length === 0 && primaryRow !== undefined && primaryRow >= 0)
+            rows = [primaryRow]
+        return { track: track, row: primaryRow, start: gap.start, end: gap.end, rows: rows }
+    }
     function openAddTracks() { addTracksDialog.openWith(1, 1) }
     function openDeleteTracks() { deleteTracksDialog.openFor() }
     function customizeHeader(video) { headerEditor.openFor(video) }
@@ -1037,24 +1053,26 @@ Item {
         const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
         if (media.length === 0)
             return
-        // The pool's paths once (each call copies the whole list from C++).
-        const known = new Set(mediaPool.paths())
-        timeline.beginGesture()
-        // Above the top track or below the bottom one: a new track first,
-        // in the same undo step, as a drop from the bin does.
-        const rowsBefore = tracks.length
-        const track = zone > 0 && timeline.addTrack(zone === 1) ? rowsBefore : timeline.trackAtRow(rowAt(y))
-        if (Ui.snapping && zone !== undefined)
-            frame = dropFrame
-        for (const path of media) {
-            if (!known.has(path) && !mediaPool.addNow(path, 0))
-                continue
-            const ids = timeline.placeMedia(path, frame, track, insert)
-            const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
-            if (first)
-                frame = first.start + first.length
-        }
-        timeline.endGesture()
+        // Probe any new files off the GUI thread in parallel, then place the
+        // whole drop in one undo step without freezing the window.
+        const startFrame = Ui.snapping && zone !== undefined ? dropFrame : frame
+        const dropRow = rowAt(y)
+        mediaPool.addBatchLater(media, 0, (joined) => {
+            const ready = typeof joined === "string" && joined.length > 0 ? joined.split("\n") : []
+            if (ready.length === 0)
+                return
+            timeline.beginGesture()
+            const rowsBefore = tracks.length
+            const track = zone > 0 && timeline.addTrack(zone === 1) ? rowsBefore : timeline.trackAtRow(dropRow)
+            let at = startFrame
+            for (const path of ready) {
+                const ids = timeline.placeMedia(path, at, track, insert)
+                const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
+                if (first)
+                    at = first.start + first.length
+            }
+            timeline.endGesture()
+        })
     }
     // A typed offset ("+15", "-1.00", "+115" for 1 second 15 frames, as
     // Premiere reads digits): the picked edit points trim by it, else the
@@ -1252,7 +1270,7 @@ Item {
                         visible: tl.offsetTyping
                         color: Style.panel
                         border.color: Style.accent
-                        radius: 3
+                        radius: 0
                         TextInput {
                             id: offsetEntry
                             objectName: "timelineOffsetEntry"
@@ -1280,28 +1298,29 @@ Item {
                 IconButton {
                     objectName: "nestSequencesButton"
                     visible: tl.width >= 540
-                    chip: true; icon: "insertNest"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
+                    square: true; chip: true; icon: "insertNest"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
                     tip: timeline.nestSequences ? qsTr("Insert and overwrite sequences as nests (click for individual clips)")
                                                 : qsTr("Insert and overwrite sequences as individual clips (click for nests)")
                     checked: timeline.nestSequences
                     onClicked: prefs.set("timelineNestSequences", !timeline.nestSequences)
                 }
                 Binding { target: timeline; property: "nestSequences"; value: prefs.timelineNestSequences !== false }
-                IconButton { chip: true; icon: "magnet"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Snap in Timeline"); shortcut: Ui.keyText("sequence.snap"); checked: Ui.snapping; onClicked: Ui.snapping = !Ui.snapping }
-                IconButton { chip: true; icon: "link"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Linked Selection"); checked: timeline.linkedSelection; onClicked: timeline.linkedSelection = !timeline.linkedSelection }
+                IconButton { square: true; chip: true; icon: "magnet"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Snap in Timeline"); shortcut: Ui.keyText("sequence.snap"); checked: Ui.snapping; onClicked: Ui.snapping = !Ui.snapping }
+                IconButton { square: true; chip: true; icon: "link"; iconSize: 15; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Linked Selection"); checked: timeline.linkedSelection; onClicked: timeline.linkedSelection = !timeline.linkedSelection }
                 IconButton {
                     objectName: "selectionFollowsButton"
-                    chip: true; icon: "selectionFollows"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
+                    square: true; chip: true; icon: "selectionFollows"; iconSize: 15; implicitWidth: 24; implicitHeight: 22
                     tip: qsTr("Selection Follows Playhead")
                     checked: Ui.selectionFollowsPlayhead
                     onClicked: Ui.run("sequence.selectionFollowsPlayhead")
                 }
-                IconButton { icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: Ui.keyText("markers.add"); onClicked: { Ui.activePanel = "timeline"; Ui.activeMonitor = "program"; Ui.run("markers.add") } }
-                IconButton { icon: "wrench"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Timeline Display Settings"); onClicked: displayMenu.popup(this, 0, height) }
+                IconButton { square: true; icon: "addMarker"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Add Marker"); shortcut: Ui.keyText("markers.add"); onClicked: { Ui.activePanel = "timeline"; Ui.activeMonitor = "program"; Ui.run("markers.add") } }
+                IconButton { square: true; icon: "wrench"; iconSize: 14; implicitWidth: 24; implicitHeight: 22; tip: qsTr("Timeline Display Settings"); onClicked: displayMenu.popup(this, 0, height) }
                 // Caption track options: show them, pick the active track, add one.
                 IconButton {
                     objectName: "captionOptionsButton"
                     visible: tl.width >= 520
+                    square: true
                     text: "CC"; tint: Style.textDim; implicitHeight: 22
                     tip: qsTr("Caption Track Options")
                     onClicked: captionOptionsMenu.popup(this, 0, height)
@@ -1347,17 +1366,18 @@ Item {
                     font.pixelSize: Style.small
                 }
                 Item { visible: tl.width >= 660; width: 10; height: 1 }
-                IconButton { objectName: "timelineZoomOut"; text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
+                IconButton { objectName: "timelineZoomOut"; square: true; text: "−"; tip: qsTr("Zoom Out"); shortcut: Ui.keyText("sequence.zoomOut"); onClicked: tl.zoomBy(1 / 1.5) }
                 PSlider {
                     objectName: "timelineZoomSlider"
+                    square: true
                     Layout.preferredWidth: tl.width < 540 ? 32 : tl.width < 600 ? 48 : tl.width < 700 ? 84 : 120
                     from: Math.log(tl.minPpf)
                     to: Math.log(80)
                     value: Math.log(Ui.pxPerFrame)
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
-                IconButton { objectName: "timelineZoomIn"; text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
-                IconButton { objectName: "timelineZoomFit"; text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (%1)").arg(timeline.formatText); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
+                IconButton { objectName: "timelineZoomIn"; square: true; text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { objectName: "timelineZoomFit"; square: true; text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (%1)").arg(timeline.formatText); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
         }
@@ -1388,7 +1408,7 @@ Item {
                     width: Math.max(4, (workArea.shownOut - workArea.shownIn) * tl.ppf)
                     y: 2
                     height: parent.height - 4
-                    radius: 2
+                    radius: 0
                     color: workMouse.containsMouse || workMouse.pressed ? Style.workAreaHover : Style.workArea
                     MouseArea {
                         id: workMouse
@@ -1716,7 +1736,7 @@ Item {
                                 y: 2
                                 width: Math.max(3, (modelData.duration - headFrames + tailFrames) * tl.ppf)
                                 height: tl.captionHeight - 4
-                                radius: 2
+                                radius: 0
                                 color: picked ? Style.captionBlockPicked : Style.captionBlock
                                 border.color: picked ? Style.strong : Style.captionEdge
                                 clip: true
@@ -1954,7 +1974,7 @@ Item {
                                 const gap = tl.rowUnder(event.y) >= 0 ? timeline.gapAt(tl.menuTrack, tl.menuFrame) : ({})
                                 if (gap.end !== undefined && tl.menuFrame >= gap.start && tl.menuFrame < gap.end) {
                                     timeline.clearSelection()
-                                    const picked = { track: tl.menuTrack, row: tl.rowAt(event.y), start: gap.start, end: gap.end }
+                                    const picked = tl.makeGap(tl.menuTrack, gap, (event.modifiers & Qt.AltModifier) !== 0)
                                     Ui.selectedGap = picked
                                     gapMenu.targetGap = picked
                                     gapMenu.popup()
@@ -1979,14 +1999,15 @@ Item {
                             } else if (Ui.tool !== "hand") {
                                 if (!(event.modifiers & Qt.ShiftModifier))
                                     timeline.clearSelection()
-                                // A plain click between two clips picks the gap.
+                                // A plain click between two clips picks the gap
+                                // across linked/sync-locked tracks (Alt-click picks this track alone).
                                 Ui.selectedGap = null
                                 if (!(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) && tl.rowUnder(event.y) >= 0) {
                                     const row = tl.rowAt(event.y)
                                     const track = timeline.trackAtRow(row)
                                     const gap = timeline.gapAt(track, tl.frameAt(event.x))
                                     if (gap.end !== undefined)
-                                        Ui.selectedGap = { track: track, row: row, start: gap.start, end: gap.end }
+                                        Ui.selectedGap = tl.makeGap(track, gap, (event.modifiers & Qt.AltModifier) !== 0)
                                 }
                                 marqueeStart = Qt.point(event.x, event.y)
                                 tl.marquee = Qt.rect(event.x, event.y, 0, 0)
@@ -2184,7 +2205,7 @@ Item {
                         y: box.y
                         width: Math.max(2, tl.dropLength * tl.ppf)
                         height: box.height
-                        radius: Math.min(3, theme.radius)
+                        radius: 0
                         color: Qt.alpha(zone === 1 ? Style.videoClip : Style.audioClip, 0.55)
                         border.color: "white"
                         z: 30
@@ -2197,28 +2218,44 @@ Item {
                             y: tl.rowY(modelData) + 1
                             width: Math.max(2, tl.dropLength * tl.ppf)
                             height: tl.heightOf(modelData) - 2
-                            radius: Math.min(3, theme.radius)
+                            radius: 0
                             color: Qt.alpha(tl.tracks[modelData].video ? Style.videoClip : Style.audioClip, 0.55)
                             border.color: "white"
                             z: 30
                         }
                     }
 
-                    // The picked gap: light gray, as Premiere shows it, ready
-                    // for Delete or the right-click Ripple Delete.
-                    Rectangle {
-                        readonly property var gap: Ui.selectedGap
-                        parent: gap ? (gap.row < tl.videoRows ? videoFront.inner : audioFront.inner) : lanes
-                        visible: gap !== null && gap.row >= 0 && gap.row < tl.tracks.length
-                        x: gap ? gap.start * tl.ppf : 0
-                        y: gap ? tl.rowY(gap.row) + 1 : 0
-                        width: gap ? Math.max(2, (gap.end - gap.start) * tl.ppf) : 0
-                        height: gap ? tl.heightOf(gap.row) - 2 : 0
-                        color: Style.gapPicked
-                        border.width: 1
-                        border.color: Qt.alpha(Style.accent, 0.75)
-                        radius: 2
-                        z: 20
+                    // The picked gap: crisp square selection across the clicked
+                    // track and its linked/sync-locked partner tracks, ready
+                    // for Delete or right-click Ripple Delete.
+                    Instantiator {
+                        model: {
+                            const g = Ui.selectedGap
+                            if (!g)
+                                return []
+                            if (g.rows && g.rows.length > 0)
+                                return g.rows
+                            return g.row >= 0 ? [g.row] : []
+                        }
+                        delegate: Rectangle {
+                            required property int modelData
+                            readonly property var gap: Ui.selectedGap
+                            readonly property int gapRow: modelData
+                            parent: gapRow >= 0 && gapRow < tl.videoRows ? videoFront.inner : audioFront.inner
+                            visible: gap !== null && gapRow >= 0 && gapRow < tl.tracks.length
+                            x: gap ? gap.start * tl.ppf : 0
+                            y: gapRow >= 0 && gapRow < tl.tracks.length ? tl.rowY(gapRow) + 1 : 0
+                            width: gap ? Math.max(2, (gap.end - gap.start) * tl.ppf) : 0
+                            height: gapRow >= 0 && gapRow < tl.tracks.length ? tl.heightOf(gapRow) - 2 : 0
+                            color: Style.gapPicked
+                            border.width: 1
+                            border.color: Style.gapPickedBorder
+                            radius: 0
+                            z: 20
+                            // Crisp 2px edge accents on left and right boundaries
+                            Rectangle { x: 0; y: 0; width: Math.min(2, parent.width); height: parent.height; color: Style.accent }
+                            Rectangle { x: Math.max(0, parent.width - 2); y: 0; width: Math.min(2, parent.width); height: parent.height; color: Style.accent }
+                        }
                     }
                     // Alt- and Ctrl-drags: where the copies or inserted clips land.
                     Repeater {
@@ -2232,7 +2269,7 @@ Item {
                             y: entry.y || 0
                             width: entry.w || 0
                             height: entry.h || 0
-                            radius: 2
+                            radius: 0
                             color: Style.ghostFill
                             border.color: Style.ghostEdge
                             border.width: 1
@@ -2334,7 +2371,7 @@ Item {
                         y: row >= 0 ? tl.rowY(row) + 1 : 0
                         width: Math.max(2, frames * tl.ppf)
                         height: row >= 0 ? tl.heightOf(row) - 2 : 0
-                        radius: Math.min(3, theme.radius)
+                        radius: 0
                         color: base
                         border.color: Qt.darker(base, 1.5)
                         border.width: 1
@@ -2400,7 +2437,7 @@ Item {
                             color: "#101410"
                             font.pixelSize: Style.body
                             font.weight: Font.Medium
-                            Rectangle { z: -1; y: -1; width: parent.width; height: parent.height + 1; radius: 2; color: liveTake.tint }
+                            Rectangle { z: -1; y: -1; width: parent.width; height: parent.height + 1; radius: 0; color: liveTake.tint }
                         }
                         // Recording: a red dot at the growing edge.
                         Rectangle {
@@ -2409,7 +2446,7 @@ Item {
                             anchors.right: parent.right
                             anchors.rightMargin: 6
                             y: liveTake.header > 0 ? 4 : (liveTake.height - height) / 2
-                            width: 7; height: 7; radius: 3.5
+                            width: 7; height: 7; radius: 0
                             // Steady: pulsing, it read as the clip flickering red.
                             color: "#ff4136"
                         }
@@ -2433,7 +2470,7 @@ Item {
                         y: row >= 0 ? tl.rowY(row) + Math.max(2, (tl.heightOf(row) - height) / 2) : 0
                         width: statusText.implicitWidth + 22
                         height: 20
-                        radius: 10
+                        radius: 0
                         color: live ? "#c8372d" : Qt.rgba(0, 0, 0, 0.78)
                         border.color: live ? "#ff8a80" : recorder && recorder.asking ? "#e0a030" : "#e0483e"
                         border.width: 1
@@ -2441,7 +2478,7 @@ Item {
                         Rectangle {
                             x: 8
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 7; height: 7; radius: 3.5
+                            width: 7; height: 7; radius: 0
                             color: takeStatus.live ? "white" : takeStatus.recorder && takeStatus.recorder.asking ? "#e0a030" : "#e0483e"
                             SequentialAnimation on opacity {
                                 running: takeStatus.visible && takeStatus.live
@@ -2562,15 +2599,16 @@ Item {
                                 else
                                     tl.videoLift = Math.max(0, Math.min(tl.maxVideoLift, tl.maxVideoLift - offset))
                             }
-                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 6; height: parent.height; radius: 3; color: Style.gray(0.15) }
+                            Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 6; height: parent.height; radius: 0; color: Style.gray(0.15) }
                             Rectangle {
                                 id: vThumb
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: vBar.offset / vBar.total * vBar.room
                                 height: Math.max(vZoomBar.knob * 2, Math.min(1, vBar.height / vBar.total) * vBar.room + vZoomBar.knob)
                                 width: 12
-                                radius: 6
+                                radius: 0
                                 color: vThumbMouse.pressed || vThumbMouse.containsMouse ? Style.gray(0.50) : Style.gray(0.42)
+                                Behavior on color { ColorAnimation { duration: Style.motion(80) } }
                                 MouseArea {
                                     id: vThumbMouse
                                     anchors { fill: parent; topMargin: vZoomBar.knob; bottomMargin: vZoomBar.knob }
@@ -2591,7 +2629,7 @@ Item {
                                         objectName: "trackZoomKnob" + modelData
                                         y: modelData === 0 ? 0 : vThumb.height - height
                                         anchors.horizontalCenter: parent.horizontalCenter
-                                        width: vZoomBar.knob; height: vZoomBar.knob; radius: width / 2
+                                        width: vZoomBar.knob; height: vZoomBar.knob; radius: 0
                                         color: Style.gray(0.13)
                                         border.width: 2
                                         border.color: vKnobMouse.pressed || vKnobMouse.containsMouse ? Style.strong : Style.text
@@ -2639,7 +2677,7 @@ Item {
             Layout.preferredHeight: 16
             Layout.leftMargin: tl.headerWidth
             readonly property real total: Math.max(1, lanes.contentWidth)
-            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; radius: 3; color: Style.gray(0.15) }
+            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; radius: 0; color: Style.gray(0.15) }
             // A press on the track beside the bar centers the view there and
             // keeps dragging from that point.
             MouseArea {
@@ -2658,8 +2696,9 @@ Item {
                 width: Math.max(24, lanes.width / zoomBar.total * zoomBar.width)
                 anchors.verticalCenter: parent.verticalCenter
                 height: 12
-                radius: 6
+                radius: 0
                 color: thumbMouse.pressed || thumbMouse.containsMouse ? Style.gray(0.50) : Style.gray(0.42)
+                Behavior on color { ColorAnimation { duration: Style.motion(80) } }
                 MouseArea {
                     id: thumbMouse
                     objectName: "zoomBarThumb"
@@ -2688,7 +2727,7 @@ Item {
                         required property int modelData
                         x: modelData === 0 ? -5 : thumb.width - 9
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 13; height: 13; radius: 6.5
+                        width: 13; height: 13; radius: 0
                         color: Style.gray(0.13)
                         border.color: handleMouse.pressed || handleMouse.containsMouse ? Style.strong : Style.text
                         border.width: 2
@@ -2730,7 +2769,7 @@ Item {
         y: tl.hintAt.y
         width: hintText.implicitWidth + 16
         height: hintText.implicitHeight + 8
-        radius: 2
+        radius: 0
         color: Style.tipBack
         border.color: Style.tipBorder
         z: 100

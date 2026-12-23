@@ -205,7 +205,7 @@ Rectangle {
         z: 5
         width: frozenText.implicitWidth + 8
         height: 13
-        radius: 3
+        radius: 0
         color: Qt.alpha(Style.accent, 0.85)
         Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: Style.accentText; font.pixelSize: Style.small - 2 }
     }
@@ -235,10 +235,11 @@ Rectangle {
             Accessible.name: qsTr("Source Patch")
             width: 24
             height: header.cellHeight
-            radius: 4
+            radius: 0
             color: header.isTarget && header.patched ? header.cellBlue : targetMouse.containsMouse ? Style.hover : "transparent"
             border.width: header.isTarget && !header.patched ? 1 : 0
             border.color: header.cellBlue
+            Behavior on color { ColorAnimation { duration: Style.motion(80) } }
             Text {
                 anchors.centerIn: parent
                 visible: header.isTarget
@@ -319,11 +320,12 @@ Rectangle {
             id: targetCell
             width: 24
             height: header.cellHeight
-            radius: 4
+            radius: 0
             objectName: "target"
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Target Track %1").arg(header.track.name || "")
             color: header.targeted ? header.cellBlue : targetCellMouse.containsMouse ? Style.hover : "transparent"
+            Behavior on color { ColorAnimation { duration: Style.motion(80) } }
             Text {
                 anchors.centerIn: parent
                 text: header.track.name || ""
@@ -406,7 +408,7 @@ Rectangle {
             Layout.preferredWidth: badgeText.implicitWidth + 8
             Layout.preferredHeight: 14
             Layout.alignment: Qt.AlignVCenter
-            radius: 3
+            radius: 0
             color: "transparent"
             border.color: kind === "5.1" ? Style.accent : Style.edge(0.3)
             Text {
@@ -508,8 +510,9 @@ Rectangle {
             readonly property bool armed: voiceOver.armedTrack === header.track.index
             Layout.preferredWidth: 26
             Layout.preferredHeight: 24
-            radius: 5
+            radius: 0
             color: armed ? (armMouse.containsMouse ? Qt.lighter(Style.danger, 1.1) : Style.danger) : armMouse.containsMouse ? Style.hover : Style.raised
+            Behavior on color { ColorAnimation { duration: Style.motion(80) } }
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Arm for Voice-over Recording")
             Accessible.checkable: true
@@ -557,10 +560,11 @@ Rectangle {
             anchors.centerIn: parent
             width: 18
             height: 17
-            radius: 3
+            radius: 0
             // Off, just the letter; on, filled with its color.
             color: chip.on ? chip.onColor : chipMouse.containsMouse ? Style.hover : "transparent"
             border.width: 0
+            Behavior on color { ColorAnimation { duration: Style.motion(80) } }
             Text {
                 anchors.centerIn: parent
                 text: chip.letter
@@ -585,12 +589,13 @@ Rectangle {
         Accessible.checked: chip.on
         Accessible.onPressAction: { chip.clickModifiers = 0; chip.clicked() }
         Keys.onSpacePressed: { chip.clickModifiers = 0; chip.clicked() }
-        Rectangle { anchors.centerIn: parent; width: 20; height: 19; radius: 4; color: "transparent"; border.color: Style.accent; visible: chip.activeFocus }
+        Rectangle { anchors.centerIn: parent; width: 20; height: 19; radius: 0; color: "transparent"; border.color: Style.accent; visible: chip.activeFocus }
     }
     Component {
         id: syncLockButton
         IconButton {
             objectName: "syncLock"
+            square: true
             icon: "syncLock"
             iconSize: 15
             implicitWidth: 24
@@ -608,6 +613,7 @@ Rectangle {
     Component {
         id: lockButton
         IconButton {
+            square: true
             icon: header.track.locked ? "lock" : "unlock"
             iconSize: 15
             implicitWidth: 24
@@ -624,6 +630,7 @@ Rectangle {
     Component {
         id: outputButton
         IconButton {
+            square: true
             icon: header.track.hidden ? "eyeOff" : "eye"
             iconSize: 17
             implicitWidth: 24
@@ -676,6 +683,7 @@ Rectangle {
         IconButton {
             id: voiceOverRecord
             objectName: "voiceOverButton"
+            square: true
             readonly property var recorder: Ui.voiceOverRecorder
             readonly property int target: voiceOver.armedTrack >= 0 ? voiceOver.armedTrack : header.track.index
             readonly property bool live: voiceOver.recording && voiceOver.track === header.track.index
@@ -709,6 +717,7 @@ Rectangle {
     Component {
         id: keyframesButton
         IconButton {
+            square: true
             icon: "keyframe"
             iconSize: 15
             implicitWidth: 22
@@ -719,15 +728,15 @@ Rectangle {
     }
     Component {
         id: prevKeyButton
-        IconButton { icon: "chevronLeft"; iconSize: 13; implicitWidth: 18; tip: qsTr("Go to Previous Keyframe"); onClicked: header.goToKey(false) }
+        IconButton { square: true; icon: "chevronLeft"; iconSize: 13; implicitWidth: 18; tip: qsTr("Go to Previous Keyframe"); onClicked: header.goToKey(false) }
     }
     Component {
         id: addKeyButton
-        IconButton { icon: "keyframeOutline"; iconSize: 12; implicitWidth: 18; tip: qsTr("Add-Remove Keyframe"); onClicked: header.toggleKey() }
+        IconButton { square: true; icon: "keyframeOutline"; iconSize: 12; implicitWidth: 18; tip: qsTr("Add-Remove Keyframe"); onClicked: header.toggleKey() }
     }
     Component {
         id: nextKeyButton
-        IconButton { icon: "chevronRight"; iconSize: 13; implicitWidth: 18; tip: qsTr("Go to Next Keyframe"); onClicked: header.goToKey(true) }
+        IconButton { square: true; icon: "chevronRight"; iconSize: 13; implicitWidth: 18; tip: qsTr("Go to Next Keyframe"); onClicked: header.goToKey(true) }
     }
     Component {
         id: nameLabel

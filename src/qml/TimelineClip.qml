@@ -138,11 +138,9 @@ Item {
     readonly property color baseColor: Style.labelColor(shownLabel, kind === "title" ? Style.titleClip
                                                                : kind === "sequence" ? Style.sequenceClip
                                                                : isVideo ? Style.videoClip : Style.audioClip)
-    // Premiere's audio clip: a dark body in the label's shade, the waveform
-    // in the label colour (light grey once picked), the name on a tab of
-    // the label colour.
+    // Clean audio clip label tint: refined lighter shade without harsh neon glare.
     readonly property bool audioLook: !isVideo && kind === "media" && !offline && shownLabel >= 0
-    readonly property color audioTint: Qt.tint(Qt.lighter(baseColor, 2.3), Qt.rgba(0.82, 0.9, 0.86, 0.38))
+    readonly property color audioTint: Qt.tint(Qt.lighter(baseColor, 1.48), Qt.rgba(0.92, 0.96, 0.94, 0.16))
     readonly property bool trackOff: isVideo ? trackInfo.hidden === true : trackInfo.muted === true
 
     // Whether the clip is drawn. An off-screen clip keeps a fixed place
@@ -285,17 +283,51 @@ Item {
     Rectangle {
         id: body
         anchors.fill: parent
-        radius: Math.min(3, theme.radius)
+        radius: 0
+        readonly property bool hovered: clipItem.near && bodyMouse.containsMouse && !clipItem.moving
         color: !clipItem.near ? "transparent" : clipItem.offline ? (clipItem.selected ? Style.offlineClipSelected : Style.offlineClip)
                : !clipItem.isVideo && clipItem.shownLabel < 0 && clipItem.kind === "media"
                ? (clipItem.selected ? Style.audioClipSelected : Style.audioClip)
-               : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.12) : clipItem.baseColor)
-               : (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.18) : clipItem.baseColor)
+               : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.14) : clipItem.baseColor)
+               : (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.16) : clipItem.baseColor)
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
         border.width: clipItem.near && clipItem.selected ? 2 : 1
-        border.color: !clipItem.near ? "transparent" : clipItem.selected ? Style.clipOutline : Qt.darker(color, 1.5)
+        border.color: !clipItem.near ? "transparent"
+                      : clipItem.selected ? Style.clipOutline
+                      : hovered ? Qt.lighter(color, 1.45)
+                      : Qt.darker(color, 1.55)
         // Clips its content; a clip too narrow for any has no clip node.
         clip: clipItem.contentActive
+        // Crisp hover wash on unselected clips and subtle inner top sheen on selected clips.
+        Rectangle {
+            visible: body.hovered && !clipItem.selected
+            anchors.fill: parent
+            anchors.margins: 1
+            color: Qt.rgba(1, 1, 1, 0.06)
+            z: 24
+        }
+        Rectangle {
+            visible: clipItem.near && clipItem.selected && clipItem.width > 6
+            x: 2
+            y: 2
+            width: Math.max(0, parent.width - 4)
+            height: 1
+            color: Qt.rgba(1, 1, 1, 0.28)
+            z: 25
+        }
+        // Tactile trim-edge hover cue: shows a crisp 2px accent bar on the hovered cut edge.
+        Rectangle {
+            visible: clipItem.near && (clipItem.hotEdges & 1) !== 0
+            x: 0; y: 0; width: 2; height: parent.height
+            color: Style.accent
+            z: 28
+        }
+        Rectangle {
+            visible: clipItem.near && (clipItem.hotEdges & 2) !== 0
+            x: Math.max(0, parent.width - 2); y: 0; width: 2; height: parent.height
+            color: Style.accent
+            z: 28
+        }
 
         // The body's content is made only for clips near the view: a long
         // sequence built every clip's thumbnails, waveform, header and
@@ -497,7 +529,7 @@ Item {
                         y: wave.height - height - 2
                         width: 12
                         height: 12
-                        radius: 2
+                        radius: 0
                         color: Qt.rgba(0, 0, 0, 0.45)
                         Text {
                             anchors.centerIn: parent
@@ -530,7 +562,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: syncText.implicitWidth + 6
                         height: 12
-                        radius: 2
+                        radius: 0
                         color: Style.syncBadge
                         Text {
                             id: syncText
@@ -554,7 +586,7 @@ Item {
                             y: -1
                             width: Math.min(parent.width, parent.implicitWidth)
                             height: parent.height + 1
-                            radius: 2
+                            radius: 0
                             color: clipItem.audioTint
                         }
                         text: (panel.clipPrefs.sourceNames ? clipItem.sourceName : clipItem.name)
@@ -562,7 +594,7 @@ Item {
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
-                        color: clipItem.audioLook ? Style.clipNameDark : Style.clipNameOn(clipItem.baseColor)
+                        color: clipItem.audioLook ? Style.clipNameOn(clipItem.audioTint) : Style.clipNameOn(clipItem.baseColor)
                         font.pixelSize: Style.body
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.
@@ -599,7 +631,7 @@ Item {
                                  && (proxies.revision, proxies.proxyFile(clipItem.path) !== "")
                         width: 11
                         height: 11
-                        radius: 2
+                        radius: 0
                         color: Qt.rgba(1, 1, 1, 0.85)
                         Text {
                             anchors.centerIn: parent
@@ -632,7 +664,7 @@ Item {
                         visible: panel.clipPrefs.fxBadges
                         width: 15
                         height: 11
-                        radius: 2
+                        radius: 0
                 // Grey: nothing changed; yellow: Motion, Opacity, Volume or
                 // another fixed effect changed; purple: an effect applied;
                 // green: both. A red underline: the master clip has effects.
@@ -1572,7 +1604,7 @@ Item {
                     y: handle.hy - 3.5
                     width: 7
                     height: 7
-                    radius: 3.5
+                    radius: 0
                     color: handleMouse.pressed ? "white" : Style.accent
                     border.color: "#202020"
                     MouseArea {
@@ -1804,7 +1836,7 @@ Item {
         x: clipItem.transitionDropSide === 1 ? 0 : clipItem.width - span
         width: span
         height: clipItem.height
-        radius: 4
+        radius: 0
         color: Qt.alpha(Style.accent, 0.32)
         border.color: Style.accent
         border.width: 2
@@ -2200,7 +2232,7 @@ Item {
             y: 2
             width: 8
             height: 8
-            radius: 1
+            radius: 0
             opacity: fade.shown ? 1 : 0
             color: area.containsMouse || fade.dragging ? "white" : Qt.rgba(1, 1, 1, 0.8)
             border.color: Qt.rgba(0, 0, 0, 0.6)
@@ -2348,7 +2380,7 @@ Item {
             // white outline.
             Rectangle {
                 anchors.fill: parent
-                radius: 1
+                radius: 0
                 color: box.lit ? Qt.rgba(0.80, 0.80, 0.84, 0.50) : Qt.rgba(0.03, 0.03, 0.07, 0.66)
                 border.color: box.lit ? "white" : Qt.rgba(1, 1, 1, 0.62)
                 border.width: box.lit ? 2 : 1
@@ -2413,7 +2445,7 @@ Item {
                 visible: whole.width * panel.clipStretch > 30 && whole.height >= 12
                 width: Math.min(label.implicitWidth + 8, whole.width * panel.clipStretch - 5)
                 height: Math.min(14, whole.height - 4)
-                radius: 2
+                radius: 0
                 color: box.lit ? Qt.rgba(0.03, 0.03, 0.07, 0.62) : Qt.rgba(0.03, 0.03, 0.07, 0.4)
                 Text {
                     id: label

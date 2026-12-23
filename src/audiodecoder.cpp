@@ -14,18 +14,19 @@ QString mixdownType = QStringLiteral("all");
 std::atomic<int> mixdownGeneration{0};
 }
 
-AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bool raw)
+AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bool raw, bool allowConform)
     : m_path(path), m_rate(sampleRate), m_out(raw ? std::clamp(channels, 1, 32) : channels == 6 ? 6 : 2), m_raw(raw)
 {
     // Compressed audio conformed earlier reads from its .cfa instead (a
     // stereo fold, so 5.1 reads decode the media itself).
-    const QString conformed = m_out == 2 ? conform::ready(path, sampleRate) : QString();
+    const QString conformed = (allowConform && m_out == 2) ? conform::ready(path, sampleRate) : QString();
     m_conformed = !conformed.isEmpty();
     const QString file = m_conformed ? conformed : path;
     if (avformat_open_input(&m_format, file.toUtf8().constData(), nullptr, nullptr) < 0) {
         m_format = nullptr;
         return;
     }
+    ff::tuneFastProbe(m_format);
     if (avformat_find_stream_info(m_format, nullptr) < 0)
         return;
     const AVCodec *decoder = nullptr;
@@ -55,9 +56,11 @@ AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bo
     m_packet = av_packet_alloc();
     m_frame = av_frame_alloc();
     m_open = m_packet && m_frame;
-    // Anything but plain PCM gets conformed in the background for next time.
+    // Anything but plain PCM gets conformed in the background for next time
+    // (only for playback-rate decoders; analysis/waveform passes opt out so
+    // we don't decode twice and write unused low-rate .cfa files on import).
     const bool pcm = m_codec->codec_id >= AV_CODEC_ID_PCM_S16LE && m_codec->codec_id < AV_CODEC_ID_ADPCM_IMA_QT;
-    if (m_open && m_out == 2 && !m_conformed && !pcm && conform::enabled())
+    if (allowConform && m_open && m_out == 2 && !m_conformed && !pcm && conform::enabled())
         conform::request(path, sampleRate);
 }
 

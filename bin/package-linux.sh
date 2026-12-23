@@ -51,13 +51,22 @@ done
 export PATH="$TOOLS:$PATH"
 export QML_SOURCES_PATHS="$ROOT/src/qml"
 export QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
-# Wayland as well as X11, when this Qt has it.
+# Wayland and offscreen (for headless CLI commands: --version, probe, export, mcp)
+# alongside X11, when this Qt has them.
 QT_PLUGINS="$("$QMAKE" -query QT_INSTALL_PLUGINS)"
 # The installed binary has no rpath: find this Qt's libraries, not the system's.
 export LD_LIBRARY_PATH="$("$QMAKE" -query QT_INSTALL_LIBS)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+EXTRA_PLATFORMS=""
+add_platform_plugin() {
+    if [ -e "$QT_PLUGINS/platforms/$1" ]; then
+        EXTRA_PLATFORMS="${EXTRA_PLATFORMS:+$EXTRA_PLATFORMS;}$1"
+    fi
+}
+add_platform_plugin "libqoffscreen.so"
 WAYLAND_GL=""
 if [ -e "$QT_PLUGINS/platforms/libqwayland-generic.so" ]; then
-    export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so"
+    add_platform_plugin "libqwayland-generic.so"
+    add_platform_plugin "libqwayland-egl.so"
     # OpenGL on Wayland goes through this client integration; linuxdeploy's
     # Qt plugin doesn't bundle it, and without it every OpenGL context fails
     # there, so the first start fell over and restarted itself on Vulkan.
@@ -66,6 +75,9 @@ if [ -e "$QT_PLUGINS/platforms/libqwayland-generic.so" ]; then
         mkdir -p "$WAYLAND_GL"
         cp "$QT_PLUGINS/wayland-graphics-integration-client/libqt-plugin-wayland-egl.so" "$WAYLAND_GL/"
     fi
+fi
+if [ -n "$EXTRA_PLATFORMS" ]; then
+    export EXTRA_PLATFORM_PLUGINS="$EXTRA_PLATFORMS"
 fi
 export EXTRA_QT_MODULES="svg"
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -92,6 +104,15 @@ if [ -n "$WAYLAND_GL" ] && [ ! -e "$APPDIR/usr/plugins/wayland-graphics-integrat
     echo "The Wayland OpenGL plugin didn't make it into the AppImage" >&2
     exit 1
 fi
+# The AppImage must carry offscreen so headless CLI commands (--version, probe,
+# export, mcp) work without a display.
+if [ ! -e "$APPDIR/usr/plugins/platforms/libqoffscreen.so" ]; then
+    echo "The Qt offscreen platform plugin didn't make it into the AppImage" >&2
+    exit 1
+fi
+
+# Exercise the packaged binary without a display or the build host's Qt paths.
+env -u DISPLAY -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM -u QT_PLUGIN_PATH -u LD_LIBRARY_PATH "$LDAI_OUTPUT" --version
 
 # ---- .deb: the bundle above in /opt/a1edit, so it doesn't need a Qt as new
 # as A1Edit's from the distribution (Ubuntu 24.04 ships Qt 6.4) ----

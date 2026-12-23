@@ -267,6 +267,11 @@ Item {
                     Keys.onShortcutOverride: (event) => event.accepted = Ui.isActivationKey(event, true)
                     Rectangle {
                         anchors.fill: parent
+                        color: tab.current ? Style.panel : tabMouse.containsMouse ? Style.hover : "transparent"
+                        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
+                    }
+                    Rectangle {
+                        anchors.fill: parent
                         anchors.margins: 2
                         visible: tab.activeFocus
                         color: "transparent"
@@ -291,6 +296,7 @@ Item {
                         font.pixelSize: Style.body
                         font.weight: tab.current ? Font.DemiBold : Font.Normal
                         renderType: Text.NativeRendering
+                        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
                     }
                     // The full name when the label is cut short: elided, or
                     // partly scrolled out of the strip or under its fades.

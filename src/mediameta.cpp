@@ -469,45 +469,34 @@ QString captionsFor(const QString &path, bool *closed)
     return text;
 }
 
-// Whether the first few dozen pictures can have closed captions (A53) at all.
-static bool mayCarryCaptions(const QString &path, AVCodecID codec, int stream)
+// Whether the first few dozen packets on an already-opened format carry the
+// ATSC A/53 closed-caption signature ("GA94"). Only codecs whose decoders
+// emit AV_FRAME_DATA_A53_CC are checked; everything else skips packet I/O.
+static bool mayCarryCaptions(AVFormatContext *format, AVCodecID codec, int stream)
 {
     switch (codec) {
-    // Nowhere to put them: no decoder of these ever hands any out.
-    case AV_CODEC_ID_PRORES:
-    case AV_CODEC_ID_DNXHD:
-    case AV_CODEC_ID_CFHD:
-    case AV_CODEC_ID_MJPEG:
-    case AV_CODEC_ID_VP8:
-    case AV_CODEC_ID_VP9:
-    case AV_CODEC_ID_PNG:
-    case AV_CODEC_ID_QTRLE:
-    case AV_CODEC_ID_RAWVIDEO:
-    case AV_CODEC_ID_V210:
-        return false;
-    // Always in a message that says GA94 (ATSC A/53), as it is in the file.
     case AV_CODEC_ID_H264:
     case AV_CODEC_ID_HEVC:
+    case AV_CODEC_ID_MPEG2VIDEO:
         break;
     default:
-        return true;
+        return false;
     }
-    // Opened on its own: the caller decodes from the first packet.
-    AVFormatContext *format = nullptr;
-    if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
-        return true;
+    for (unsigned i = 0; i < format->nb_streams; ++i)
+        if (int(i) != stream)
+            format->streams[i]->discard = AVDISCARD_ALL;
     bool found = false;
     AVPacket *packet = av_packet_alloc();
-    // 60 pictures, and the most a decoder holds back before the first.
-    // Streams found while reading (MPEG-TS) may not be numbered yet as the
-    // caller's are, so every packet is searched and the video ones counted.
     for (int pictures = 0, all = 0; !found && pictures < 80 && all < 2000 && av_read_frame(format, packet) >= 0; ++all) {
-        pictures += packet->stream_index == stream;
-        found = QByteArray::fromRawData(reinterpret_cast<const char *>(packet->data), packet->size).contains("GA94");
+        if (packet->stream_index == stream) {
+            ++pictures;
+            found = QByteArray::fromRawData(reinterpret_cast<const char *>(packet->data), packet->size).contains("GA94");
+        }
         av_packet_unref(packet);
     }
     av_packet_free(&packet);
-    avformat_close_input(&format);
+    if (found)
+        av_seek_frame(format, stream, 0, AVSEEK_FLAG_BACKWARD);
     return found;
 }
 
@@ -532,6 +521,7 @@ static QString findCaptions(const QString &path, bool *closed)
         AVFormatContext *format = nullptr;
         if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
             return {};
+        ff::tuneFastProbe(format);
         if (avformat_find_stream_info(format, nullptr) < 0) {
             avformat_close_input(&format);
             return {};
@@ -547,8 +537,8 @@ static QString findCaptions(const QString &path, bool *closed)
         // Closed captions ride in the video's frames (A53 side data): the
         // first few dozen frames say whether there are any.
         // Decoding those is most of an import's work, so the packets are
-        // searched for the captions' signature first.
-        if (video >= 0 && mayCarryCaptions(path, format->streams[video]->codecpar->codec_id, video)) {
+        // searched for the captions' signature first on the same open handle.
+        if (video >= 0 && mayCarryCaptions(format, format->streams[video]->codecpar->codec_id, video)) {
             const AVCodecParameters *par = format->streams[video]->codecpar;
             if (const AVCodec *codec = avcodec_find_decoder(par->codec_id)) {
                 AVCodecContext *context = avcodec_alloc_context3(codec);

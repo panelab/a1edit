@@ -59,7 +59,7 @@ Item {
             x: (liveStart - lane.origin) * lane.ppf
             width: Math.max(4, liveLength * lane.ppf)
             height: lane.height
-            radius: 2
+            radius: 0
             color: modelData.spotlight ? (selected ? Style.spotBlock : Style.spotBlockDark) : (selected ? Style.zoomBlock : Style.zoomBlockDark)
             border.width: selected ? 1 : 0
             border.color: "white"

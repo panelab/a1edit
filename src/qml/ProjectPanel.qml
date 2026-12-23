@@ -812,7 +812,10 @@ Item {
             if (fx !== "")
                 return "image://srcfx/" + bin.thumbUs(item, scrubbed) + "/" + fx + "/" + encodeURIComponent(path)
         }
-        return "image://thumb/" + bin.thumbUs(item, scrubbed) + "/" + encodeURIComponent(path)
+        // Use a keyframe decode ("k") for resting bin thumbnails so importing a
+        // long-GOP / high-fps screen recording decodes 1 keyframe instead of 60+ frames.
+        const useKeyframe = !scrubbed && posters[item.path] === undefined && !item.isSubclip
+        return "image://thumb/" + (useKeyframe ? "k" : "") + bin.thumbUs(item, scrubbed) + "/" + encodeURIComponent(path)
     }
     // scrubbed: the frame under the pointer while hover-scrubbing (only
     // the scrubbed tile asks for it, so the rest don't read scrubKey).
@@ -1127,7 +1130,7 @@ Item {
         }
         function onPendingChanged() { if (mediaPool.pending === 0) { poolRevisionTimer.stop(); bin.poolRevision = mediaPool.revision } }
     }
-    Timer { id: poolRevisionTimer; interval: 200; onTriggered: bin.poolRevision = mediaPool.revision }
+    Timer { id: poolRevisionTimer; interval: 60; onTriggered: bin.poolRevision = mediaPool.revision }
     // Built in parts, each from what it reads: an edit that changes a
     // sequence's length rebuilt every media item too (1,000 of them, with
     // the pool's whole item list made again), and KeyedListModel then

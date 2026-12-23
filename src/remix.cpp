@@ -25,7 +25,7 @@ struct Feature {
 // normalized, plus loudness.
 std::vector<Feature> features(const QString &path, double in, double duration)
 {
-    AudioDecoder decoder(path, kRate);
+    AudioDecoder decoder(path, kRate, 2, false, false);
     std::vector<Feature> out;
     if (!decoder.isOpen())
         return out;

@@ -6,6 +6,7 @@
 
 #include <QAbstractListModel>
 #include <functional>
+#include <QJSValue>
 #include <QJsonObject>
 #include <QPointF>
 #include <QSet>
@@ -104,6 +105,9 @@ public:
     Q_INVOKABLE void remove(const QString &path);
     // Probes and adds one file right away (recordings), into `bin`.
     Q_INVOKABLE bool addNow(const QString &path, int bin = 0);
+    // Probes unknown files in `pathsOrUrls` in parallel off the GUI thread,
+    // adds valid ones in one batch, and invokes `done(readyPaths)` on the GUI thread.
+    Q_INVOKABLE void addBatchLater(const QVariantList &pathsOrUrls, int bin, const QJSValue &done);
     // addNow() with a probe already made (on a worker).
     bool addProbed(const MediaInfo &info, int bin = 0);
     Q_INVOKABLE QVariantMap get(const QString &path) const;
@@ -402,6 +406,8 @@ private:
     QHash<QString, QJsonObject> m_layered;
     static bool renderLayered(const QString &still, const QJsonObject &spec);
     QHash<QString, int> m_arrivingBin; // files on their way in, and the bin they go to
+    QHash<quint64, QJSValue> m_batchCallbacks; // GUI-thread-only callbacks for addBatchLater
+    quint64 m_nextBatchId = 1;
     // A folder's media files and subfolders, as walked on a worker.
     struct FolderWalk {
         QString name;

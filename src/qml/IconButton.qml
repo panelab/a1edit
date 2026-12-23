@@ -22,6 +22,7 @@ Item {
     // chip while on.
     property bool segment: false
     property bool selected: false // filled blue, as the active tool
+    property bool square: false // sharp corners (e.g. Timeline chrome)
     property int clickModifiers: 0 // the keys held for the last click, for Shift-click
     readonly property bool hovered: mouse.containsMouse
     readonly property bool pressed: mouse.pressed
@@ -71,7 +72,7 @@ Item {
         anchors.fill: parent
         active: button.faceMade
         sourceComponent: Rectangle {
-            radius: button.chip || button.selected ? 6 : button.segment ? 4 : Math.max(3, Style.radius)
+            radius: button.square ? 0 : button.chip || button.selected ? 6 : button.segment ? 4 : Math.max(3, Style.radius)
             color: button.selected ? (mouse.pressed ? Qt.darker(Style.accent, 1.15) : mouse.containsMouse ? Qt.lighter(Style.accent, 1.12) : Style.accent)
                    : button.segment && button.checked ? (mouse.pressed ? Style.gray(0.26) : mouse.containsMouse ? Style.gray(0.36) : Style.gray(0.32))
                    : button.chip

@@ -924,31 +924,21 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     put(u.fx14, c.styleVigX, c.styleVigY, c.styleVigAngle, c.styleVigAspect);
     put(u.fx15, c.styleVig, c.styleVigSize, c.styleVigFeather, c.styleVigRound);
     put(u.fx16, c.styleVigColor, c.styleVigSoftness, c.styleVigOpacity, 0);
-    // Several masks, like a polygon or path, are drawn on the CPU (red) and
-    // sampled; inverted and faded already, so the shader takes them as is.
-    const bool severalMasks = layer.maskShape > 0 && !layer.maskMore.empty();
+    // Render every opacity mask (ellipse, rectangle, rounded rect, polygon,
+    // bezier, and multi-mask combinations) through layerfx::maskCoverage so
+    // expansion, Gaussian feather, aspect-correct rotation, 0% opacity, and
+    // blend modes match CPU/export pixel-for-pixel (and hit maskCoverage's LRU cache).
     if (layer.maskShape > 0) {
-        // Feather and expansion are in layer pixels; the shader works in uv.
-        const double w = qMax(1.0, layer.size.width()), h = qMax(1.0, layer.size.height());
-        // y: Mask Opacity, negative when inverted.
-        const float opacity = float(std::max(layer.maskOpacity, 0.0001));
-        // A rounded rectangle is drawn on the CPU like a polygon.
-        const int drawnShape = layer.maskRoundness > 0.01 ? std::max(layer.maskShape, int(maskshape::Polygon)) : layer.maskShape;
-        if (severalMasks)
-            put(u.mask1, maskshape::Polygon, 1, 0, 0);
-        else
-            put(u.mask1, drawnShape, layer.maskInvert ? -opacity : opacity, float(layer.maskFeather / qMin(w, h)), float(layer.maskExpansion / qMin(w, h)));
+        put(u.mask1, maskshape::Polygon, 1, 0, 0);
         put(u.mask2, layer.maskRect.x(), layer.maskRect.y(), layer.maskRect.width(), layer.maskRect.height());
     }
-    // Polygon and path masks: drawn on the CPU, feather included, and
-    // sampled across the layer.
-    // Red: Opacity's polygon or path; green: a Lumetri mask of any shape.
+    // Red: Opacity mask(s); green: Lumetri/color mask(s).
     QRhiTexture *maskTexture = nullptr;
-    const bool opacityDrawn = layer.maskShape >= maskshape::Polygon || severalMasks || layer.maskRoundness > 0.01;
+    const bool opacityDrawn = layer.maskShape > 0;
     if ((opacityDrawn || colorMasked != 0) && !layer.size.isEmpty()) {
         const QSize maskSize = layer.size.toSize().scaled(1024, 1024, Qt::KeepAspectRatio).boundedTo(layer.size.toSize()).expandedTo(QSize(8, 8));
         QImage red;
-        if (severalMasks || opacityDrawn) {
+        if (opacityDrawn) {
             layerfx::Pass::Mask all;
             all.shape = layer.maskShape;
             all.rect = layer.maskRect;
@@ -961,14 +951,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             all.points = layer.maskPoints;
             all.handles = layer.maskHandles;
             all.layerSize = layer.size;
-            if (severalMasks) {
-                all.more = layer.maskMore;
-            } else {
-                // One drawn shape: the shader inverts and fades it (mask1),
-                // so its plain coverage, through the same cache.
-                all.opacity = 1;
-                all.invert = false;
-            }
+            all.more = layer.maskMore;
             red = layerfx::maskCoverage(all, maskSize);
         }
         QImage green;

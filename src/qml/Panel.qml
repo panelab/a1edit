@@ -17,6 +17,7 @@ Rectangle {
     property var closable: []          // tab indexes that show a close button
     // Tabs drag sideways to reorder (sequence tabs), emitting tabMoved.
     property bool reorderable: false
+    property bool square: false
     property int dragFrom: -1
     property int dragTo: -1
     signal tabMoved(int from, int to)
@@ -29,11 +30,11 @@ Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: titles[current] !== undefined ? String(titles[current]) : panelId
     color: Style.panel
-    radius: Style.frameRadius
+    radius: panel.square ? 0 : Style.frameRadius
     border.width: 1
     border.color: Ui.activePanel === panelId ? Style.focus : Style.border
     clip: true
-    RoundCorners { borderColor: panel.border.color }
+    RoundCorners { visible: !panel.square; borderColor: panel.border.color }
 
     // The panel under the pointer, given up on exit or hide unless
     // another has taken it since (as DockFrame's).
@@ -103,29 +104,60 @@ Rectangle {
                 id: tabs
                 model: panel.titles
                 Item {
+                    id: tabItem
                     objectName: "tab" + index
-                    width: tabLabel.implicitWidth + 22 + (closeButton.visible ? 20 : 0)
+                    // Always size to the DemiBold label width so switching tabs never shifts siblings.
+                    TextMetrics {
+                        id: boldMetrics
+                        font.family: Style.font
+                        font.pixelSize: Style.body
+                        font.weight: Font.DemiBold
+                        text: String(modelData)
+                    }
+                    width: Math.ceil(boldMetrics.advanceWidth) + 22 + (closeButton.visible ? 20 : 0)
                     height: parent.height
+                    opacity: panel.dragFrom === index ? 0.5 : 1
+                    Behavior on opacity { NumberAnimation { duration: Style.motion(90) } }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: index === panel.current ? Style.panel
+                               : tabMouse.containsMouse ? Style.hover : "transparent"
+                        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
+                    }
+                    Rectangle {
+                        visible: index < tabs.count - 1
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: parent.height - 8
+                        color: Style.border
+                        opacity: index === panel.current || index + 1 === panel.current ? 0.35 : 0.65
+                    }
                     Text {
                         id: tabLabel
                         x: 11
+                        width: Math.ceil(boldMetrics.advanceWidth)
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData
-                        color: index === panel.current ? Style.strong : Style.textDim
+                        color: index === panel.current ? Style.strong : tabMouse.containsMouse ? Style.text : Style.textDim
                         font.family: Style.font
                         font.pixelSize: Style.body
                         font.weight: index === panel.current ? Font.DemiBold : Font.Normal
                         renderType: Text.NativeRendering
+                        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
                     }
                     Rectangle {
                         visible: index === panel.current
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 8; rightMargin: 8 }
+                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                         height: 2
                         color: Ui.activePanel === panel.panelId ? Style.accent : Style.gray(0.55)
+                        Behavior on color { ColorAnimation { duration: Style.motion(90) } }
                     }
                     MouseArea {
                         id: tabMouse
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                         property real pressX: 0
                         onPressed: (event) => { pressX = event.x; panel.dragFrom = -1; panel.dragTo = -1 }
@@ -171,6 +203,7 @@ Rectangle {
                     IconButton {
                         id: closeButton
                         visible: panel.closable.indexOf(index) >= 0
+                        square: panel.square
                         anchors.right: parent.right
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
@@ -180,6 +213,8 @@ Rectangle {
                         width: 18; height: 18
                         icon: "close"; iconSize: 11
                         tint: index === panel.current ? Style.text : Style.textDim
+                        opacity: index === panel.current || tabMouse.containsMouse || hovered ? 1 : 0.45
+                        Behavior on opacity { NumberAnimation { duration: Style.motion(90) } }
                         onClicked: panel.tabClosed(index)
                     }
                 }
@@ -218,6 +253,7 @@ Rectangle {
             IconButton {
                 objectName: "panelTabOverflow"
                 visible: tabStrip.overflows
+                square: panel.square
                 anchors.verticalCenter: parent.verticalCenter
                 width: 20
                 icon: "chevronsRight"
@@ -230,6 +266,7 @@ Rectangle {
             }
             IconButton {
                 visible: panel.panelMenu !== null
+                square: panel.square
                 anchors.verticalCenter: parent.verticalCenter
                 width: 22
                 icon: "list"

@@ -24,6 +24,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QThread>
 #include <QUrl>
 #include <cmath>
@@ -642,10 +643,142 @@ bool WaveformStore::appendLive(const QString &path, qsizetype from, const float 
 
 QVector<float> WaveformStore::compute(const QString &path)
 {
+    constexpr int kMaxBuckets = 6 * 3600 * kBucketsPerSecond;
+    // Fast path: decode audio packets directly at the stream's native rate into
+    // 100 Hz peak buckets — skips SwrContext resampling, FIFO copies, and
+    // never triggers low-rate .cfa conform writes on import.
+    AVFormatContext *format = nullptr;
+    if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) >= 0) {
+        auto closeFormat = qScopeGuard([&] { avformat_close_input(&format); });
+        ff::tuneFastProbe(format);
+        if (avformat_find_stream_info(format, nullptr) >= 0) {
+            const AVCodec *decoder = nullptr;
+            const int streamIndex = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+            if (streamIndex >= 0 && decoder) {
+                const AVStream *stream = format->streams[streamIndex];
+                const int channels = stream->codecpar->ch_layout.nb_channels;
+                const int sampleRate = stream->codecpar->sample_rate;
+                const AVSampleFormat fmt = AVSampleFormat(stream->codecpar->format);
+                const bool supportedFmt = fmt == AV_SAMPLE_FMT_FLTP || fmt == AV_SAMPLE_FMT_FLT
+                                       || fmt == AV_SAMPLE_FMT_S16P || fmt == AV_SAMPLE_FMT_S16
+                                       || fmt == AV_SAMPLE_FMT_S32P || fmt == AV_SAMPLE_FMT_S32
+                                       || fmt == AV_SAMPLE_FMT_U8P || fmt == AV_SAMPLE_FMT_U8;
+                if (sampleRate > 0 && (channels == 1 || channels == 2) && supportedFmt) {
+                    for (unsigned i = 0; i < format->nb_streams; ++i)
+                        if (int(i) != streamIndex)
+                            format->streams[i]->discard = AVDISCARD_ALL;
+                    AVCodecContext *codec = avcodec_alloc_context3(decoder);
+                    AVPacket *packet = av_packet_alloc();
+                    AVFrame *frame = av_frame_alloc();
+                    auto cleanup = qScopeGuard([&] {
+                        av_frame_free(&frame);
+                        av_packet_free(&packet);
+                        avcodec_free_context(&codec);
+                    });
+                    if (codec && packet && frame && avcodec_parameters_to_context(codec, stream->codecpar) >= 0
+                        && (codec->pkt_timebase = stream->time_base, avcodec_open2(codec, decoder, nullptr) >= 0)) {
+                        QVector<float> peaks;
+                        if (const qint64 us = MediaInfo::probe(path).durationUs; us > 0)
+                            peaks.reserve(qsizetype(std::min<qint64>(us / 10'000 + 64, kMaxBuckets)) * 2);
+                        const qint64 startPts = format->start_time != AV_NOPTS_VALUE
+                            ? av_rescale_q(format->start_time, AV_TIME_BASE_Q, stream->time_base)
+                            : (stream->start_time != AV_NOPTS_VALUE ? stream->start_time : 0);
+                        qint64 nextSample = 0;
+                        bool positioned = false;
+                        auto sampleToFloat = [&](const AVFrame *f, int ch, int i) -> float {
+                            switch (AVSampleFormat(f->format)) {
+                            case AV_SAMPLE_FMT_FLTP: return std::abs(reinterpret_cast<const float *>(f->extended_data[ch])[i]);
+                            case AV_SAMPLE_FMT_FLT:  return std::abs(reinterpret_cast<const float *>(f->data[0])[i * f->ch_layout.nb_channels + ch]);
+                            case AV_SAMPLE_FMT_S16P: return std::abs(reinterpret_cast<const int16_t *>(f->extended_data[ch])[i]) * (1.0f / 32768.0f);
+                            case AV_SAMPLE_FMT_S16:  return std::abs(reinterpret_cast<const int16_t *>(f->data[0])[i * f->ch_layout.nb_channels + ch]) * (1.0f / 32768.0f);
+                            case AV_SAMPLE_FMT_S32P: return std::abs(float(reinterpret_cast<const int32_t *>(f->extended_data[ch])[i])) * (1.0f / 2147483648.0f);
+                            case AV_SAMPLE_FMT_S32:  return std::abs(float(reinterpret_cast<const int32_t *>(f->data[0])[i * f->ch_layout.nb_channels + ch])) * (1.0f / 2147483648.0f);
+                            case AV_SAMPLE_FMT_U8P:  return std::abs(int(f->extended_data[ch][i]) - 128) * (1.0f / 128.0f);
+                            case AV_SAMPLE_FMT_U8:   return std::abs(int(f->data[0][i * f->ch_layout.nb_channels + ch]) - 128) * (1.0f / 128.0f);
+                            default: return 0.0f;
+                            }
+                        };
+                        bool formatChanged = false;
+                        auto consume = [&](const AVFrame *f) {
+                            const int n = f->nb_samples;
+                            const int ch = f->ch_layout.nb_channels;
+                            const int rate = f->sample_rate > 0 ? f->sample_rate : sampleRate;
+                            if (n <= 0 || ch <= 0 || ch > 2 || rate != sampleRate) {
+                                formatChanged = true;
+                                return;
+                            }
+                            qint64 samplePos = nextSample;
+                            if (!positioned) {
+                                positioned = true;
+                                const qint64 pts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+                                if (pts != AV_NOPTS_VALUE) {
+                                    const qint64 us = av_rescale_q(pts - startPts, stream->time_base, AV_TIME_BASE_Q);
+                                    samplePos = av_rescale(us, rate, 1'000'000);
+                                }
+                            }
+                            const qint64 firstBucket = std::max<qint64>(0, (samplePos * kBucketsPerSecond) / rate);
+                            const qint64 lastBucket = std::min<qint64>(kMaxBuckets - 1, ((samplePos + n - 1) * kBucketsPerSecond) / rate);
+                            if (lastBucket >= 0 && lastBucket < kMaxBuckets) {
+                                if (peaks.size() < (lastBucket + 1) * 2)
+                                    peaks.resize(qsizetype((lastBucket + 1) * 2), 0.0f);
+                                // Walk bucket-by-bucket inside the frame to keep inner loop tight.
+                                for (qint64 b = firstBucket; b <= lastBucket; ++b) {
+                                    const qint64 bStartSample = (b * rate + kBucketsPerSecond - 1) / kBucketsPerSecond;
+                                    const qint64 bEndSample = ((b + 1) * rate + kBucketsPerSecond - 1) / kBucketsPerSecond;
+                                    const int i0 = int(std::max<qint64>(0, bStartSample - samplePos));
+                                    const int i1 = int(std::min<qint64>(n, bEndSample - samplePos));
+                                    float left = peaks[qsizetype(b * 2)];
+                                    float right = peaks[qsizetype(b * 2 + 1)];
+                                    if (ch == 1) {
+                                        for (int i = i0; i < i1; ++i)
+                                            left = qMax(left, sampleToFloat(f, 0, i));
+                                        right = qMax(right, left);
+                                    } else {
+                                        for (int i = i0; i < i1; ++i) {
+                                            left = qMax(left, sampleToFloat(f, 0, i));
+                                            right = qMax(right, sampleToFloat(f, 1, i));
+                                        }
+                                    }
+                                    peaks[qsizetype(b * 2)] = left;
+                                    peaks[qsizetype(b * 2 + 1)] = right;
+                                }
+                            }
+                            nextSample = samplePos + n;
+                        };
+                        while (!formatChanged && av_read_frame(format, packet) >= 0) {
+                            if (packet->stream_index == streamIndex && avcodec_send_packet(codec, packet) >= 0) {
+                                while (!formatChanged && avcodec_receive_frame(codec, frame) >= 0) {
+                                    consume(frame);
+                                    av_frame_unref(frame);
+                                }
+                            }
+                            av_packet_unref(packet);
+                            if (nextSample / sampleRate >= 6 * 3600)
+                                break;
+                        }
+                        if (!formatChanged) {
+                            avcodec_send_packet(codec, nullptr);
+                            while (!formatChanged && avcodec_receive_frame(codec, frame) >= 0) {
+                                consume(frame);
+                                av_frame_unref(frame);
+                            }
+                        }
+                        if (!formatChanged && !peaks.isEmpty()) {
+                            while (peaks.size() >= 2 && peaks[peaks.size() - 1] == 0 && peaks[peaks.size() - 2] == 0)
+                                peaks.resize(peaks.size() - 2);
+                            return peaks;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback for >2ch surround/adaptive layouts or exotic sample formats.
     constexpr int kRate = 12000;
     constexpr int kBucket = kRate / kBucketsPerSecond;
     QVector<float> peaks;
-    AudioDecoder decoder(path, kRate);
+    AudioDecoder decoder(path, kRate, 2, false, false);
     if (!decoder.isOpen())
         return peaks;
     // Room for the whole file at once, from its length when it's known.

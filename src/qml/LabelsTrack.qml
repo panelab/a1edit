@@ -100,7 +100,7 @@ Rectangle {
                 height: parent.height - 6
                 // Hidden means inert: off-screen labels draw nothing.
                 visible: x + width >= -20 && x <= lane.width + 20
-                radius: 3
+                radius: 0
                 color: Qt.rgba(markerColor.r, markerColor.g, markerColor.b, 0.32)
                 border.color: markerColor
                 readonly property color markerColor: Style.markerColor(modelData.color)

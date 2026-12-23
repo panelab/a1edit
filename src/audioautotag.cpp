@@ -96,7 +96,7 @@ void AudioAutoTagger::run(const QVector<Job> &jobs, int sequence, bool replace)
 QString AudioAutoTagger::classifyFile(const QString &path, double fromSeconds, double seconds)
 {
     constexpr int rate = 16000;
-    AudioDecoder decoder(path, rate);
+    AudioDecoder decoder(path, rate, 2, false, false);
     if (!decoder.isOpen())
         return {};
     const int count = int(qBound(0.5, seconds, 20.0) * rate);

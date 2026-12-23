@@ -15,6 +15,8 @@ extern "C" {
 
 #include <QJsonObject>
 #include <QStringList>
+#include <QByteArrayView>
+#include <algorithm>
 class QProcess;
 #include <QSet>
 #include <QString>
@@ -22,6 +24,20 @@ class QProcess;
 namespace ff {
 
 QString errorString(int code);
+
+// Self-describing containers carry stream parameters in their headers, so cap
+// avformat_find_stream_info() rather than reading up to 5 MB / 5 s per open.
+inline void tuneFastProbe(AVFormatContext *format)
+{
+    if (!format || !format->iformat || !format->iformat->name)
+        return;
+    const QByteArrayView name(format->iformat->name);
+    if (name.startsWith("mov,") || name.startsWith("matroska") || name == "avi"
+        || name == "wav" || name == "flac" || name == "ogg" || name == "mp3" || name == "aiff") {
+        format->probesize = std::min<int64_t>(format->probesize > 0 ? format->probesize : 5'000'000, 512 * 1024);
+        format->max_analyze_duration = AV_TIME_BASE / 10;
+    }
+}
 
 // libav prints every recoverable glitch in a broken file; only real errors
 // are worth the terminal.

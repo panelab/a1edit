@@ -35,8 +35,15 @@ QStringList extensionsOf(const QStringList &patterns, bool *anything)
 
 // Content types for the extensions, plus the broad movie/audio/image types
 // when they ask for media: what the panel matches against itself.
+// Cached per filter set so repeated File > Import opens don't repeat 40+
+// LaunchServices UTType lookups on the main thread.
 NSArray<UTType *> *typesFor(const QStringList &extensions, bool media) API_AVAILABLE(macos(11.0))
 {
+    static NSMutableDictionary<NSString *, NSArray<UTType *> *> *cache = [NSMutableDictionary dictionary];
+    const QString keyStr = (media ? QStringLiteral("M|") : QStringLiteral("F|")) + extensions.join(QLatin1Char(','));
+    NSString *key = keyStr.toNSString();
+    if (NSArray<UTType *> *hit = cache[key])
+        return hit;
     NSMutableArray<UTType *> *types = [NSMutableArray array];
     if (media) {
         [types addObject:UTTypeMovie];
@@ -49,7 +56,9 @@ NSArray<UTType *> *typesFor(const QStringList &extensions, bool media) API_AVAIL
         if (UTType *type = [UTType typeWithFilenameExtension:ext.toNSString()])
             [types addObject:type];
     }
-    return types;
+    NSArray<UTType *> *result = [types copy];
+    cache[key] = result;
+    return result;
 }
 
 NSWindow *hostWindow()

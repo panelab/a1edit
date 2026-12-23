@@ -321,14 +321,34 @@ MediaInfo MediaInfo::probeFile(const QString &path)
     }
     auto close = qScopeGuard([&] { avformat_close_input(&format); });
 
-    // MP4/MOV carry every stream's parameters in their index: a short look
-    // is enough, rather than decoding up to 5 s of each of a camera file's
-    // many audio, timecode and data tracks.
-    if (format->iformat && QByteArray(format->iformat->name).startsWith("mov,"))
-        format->max_analyze_duration = AV_TIME_BASE / 2;
+    // Self-describing containers (MP4/MOV, MKV/WebM, AVI, WAV, FLAC, OGG, MP3)
+    // carry every stream's parameters in their headers: use a short probe first,
+    // falling back to a full probe only if a stream still lacks essential info.
+    const int64_t defaultProbeSize = format->probesize;
+    const int64_t defaultAnalyze = format->max_analyze_duration;
+    ff::tuneFastProbe(format);
+    const bool fastProbed = format->probesize != defaultProbeSize || format->max_analyze_duration != defaultAnalyze;
     if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
         info.error = tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
         return info;
+    }
+    if (fastProbed) {
+        int v = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (v >= 0 && (format->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+            v = -1;
+        const int a = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        const bool needVideo = v >= 0 && (format->streams[v]->codecpar->width <= 0 || format->streams[v]->codecpar->height <= 0
+                                          || format->streams[v]->codecpar->format == AV_PIX_FMT_NONE);
+        const bool needAudio = a >= 0 && (format->streams[a]->codecpar->sample_rate <= 0
+                                          || format->streams[a]->codecpar->ch_layout.nb_channels <= 0);
+        if ((v < 0 && a < 0) || needVideo || needAudio) {
+            avformat_close_input(&format);
+            if ((result = avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr)) < 0
+                || (result = avformat_find_stream_info(format, nullptr)) < 0) {
+                info.error = tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
+                return info;
+            }
+        }
     }
 
     int video = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
