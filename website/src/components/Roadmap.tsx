@@ -22,9 +22,9 @@ const STAGES: Stage[] = [
     when: `${VERSION_TAG} · Dec 23`,
     tone: "now",
     items: [
-      "Themes in the style of Premiere Pro, Final Cut Pro and DaVinci Resolve",
-      "Your own colors and interface font",
-      "Menus and buttons stay readable on any accent color",
+      "Faster media imports and waveform generation",
+      "Shift+Enter navigation in nested sequences and linked gap selection",
+      "More consistent mask feathering in previews and exports",
     ],
   },
   {
