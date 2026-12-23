@@ -19,12 +19,12 @@ const STAGES: Stage[] = [
   {
     key: "now",
     title: "Latest release",
-    when: `${VERSION_TAG} · Dec 21`,
+    when: `${VERSION_TAG} · Dec 22`,
     tone: "now",
     items: [
-      "Timeline labels and thumbnails stay in proportion during zoom",
-      "Separate undo history and crash recovery for each project tab",
-      "Safer export replacement and backup handling",
+      "Timeline stays steady while zooming, also during playback",
+      "Much faster CPU effects, such as Glow and Camera Blur",
+      "Faster HDR, 720p and H.264 exports on the CPU",
     ],
   },
   {

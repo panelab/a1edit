@@ -5,7 +5,7 @@
 Key facts:
 
 - Price: free. Original code: MIT OR GPL-3.0-only. GPL FFmpeg builds: GPLv3. No account or sign-in required. No watermark, no trial, no paid tier.
-- Current release: v0.0.2-beta, released 13 December 2026, a public beta.
+- Current release: v0.0.7-beta, released 22 December 2026, a public beta.
 - Platforms: Linux x86_64 and ARM64 (AppImage, .deb, a1edit-bin on the AUR), Windows 10/11 x64 and Windows 11 ARM64 (installer or portable zip), macOS Apple Silicon and Intel (.dmg).
 - Interface: customizable panels and shortcuts. Not made by or affiliated with Adobe.
 - Written in C++20 with Qt Quick and FFmpeg.
