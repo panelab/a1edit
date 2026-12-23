@@ -51,9 +51,12 @@ follow it); `-alpha`, `-nightly` and `-dev` versions are marked pre-releases.
 
 If a platform's job fails or never gets a runner (GitHub's Apple Silicon
 Macs are often short), the release is still published with the other
-platforms. Re-run the failed jobs from the workflow run's page (or
-`gh run rerun <run-id> --failed`): the missing packages are added to the
-same release and `SHA256SUMS.txt` is refreshed. Files already in the release
+platforms, but it doesn't become the latest release: the previous one stays,
+so update checks and download links keep working everywhere. Re-run the
+failed jobs from the workflow run's page (or `gh run rerun <run-id>
+--failed`): the missing packages are added to the same release,
+`SHA256SUMS.txt` is refreshed, and with all six platforms in it becomes the
+latest. To go ahead without a platform: `gh release edit v<version> --latest`. Files already in the release
 are never deleted or replaced, even when a re-run rebuilt them, because
 winget, Homebrew, Scoop and the AUR have pinned their checksums. A broken
 package is fixed with a new version, not by swapping the file: winget keeps

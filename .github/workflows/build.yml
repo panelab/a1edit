@@ -460,7 +460,8 @@ jobs:
   # Publishes whatever platforms built, so one platform stuck without a
   # runner (GitHub's Apple Silicon Macs often are) doesn't hold the rest
   # back. Re-running that platform's job later adds its packages to the
-  # release and refreshes SHA256SUMS.txt. Files already published are never
+  # release and refreshes SHA256SUMS.txt; it becomes the latest release once
+  # all platforms are in (bin/publish-release). Files already published are never
   # deleted or replaced: winget, Homebrew, Scoop and the AUR pin their
   # checksums, so a broken package is fixed with a new version.
   release:

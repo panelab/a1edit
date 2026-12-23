@@ -52,8 +52,37 @@ if (( ${#feeds[@]} )); then
 fi
 release upload "$tag" --clobber dist/SHA256SUMS.txt || verify_assets dist/SHA256SUMS.txt
 verify_assets dist/*
-if [[ "$draft" == true ]]; then
+
+# Every installed copy, and the download links, read the latest release. One
+# without a platform's packages breaks the update check there, so a release is
+# the latest only once all six platforms are in; until then the one before
+# stays. Re-running the missing platform's job gets here again.
+missing=()
+for package in arm64.dmg x86_64.dmg windows-x64-setup.exe windows-arm64-setup.exe x86_64.AppImage aarch64.AppImage; do
+    [[ -f "dist/A1Edit-$VERSION-$package" ]] || missing+=("$package")
+done
+if (( ${#feeds[@]} )); then
+    for platform in macos-arm64 macos-x86_64 windows-x64 windows-arm64 linux-x86_64 linux-arm64; do
+        [[ -f "dist/appcast-$platform.xml" ]] || missing+=("appcast-$platform.xml")
+    done
+fi
+latest=$(release view --json tagName --jq '.tagName' 2>/dev/null || true)
+# "~" sorts a beta before its release.
+newest=$(printf '%s\n' "$tag" "$latest" | tr - '~' | sort -V | tail -n 1 | tr '~' -)
+case "$VERSION" in
+*-alpha*|*-nightly*|*-dev*) channel=--prerelease ;;
+*)
     channel=--latest
-    case "$VERSION" in *-alpha*|*-nightly*|*-dev*) channel=--prerelease ;; esac
+    if (( ${#missing[@]} )); then
+        channel=--latest=false
+        echo "::warning::$tag isn't the latest release yet, without: ${missing[*]}. Re-run the failed jobs."
+    elif [[ "$newest" != "$tag" ]]; then
+        channel=--latest=false
+    fi
+    ;;
+esac
+if [[ "$draft" == true ]]; then
     release edit "$tag" --draft=false "$channel"
+elif [[ "$channel" == --latest && "$latest" != "$tag" ]]; then
+    release edit "$tag" --latest
 fi
