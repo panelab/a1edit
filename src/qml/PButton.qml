@@ -33,7 +33,7 @@ Button {
                 anchors.verticalCenter: parent.verticalCenter
                 text: control.text
                 font: control.font
-                color: !control.enabled ? Style.textFaint : control.primary ? "white" : Style.text
+                color: !control.enabled ? Style.textFaint : control.primary ? Style.accentText : Style.text
                 renderType: Text.NativeRendering
             }
         }

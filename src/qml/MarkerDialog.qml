@@ -113,6 +113,7 @@ PDialog {
                     wrapMode: TextEdit.Wrap
                     color: Style.text
                     selectionColor: Style.selection
+                    selectedTextColor: Style.text
                     font.family: Style.font
                     font.pixelSize: Style.body
                     leftPadding: 7

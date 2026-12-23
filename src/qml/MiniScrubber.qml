@@ -206,13 +206,13 @@ Item {
                 }
             }
         }
-        // The playhead: a rounded blue tab with a point, and its line.
+        // The playhead: a rounded tab with a point, and its line.
         Item {
             x: Math.round(bar.xOf(bar.position))
             height: parent.height
-            Rectangle { x: -0.5; y: 9; width: 1.5; height: parent.height - 9; color: Style.accent }
-            Rectangle { x: -6; y: 3; width: 12; height: 8; radius: 2; color: Style.accent }
-            Rectangle { x: -3.5; y: 7.5; width: 7; height: 7; rotation: 45; color: Style.accent }
+            Rectangle { x: -0.5; y: 9; width: 1.5; height: parent.height - 9; color: Style.playhead }
+            Rectangle { x: -6; y: 3; width: 12; height: 8; radius: 2; color: Style.playhead }
+            Rectangle { x: -3.5; y: 7.5; width: 7; height: 7; rotation: 45; color: Style.playhead }
         }
         MouseArea {
             anchors.fill: parent

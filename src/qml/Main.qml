@@ -3811,7 +3811,7 @@ ApplicationWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 rightPadding: 8
                 text: win.busyText
-                color: Style.accent
+                color: Style.accentInk
                 font.pixelSize: Style.small
             }
             IconButton { icon: "undo"; implicitHeight: 20; implicitWidth: 22; iconSize: 12; tip: qsTr("Undo"); enabled: timeline.canUndo; onClicked: timeline.undo() }
@@ -4107,7 +4107,7 @@ ApplicationWindow {
             orientation: Qt.Vertical
             handle: Rectangle {
                 implicitHeight: 4
-                color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
+                color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? Style.splitHover : Style.window
             }
 
             SplitView {
@@ -4118,7 +4118,7 @@ ApplicationWindow {
                 onHeightChanged: if (layoutSplit.resizing) sizeSaver.restart()
                 handle: Rectangle {
                     implicitWidth: 4
-                    color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
+                    color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? Style.splitHover : Style.window
                 }
                 DockFrame { id: frameA; slot: "A"; visible: (Ui.layout.frames.A || []).length > 0 || win.dragRevealA; SplitView.preferredWidth: win.width * 0.42; SplitView.minimumWidth: 260; onWidthChanged: if (topRow.resizing) sizeSaver.restart() }
                 DockFrame { id: frameB; slot: "B"; SplitView.fillWidth: true; SplitView.minimumWidth: 320 }
@@ -4138,7 +4138,7 @@ ApplicationWindow {
                 orientation: Qt.Horizontal
                 handle: Rectangle {
                     implicitWidth: 4
-                    color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? "#3a3a3a" : Style.window
+                    color: SplitHandle.pressed ? Style.accent : SplitHandle.hovered ? Style.splitHover : Style.window
                 }
                 DockFrame { id: frameD; slot: "D"; visible: !win.colorWorkspace && ((Ui.layout.frames.D || []).length > 0 || win.dragRevealD); SplitView.preferredWidth: 420; SplitView.minimumWidth: 240; onWidthChanged: if (bottomRow.resizing) sizeSaver.restart() }
                 // Drag its edges to widen it: the buttons wrap into more columns.
@@ -4217,7 +4217,7 @@ ApplicationWindow {
                         height: 8
                         radius: 1
                         visible: joint.containsMouse || joint.pressed
-                        color: joint.pressed ? Style.accent : "#5a5a5a"
+                        color: joint.pressed ? Style.accent : Style.gray(0.35)
                     }
                 }
             }
@@ -4328,7 +4328,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.rightMargin: 10
             text: win.busyText
-            color: Style.accent
+            color: Style.accentInk
             font.pixelSize: Style.small
         }
     }

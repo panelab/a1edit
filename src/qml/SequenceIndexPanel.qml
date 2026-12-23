@@ -66,7 +66,7 @@ Rectangle {
             defaults[kind] = Style.defaultLabel(kind)
         return { search: search, offline: filterOffline, flash: filterFlash, transitions: filterTransitions, effects: filterEffects,
                  label: filterLabel, type: filterType, status: filterStatus, sortKey: sortKey, descending: descending,
-                 flashFrames: flashFrames, labelDefaults: defaults, labelNames: Style.labels.map(l => l.name) }
+                 flashFrames: flashFrames, labelDefaults: defaults, labelNames: Style.clipLabels.map(l => l.name) }
     }
     function refresh() {
         if (!visible) {

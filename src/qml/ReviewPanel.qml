@@ -122,7 +122,7 @@ Item {
                         Text {
                             text: row.modelData.end >= 0 ? qsTr("%1 to %2").arg(reviewNotes.timecode(row.modelData.frame)).arg(reviewNotes.timecode(row.modelData.end))
                                                       : reviewNotes.timecode(row.modelData.frame)
-                            color: row.here ? Style.accent : Style.textDim
+                            color: row.here ? Style.accentInk : Style.textDim
                             font.family: Style.font
                             font.pixelSize: Style.small
                             font.features: { "tnum": 1 }

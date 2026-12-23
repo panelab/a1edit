@@ -349,7 +349,7 @@ Item {
             height: 15
             Text {
                 text: control.param ? control.param.label : ""
-                color: view.pins.includes(control.key) ? Style.accent : Style.textDim
+                color: view.pins.includes(control.key) ? Style.accentInk : Style.textDim
                 font.pixelSize: Style.small
                 elide: Text.ElideRight
                 width: parent.width - 44

@@ -2164,7 +2164,7 @@ Item {
         Layout.fillHeight: true
         radius: 3
         color: lit || pressArea.pressed ? Style.accent : pressArea.containsMouse ? Style.hover : "transparent"
-        Text { anchors.centerIn: parent; text: button.label; color: "white"; font.pixelSize: Style.small; font.bold: true; renderType: Text.NativeRendering }
+        Text { anchors.centerIn: parent; text: button.label; color: button.lit || pressArea.pressed ? Style.accentText : "white"; font.pixelSize: Style.small; font.bold: true; renderType: Text.NativeRendering }
         Accessible.role: Accessible.Button
         Accessible.name: button.label
         MouseArea {
@@ -2411,8 +2411,8 @@ Item {
                                 id: usageRow
                                 anchors.centerIn: parent
                                 spacing: 3
-                                Icon { name: "sequence"; size: 10; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: "white"; font.pixelSize: Math.max(8, Math.round((Style.small - 2) * bin.fontScale)) }
+                                Icon { name: "sequence"; size: 10; color: usageMouse.containsMouse ? Style.accentText : "white"; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: Math.max(usageBadge.counts ? usageBadge.counts.video : 0, usageBadge.counts ? usageBadge.counts.audio : 0); color: usageMouse.containsMouse ? Style.accentText : "white"; font.pixelSize: Math.max(8, Math.round((Style.small - 2) * bin.fontScale)) }
                             }
                             MouseArea {
                                 id: usageMouse
@@ -2552,7 +2552,7 @@ Item {
             height: bin.rowHeight
             Rectangle {
                 anchors.fill: parent
-                color: rowDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : line.chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
+                color: rowDrop.containsDrag ? Style.wash(0.3) : line.chosen ? Style.selection : rowHover.hovered ? Style.hover : "transparent"
                 HoverHandler { id: rowHover }
                 Row {
                     anchors.fill: parent

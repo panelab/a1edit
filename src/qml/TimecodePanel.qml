@@ -154,7 +154,7 @@ Item {
                         panel.settings
                         return panel.value(layerItem.modelData)
                     }
-                    color: layerItem.big ? Style.accent : Style.text
+                    color: layerItem.big ? Style.accentInk : Style.text
                     font.family: Style.font
                     font.pixelSize: layerItem.big ? Math.max(18, height * 0.8) : 16
                     font.features: { "tnum": 1 }

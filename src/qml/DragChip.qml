@@ -24,7 +24,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             name: chip.kind
             size: 11
-            color: Style.accent
+            color: Style.accentInk
         }
         Text {
             anchors.verticalCenter: parent.verticalCenter

@@ -91,7 +91,7 @@ ComboBox {
             font: box.font
             color: box.enabled ? Style.text : Style.textFaint
             selectionColor: Style.accent
-            selectedTextColor: "white"
+            selectedTextColor: Style.accentText
             verticalAlignment: Text.AlignVCenter
             clip: true
             selectByMouse: true
@@ -150,7 +150,7 @@ ComboBox {
                 y: (option.divided ? 11 : 0) + (box.rowHeight - height) / 2
                 name: "check"
                 size: 12
-                color: option.highlighted ? "white" : Style.strong
+                color: option.highlighted ? Style.accentText : Style.strong
                 visible: option.current
             }
             Image {
@@ -171,7 +171,7 @@ ComboBox {
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: box.textRole ? (Array.isArray(box.model) ? option.modelData[box.textRole] : option.model[box.textRole]) : option.modelData
-                color: option.highlighted ? "white" : Style.strong
+                color: option.highlighted ? Style.accentText : Style.strong
                 font.family: box.font.family
                 font.pixelSize: Style.menuFont
                 renderType: Text.NativeRendering

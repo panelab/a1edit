@@ -148,7 +148,7 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 1 }
         height: frame.stacked || own.collapsedRail ? 0 : 28
         visible: !frame.stacked && !own.collapsedRail
-        color: headerDrop.containsDrag ? Qt.alpha(Style.accent, 0.25) : Style.header
+        color: headerDrop.containsDrag ? Style.wash(0.25) : Style.header
 
         // The tabs scroll sideways when they don't fit: the wheel or a
         // trackpad swipe moves them, and the current one is kept in view.
@@ -500,7 +500,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: Ui.panelTitle(modelData).slice(0, 2).toUpperCase()
-                    color: modelData === frame.currentId ? "white" : Style.text
+                    color: modelData === frame.currentId ? Style.accentText : Style.text
                     font.pixelSize: Style.small
                     font.weight: Font.DemiBold
                 }

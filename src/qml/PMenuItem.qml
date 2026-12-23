@@ -85,7 +85,7 @@ T.MenuItem {
                 visible: menuEntry.subMenu
                 name: "chevronRight"
                 size: 12
-                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.menuSecondary
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Style.accentText : Style.menuSecondary
             }
             Icon {
                 hostWindow: menuEntry.hostWindow
@@ -94,7 +94,7 @@ T.MenuItem {
                 visible: menuEntry.checkable && menuEntry.checked
                 name: menuEntry.bullet ? "dot" : "check"
                 size: menuEntry.bullet ? 16 : 13
-                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.strong
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Style.accentText : Style.strong
             }
             Icon {
                 hostWindow: menuEntry.hostWindow
@@ -103,7 +103,7 @@ T.MenuItem {
                 anchors.verticalCenter: parent.verticalCenter
                 name: menuEntry.iconName
                 size: 15
-                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.text
+                color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Style.accentText : Style.text
             }
             RowLayout {
                 anchors.fill: parent
@@ -114,7 +114,7 @@ T.MenuItem {
                     leftPadding: menuEntry.labelX + (menuEntry.iconName !== "" ? 22 : 0)
                     text: menuEntry.text
                     font: menuEntry.font
-                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? "white" : Style.strong
+                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Style.accentText : Style.strong
                     elide: Text.ElideRight
                     renderType: Text.NativeRendering
                 }
@@ -126,7 +126,7 @@ T.MenuItem {
                     rightPadding: menuEntry.trail + (menuEntry.arrowColumn ? 18 : 0)
                     text: menuEntry.shortcut
                     font: menuEntry.font
-                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
+                    color: !menuEntry.enabled ? Style.menuDisabled : menuEntry.highlighted ? Qt.alpha(Style.accentText, 0.85) : Style.menuSecondary
                     renderType: Text.NativeRendering
                 }
             }

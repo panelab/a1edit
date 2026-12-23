@@ -84,7 +84,7 @@ PDialog {
                         x: 8
                         anchors.verticalCenter: parent.verticalCenter
                         text: modelData.name
-                        color: Style.text
+                        color: index === dialog.picked ? Style.accentText : Style.text
                         font.pixelSize: Style.body
                         renderType: Text.NativeRendering
                     }

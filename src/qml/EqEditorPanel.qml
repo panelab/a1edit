@@ -325,7 +325,7 @@ ColumnLayout {
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: panel.host.value(bandColumn.key).toFixed(1)
-                    color: Style.accent
+                    color: Style.accentInk
                     font.pixelSize: 9
                 }
                 Slider {

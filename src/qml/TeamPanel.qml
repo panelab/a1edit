@@ -135,7 +135,7 @@ Item {
                     Label { Layout.fillWidth: true; text: modelData.name; elide: Text.ElideRight }
                     Label {
                         text: locker === "" ? "" : locker === teamProject.author ? qsTr("Locked by me") : qsTr("Locked by %1").arg(locker)
-                        color: locker === teamProject.author ? Style.accent : Style.warning
+                        color: locker === teamProject.author ? Style.accentInk : Style.warning
                         font.pixelSize: Style.small
                     }
                     PButton {

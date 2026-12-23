@@ -119,7 +119,7 @@ Item {
         border.color: board.selectedKey !== "" && board.selectedKey === name ? Style.strong : keyDrop.containsDrag || activeFocus ? Style.focus : Style.fieldBorder
         // On a coloured (assigned) key the text is white; on a plain one the
         // theme's (white vanished on the light theme's raised keys).
-        readonly property color ink: held || hasPanel || hasApp || hasTool ? "white" : Style.text
+        readonly property color ink: held ? Style.accentText : hasPanel || hasApp || hasTool ? "white" : Style.text
         // A button to screen readers and the keyboard: Tab to it, Space or
         // Enter picks it.
         activeFocusOnTab: name !== null

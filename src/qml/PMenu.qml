@@ -351,7 +351,7 @@ T.Menu {
                             elide: Text.ElideLeft
                             textFormat: Text.PlainText
                             text: entry.path
-                            color: lit ? Qt.rgba(1, 1, 1, 0.85) : Style.menuSecondary
+                            color: lit ? Qt.alpha(Style.accentText, 0.85) : Style.menuSecondary
                             font.pixelSize: Style.menuFont
                         }
                         Text {
@@ -362,7 +362,7 @@ T.Menu {
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                             text: entry.label
-                            color: lit ? "white" : Style.strong
+                            color: lit ? Style.accentText : Style.strong
                             font.pixelSize: Style.menuFont
                         }
                         MouseArea {

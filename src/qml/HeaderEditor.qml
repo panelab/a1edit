@@ -86,7 +86,7 @@ PDialog {
                     required property int index
                     width: ListView.view.width
                     height: 26
-                    color: index === dialog.picked ? Qt.alpha(Style.accent, list.activeFocus ? 0.5 : 0.35) : "transparent"
+                    color: index === dialog.picked ? Style.wash(list.activeFocus ? 0.5 : 0.35) : "transparent"
                     PCheckBox {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 6

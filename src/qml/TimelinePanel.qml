@@ -400,7 +400,7 @@ Item {
             out[k] = Style.defaultLabel(k)
         return out
     }
-    readonly property var stripPalette: Style.labels.map(l => l.color)
+    readonly property var stripPalette: Style.clipLabels.map(l => l.color || "#000000")
     readonly property var stripFallbacks: ({ video: Style.videoClip, audio: Style.audioClip, audioSelected: Style.audioClipSelected,
                                              title: Style.titleClip, sequence: Style.sequenceClip })
     // A click on a narrow clip: picked (Shift adds), its menu, or cut.
@@ -1259,7 +1259,7 @@ Item {
                             anchors.fill: parent
                             anchors.leftMargin: 4
                             verticalAlignment: TextInput.AlignVCenter
-                            color: Style.accent
+                            color: Style.accentInk
                             font.family: Style.font
                             font.pixelSize: 16
                             font.features: { "tnum": 1 }
@@ -1812,8 +1812,8 @@ Item {
                             y: tl.rowY(index)
                             width: lanes.contentWidth
                             height: tl.heightOf(index)
-                            color: index % 2 ? Style.gray(0.122) : Style.gray(0.129)
-                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.gray(0.094) }
+                            color: index % 2 ? Style.laneAlt : Style.lane
+                            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.laneLine }
                             Rectangle {
                                 visible: modelData.locked
                                 anchors.fill: parent
@@ -2470,7 +2470,7 @@ Item {
                         x: program.position * tl.ppf
                         width: 1
                         height: lanes.contentHeight
-                        color: Style.accent
+                        color: Style.playhead
                         z: 50
                     }
                 }

@@ -559,7 +559,7 @@ Rectangle {
                         x: at
                         width: 1
                         height: parent.height
-                        color: Style.accent
+                        color: Style.playhead
                     }
                 }
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
@@ -677,7 +677,7 @@ Rectangle {
                                     Row {
                                         spacing: 6
                                         Text { text: previewColumn.modelData.label; color: Style.text; font.family: Style.font; font.pixelSize: Style.small }
-                                        Text { text: Math.round(previewSlider.value) + "%"; color: Style.accent; font.family: Style.font; font.pixelSize: Style.small }
+                                        Text { text: Math.round(previewSlider.value) + "%"; color: Style.accentInk; font.family: Style.font; font.pixelSize: Style.small }
                                     }
                                     PSlider {
                                         id: previewSlider

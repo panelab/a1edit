@@ -112,7 +112,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: hot.mixed && isNaN(hot.dragValue) ? "\u2014" : hot.format ? hot.format(hot.shownValue)
                                                       : hot.shownValue.toLocaleString(Qt.locale(), 'f', hot.decimals) + hot.suffix
-        color: hot.enabled ? Style.accent : Style.textFaint
+        color: hot.enabled ? Style.accentInk : Style.textFaint
         font.family: Style.font
         font.pixelSize: Style.body
         font.underline: mouse.containsMouse

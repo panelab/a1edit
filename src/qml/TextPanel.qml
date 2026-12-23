@@ -337,7 +337,7 @@ Item {
                                     : escaped(w.text)
                 const global = wordIndex[lineIndex + ":" + k]
                 if (global !== undefined && selCount > 0 && global >= selFrom && global <= selTo)
-                    text = "<font color='" + Style.accent + "'><u>" + text + "</u></font>"
+                    text = "<font color='" + Style.accentInk + "'><u>" + text + "</u></font>"
                 if (w.p !== undefined && w.p < unsure)
                     text = "<a href='w:" + lineIndex + ":" + k + "'><font color='" + warn + "'>" + text + "</font></a>"
                 else
@@ -656,7 +656,7 @@ Item {
                     readonly property var pick: transcriptView.paperPicks[index] || ({ start: 0, end: 0, text: "" })
                     width: ListView.view.width
                     height: pickText.contentHeight + 10
-                    color: transcriptView.paperPreviewAt === index ? Qt.alpha(Style.accent, 0.18) : index % 2 ? Style.panelAlt : "transparent"
+                    color: transcriptView.paperPreviewAt === index ? Style.wash(0.18) : index % 2 ? Style.panelAlt : "transparent"
                     Text {
                         x: 6; y: 5; width: 70
                         text: timeline.timecode(pickRow.pick.end - pickRow.pick.start)
@@ -898,7 +898,7 @@ Item {
                 const u = units[i]
                 const text = u.text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
                 const on = picked && i >= pickFrom && i <= pickTo
-                out += "<a href='" + i + "'>" + (on ? "<font color='" + Style.accent + "'><u>" + text + "</u></font>" : text) + "</a> "
+                out += "<a href='" + i + "'>" + (on ? "<font color='" + Style.accentInk + "'><u>" + text + "</u></font>" : text) + "</a> "
             }
             return out.trim()
         }
@@ -1172,6 +1172,7 @@ Item {
                     wrapMode: TextEdit.Wrap
                     color: Style.text
                     selectionColor: Style.selection
+                    selectedTextColor: Style.text
                     font.family: Style.font
                     font.pixelSize: Style.body
                     background: Rectangle {
@@ -1301,6 +1302,7 @@ Item {
                     wrapMode: TextEdit.Wrap
                     color: Style.text
                     selectionColor: Style.selection
+                    selectedTextColor: Style.text
                     font.family: Style.font
                     font.pixelSize: Style.body
                     background: Rectangle {

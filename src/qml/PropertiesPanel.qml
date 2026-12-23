@@ -262,7 +262,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Icon { name: panel.hasVideo ? "film" : "wave"; size: 16; color: Style.accent }
+            Icon { name: panel.hasVideo ? "film" : "wave"; size: 16; color: Style.accentInk }
             Text {
                 objectName: "propertiesTitle"
                 Layout.fillWidth: true

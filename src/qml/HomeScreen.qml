@@ -322,13 +322,13 @@ Rectangle {
         border.width: primary ? 0 : 1
         border.color: actionMouse.containsMouse ? Style.gray(0.36) : Style.gray(0.26)
         Behavior on color { ColorAnimation { duration: Style.motion(90) } }
-        Icon { id: actionIcon; x: 14; anchors.verticalCenter: parent.verticalCenter; name: action.icon; size: 16; color: action.primary ? "white" : Style.text }
+        Icon { id: actionIcon; x: 14; anchors.verticalCenter: parent.verticalCenter; name: action.icon; size: 16; color: action.primary ? Style.accentText : Style.text }
         Text {
             anchors.left: actionIcon.right
             anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             text: action.label
-            color: action.primary ? "white" : Style.strong
+            color: action.primary ? Style.accentText : Style.strong
             font.pixelSize: Style.title
             font.weight: Font.Medium
         }
@@ -337,7 +337,7 @@ Rectangle {
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             text: action.hint
-            color: action.primary ? Qt.rgba(1, 1, 1, 0.7) : Style.textFaint
+            color: action.primary ? Qt.alpha(Style.accentText, 0.75) : Style.textFaint
             font.pixelSize: Style.small
         }
         MouseArea { id: actionMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: action.clicked() }

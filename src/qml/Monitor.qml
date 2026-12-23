@@ -695,7 +695,7 @@ Item {
                 width: parent.width - 40
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                color: Style.textDim
+                color: Style.monitorText
                 font.pixelSize: Style.title
                 renderType: Text.NativeRendering
                 text: monitor.isSource ? qsTr("Double-click a clip in the Project panel to open it here.")
@@ -1236,7 +1236,7 @@ Item {
                     x: source.position / Math.max(1, source.duration) * parent.width
                     width: 1
                     height: parent.height
-                    color: Style.accent
+                    color: Style.playhead
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -1569,7 +1569,7 @@ Item {
                             tip: qsTr("Apply Default Transitions")
                             onClicked: timeline.addTransition(trimView.point.frame >= 0 ? trimView.point.frame : program.position, true, true, "", Ui.transitionFrames(true), false)
                         }
-                        Text { text: timeline.timecode(trimView.point.frame || 0); color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                        Text { text: timeline.timecode(trimView.point.frame || 0); color: Style.accentInk; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                         IconButton { icon: "close"; tip: qsTr("Leave Trim Mode (Shift+T)"); onClicked: Ui.trimMode = false }
                     }
                 }
@@ -2088,7 +2088,7 @@ Item {
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: parent.modelData.id === "overwrite" ? parent.height * 0.25 : 0
                             text: parent.modelData.label
-                            color: "white"
+                            color: parent.hot ? Style.accentText : "white"
                             font.family: Style.font
                             font.pixelSize: Style.body + 2
                             font.weight: parent.hot ? Font.DemiBold : Font.Normal
@@ -3963,7 +3963,7 @@ Item {
                 x: source.position / Math.max(1, source.duration) * parent.width
                 width: 1
                 height: parent.height
-                color: Style.accent
+                color: Style.playhead
             }
             MouseArea {
                 anchors.fill: parent

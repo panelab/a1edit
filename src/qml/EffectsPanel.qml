@@ -541,7 +541,7 @@ Item {
                         implicitWidth: Math.max(22, badgeText.implicitWidth + 10)
                         implicitHeight: 22
                         radius: 3
-                        color: on ? Qt.alpha(Style.accent, 0.35) : badgeMouse.containsMouse ? Style.hover : "transparent"
+                        color: on ? Style.wash(0.35) : badgeMouse.containsMouse ? Style.hover : "transparent"
                         border.color: on ? Style.accent : Style.border
                         Icon { visible: modelData.label === ""; anchors.centerIn: parent; name: "accelerated"; size: 13; color: parent.on ? Style.text : Style.textDim }
                         Text {
@@ -619,8 +619,8 @@ Item {
                 // Only the one row: built-in effects carry no key, so they
                 // are told apart by type, path and name.
                 readonly property bool isPicked: panel.picked !== null && panel.identity(panel.picked) === panel.identity(entry.modelData)
-                color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : isPicked ? Style.selection
-                       : entry.ListView.isCurrentItem && entry.ListView.view.activeFocus ? Qt.alpha(Style.accent, 0.22)
+                color: drop.containsDrag ? Style.wash(0.3) : isPicked ? Style.selection
+                       : entry.ListView.isCurrentItem && entry.ListView.view.activeFocus ? Style.wash(0.22)
                        : mouse.containsMouse ? Style.hover : "transparent"
                 // Drag an effect, transition or preset onto a custom bin to add it.
                 DropArea {

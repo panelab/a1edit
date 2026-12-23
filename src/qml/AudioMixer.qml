@@ -612,7 +612,7 @@ Item {
         radius: 4
         color: on ? onColor : toggleMouse.containsMouse ? Style.hover : Style.gray(0.115)
         border.color: on ? onColor : Style.gray(0.38)
-        Text { anchors.centerIn: parent; text: toggle.label; color: toggle.on ? "#151515" : Style.text; font.family: Style.font; font.pixelSize: Math.max(8, Style.small - 1); font.weight: Font.DemiBold }
+        Text { anchors.centerIn: parent; text: toggle.label; color: toggle.on ? Style.inkOn(toggle.onColor) : Style.text; font.family: Style.font; font.pixelSize: Math.max(8, Style.small - 1); font.weight: Font.DemiBold }
         MouseArea { id: toggleMouse; anchors.fill: parent; hoverEnabled: true; onClicked: toggle.clicked() }
         PTip { text: toggle.tip; visible: toggleMouse.containsMouse && toggle.tip !== "" }
         opacity: enabled ? 1 : 0.45
@@ -1089,7 +1089,7 @@ Item {
                                 visible: sendRow.targetName !== ""
                                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                                 text: Number(sendRow.send.level).toFixed(1)
-                                color: Style.accent
+                                color: Style.accentInk
                                 font.pixelSize: Style.small
                             }
                             Icon {
@@ -1533,7 +1533,7 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
-                Text { objectName: "mixerTimecode"; text: mixer.visible ? mixer.timeText(program.position) : ""; color: Style.accent; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
+                Text { objectName: "mixerTimecode"; text: mixer.visible ? mixer.timeText(program.position) : ""; color: Style.accentInk; font.pixelSize: Style.body; font.features: { "tnum": 1 } }
                 Text { visible: mixer.meterInputs; text: qsTr("Metering inputs"); color: Style.meterWarm; font.pixelSize: Style.small }
                 Item { Layout.fillWidth: true }
                 IconButton { icon: "goIn"; tip: qsTr("Go to In"); onClicked: Ui.run("markers.goIn") }

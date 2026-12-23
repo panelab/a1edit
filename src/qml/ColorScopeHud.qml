@@ -163,7 +163,7 @@ Item {
                     x: marks.edge.x + ux * inward - width / 2
                     y: marks.edge.y + uy * inward - height / 2
                     text: marks.number
-                    color: Style.accent
+                    color: Style.accentOnDark
                     font.pixelSize: 10
                     font.bold: true
                     font.features: { "tnum": 1 }
@@ -189,7 +189,7 @@ Item {
         }
         Text {
             text: Math.abs(Ui.colorHudValue) < 10 ? Ui.colorHudValue.toFixed(3) : Ui.colorHudValue.toFixed(1)
-            color: Style.accent
+            color: Style.accentOnDark
             font.pixelSize: 13
             font.bold: true
             font.features: { "tnum": 1 }

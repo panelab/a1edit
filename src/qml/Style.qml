@@ -2,18 +2,62 @@ pragma Singleton
 import QtQuick
 
 // A1 Ocean highlights active controls and panel focus. Appearance preferences
-// can substitute the desktop accent and adjust the two intensity levels.
+// can substitute the desktop accent or a color of one's own, adjust the two
+// intensity levels and replace the theme's colors (ThemePicker.qml). Whatever
+// is picked, text stays readable: ink on a filled accent is accentText, the
+// accent as text on a panel is accentInk, a row tinted with it is wash().
 QtObject {
     // Appearance > Color Theme: Darkest, Dark or Light. Light turns the gray
     // ramp over: panels go pale and text dark.
     readonly property string themeName: typeof prefs !== "undefined" ? prefs.appearanceTheme || "dark" : "dark"
-    readonly property bool light: themeName === "light"
+    // Colors chosen over the theme's own, by name ("#rrggbb"): panel, window,
+    // text, focus, timeline, playhead, selected, video, audio, title.
+    readonly property var custom: typeof prefs !== "undefined" && prefs.appearanceColors ? prefs.appearanceColors : ({})
+    function chosen(key) { const c = custom[key]; return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "" }
+    // Relative luminance and contrast, as WCAG measures them.
+    function luminance(c) {
+        const f = (v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    function contrastOf(a, b) {
+        const x = luminance(a), y = luminance(b)
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+    }
+    function mix(a, b, t) { return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1) }
+    // Black or white, whichever reads on a fill.
+    function inkOn(c) { return luminance(c) > 0.179 ? "black" : "white" }
+    // The color itself where it has the contrast, else the nearest shade of
+    // it (toward white on a dark background, black on a light one) that does.
+    function readable(color, background, ratio) {
+        const c = Qt.color(color), back = Qt.color(background)
+        if (contrastOf(c, back) >= ratio)
+            return c
+        const end = Qt.color(inkOn(back))
+        let low = 0, high = 1
+        for (let i = 0; i < 8; ++i) {
+            const t = (low + high) / 2
+            if (contrastOf(mix(c, end, t), back) >= ratio) high = t; else low = t
+        }
+        return mix(c, end, high)
+    }
+    readonly property bool tinted: chosen("panel") !== ""
+    readonly property color surface: tinted ? chosen("panel") : "#232323"
+    readonly property bool light: tinted ? luminance(surface) > 0.179 : themeName === "light"
     // The system draws dialog windows' title bars (and macOS its menus) in
     // the theme's own brightness, not the desktop's.
     onLightChanged: Qt.styleHints.colorScheme = light ? Qt.Light : Qt.Dark
-    Component.onCompleted: Qt.styleHints.colorScheme = light ? Qt.Light : Qt.Dark
-    readonly property real lift: themeName === "darkest" ? -0.045 : (typeof prefs !== "undefined" ? prefs.appearanceBrightness : 0) * 0.035
+    Component.onCompleted: { Qt.styleHints.colorScheme = light ? Qt.Light : Qt.Dark; started = true }
+    readonly property real lift: themeName === "darkest" && !tinted ? -0.045 : (typeof prefs !== "undefined" ? prefs.appearanceBrightness : 0) * 0.035
+    // The neutral ramp: 0.137 is the panels, below it wells and lines, above
+    // it raised and hovered things. A chosen panel color bends the whole ramp
+    // to its own hue, with the same steps.
     function gray(v) {
+        if (tinted) {
+            const t = v + lift - 0.137
+            if (light)
+                return t < 0 ? mix(surface, Qt.color("white"), Math.min(1, -t * 5.394)) : mix(surface, Qt.color("black"), Math.min(1, t * 0.7005))
+            return t < 0 ? mix(surface, Qt.color("black"), Math.min(1, -t / 0.137)) : mix(surface, Qt.color("white"), Math.min(1, t / 0.863))
+        }
         const x = light ? 0.97 - v * 0.62 : Math.max(0, Math.min(1, v + lift))
         return Qt.rgba(x, x, x, 1)
     }
@@ -37,15 +81,21 @@ QtObject {
     function ink(v) {
         const pushed = v + contrast * (v > 0.8 ? 0.06 : 0.14)
         const x = Math.max(0, Math.min(1, light ? 1.02 - pushed : pushed))
-        return Qt.rgba(x, x, x, 1)
+        const own = chosen("text")
+        if (own === "" && !tinted)
+            return Qt.rgba(x, x, x, 1)
+        // On colors of one's own: the chosen text (its dimmer shades toward
+        // the panel), kept readable there.
+        const c = own === "" ? Qt.rgba(x, x, x, 1) : mix(Qt.color(own), panel, Math.max(0, Math.min(0.7, (0.925 - pushed) / 0.788)))
+        return readable(c, panel, (v > 0.6 ? 4.5 : 3) * (contrast > 0 ? 1.5 : 1))
     }
     // The brightest text, for headings and values ("white" in the dark themes).
-    readonly property color strong: light ? "#111111" : "white"
+    readonly property color strong: chosen("text") !== "" ? mix(text, Qt.color(light ? "black" : "white"), 0.5) : light ? "#111111" : "white"
     // Tooltips and floating badges.
     readonly property color tipBack: light ? "#fafafa" : "#2a2a2a"
     readonly property color tipBorder: light ? "#b4b4b4" : "#4a4a4a"
 
-    readonly property color window: gray(0.071)
+    readonly property color window: chosen("window") || gray(0.071)
     readonly property color panel: gray(0.137)
     readonly property color panelAlt: gray(0.114)
     readonly property color header: gray(0.118)
@@ -85,25 +135,56 @@ QtObject {
     // then darkened for the interactive controls (accent) and for the focus
     // indicators (focus: the active panel's outline, a focused field's
     // border), each by its own slider.
-    readonly property color highlight: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accent : "#087f90"
+    readonly property string highlightKind: typeof prefs !== "undefined" ? prefs.appearanceHighlight || "blue" : "blue"
+    readonly property color highlightPick: highlightKind === "accent" ? theme.accent
+                                         : highlightKind === "custom" && /^#[0-9a-fA-F]{6}$/.test(prefs.appearanceAccent) ? prefs.appearanceAccent : "#087f90"
+    // One that all but matches the panels moves off them, so buttons and
+    // focus outlines never vanish.
+    readonly property color highlight: readable(highlightPick, panel, 2)
     function toned(c, level) {
         const l = level === undefined ? 100 : Math.max(0, Math.min(100, level))
         return Qt.darker(c, 1 + (100 - l) / 100 * 0.9)
     }
     readonly property color accent: toned(highlight, typeof prefs !== "undefined" ? prefs.appearanceInteractiveLevel : 100)
-    readonly property color focus: toned(highlight, typeof prefs !== "undefined" ? prefs.appearanceFocusLevel : 100)
-    readonly property color accentText: (typeof prefs !== "undefined" && prefs.appearanceHighlight === "accent") ? theme.accentForeground : "white"
-    readonly property color selection: Qt.alpha(accent, 0.32)
-    readonly property color videoClip: "#6f9bd6"
+    readonly property color focus: toned(chosen("focus") !== "" ? readable(chosen("focus"), panel, 2) : highlight, typeof prefs !== "undefined" ? prefs.appearanceFocusLevel : 100)
+    readonly property color accentText: inkOn(accent)
+    // The accent as text or a glyph: on the panels, and on dark video chrome.
+    readonly property color accentInk: readable(accent, panel, 4.5)
+    readonly property color accentOnDark: readable(accent, "#0b0b0b", 4.5)
+    // A background tinted with the accent, no stronger than the text on it
+    // bears: a pale accent at full strength washed the text out.
+    function washRoom(color) {
+        for (let a = 0.6; a > 0.12; a -= 0.04) {
+            const back = mix(panel, color, a)
+            if (contrastOf(text, back) >= 4.5 && contrastOf(textDim, back) >= 3)
+                return a
+        }
+        return 0.12
+    }
+    // On mid-grey panels no strength may do: the tint then moves away from
+    // the text instead.
+    readonly property color washInk: washRoom(accent) > 0.12 ? accent : readable(accent, text, contrastOf(text, panel) * 1.05)
+    readonly property real washLimit: washRoom(washInk)
+    function wash(alpha) { return Qt.alpha(washInk, Math.min(alpha, washLimit)) }
+    readonly property color selection: wash(0.32)
+    // Source patch and target track cells.
+    readonly property color patch: highlightKind !== "blue" ? accent : light ? Qt.lighter(accent, 1.05) : "#2f68d8"
+    // The timeline's own: lanes, the playhead, a selected clip's outline.
+    readonly property color lane: chosen("timeline") || gray(0.129)
+    readonly property color laneAlt: chosen("timeline") !== "" ? Qt.darker(lane, 1.06) : gray(0.122)
+    readonly property color laneLine: chosen("timeline") !== "" ? Qt.darker(lane, 1.35) : gray(0.094)
+    readonly property color playhead: chosen("playhead") || accent
+    readonly property color clipOutline: chosen("selected") || "white"
+    readonly property color videoClip: chosen("video") || "#6f9bd6"
     // Premiere's audio clips: a green name strip over a light lane with the
     // waveform drawn in green.
-    readonly property color audioClip: "#1f7a4f"
+    readonly property color audioClip: chosen("audio") || "#1f7a4f"
     readonly property color audioClipSelected: "#2c9a66"
     readonly property color audioLane: "#c9cbc9"
     readonly property color audioLaneSelected: "#e8eae8"
     readonly property color waveform: "#1d7a4c"
     readonly property color waveformSelected: "#13623b"
-    readonly property color titleClip: "#e08ac1"
+    readonly property color titleClip: chosen("title") || "#e08ac1"
     readonly property color sequenceClip: "#e6b35a"
     readonly property color marker: "#57c46a"
     // Premiere's eight marker colors, in its order.
@@ -136,6 +217,8 @@ QtObject {
     readonly property color masterLine: "#e0473d"
     readonly property color clipNameDark: "#101410"
     readonly property color clipNameLight: "#f2f4f7"
+    // A clip's name on its color: dark once the color is a pale one.
+    function clipNameOn(c) { return luminance(c) > 0.4 ? clipNameDark : clipNameLight }
     readonly property color rubberBandVideo: "#e6fff5c8"
     readonly property color rubberBandAudio: "#e6143c28"
     readonly property color rubberBandAudioLine: "#e6ffffff"
@@ -145,6 +228,7 @@ QtObject {
     readonly property color picked: "#e8c341"
     readonly property color editDelta: "#ffd75e"
     readonly property color monitorBack: "#0b0b0b"
+    readonly property color monitorText: "#a9a9a9" // on it, in every theme
     readonly property color waveBack: light ? "#e6ece8" : "#101410"
     readonly property color waveTrace: light ? "#1d7a4c" : "#3fbf73"
     readonly property color waveText: light ? "#20402c" : "#cfe8d8"
@@ -203,9 +287,9 @@ QtObject {
     readonly property color renderSmart: "#4aa3e6"
     // Duplicate-frame stripes, one shared palette.
     readonly property var duplicateColors: ["#e04f4f", "#4fb0e0", "#e0c34f", "#7ed05a", "#c45ae0", "#e08a4f", "#4fe0c0", "#e04fa6", "#8f8fe0", "#c0e04f"]
-    // The application's font (the system's interface font: SF Pro on macOS),
-    // so every Text and control matches native windows and menus.
-    readonly property string font: Qt.application.font.family
+    // The interface's font (interfacefont.h): the system's on macOS, Inter
+    // on Windows and Linux, or the one chosen in Preferences > Appearance.
+    readonly property string font: typeof interfaceFont !== "undefined" ? interfaceFont.family : Qt.application.font.family
     readonly property int small: body - 1
     readonly property int body: Math.round((typeof prefs !== "undefined" ? prefs.appearanceFontSize : 11) * textScale)
     readonly property int title: body + 1
@@ -238,17 +322,37 @@ QtObject {
         const colors = typeof prefs !== "undefined" ? prefs.labelColors || [] : []
         return builtInLabels.map((l, i) => ({ name: names[i] || l.name, color: colors[i] || l.color }))
     }
-    function labelColor(index, fallback) { return index >= 0 && index < labels.length ? labels[index].color : fallback }
+    // Clip colors chosen for the theme stand after the sixteen labels, as
+    // the default "label" of their kinds; a clip's own label still wins.
+    readonly property var themeClips: [{ name: qsTr("Video"), color: chosen("video"), kinds: ["video", "movie", "still"] },
+                                       { name: qsTr("Audio"), color: chosen("audio"), kinds: ["audio"] },
+                                       { name: qsTr("Title"), color: chosen("title"), kinds: ["title"] }]
+    readonly property var themeLabels: {
+        const out = {}
+        themeClips.forEach((c, i) => { if (c.color !== "") for (const k of c.kinds) out[k] = 16 + i })
+        return out
+    }
+    readonly property var clipLabels: labels.concat(themeClips)
+    function labelColor(index, fallback) { return index >= 0 && index < clipLabels.length ? clipLabels[index].color : fallback }
     // Label Defaults: the label an item of a kind shows until it gets its
     // own ("bin", "sequence", "video", "audio", "movie", "still", "title",
     // "adjustment"); -1 keeps the kind's color.
     function defaultLabel(kind) {
         if (typeof prefs === "undefined")
             return -1
+        if (themeLabels[kind] !== undefined)
+            return themeLabels[kind]
         const key = "label" + kind.charAt(0).toUpperCase() + kind.slice(1)
         return prefs[key] === undefined ? -1 : prefs[key]
     }
     function itemColor(label, kind, fallback) { return labelColor(label >= 0 ? label : defaultLabel(kind), fallback) }
+
+    // Canvases draw these colors themselves, so a theme change draws them
+    // again, once the change has settled.
+    readonly property string signature: [accent, focus, panel, window, text, playhead, font].join()
+    property bool started: false
+    onSignatureChanged: if (started) repaint.restart()
+    readonly property Timer repaint: Timer { interval: 120; onTriggered: if (typeof interfaceFont !== "undefined") interfaceFont.repaintCanvases() }
 
     // Each glyph's part of its image id (Icon.glyphPart), by name, encoded
     // once for the whole app: every Icon made encoded its paths again,

@@ -224,7 +224,7 @@ PDialog {
                                     x: parent.modelData.header ? 6 : 26
                                     text: parent.modelData.header ? (dialog.expanded[parent.modelData.family] ? "▾  " : "▸  ") + (parent.modelData.family === "Custom" ? qsTr("Custom") : parent.modelData.family)
                                                                   : parent.modelData.preset.name
-                                    color: Style.text
+                                    color: parent.isSelected ? Style.accentText : Style.text
                                     font.pixelSize: Style.body
                                     renderType: Text.NativeRendering
                                 }

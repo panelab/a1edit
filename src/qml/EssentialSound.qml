@@ -203,7 +203,7 @@ Item {
             value: enhanceRow.shown
             onMoved: enhanceRow.movedTo(Math.round(value * 10) / 10)
         }
-        Text { Layout.preferredWidth: 48; text: enhanceRow.text; color: Style.accent; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
+        Text { Layout.preferredWidth: 48; text: enhanceRow.text; color: Style.accentInk; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
     }
     function unenhance() {
         for (const type of ["denoise", "dereverb", "highpass", "compressor", "eq"])
@@ -299,7 +299,7 @@ Item {
         Text {
             Layout.preferredWidth: 28
             text: amount.value.toFixed(1)
-            color: amount.on ? Style.accent : Style.textFaint
+            color: amount.on ? Style.accentInk : Style.textFaint
             font.pixelSize: Style.small
             horizontalAlignment: Text.AlignRight
         }
@@ -529,7 +529,7 @@ Item {
                         value: panel.eqAmount
                         onMoved: { panel.eqAmount = Math.round(value * 10) / 10; panel.set("eq", panel.eqValues(panel.eqPreset, panel.eqAmount)) }
                     }
-                    Text { Layout.preferredWidth: 28; text: panel.eqAmount.toFixed(1); color: panel.has("eq") ? Style.accent : Style.textFaint; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
+                    Text { Layout.preferredWidth: 28; text: panel.eqAmount.toFixed(1); color: panel.has("eq") ? Style.accentInk : Style.textFaint; font.pixelSize: Style.small; horizontalAlignment: Text.AlignRight }
                 }
                 RowLayout {
                     x: 12
@@ -678,7 +678,7 @@ Item {
                     height: 26
                     Text { Layout.preferredWidth: 90; text: qsTr("Sensitivity"); color: Style.text; font.pixelSize: Style.body }
                     PSlider { id: sensitivity; objectName: "duckSensitivity"; Layout.fillWidth: true; from: 0; to: 10; value: 6 }
-                    Text { text: sensitivity.value.toFixed(1); color: Style.accent; font.pixelSize: Style.small }
+                    Text { text: sensitivity.value.toFixed(1); color: Style.accentInk; font.pixelSize: Style.small }
                 }
                 RowLayout {
                     x: 12
@@ -686,7 +686,7 @@ Item {
                     height: 26
                     Text { Layout.preferredWidth: 90; text: qsTr("Reduce By"); color: Style.text; font.pixelSize: Style.body }
                     PSlider { id: reduceBy; Layout.fillWidth: true; from: 3; to: 30; value: 18 }
-                    Text { text: "-" + Math.round(reduceBy.value) + " dB"; color: Style.accent; font.pixelSize: Style.small }
+                    Text { text: "-" + Math.round(reduceBy.value) + " dB"; color: Style.accentInk; font.pixelSize: Style.small }
                 }
                 RowLayout {
                     x: 12
@@ -694,7 +694,7 @@ Item {
                     height: 26
                     Text { Layout.preferredWidth: 90; text: qsTr("Fades"); color: Style.text; font.pixelSize: Style.body }
                     PSlider { id: fades; Layout.fillWidth: true; from: 0; to: 2000; value: 500 }
-                    Text { text: Math.round(fades.value) + " ms"; color: Style.accent; font.pixelSize: Style.small }
+                    Text { text: Math.round(fades.value) + " ms"; color: Style.accentInk; font.pixelSize: Style.small }
                 }
                 // Auto-update keyframes (Premiere 27): the dips are drawn
                 // again whenever what they duck under is added, trimmed,
@@ -742,7 +742,7 @@ Item {
                         value: panel.value("panner", "pan", 0)
                         onMoved: panel.set("panner", { pan: Math.round(value) })
                     }
-                    Text { text: Math.round(panel.value("panner", "pan", 0)); color: Style.accent; font.pixelSize: Style.small }
+                    Text { text: Math.round(panel.value("panner", "pan", 0)); color: Style.accentInk; font.pixelSize: Style.small }
                 }
             }
 
@@ -776,7 +776,7 @@ Item {
                         value: panel.value("volume", "level", 0)
                         onMoved: panel.set("volume", { level: Math.round(value * 10) / 10 })
                     }
-                    Text { text: panel.value("volume", "level", 0).toFixed(1) + " dB"; color: Style.accent; font.pixelSize: Style.small }
+                    Text { text: panel.value("volume", "level", 0).toFixed(1) + " dB"; color: Style.accentInk; font.pixelSize: Style.small }
                 }
                 PCheckBox {
                     x: 12

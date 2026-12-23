@@ -194,7 +194,7 @@ Item {
                     visible: entry.isFolder
                     width: parent.width
                     height: visible ? 26 : 0
-                    color: folderDrop.containsDrag ? Qt.alpha(Style.accent, 0.3) : folderMouse.containsMouse ? Style.hover : "transparent"
+                    color: folderDrop.containsDrag ? Style.wash(0.3) : folderMouse.containsMouse ? Style.hover : "transparent"
                     MouseArea {
                         id: folderMouse
                         anchors.fill: parent
@@ -268,7 +268,7 @@ Item {
                     visible: !entry.isFolder
                     width: parent.width
                     height: visible ? 28 : 0
-                    color: drop.containsDrag ? Qt.alpha(Style.accent, 0.3) : entry.modelData.current ? Style.selection : rowMouse.containsMouse ? Style.hover : "transparent"
+                    color: drop.containsDrag ? Style.wash(0.3) : entry.modelData.current ? Style.selection : rowMouse.containsMouse ? Style.hover : "transparent"
                     MouseArea {
                         id: rowMouse
                         anchors.fill: parent
@@ -311,7 +311,7 @@ Item {
                         anchors.rightMargin: 6
                         spacing: 6
                         Icon { name: entry.open ? "chevronDown" : "chevronRight"; size: 12; color: Style.textDim }
-                        Icon { name: "film"; size: 14; color: entry.modelData.current ? Style.accent : Style.textDim }
+                        Icon { name: "film"; size: 14; color: entry.modelData.current ? Style.accentInk : Style.textDim }
                         Label {
                             Layout.fillWidth: true
                             text: entry.modelData.name

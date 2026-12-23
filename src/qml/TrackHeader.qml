@@ -207,13 +207,13 @@ Rectangle {
         height: 13
         radius: 3
         color: Qt.alpha(Style.accent, 0.85)
-        Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: "white"; font.pixelSize: Style.small - 2 }
+        Text { id: frozenText; anchors.centerIn: parent; text: qsTr("Frozen"); color: Style.accentText; font.pixelSize: Style.small - 2 }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
 
     // Compact rounded cells on the controls' row: the source patch, the
     // lock between them, then the track target.
-    readonly property color cellBlue: Style.light ? Qt.lighter(Style.accent, 1.05) : "#2f68d8"
+    readonly property color cellBlue: Style.patch
     readonly property real cellHeight: Math.min(20, Math.max(16, height - 6))
     // Lock at the top of the Header Editor's list (where it starts, after
     // Sync Lock): between the patch and target cells, as Premiere draws it;
@@ -243,7 +243,7 @@ Rectangle {
                 anchors.centerIn: parent
                 visible: header.isTarget
                 text: (header.track.video ? "V" : "A") + (header.track.name || "").slice(1)
-                color: header.patched ? "white" : Style.textDim
+                color: header.patched ? Style.inkOn(header.cellBlue) : Style.textDim
                 font.family: Style.font
                 font.pixelSize: Style.body
             }
@@ -327,7 +327,7 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: header.track.name || ""
-                color: header.targeted ? "white" : Style.text
+                color: header.targeted ? Style.inkOn(header.cellBlue) : Style.text
                 font.family: Style.font
                 font.pixelSize: Style.body
             }
@@ -413,7 +413,7 @@ Rectangle {
                 id: badgeText
                 anchors.centerIn: parent
                 text: parent.tag
-                color: parent.kind === "5.1" ? Style.accent : Style.textDim
+                color: parent.kind === "5.1" ? Style.accentInk : Style.textDim
                 font.family: Style.font
                 font.pixelSize: Style.small - 1
                 font.weight: Font.DemiBold
@@ -564,7 +564,7 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: chip.letter
-                color: chip.on ? "#151515" : chipMouse.containsMouse ? Style.strong : Style.textDim
+                color: chip.on ? Style.inkOn(chip.onColor) : chipMouse.containsMouse ? Style.strong : Style.textDim
                 font.family: Style.font
                 font.pixelSize: Style.small
                 font.bold: true
@@ -611,7 +611,7 @@ Rectangle {
             icon: header.track.locked ? "lock" : "unlock"
             iconSize: 15
             implicitWidth: 24
-            tint: header.track.locked ? Style.accent : Style.text
+            tint: header.track.locked ? Style.accentInk : Style.text
             tip: qsTr("Toggle Track Lock")
             onClicked: {
                 if (clickModifiers & Qt.ShiftModifier)

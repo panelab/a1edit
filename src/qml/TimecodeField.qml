@@ -14,7 +14,7 @@ TextInput {
     signal done()
 
     text: shown
-    color: Style.accent
+    color: Style.accentInk
     font.features: { "tnum": 1 }
     selectByMouse: true
     onAccepted: {

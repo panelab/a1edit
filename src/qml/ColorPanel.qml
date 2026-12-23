@@ -655,7 +655,7 @@ Rectangle {
                 Row {
                     spacing: 6
                     height: 18
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: scopeColumn.modelData.icon; size: 13; color: scopeColumn.active ? Style.accent : Style.textDim }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: scopeColumn.modelData.icon; size: 13; color: scopeColumn.active ? Style.accentInk : Style.textDim }
                     Text {
                         id: levelLabel
                         objectName: "colorLevel_" + scopeColumn.which

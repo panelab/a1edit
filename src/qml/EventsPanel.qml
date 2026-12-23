@@ -44,6 +44,7 @@ Item {
                     readOnly: true
                     selectByMouse: true
                     selectionColor: Style.selection
+                    selectedTextColor: Style.text
                     textFormat: TextEdit.PlainText
                 }
             }

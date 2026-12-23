@@ -53,7 +53,7 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: Ui.referenceAt >= 0 ? (timeline.displayFormat, timeline.timecode(Ui.referenceAt)) : "--:--:--:--"
-                    color: Style.accent
+                    color: Style.accentInk
                     font.pixelSize: Style.body
                     font.features: { "tnum": 1 }
                 }

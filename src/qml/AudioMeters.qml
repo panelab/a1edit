@@ -381,7 +381,7 @@ Rectangle {
                 objectName: modelData.name
                 readonly property real value: modelData.key === "M" ? program.momentaryLufs : modelData.key === "S" ? program.shortTermLufs
                                             : modelData.key === "I" ? program.integratedLufs : program.truePeakDb
-                readonly property color valueColor: modelData.key === "I" ? Style.accent : modelData.key === "TP" && value > -1 ? Style.meterHot : Style.textDim
+                readonly property color valueColor: modelData.key === "I" ? Style.accentInk : modelData.key === "TP" && value > -1 ? Style.meterHot : Style.textDim
                 readonly property string text: modelData.key + " " + meters.lufsText(value)
                 width: parent.width
                 height: 11

@@ -918,7 +918,7 @@ Window {
                             width: 30
                             height: 22
                             radius: 3
-                            color: editor.value("focus") === index ? Qt.alpha(Style.accent, 0.25) : focusMouse.containsMouse ? Style.hover : "transparent"
+                            color: editor.value("focus") === index ? Style.wash(0.25) : focusMouse.containsMouse ? Style.hover : "transparent"
                             Canvas {
                                 anchors.centerIn: parent
                                 width: 24; height: 18

@@ -55,7 +55,7 @@ Item {
     readonly property color ink: selected ? Style.accentText
                                : chip && checked ? Style.strong
                                : segment && checked ? Style.strong
-                               : checked ? Style.accent
+                               : checked ? Style.accentInk
                                : mouse.containsMouse ? Style.strong : tint
 
     // The face (hover, press, checked, the border of a push button, the

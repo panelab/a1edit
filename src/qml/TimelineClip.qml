@@ -293,7 +293,7 @@ Item {
                : (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.18) : clipItem.baseColor)
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
         border.width: clipItem.near && clipItem.selected ? 2 : 1
-        border.color: !clipItem.near ? "transparent" : clipItem.selected ? "white" : Qt.darker(color, 1.5)
+        border.color: !clipItem.near ? "transparent" : clipItem.selected ? Style.clipOutline : Qt.darker(color, 1.5)
         // Clips its content; a clip too narrow for any has no clip node.
         clip: clipItem.contentActive
 
@@ -562,7 +562,7 @@ Item {
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
-                        color: clipItem.audioLook ? Style.clipNameDark : Style.clipNameLight
+                        color: clipItem.audioLook ? Style.clipNameDark : Style.clipNameOn(clipItem.baseColor)
                         font.pixelSize: Style.body
                         font.weight: Font.Medium
                 // Linked clips have their names underlined, as in Premiere.

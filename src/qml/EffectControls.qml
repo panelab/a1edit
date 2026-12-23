@@ -1440,9 +1440,9 @@ Item {
                     x: controls.laneX(program.position)
                     height: parent.height
                     z: 3
-                    Rectangle { x: -6; y: 2; width: 12; height: 8; radius: 2; color: Style.accent }
-                    Rectangle { x: -3.5; y: 6.5; width: 7; height: 7; rotation: 45; color: Style.accent }
-                    Rectangle { x: 0; y: 9; width: 1; height: parent.height - 9; color: Style.accent }
+                    Rectangle { x: -6; y: 2; width: 12; height: 8; radius: 2; color: Style.playhead }
+                    Rectangle { x: -3.5; y: 6.5; width: 7; height: 7; rotation: 45; color: Style.playhead }
+                    Rectangle { x: 0; y: 9; width: 1; height: parent.height - 9; color: Style.playhead }
                 }
                 // Sequence markers over the clip, as in Premiere's Effect
                 // Controls time ruler.
@@ -1520,7 +1520,7 @@ Item {
                 y: propertyFlick.contentY
                 width: 1
                 height: propertyFlick.height
-                color: Style.accent
+                color: Style.playhead
                 z: 5
             }
             contentHeight: column.implicitHeight
@@ -1770,7 +1770,7 @@ Item {
                 x: 10
                 anchors.verticalCenter: parent.verticalCenter
                 text: controls.timeText(program.position)
-                color: Style.accent
+                color: Style.accentInk
                 font.family: Style.font
                 font.pixelSize: Style.body + 1
                 font.features: { "tnum": 1 }
@@ -2239,7 +2239,7 @@ Item {
         signal pickedRequested(int modifiers)
         width: parent ? parent.width : 0
         height: 28
-        color: picked ? Qt.alpha(Style.accent, 0.25) : Style.panel
+        color: picked ? Style.wash(0.25) : Style.panel
         // A click on the heading picks the effect for Remove Selected
         // Effect (Backspace) and Effect Enabled; dragging it onto a clip in
         // the timeline puts a copy of the effect, with its keys, there.
@@ -3346,7 +3346,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: propertyRow.modded
             text: "="
-            color: propertyRow.modError ? Style.danger : Style.accent
+            color: propertyRow.modError ? Style.danger : Style.accentInk
             font.family: Style.font
             font.pixelSize: Style.body + 1
             font.weight: Font.DemiBold
@@ -3893,7 +3893,7 @@ Item {
                         icon: pathKeys.onKey ? "kfLinear" : "keyframeOutline"
                         iconSize: 13
                         enabled: !propertyRow.locked
-                        ink: pathKeys.onKey ? Style.accent : Style.gray(0.62)
+                        ink: pathKeys.onKey ? Style.accentInk : Style.gray(0.62)
                         tip: qsTr("Add/Remove Keyframe")
                         onClicked: timeline.toggleMaskPathKey(propertyRow.clipId, program.position, propertyRow.effectIndex, pathKeys.slot)
                     }
@@ -4039,7 +4039,7 @@ Item {
                 icon: propertyRow.onKey ? "kfLinear" : "keyframeOutline"
                 iconSize: 13
                 enabled: !propertyRow.locked
-                ink: propertyRow.onKey ? Style.accent : Style.gray(0.62)
+                ink: propertyRow.onKey ? Style.accentInk : Style.gray(0.62)
                 tip: qsTr("Add/Remove Keyframe")
                 onClicked: propertyRow.toggleKeyAll()
             }
@@ -4587,7 +4587,7 @@ Item {
                     objectName: "ecColorAddKey"
                     icon: colorRoot.onKey ? "kfLinear" : "keyframeOutline"
                     iconSize: 13
-                    ink: colorRoot.onKey ? Style.accent : Style.gray(0.62)
+                    ink: colorRoot.onKey ? Style.accentInk : Style.gray(0.62)
                     tip: qsTr("Add/Remove Keyframe")
                     onClicked: colorRoot.onKey ? timeline.removeColorKey(colorRoot.clipId, colorRoot.effectIndex, colorRoot.entry.key, program.position)
                                                : timeline.setColor(colorRoot.clipId, colorRoot.effectIndex, colorRoot.entry.key, colorRoot.entry.value, program.position)

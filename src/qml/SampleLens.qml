@@ -212,7 +212,7 @@ Rectangle {
                 x: at
                 width: 1
                 height: parent.height
-                color: Style.accent
+                color: Style.playhead
             }
             // Outside the clip, dimmed; its edges, as handles.
             Rectangle {

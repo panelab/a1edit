@@ -194,7 +194,7 @@ Item {
             width: 12
             height: 8
             radius: 2
-            color: Style.accent
+            color: Style.playhead
         }
         Rectangle {
             x: -4.2
@@ -202,9 +202,9 @@ Item {
             width: 8.5
             height: 8.5
             rotation: 45
-            color: Style.accent
+            color: Style.playhead
         }
-        Rectangle { x: 0; width: 1; height: parent.height; color: Style.accent }
+        Rectangle { x: 0; width: 1; height: parent.height; color: Style.playhead }
     }
     MouseArea {
         anchors.fill: parent
@@ -583,7 +583,7 @@ Item {
         Text {
             anchors.centerIn: parent
             text: ruler.playheadOffLeft ? "◀" : "▶"
-            color: "white"
+            color: Style.accentText
             font.pixelSize: 9
         }
         MouseArea {

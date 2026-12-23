@@ -665,7 +665,7 @@ PDialog {
             }
             Text {
                 text: dialog.conflict ? "“" + keymap.labelFor(dialog.conflict.owner) + "”" : ""
-                color: Style.accent
+                color: Style.accentInk
                 font.pixelSize: Style.small
                 font.underline: ownerMouse.containsMouse
                 renderType: Text.NativeRendering
@@ -698,7 +698,7 @@ PDialog {
         Drag.keys: ["a1edit/command"]
         Drag.hotSpot.x: 10
         Drag.hotSpot.y: 11
-        Text { id: ghostText; anchors.centerIn: parent; text: commandGhost.label; color: "white"; font.pixelSize: Style.small }
+        Text { id: ghostText; anchors.centerIn: parent; text: commandGhost.label; color: Style.accentText; font.pixelSize: Style.small }
     }
     // While recording, a mouse button past left and right (middle, back,
     // forward, extras) with its modifiers becomes the shortcut. Left and
