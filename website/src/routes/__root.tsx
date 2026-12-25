@@ -10,7 +10,7 @@ import { OG_IMAGE, SITE_DESCRIPTION, ldJson, siteGraph } from "~/lib/meta";
 /** Runs before paint: a saved choice pins the theme, otherwise the system decides. */
 const THEME_SCRIPT = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
 
-const TITLE = "A1Edit: free, open-source video editor for Linux, Windows and macOS";
+const TITLE = "A1Edit: Free Open-Source Video Editor (Mac, Win, Linux)";
 const DESCRIPTION = SITE_DESCRIPTION;
 
 export const Route = createRootRoute({

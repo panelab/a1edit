@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Landing } from "~/components/Landing";
-import { faqPage, pageHead, webPage } from "~/lib/meta";
+import { pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/linux-video-editor";
 const TITLE = "Video Editor for Linux: AppImage, .deb and Arch · A1Edit";
 const DESCRIPTION =
-  "Free, open-source video editor for Linux on x86_64 and ARM64, as AppImage or .deb. Vulkan rendering, VA-API and NVDEC decoding, and a headless CLI.";
+  "Free, open-source video editor for Linux (x86_64 and ARM64) as AppImage, .deb, AUR and Flatpak. Vulkan rendering, VA-API/NVDEC decode and headless CLI.";
 const CRUMB = "Video editor for Linux";
 
 const FAQ: [string, string][] = [
@@ -28,7 +28,7 @@ const FAQ: [string, string][] = [
 ];
 
 export const Route = createFileRoute("/linux-video-editor")({
-  head: () => pageHead(PATH, TITLE, DESCRIPTION, [...webPage(PATH, TITLE, DESCRIPTION, CRUMB), faqPage(PATH, FAQ)]),
+  head: () => pageHead(PATH, TITLE, DESCRIPTION, webPage(PATH, TITLE, DESCRIPTION, CRUMB)),
   component: Page,
 });
 
@@ -69,17 +69,23 @@ function Page() {
               <td>Debian, Ubuntu and derivatives, through apt.</td>
             </tr>
             <tr>
-              <td>PKGBUILD</td>
+              <td>AUR (<code className="cmd">a1edit-bin</code>)</td>
               <td>x86_64, aarch64</td>
-              <td>Arch Linux: build and install from source.</td>
+              <td>Arch Linux: <code className="cmd">yay -S a1edit-bin</code> (or build from <code className="cmd">pkgbuild/PKGBUILD</code>).</td>
+            </tr>
+            <tr>
+              <td>Flatpak</td>
+              <td>x86_64, aarch64</td>
+              <td>Sandboxed desktop bundle (<code className="cmd">io.github.panelab.a1edit</code>).</td>
             </tr>
           </tbody>
         </table>
       </div>
       <pre>
-        <code>{`chmod +x A1Edit-*.AppImage && ./A1Edit-*.AppImage   # AppImage
-sudo apt install ./a1edit_*.deb                       # Debian, Ubuntu
-bin/install                                          # Arch, from the source tree`}</code>
+        <code>{`curl -fsSL https://a1edit.app/install.sh | sh        # One-line installer
+chmod +x A1Edit-*.AppImage && ./A1Edit-*.AppImage    # AppImage
+sudo apt install ./a1edit_*.deb                      # Debian, Ubuntu
+yay -S a1edit-bin                                    # Arch Linux (AUR)`}</code>
       </pre>
 
       <h2>Built to use your hardware</h2>

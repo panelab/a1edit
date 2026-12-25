@@ -1,11 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Landing } from "~/components/Landing";
-import { faqPage, pageHead, webPage } from "~/lib/meta";
+import { pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/premiere-pro-alternative";
-const TITLE = "Free Premiere Pro Alternative for Linux, Windows and Mac · A1Edit";
+const TITLE = "Free Premiere Pro Alternative (Linux, Win, Mac) · A1Edit";
 const DESCRIPTION =
-  "A free, open-source Premiere Pro alternative with customizable shortcuts and dockable panels. Runs on Linux, Windows and macOS and imports XML and AAF.";
+  "Free, open-source Premiere Pro alternative with dockable panels, familiar shortcuts, XML/AAF/EDL interchange and VST3/OpenFX on Linux, Windows and macOS.";
 const CRUMB = "Premiere Pro alternative";
 
 const FAQ: [string, string][] = [
@@ -28,7 +28,7 @@ const FAQ: [string, string][] = [
 ];
 
 export const Route = createFileRoute("/premiere-pro-alternative")({
-  head: () => pageHead(PATH, TITLE, DESCRIPTION, [...webPage(PATH, TITLE, DESCRIPTION, CRUMB), faqPage(PATH, FAQ)]),
+  head: () => pageHead(PATH, TITLE, DESCRIPTION, webPage(PATH, TITLE, DESCRIPTION, CRUMB)),
   component: Page,
 });
 
@@ -49,24 +49,30 @@ function Page() {
     >
       <h2>The workflow you already know</h2>
       <p>
-        A1Edit is independent and is not affiliated with or endorsed by Adobe Inc. Adobe and Premiere Pro are trademarks of Adobe Inc.
+        A1Edit gives editors who know Premiere Pro a free, open-source desktop editor with dockable panels, J/K/L
+        transport, Q/W ripple trims, over 200 built-in effects, VST3 and OpenFX plug-ins, and native Linux, Windows and
+        macOS builds. A1Edit is independent and is not affiliated with or endorsed by Adobe Inc. Adobe and Premiere Pro
+        are trademarks of Adobe Inc.
       </p>
       <ul>
         <li>
           <strong>Panels:</strong> Project, Source and Program monitors, Timeline, Effect Controls, Color Studio and
-          Scopes, Graphics Studio, Audio Studio, and the Audio Track and Clip mixers, in dockable workspaces.
+          Scopes, Graphics Studio, Audio Studio, and the Audio Track and Clip mixers, in dockable workspaces with themes
+          inspired by Premiere Pro, Final Cut Pro and DaVinci Resolve.
         </li>
         <li>
           <strong>Tools:</strong> Selection, Track Select, Ripple, Roll, Rate Stretch, Razor, Slip, Slide, Pen, Hand,
           Zoom and Type, with trim mode, sync locks and track targeting.
         </li>
         <li>
-          <strong>Effects:</strong> Motion, Opacity and Time Remapping, about 200 video and audio effects and
-          transitions, keyframes with value and speed graphs, and masks with tracking.
+          <strong>Effects &amp; plug-ins:</strong> Motion, Opacity and Time Remapping, over 200 video and audio effects
+          and transitions, keyframes with value and speed graphs, masks with tracking, plus OpenFX video and VST3 audio
+          plug-ins.
         </li>
         <li>
-          <strong>Projects:</strong> bins, subclips, proxies, Interpret Footage, Link Media, Project Manager,
-          Productions, multi-camera editing and adjustment layers.
+          <strong>Projects &amp; collaboration:</strong> multi-project tabs, bins, subclips, proxies, Interpret Footage,
+          Link Media, Project Manager, Productions, folder-based Team Projects, multi-camera editing and adjustment
+          layers.
         </li>
       </ul>
 
@@ -83,17 +89,17 @@ function Page() {
           <tbody>
             <tr>
               <th scope="row">Price</th>
-              <td>Free</td>
+              <td>$0 (free, open source)</td>
               <td>Paid subscription</td>
             </tr>
             <tr>
               <th scope="row">Platforms</th>
-              <td>Linux, Windows, macOS</td>
+              <td>Linux (x86_64, ARM64), Windows (x64, ARM64), macOS</td>
               <td>Windows, macOS</td>
             </tr>
             <tr>
               <th scope="row">Source code</th>
-              <td>Open source</td>
+              <td>Open source (MIT / GPL-3.0-only)</td>
               <td>Closed</td>
             </tr>
             <tr>
@@ -102,22 +108,29 @@ function Page() {
               <td>Adobe account</td>
             </tr>
             <tr>
+              <th scope="row">Plug-ins</th>
+              <td>OpenFX video, VST3 audio</td>
+              <td>Premiere SDK, VST3, AU</td>
+            </tr>
+            <tr>
               <th scope="row">Interchange</th>
               <td>XML, AAF, EDL, ALE</td>
-              <td>XML, AAF, EDL and more</td>
+              <td>XML, AAF, EDL, .prproj and more</td>
             </tr>
           </tbody>
         </table>
       </div>
 
       <h2>What isn't there</h2>
-      <p>To be clear about the gaps, these Premiere Pro features are not in A1Edit, mostly because they depend on Adobe services or other hardware:</p>
+      <p>
+        A1Edit is in public beta and does not replace every part of the Adobe ecosystem. These Premiere Pro features are
+        not in A1Edit:
+      </p>
       <ul>
-        <li>Team Projects, Frame.io and other Adobe cloud features</li>
-        <li>.mogrt Motion Graphics templates and live After Effects compositions (Dynamic Link)</li>
-        <li>5.1 and multichannel audio mixing (the mixer is stereo for now)</li>
-        <li>VST3 audio plug-ins and wide-gamut HDR monitoring</li>
-        <li>Several projects open at the same time</li>
+        <li>Direct <code className="cmd">.prproj</code> project file opening (use XML, AAF or EDL export to move timelines over)</li>
+        <li>Adobe cloud services, Frame.io integration and Adobe Stock libraries</li>
+        <li><code className="cmd">.mogrt</code> Motion Graphics templates and live After Effects compositions (Dynamic Link)</li>
+        <li>Dedicated SDI/HDMI reference-monitor capture cards (Blackmagic/AJA)</li>
       </ul>
 
       <h2>Other options worth knowing</h2>

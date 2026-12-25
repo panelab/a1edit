@@ -11,12 +11,16 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 };
 
-/** The apex URL a www request should move to, or null when it is already there. */
-export function wwwRedirect(request: Request): string | null {
+/** Canonical redirect: enforces https://, strips www., and drops non-root trailing slashes in one 301. */
+export function canonicalRedirect(request: Request): string | null {
   const url = new URL(request.url);
   const host = (request.headers.get("host") ?? url.host).toLowerCase().split(":")[0];
-  if (host !== `www.${APEX}`) return null;
-  return `https://${APEX}${url.pathname}${url.search}`;
+  const isProdHost = host === APEX || host === `www.${APEX}`;
+  if (!isProdHost) return null;
+  const proto = (request.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "")).toLowerCase();
+  const cleanPath = url.pathname.length > 1 && url.pathname.endsWith("/") ? url.pathname.replace(/\/+$/, "") : url.pathname;
+  if (proto === "https" && host === APEX && cleanPath === url.pathname) return null;
+  return `https://${APEX}${cleanPath}${url.search}`;
 }
 
 const PH_REGION = import.meta.env.VITE_POSTHOG_REGION === "eu" ? "eu" : "us";
@@ -75,7 +79,7 @@ async function installScript(request: Request, source: string): Promise<Response
 
 export default createServerEntry({
   async fetch(request, opts) {
-    const to = wwwRedirect(request);
+    const to = canonicalRedirect(request);
     if (to) return Response.redirect(to, 301);
 
     const url = new URL(request.url);

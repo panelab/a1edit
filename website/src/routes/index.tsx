@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getSiteData } from "~/lib/site";
-import { SITE, faqPage, ldJson } from "~/lib/meta";
-import { FAQ } from "~/lib/faq";
+import { SITE } from "~/lib/meta";
 import { VERSION_TAG } from "~/lib/version";
 import { PLATFORM_NAME, RELEASES_URL, assetFor, type Platform, type Release } from "~/lib/release";
 import { Nav } from "~/components/Nav";
@@ -29,7 +28,6 @@ export const Route = createFileRoute("/")({
         imageSizes: "(max-width: 1020px) 100vw, 980px",
       },
     ],
-    scripts: [ldJson([faqPage("/", FAQ)])],
   }),
   loader: () => getSiteData(),
   component: Home,
@@ -59,14 +57,14 @@ function Home() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <Announce tag={primary.tag} />
+      <Announce tag={primary.tag} published={release?.published} />
       <Nav />
       <main id="main">
         <Hero primary={primary} />
         <Story />
         <Chapters />
         <Gpus />
-        <Roadmap />
+        <Roadmap release={release} />
         <Download release={release} detected={detected} />
         <Pricing />
         <Faq />

@@ -15,7 +15,7 @@ const NOTES: Record<Platform, React.ReactNode> = {
   windows: (
     <>
       The installer isn't code-signed yet, so SmartScreen will stop it the first time. Choose <b>More info</b>, then{" "}
-      <b>Run anyway</b>. Windows 10 and 11, x64.
+      <b>Run anyway</b>. Windows 10 and 11 (x64 and ARM64).
     </>
   ),
   mac: (

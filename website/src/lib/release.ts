@@ -3,19 +3,48 @@
 
 export const REPO = "panelab/a1edit";
 export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
-const TTL = 600;
+const TTL = 180;
 const CACHE_KEY = "https://a1edit.app/api/release";
 
 export type ReleaseAsset = { name: string; url: string; size: number };
-export type Release = { tag: string; name: string; published: string; url: string; assets: ReleaseAsset[] };
+export type Release = {
+  tag: string;
+  name: string;
+  published: string;
+  url: string;
+  highlights: string[];
+  assets: ReleaseAsset[];
+};
 
 type GitHubRelease = {
   tag_name: string;
   name: string;
   published_at: string;
   html_url: string;
+  body?: string;
   assets?: { name: string; browser_download_url: string; size: number }[];
 };
+
+/** Pulls up to three plain-text bullet highlights from a GitHub release body. */
+export function parseHighlights(body: string | undefined): string[] {
+  if (!body) return [];
+  const items: string[] = [];
+  for (const raw of body.split(/\r?\n/)) {
+    const m = raw.match(/^\s*[-*]\s+(.+)$/);
+    if (!m) continue;
+    const cleaned = m[1]
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length >= 12 && !/^Full Changelog:/i.test(cleaned)) {
+      items.push(cleaned);
+      if (items.length >= 3) break;
+    }
+  }
+  return items;
+}
 
 async function fromGitHub(): Promise<Release> {
   const gh = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -28,6 +57,7 @@ async function fromGitHub(): Promise<Release> {
     name: r.name,
     published: r.published_at,
     url: r.html_url,
+    highlights: parseHighlights(r.body),
     assets: (r.assets ?? []).map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size })),
   };
 }
@@ -56,7 +86,7 @@ export async function releaseResponse(): Promise<Response> {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": status === 200 ? `public, max-age=${TTL}` : "no-store",
+      "Cache-Control": status === 200 ? `public, max-age=${TTL}, stale-while-revalidate=60` : "no-store",
     },
   });
   if (status === 200 && cache) await cache.put(key, response.clone());
@@ -88,6 +118,8 @@ export const BUILDS: Record<Platform, Build[]> = {
   windows: [
     { suffix: "windows-x64-setup.exe", label: "Installer", detail: "Windows 10/11 x64" },
     { suffix: "windows-x64.zip", label: "Portable .zip", detail: "Windows 10/11 x64" },
+    { suffix: "windows-arm64-setup.exe", label: "Installer", detail: "Windows 11 ARM64" },
+    { suffix: "windows-arm64.zip", label: "Portable .zip", detail: "Windows 11 ARM64" },
   ],
   mac: [
     { suffix: "arm64.dmg", label: ".dmg", detail: "Apple Silicon" },

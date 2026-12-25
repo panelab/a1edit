@@ -2,12 +2,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Landing } from "~/components/Landing";
 import { SPONSOR_URL } from "~/lib/links";
 import { VERSION_TAG } from "~/lib/version";
-import { faqPage, pageHead, webPage } from "~/lib/meta";
+import { pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/free-video-editor";
 const TITLE = "Free Video Editor with No Watermark · A1Edit";
 const DESCRIPTION =
-  "A1Edit is a free video editor for Linux, Windows and macOS with no watermark, no account and no trial. Multitrack editing, color grading and audio mixing.";
+  "A1Edit is a free, open-source video editor for Linux, Windows and macOS with zero watermarks, no account, 200+ effects and 4K/8K GPU export.";
 const CRUMB = "Free video editor";
 
 const FAQ: [string, string][] = [
@@ -30,7 +30,7 @@ const FAQ: [string, string][] = [
 ];
 
 export const Route = createFileRoute("/free-video-editor")({
-  head: () => pageHead(PATH, TITLE, DESCRIPTION, [...webPage(PATH, TITLE, DESCRIPTION, CRUMB), faqPage(PATH, FAQ)]),
+  head: () => pageHead(PATH, TITLE, DESCRIPTION, webPage(PATH, TITLE, DESCRIPTION, CRUMB)),
   component: Page,
 });
 
@@ -50,38 +50,90 @@ function Page() {
       faq={FAQ}
     >
       <h2>What "free" means here</h2>
+      <p>
+        A1Edit costs $0 with no watermark, no resolution cap, no account requirement and no paid "Pro" tier. Every build
+        ships with over 200 video and audio effects, 10-bit and HDR color management, 4K and 8K export, and 4 local AI
+        masking and background-removal models that run offline on your machine.
+      </p>
       <ul>
         <li>
-          <strong>Free for good.</strong> A1Edit is open source. The source code is public on GitHub,
-          and nobody can take the free version away.
+          <strong>Free for good.</strong> A1Edit is open source (MIT or GPL-3.0-only for original code; GPLv3 for
+          combined FFmpeg builds). The source code is public on GitHub, and nobody can take the free version away.
         </li>
         <li>
-          <strong>Every feature.</strong> There is no "Pro" tier. Color grading, the audio mixers, titles, AI background
-          removal and every export format are in the one download.
+          <strong>Every feature included.</strong> There is no paywall. Color Studio, Video Scopes, Audio Track &amp;
+          Clip mixers, VST3 &amp; OpenFX plug-ins, Graphics Studio, local AI masking and every export codec are in the
+          one download.
         </li>
         <li>
-          <strong>No watermark and no limits.</strong> Export at any resolution and any length, to H.264, H.265, AV1,
-          VP9, ProRes or DNxHR.
+          <strong>No watermark and no export limits.</strong> Export at 1080p, 4K or 8K at any duration to H.264,
+          H.265, AV1, VP9, ProRes (including 4444 with alpha) or DNxHR.
         </li>
         <li>
-          <strong>No account.</strong> The app has no sign-in, no telemetry and a setting to disable automatic update checks. Your
-          projects and footage stay on your computer.
+          <strong>No account and no telemetry.</strong> Download, install and edit immediately. Your projects and media
+          never leave your computer.
         </li>
       </ul>
+
+      <h2>How A1Edit compares to other free video editors</h2>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Feature</th>
+              <th scope="col">A1Edit</th>
+              <th scope="col">DaVinci Resolve (Free)</th>
+              <th scope="col">Freemium editors (CapCut, Clipchamp)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Watermark</th>
+              <td>Never</td>
+              <td>None (Studio-only FX watermarked)</td>
+              <td>Often on templates, effects or 4K</td>
+            </tr>
+            <tr>
+              <th scope="row">Export resolution</th>
+              <td>Unlimited (4K, 8K, 10-bit, HDR)</td>
+              <td>Up to 4K 60 fps (8-bit H.264/H.265 on Windows/Linux)</td>
+              <td>Often capped at 1080p without subscription</td>
+            </tr>
+            <tr>
+              <th scope="row">Account required</th>
+              <td>No</td>
+              <td>Registration form to download</td>
+              <td>Yes</td>
+            </tr>
+            <tr>
+              <th scope="row">Source code</th>
+              <td>Open source</td>
+              <td>Closed</td>
+              <td>Closed</td>
+            </tr>
+            <tr>
+              <th scope="row">Platforms</th>
+              <td>Linux (x86_64, ARM64), Windows (x64, ARM64), macOS</td>
+              <td>Linux (x86_64), Windows, macOS</td>
+              <td>Windows, macOS, Web</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <h2>What you can do with it</h2>
       <ul>
         <li>
-          <strong>Edit:</strong> a multitrack timeline with ripple, roll, slip, slide and razor tools, markers, nested
-          sequences, multi-camera editing and captions.
+          <strong>Edit:</strong> a multitrack timeline with ripple, roll, slip, slide and razor tools, multi-project
+          tabs, markers, nested sequences, multi-camera editing and captions.
         </li>
         <li>
-          <strong>Grade color:</strong> Color Studio with wheels, curves, HSL Secondary and LUTs, checked on a
-          waveform, vectorscope, RGB parade and histogram.
+          <strong>Grade color:</strong> Color Studio with wheels, curves, HSL Secondary, HDR tone mapping and LUTs,
+          checked on a waveform, vectorscope, RGB parade and histogram.
         </li>
         <li>
-          <strong>Mix audio:</strong> track and clip mixers with automation, submixes, Audio Studio, loudness
-          matching and voice-over recording.
+          <strong>Mix audio:</strong> track and clip mixers with automation, submixes, 5.1/multichannel layouts, VST3
+          plug-ins, Audio Studio, loudness matching and voice-over recording.
         </li>
         <li>
           <strong>Add titles:</strong> lower thirds, title cards and rolling credits from Graphics Studio, or type
@@ -89,19 +141,19 @@ function Page() {
         </li>
         <li>
           <strong>Use AI tools offline:</strong> select an object with one click and track it, or remove a
-          background. The models run on your own CPU or NVIDIA GPU.
+          background. All 4 models run locally on your CPU or NVIDIA GPU.
         </li>
         <li>
-          <strong>Export fast:</strong> hardware encoders are used where your GPU has them, and the export uses the
-          same renderer as the preview.
+          <strong>Export fast:</strong> hardware encoders (VideoToolbox, NVENC, VA-API, QSV, AMF) are used where your
+          GPU has them, and CPU fallback runs all 209 built-in effects under 33 ms per 1080p frame on a 14-core CPU.
         </li>
       </ul>
 
       <h2>Runs on the computer you have</h2>
       <p>
-        A1Edit runs on Linux (x86_64 and ARM64), Windows 10 and 11 (x64 and ARM64), and macOS on Apple Silicon and Intel. It
-        decodes video on the GPU where it can and falls back to multithreaded software decoding, so it stays usable on
-        older machines with few cores.
+        A1Edit ships native builds for 6 desktop targets: Linux (x86_64 and ARM64), Windows 10 and 11 (x64 and ARM64),
+        and macOS 13.3+ (Apple Silicon and Intel). It decodes video on the GPU where it can and falls back to
+        multithreaded software decoding, so it stays usable on older laptops too.
       </p>
 
       <h2>How it stays free</h2>

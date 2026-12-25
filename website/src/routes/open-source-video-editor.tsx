@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Landing } from "~/components/Landing";
 import { GITHUB_URL } from "~/lib/links";
-import { faqPage, pageHead, webPage } from "~/lib/meta";
+import { pageHead, webPage } from "~/lib/meta";
 
 const PATH = "/open-source-video-editor";
-const TITLE = "Open-Source Video Editor · A1Edit";
+const TITLE = "Open-Source Video Editor for Mac, Win & Linux · A1Edit";
 const DESCRIPTION =
-  "A1Edit is an open-source video editor in C++ and Qt, for Linux, Windows and macOS. Read the code, build it, script it or contribute.";
+  "A1Edit is an open-source video editor in C++20, Qt 6 and FFmpeg for Linux, Windows and macOS. Read the code, build it, script it via CLI/MCP or contribute.";
 const CRUMB = "Open-source video editor";
 
 const FAQ: [string, string][] = [
@@ -29,7 +29,7 @@ const FAQ: [string, string][] = [
 ];
 
 export const Route = createFileRoute("/open-source-video-editor")({
-  head: () => pageHead(PATH, TITLE, DESCRIPTION, [...webPage(PATH, TITLE, DESCRIPTION, CRUMB), faqPage(PATH, FAQ)]),
+  head: () => pageHead(PATH, TITLE, DESCRIPTION, webPage(PATH, TITLE, DESCRIPTION, CRUMB)),
   component: Page,
 });
 
@@ -82,9 +82,60 @@ function Page() {
 
       <h2>Among open-source editors</h2>
       <p>
-        There are several good open-source video editors. Kdenlive and Shotcut are long-standing, GPL-licensed
-        projects built on the MLT framework. A1Edit uses its own GPU renderer and offers customizable editing workspaces.
+        Kdenlive and Shotcut are mature GPL-licensed open-source video editors built on the MLT multimedia framework.
+        A1Edit is built from scratch in C++20 with its own Qt RHI GPU compositor, over 200 built-in effects, 600+ unit
+        tests, and a headless CLI and MCP server for automation.
       </p>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              <th scope="col">A1Edit</th>
+              <th scope="col">Kdenlive</th>
+              <th scope="col">Shotcut</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Core stack</th>
+              <td>C++20, Qt Quick, FFmpeg, custom GPU compositor</td>
+              <td>C++, Qt/KDE, MLT framework</td>
+              <td>C++, Qt, MLT framework</td>
+            </tr>
+            <tr>
+              <th scope="row">GPU backends</th>
+              <td>Metal, Vulkan, Direct3D 11, OpenGL + CPU</td>
+              <td>Movit (OpenGL) / CPU</td>
+              <td>CPU (OpenGL preview)</td>
+            </tr>
+            <tr>
+              <th scope="row">License</th>
+              <td>MIT or GPL-3.0-only (source); GPLv3 (combined builds)</td>
+              <td>GPLv3</td>
+              <td>GPLv3</td>
+            </tr>
+            <tr>
+              <th scope="row">Plug-ins</th>
+              <td>OpenFX video, VST3 audio</td>
+              <td>frei0r, LADSPA, LV2</td>
+              <td>frei0r, LADSPA</td>
+            </tr>
+            <tr>
+              <th scope="row">Automation</th>
+              <td>Headless CLI (<code className="cmd">--json</code>) + MCP server</td>
+              <td>CLI render scripts</td>
+              <td>melt CLI</td>
+            </tr>
+            <tr>
+              <th scope="row">Maturity</th>
+              <td>Public beta (keep project backups)</td>
+              <td>Long-standing stable release</td>
+              <td>Long-standing stable release</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <h2>Build it, or help build it</h2>
       <p>
