@@ -19,12 +19,12 @@ const STAGES: Stage[] = [
   {
     key: "now",
     title: "Latest release",
-    when: `${VERSION_TAG} · Dec 23`,
+    when: `${VERSION_TAG} · Dec 25`,
     tone: "now",
     items: [
-      "Faster media imports and waveform generation",
-      "Shift+Enter navigation in nested sequences and linked gap selection",
-      "More consistent mask feathering in previews and exports",
+      "Much faster project opening with persistent probe caching and per-file timeouts",
+      "Cancel button and Escape shortcut so project loading never locks the window",
+      "Full backward and forward project compatibility across versions, including legacy .pcro files",
     ],
   },
   {
