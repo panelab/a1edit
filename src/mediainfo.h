@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QSize>
 #include <QString>
+#include <atomic>
 
 // What a media file holds, read once on import with libavformat.
 struct MediaInfo {
@@ -37,7 +39,17 @@ struct MediaInfo {
 
     // Kept per file (path, size, modification time) and answered again
     // without opening it while those and the interpretations hold.
-    static MediaInfo probe(const QString &path);
+    // `cancel`: optional cancellation flag checked by FFmpeg's I/O interrupt callback.
+    static MediaInfo probe(const QString &path, const std::atomic<bool> *cancel = nullptr);
+    // Serializes/deserializes native probe metadata (stored in .a1edit and the
+    // persistent disk probe cache so reopening projects avoids re-probing media).
+    QJsonObject toJson() const;
+    static MediaInfo fromJson(const QJsonObject &json, const QString &path = {});
+    // Seeds the in-memory probe cache from project-embedded metadata if the file
+    // on disk still matches its recorded size and modification time.
+    static void seedProbe(const QString &path, const QJsonObject &meta);
+    // Flushes any newly probed entries to the persistent disk probe cache.
+    static void saveProbeCache();
     // Every kept probe goes (a file changed in a way its size and time
     // don't show, such as Source Settings).
     static void forgetProbes();
@@ -83,7 +95,7 @@ struct MediaInfo {
     static QString interpretedAlpha(const QString &path);
 
 private:
-    static MediaInfo probeFile(const QString &path); // probe() without the cache
+    static MediaInfo probeFile(const QString &path, const std::atomic<bool> *cancel = nullptr); // probe() without the cache
 
 public:
 
@@ -93,4 +105,11 @@ public:
     int bitDepth = 8;
     bool hasAlpha = false; // the picture carries an alpha channel
     QString hdr;
+    // Rotation in degrees (0, 90, 180, 270) applied to display width/height.
+    int rotation = 0;
+    // Un-interpreted duration from the file itself (for clean caching & Interpret Footage).
+    qint64 nativeDurationUs = 0;
+    // File stat snapshot captured when probed, for fast cache validation.
+    qint64 fileSize = -1;
+    qint64 fileModifiedMs = 0;
 };

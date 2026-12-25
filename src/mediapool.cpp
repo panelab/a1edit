@@ -255,27 +255,44 @@ void MediaPool::add(const MediaInfo &info)
     bump();
 }
 
-QList<MediaInfo> MediaPool::probeAll(const QStringList &paths, const std::function<void()> &probedOne)
+QList<MediaInfo> MediaPool::probeAll(const QStringList &paths, const std::function<void()> &probedOne,
+                                     const std::atomic<bool> *cancel)
 {
-    // Side by side on the pool's threads. With Color Manage Auto Detected
-    // Log on, each video's log sniff (up to 8 MB read) is done here too,
-    // beside its probe, rather than on the render thread before the clip's
-    // first picture. Any thread (Project::openLater runs it on a worker).
+    if (paths.isEmpty())
+        return {};
+    // Dedicated pool so project opening never queues behind startup tasks
+    // (ONNX/GPU checks, compatibility probes, benchmarks) on the global pool,
+    // and never risks deadlocking ioPool().
     const bool sniffLog = colorpipe::options().manageLog.load();
-    // Two at a time from a hard disk: as many probes as cores each seek
-    // for their own file and the whole folder takes longer.
-    QThreadPool slow;
-    slow.setMaxThreadCount(kIoThreadsRotational);
-    const bool rotational = !paths.isEmpty() && Settings::isRotational(paths.first());
-    return QtConcurrent::blockingMapped<QList<MediaInfo>>(rotational ? &slow : QThreadPool::globalInstance(), paths,
-                                                          [sniffLog, &probedOne](const QString &path) {
-        const MediaInfo info = MediaInfo::probe(path);
-        if (sniffLog && info.valid && info.hasVideo && !info.isStill)
-            colorpipe::logTransferFor(path);
+    const bool rotational = Settings::isRotational(paths.first());
+    QThreadPool pool;
+    pool.setMaxThreadCount(rotational ? kIoThreadsRotational
+                                      : std::clamp(QThread::idealThreadCount(), 2, kIoThreads));
+    QList<MediaInfo> results = QtConcurrent::blockingMapped<QList<MediaInfo>>(&pool, paths,
+                                                                              [sniffLog, &probedOne, cancel](const QString &path) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            MediaInfo skipped;
+            skipped.path = path;
+            skipped.name = QFileInfo(path).fileName();
+            skipped.error = QCoreApplication::translate("MediaInfo", "Cancelled.");
+            return skipped;
+        }
+        const MediaInfo info = MediaInfo::probe(path, cancel);
+        // Defer camera log metadata sniffing (reads up to 8 MB) to backgroundPool()
+        // so opening a project doesn't stall reading 8 MB per video file.
+        if (sniffLog && info.valid && info.hasVideo && !info.isStill && (!cancel || !cancel->load(std::memory_order_relaxed))) {
+            backgroundPool()->start([path] {
+                becomeBackgroundThread();
+                colorpipe::logTransferFor(path);
+            });
+        }
         if (probedOne)
             probedOne(); // on a pool thread
         return info;
     });
+    if (!cancel || !cancel->load(std::memory_order_relaxed))
+        MediaInfo::saveProbeCache();
+    return results;
 }
 
 void MediaPool::load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed)
@@ -331,6 +348,7 @@ void MediaPool::clear()
     m_freeform.clear();
     m_freeformTileSize = 150;
     m_viewState = {};
+    m_unknownOrganization = {};
     m_bins.clear();
     m_binIndex.clear();
     m_binOf.clear();
@@ -2156,12 +2174,16 @@ QJsonObject MediaPool::organization() const
             layered.insert(it.key(), it.value());
         return layered;
     };
-    return QJsonObject{{"bins", binArray}, {"placement", placement}, {"labels", labels}, {"hidden", hidden}, {"colorOverride", colorOverrides}, {"audioFormat", audioFormats}, {"channelMaps", channelMaps}, {"masterSpeed", masterSpeeds}, {"inputLut", inputLuts}, {"mediaMarkers", markers},
-                       {"subclips", subclipArray}, {"offline", offline}, {"interpret", interpret},
-                       {"pixelAspect", aspects}, {"fieldOrder", fields}, {"alphaMode", alphas},
-                       {"freeform", QJsonObject{{"positions", positions}, {"tileSize", m_freeformTileSize}}},
-                       {"viewState", m_viewState}, {"offlineFiles", offlineFilesJson()}, {"imageEdits", imageedit::recipes()},
-                       {"layered", layeredJson()}};
+    QJsonObject out{{"bins", binArray}, {"placement", placement}, {"labels", labels}, {"hidden", hidden}, {"colorOverride", colorOverrides}, {"audioFormat", audioFormats}, {"channelMaps", channelMaps}, {"masterSpeed", masterSpeeds}, {"inputLut", inputLuts}, {"mediaMarkers", markers},
+                    {"subclips", subclipArray}, {"offline", offline}, {"interpret", interpret},
+                    {"pixelAspect", aspects}, {"fieldOrder", fields}, {"alphaMode", alphas},
+                    {"freeform", QJsonObject{{"positions", positions}, {"tileSize", m_freeformTileSize}}},
+                    {"viewState", m_viewState}, {"offlineFiles", offlineFilesJson()}, {"imageEdits", imageedit::recipes()},
+                    {"layered", layeredJson()}};
+    for (auto it = m_unknownOrganization.begin(); it != m_unknownOrganization.end(); ++it)
+        if (!out.contains(it.key()))
+            out.insert(it.key(), it.value());
+    return out;
 }
 
 void MediaPool::setOrganization(const QJsonObject &json, bool later)
@@ -2350,6 +2372,17 @@ void MediaPool::setOrganization(const QJsonObject &json, bool later)
     }
     m_freeformTileSize = std::clamp(freeform.value("tileSize").toDouble(150), 60.0, 400.0);
     m_viewState = json.value("viewState").toObject();
+    // Preserve unknown organization keys from newer A1Edit versions so saving never drops them.
+    static const QSet<QString> knownOrgKeys{
+        "bins", "placement", "labels", "hidden", "colorOverride", "audioFormat", "channelMaps",
+        "masterSpeed", "inputLut", "mediaMarkers", "subclips", "offline", "interpret",
+        "pixelAspect", "fieldOrder", "alphaMode", "freeform", "viewState", "offlineFiles",
+        "imageEdits", "layered"
+    };
+    m_unknownOrganization = {};
+    for (auto it = json.begin(); it != json.end(); ++it)
+        if (!knownOrgKeys.contains(it.key()))
+            m_unknownOrganization.insert(it.key(), it.value());
     restoreOfflineFiles(json.value("offlineFiles").toObject());
     if (!m_items.isEmpty())
         emit dataChanged(index(0), index(m_items.size() - 1), {BinRole, LabelRole, OfflineRole});
@@ -2392,7 +2425,7 @@ QJsonObject MediaPool::remapOrganization(const QJsonObject &json, const QHash<QS
         hidden.append(paths.value(value.toString(), value.toString()));
     result.insert("hidden", hidden);
     for (const char *section : {"pixelAspect", "fieldOrder", "alphaMode", "offlineFiles", "imageEdits", "mediaMarkers",
-                                "colorOverride", "inputLut", "audioFormat", "masterSpeed", "layered"}) {
+                                "colorOverride", "inputLut", "audioFormat", "channelMaps", "masterSpeed", "layered"}) {
         QJsonObject remapped;
         const QJsonObject object = json.value(section).toObject();
         for (auto it = object.begin(); it != object.end(); ++it)

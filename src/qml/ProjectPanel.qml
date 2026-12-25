@@ -1670,9 +1670,10 @@ Item {
                     if (!drop.hasUrls)
                         return
                     drop.accept(Qt.CopyAction)
-                    const files = drop.urls.filter(u => !String(u).toLowerCase().endsWith(".a1edit"))
+                    const isProj = u => project.isProjectFile(String(u))
+                    const files = drop.urls.filter(u => !isProj(u))
                     if (files.length < drop.urls.length)
-                        project.openOrImport(drop.urls.filter(u => String(u).toLowerCase().endsWith(".a1edit")))
+                        project.openOrImport(drop.urls.filter(isProj))
                     if (files.length > 0)
                         mediaPool.importFiles(files, bin.currentBin)
                 }

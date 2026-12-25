@@ -910,7 +910,8 @@ bool Production::moveBin(int binId, const QString &targetProject)
         return false;
     QJsonObject cur = Project::toJson(currentPath, m_project->document());
     QJsonObject target = readJson(targetProject);
-    if (target.value("app").toString() != "a1edit") {
+    const QString targetApp = target.value("app").toString();
+    if (targetApp != QLatin1String("a1edit") && targetApp != QLatin1String("premiercro")) {
         emit message(tr("Couldn't read %1").arg(QFileInfo(targetProject).fileName()));
         return false;
     }

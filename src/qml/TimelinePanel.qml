@@ -1042,7 +1042,7 @@ Item {
     }
     function dropFiles(urls, x, y, insert, zone) {
         const paths = urls.map(u => Ui.localPath(u))
-        const projects = paths.filter(p => p.toLowerCase().endsWith(".a1edit"))
+        const projects = paths.filter(p => project.isProjectFile(p))
         if (projects.length > 0)
             project.openOrImport(projects)
         // Caption files go onto the caption track, the first caption at the drop.
@@ -1050,7 +1050,7 @@ Item {
         let frame = Math.max(0, frameAt(x))
         for (const path of paths.filter(p => captionFile.test(p)))
             timeline.importSrt(path, frame)
-        const media = paths.filter(p => !p.toLowerCase().endsWith(".a1edit") && !captionFile.test(p))
+        const media = paths.filter(p => !project.isProjectFile(p) && !captionFile.test(p))
         if (media.length === 0)
             return
         // Probe any new files off the GUI thread in parallel, then place the

@@ -1843,6 +1843,7 @@ int main(int argc, char *argv[])
     reframe::onAnalyzed({});
     // A session that never decoded a hardware frame didn't crash in one.
     ff::endHardwareGuard();
+    MediaInfo::saveProbeCache();
     Exporter::removePreviewFolder();
     // Wait up to 800 ms total across background pools and Qt Multimedia warmup.
     auto remainingMs = [&] { return std::max(0, 800 - int(quitClock.elapsed())); };

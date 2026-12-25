@@ -76,7 +76,9 @@ public:
     // Project::openLater); otherwise they're made here.
     void load(const QStringList &paths, const QHash<QString, QPair<qint64, qint64>> &marks, const QList<MediaInfo> *probed = nullptr);
     // `probedOne` (when given) is called on a pool thread after each file.
-    static QList<MediaInfo> probeAll(const QStringList &paths, const std::function<void()> &probedOne = {});
+    // `cancel`: stops remaining probes and interrupts active FFmpeg probes immediately.
+    static QList<MediaInfo> probeAll(const QStringList &paths, const std::function<void()> &probedOne = {},
+                                     const std::atomic<bool> *cancel = nullptr);
     // addNow with the probe on a worker; `done(ok)` on the GUI thread once
     // the row is in (a voice-over take, so the stop doesn't wait on it).
     void addLater(const QString &path, int bin, const std::function<void(bool)> &done);
@@ -384,6 +386,8 @@ private:
     QHash<QString, QPointF> m_freeform;
     double m_freeformTileSize = 150;
     QJsonObject m_viewState;
+    // Unknown keys inside "organization" from newer versions, preserved on save.
+    QJsonObject m_unknownOrganization;
     int m_viewStateRevision = 0;
     mutable QSet<QString> m_logPending; // detectedLog() reads on a worker
     QVariantMap placeLayered(const QString &source, const struct LayeredWrite &written, int bin);

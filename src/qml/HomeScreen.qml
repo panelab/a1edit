@@ -29,7 +29,7 @@ Rectangle {
         const folder = path.substring(0, path.lastIndexOf("/"))
         return homeFolder !== "" && folder.startsWith(homeFolder) ? "~" + folder.substring(homeFolder.length) : folder
     }
-    function nameOf(path) { return path.split("/").pop().replace(/\.a1edit$/, "") }
+    function nameOf(path) { return path.split("/").pop().replace(/\.(a1edit|pcro)$/i, "") }
     // "Just now", "12 minutes ago", "Today 14:32", "Yesterday", "3 days ago", or a date.
     function whenOf(ms) {
         if (!ms)

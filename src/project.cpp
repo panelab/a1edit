@@ -41,7 +41,18 @@
 #include <optional>
 
 namespace {
+// `kFormatVersion` stays at 2 so older A1Edit releases (v0.0.1–v0.0.9) can
+// still open projects saved by newer releases. Additive features bump
+// `kSchemaVersion` (ignored by older builds) and record `minVersion` + `appVersion`.
 constexpr int kFormatVersion = 2;
+constexpr int kMinCompatibleVersion = 2;
+constexpr int kSchemaVersion = 3;
+
+void seedDocumentProbes(const Project::Document &doc)
+{
+    for (auto it = doc.mediaMeta.cbegin(); it != doc.mediaMeta.cend(); ++it)
+        MediaInfo::seedProbe(it.key(), it.value());
+}
 }
 
 Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirectory, QObject *parent)
@@ -163,7 +174,8 @@ QString Project::recoveryTime() const
 
 bool Project::isProjectFile(const QString &path)
 {
-    return path.endsWith(".a1edit", Qt::CaseInsensitive);
+    return path.endsWith(".a1edit", Qt::CaseInsensitive)
+           || path.endsWith(".pcro", Qt::CaseInsensitive);
 }
 
 TimelineState Project::Document::state() const
@@ -179,6 +191,13 @@ Project::Document Project::document() const
     Document document;
     document.media = m_pool->paths();
     document.marks = m_pool->marks();
+    for (const QString &file : document.media) {
+        if (imageseq::isPattern(file) || m_pool->isForcedOffline(file))
+            continue;
+        if (const MediaInfo *info = m_pool->info(file); info && info->valid && info->fileSize >= 0)
+            document.mediaMeta.insert(file, info->toJson());
+    }
+    document.mediaExtra = m_mediaExtra;
     document.sequences = m_timeline->library();
     document.active = m_timeline->activeSequence();
     document.open = m_timeline->openIds();
@@ -187,6 +206,9 @@ Project::Document Project::document() const
     // writer's thread, only reads the entries of the files it writes.
     document.history = m_history;
     document.settings = QJsonObject::fromVariantMap(m_settings);
+    for (auto it = m_unknownSettings.begin(); it != m_unknownSettings.end(); ++it)
+        if (!document.settings.contains(it.key()))
+            document.settings.insert(it.key(), it.value());
     document.extra = m_unknownExtra;
     for (const Section &section : m_sections)
         if (const QJsonValue value = section.save(); !value.isUndefined() && !value.isNull())
@@ -243,6 +265,12 @@ QJsonObject Project::toJson(const QString &path, const Document &document)
                           {"in", double(mark.first)}, {"out", double(mark.second)}};
         if (const QStringList earlier = document.history.value(file); !earlier.isEmpty())
             entry.insert("history", QJsonArray::fromStringList(earlier));
+        if (const QJsonObject meta = document.mediaMeta.value(file); !meta.isEmpty())
+            entry.insert("meta", meta);
+        if (const QJsonObject extra = document.mediaExtra.value(file); !extra.isEmpty())
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                if (!entry.contains(it.key()))
+                    entry.insert(it.key(), it.value());
         mediaArray.append(entry);
     }
     QJsonArray sequenceArray;
@@ -253,12 +281,16 @@ QJsonObject Project::toJson(const QString &path, const Document &document)
         openArray.append(id);
     QJsonObject root{{"app", "a1edit"},
                      {"version", kFormatVersion},
+                     {"minVersion", kMinCompatibleVersion},
+                     {"schemaVersion", kSchemaVersion},
                      {"media", mediaArray},
                      {"sequences", sequenceArray},
                      {"activeSequence", document.active},
                      {"openSequences", openArray},
                      {"organization", document.organization},
                      {"settings", document.settings}};
+    if (const QString appVer = QCoreApplication::applicationVersion(); !appVer.isEmpty())
+        root.insert("appVersion", appVer);
     for (auto it = document.extra.begin(); it != document.extra.end(); ++it)
         if (!root.contains(it.key()))
             root.insert(it.key(), it.value());
@@ -288,8 +320,14 @@ bool Project::writeFile(const QString &path, const Document &document, QString *
 
 static QStringList defaultMountRoots();
 
-bool Project::readFile(const QString &path, Document *document, QString *error)
+bool Project::readFile(const QString &path, Document *document, QString *error,
+                       const std::atomic<bool> *cancel)
 {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        if (error)
+            *error = QCoreApplication::translate("Project", "Cancelled.");
+        return false;
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error)
@@ -303,17 +341,33 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
     }
     QJsonParseError parse{};
     const QJsonObject root = QJsonDocument::fromJson(file.readAll(), &parse).object();
-    if (parse.error != QJsonParseError::NoError || root.value("app").toString() != "a1edit") {
+    const QString appId = root.value("app").toString();
+    // Accept both current "a1edit" and legacy "premiercro" (.pcro) projects.
+    if (parse.error != QJsonParseError::NoError
+        || (appId != QLatin1String("a1edit") && appId != QLatin1String("premiercro"))) {
         if (error)
             *error = QCoreApplication::translate("Project", "This isn't a A1Edit project.");
         return false;
     }
-    if (root.value("version").toInt() > kFormatVersion) {
-        if (error)
-            *error = QCoreApplication::translate("Project", "This project was saved by a newer A1Edit.");
+    const int fileVersion = root.value("version").toInt(1);
+    const int minVersion = root.value("minVersion").toInt(0);
+    const QString savedAppVersion = root.value("appVersion").toString();
+    const bool hasSequences = root.contains("sequences") || root.contains("sequence");
+    // Only refuse projects that explicitly declare an incompatible minimum
+    // version, or newer-version files whose sequence structure we cannot read.
+    if (minVersion > kFormatVersion || (fileVersion > kFormatVersion && !hasSequences)) {
+        if (error) {
+            *error = savedAppVersion.isEmpty()
+                ? QCoreApplication::translate("Project", "This project was saved by a newer A1Edit and requires an update to open.")
+                : QCoreApplication::translate("Project", "This project was saved by A1Edit %1 and requires an update to open.").arg(savedAppVersion);
+        }
         return false;
     }
     *document = Document{};
+    document->formatVersion = fileVersion;
+    document->schemaVersion = root.value("schemaVersion").toInt(fileVersion);
+    document->savedByAppVersion = savedAppVersion;
+    document->newerFormat = fileVersion > kFormatVersion;
     const QDir base = QFileInfo(path).absoluteDir();
     const QStringList mountRoots = defaultMountRoots();
     // Mounted volumes, listed once and only when a file is missing.
@@ -357,6 +411,11 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         return *it;
     };
     for (const QJsonValue value : root.value("media").toArray()) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            if (error)
+                *error = QCoreApplication::translate("Project", "Cancelled.");
+            return false;
+        }
         const QJsonObject object = value.toObject();
         QString media = object.value("path").toString();
         media = layeredMoves.value(media, media);
@@ -366,14 +425,15 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             if (const QString e = p.toString(); !e.isEmpty() && e != media && earlier.size() < 2)
                 earlier.append(e);
         // An image sequence is "there" when its run has stills (a pattern
-        // path itself never exists as a file).
+        // path itself never exists as a file). Always check `inLiveFolder` first
+        // so missing media on a disconnected mount stats the folder only once.
         const bool pattern = imageseq::isPattern(media);
         const auto present = [pattern, &inLiveFolder](const QString &path) {
             if (!inLiveFolder(path))
                 return false;
             return pattern ? !imageseq::scan(path)->files.isEmpty() : QFileInfo(path).isFile();
         };
-        if (!media.isEmpty() && !(pattern ? present(media) : QFileInfo::exists(media))) {
+        if (!media.isEmpty() && !present(media)) {
             // Next to the project as it was, then where it lived before,
             // then the same path on this system's mounts.
             QStringList tries;
@@ -402,11 +462,25 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
             continue;
         if (!earlier.isEmpty())
             document->history.insert(media, earlier.mid(0, 2));
+        if (const QJsonObject meta = object.value("meta").toObject(); !meta.isEmpty())
+            document->mediaMeta.insert(media, meta);
+        static const QSet<QString> knownMediaKeys{"path", "relative", "in", "out", "history", "meta"};
+        QJsonObject extraFields;
+        for (auto it = object.begin(); it != object.end(); ++it)
+            if (!knownMediaKeys.contains(it.key()))
+                extraFields.insert(it.key(), it.value());
+        if (!extraFields.isEmpty())
+            document->mediaExtra.insert(media, extraFields);
         document->media.append(media);
         listed.insert(media);
         const qint64 in = qint64(object.value("in").toDouble(-1)), out = qint64(object.value("out").toDouble(-1));
         if (in >= 0 || out >= 0)
             document->marks.insert(media, {in, out});
+    }
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        if (error)
+            *error = QCoreApplication::translate("Project", "Cancelled.");
+        return false;
     }
     QString sequenceError;
     if (root.contains("sequences")) {
@@ -458,7 +532,8 @@ bool Project::readFile(const QString &path, Document *document, QString *error)
         }
     document->organization = MediaPool::remapOrganization(root.value("organization").toObject(), document->relocated);
     document->settings = root.value("settings").toObject();
-    static const QSet<QString> known{"app", "version", "media", "sequences", "sequence", "activeSequence",
+    static const QSet<QString> known{"app", "version", "minVersion", "schemaVersion", "appVersion",
+                                     "media", "sequences", "sequence", "activeSequence",
                                      "openSequences", "organization", "settings"};
     for (auto it = root.begin(); it != root.end(); ++it)
         if (!known.contains(it.key()))
@@ -513,9 +588,13 @@ QVariantMap Project::defaultSettings()
 void Project::applySettings(const QJsonObject &saved)
 {
     QVariantMap next = defaultSettings();
-    for (auto it = saved.begin(); it != saved.end(); ++it)
+    m_unknownSettings = {};
+    for (auto it = saved.begin(); it != saved.end(); ++it) {
         if (next.contains(it.key()))
             next.insert(it.key(), it.value().toVariant());
+        else
+            m_unknownSettings.insert(it.key(), it.value());
+    }
     if (next == m_settings)
         return;
     m_settings = next;
@@ -876,6 +955,7 @@ bool Project::openInNewTab(const QString &path, qint64 currentPlayhead)
     snapshotActiveTab(currentPlayhead);
     m_tabs.append(ProjectTab{path, false, doc, 0, {}});
     m_activeTab = int(m_tabs.size()) - 1;
+    seedDocumentProbes(doc);
     const bool ok = applyOpened(path, doc, nullptr);
     emit tabsChanged();
     return ok;
@@ -1034,6 +1114,7 @@ bool Project::open(const QString &path)
         emit loadProblems(tr("Couldn't open %1").arg(QFileInfo(path).fileName()), {error}, false);
         return false;
     }
+    seedDocumentProbes(doc);
     return applyOpened(path, doc, nullptr);
 }
 
@@ -1046,15 +1127,34 @@ void Project::setOpenProgress(int done, int total)
     emit openProgressChanged();
 }
 
+void Project::cancelOpen()
+{
+    if (!m_opening)
+        return;
+    if (m_openCancel) {
+        m_openCancel->store(true, std::memory_order_relaxed);
+        m_openCancel.reset();
+    }
+    ++m_openSerial;
+    m_opening = false;
+    setOpenProgress(0, 0);
+    emit openingChanged();
+    emit message(tr("Cancelled opening project."));
+    emit openFinished(false, QString());
+}
+
 // Probes `paths` on the calling (worker) thread like MediaPool::probeAll,
-// telling `self` how far it is a few times a second.
-static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const QStringList &paths)
+// telling `self` how far it is. Supports immediate cancellation via `cancel`.
+static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const QStringList &paths,
+                                          const std::shared_ptr<std::atomic<bool>> &cancel)
 {
     auto done = std::make_shared<std::atomic<int>>(0);
     const int total = int(paths.size());
-    const auto report = [self, done, total] {
-        QMetaObject::invokeMethod(qApp, [self, done, total] {
-            if (self && self->opening())
+    const auto report = [self, done, total, cancel] {
+        if (cancel && cancel->load(std::memory_order_relaxed))
+            return;
+        QMetaObject::invokeMethod(qApp, [self, done, total, cancel] {
+            if (self && self->opening() && (!cancel || !cancel->load(std::memory_order_relaxed)))
                 self->setOpenProgress(done->load(), total);
         }, Qt::QueuedConnection);
     };
@@ -1063,13 +1163,15 @@ static QList<MediaInfo> probeWithProgress(const QPointer<Project> &self, const Q
     sinceReport.start();
     QMutex reportMutex;
     return MediaPool::probeAll(paths, [&] {
-        ++*done;
+        const int completed = ++*done;
+        if (cancel && cancel->load(std::memory_order_relaxed))
+            return;
         QMutexLocker locker(&reportMutex);
-        if (sinceReport.elapsed() >= 150) {
+        if (total <= 64 || completed == total || sinceReport.elapsed() >= 100) {
             sinceReport.restart();
             report();
         }
-    });
+    }, cancel.get());
 }
 
 bool Project::openLater(const QString &path)
@@ -1077,19 +1179,27 @@ bool Project::openLater(const QString &path)
     if (m_opening)
         return false;
     m_opening = true;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_openCancel = cancel;
+    const quint64 serial = ++m_openSerial;
     emit openingChanged();
     // The file read and parsed, and every media file probed, on a worker
     // (a project of 1,000 clips on a NAS froze the window for the parse and
     // the probes); the project is put in place on the GUI thread after.
     QPointer<Project> self(this);
-    ioPool()->start([self, path] {
+    ioPool()->start([self, path, cancel, serial] {
         auto doc = std::make_shared<Document>();
         QString error;
-        const bool ok = readFile(path, doc.get(), &error);
-        const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
-        QMetaObject::invokeMethod(qApp, [self, path, doc, ok, error, infos] {
-            if (!self)
+        const bool ok = readFile(path, doc.get(), &error, cancel.get());
+        if (ok && !cancel->load(std::memory_order_relaxed))
+            seedDocumentProbes(*doc);
+        const QList<MediaInfo> infos = (ok && !cancel->load(std::memory_order_relaxed))
+            ? probeWithProgress(self, doc->media, cancel)
+            : QList<MediaInfo>();
+        QMetaObject::invokeMethod(qApp, [self, path, doc, ok, error, infos, cancel, serial] {
+            if (!self || self->m_openSerial != serial || cancel->load(std::memory_order_relaxed))
                 return;
+            self->m_openCancel.reset();
             self->m_opening = false;
             self->setOpenProgress(0, 0);
             emit self->openingChanged();
@@ -1120,12 +1230,18 @@ bool Project::applyOpened(const QString &path, const Document &doc, const QList<
     m_pool->endBatch();
     m_timeline->reset(doc.sequences, doc.active, doc.open);
     m_history = doc.history;
+    m_mediaExtra = doc.mediaExtra;
     m_path = QFileInfo(path).absoluteFilePath();
     applySettings(doc.settings);
     loadSections(doc.extra);
     emit pathChanged();
     markClean();
     emit opened(m_path);
+    if (doc.newerFormat) {
+        emit message(doc.savedByAppVersion.isEmpty()
+                         ? tr("Opened a project saved by a newer A1Edit. Unknown features are preserved.")
+                         : tr("Opened a project saved by A1Edit %1. Unknown features are preserved.").arg(doc.savedByAppVersion));
+    }
     if (!doc.relocated.isEmpty()) {
         m_mediaDirty = true;
         ++m_mediaEdits;
@@ -1155,6 +1271,7 @@ void Project::newProject()
     if (m_searchCancel)
         *m_searchCancel = true;
     m_history.clear();
+    m_mediaExtra.clear();
     m_pool->clear();
     m_timeline->reset(TimelineState::makeDefault());
     m_path.clear();
@@ -1181,6 +1298,9 @@ bool Project::restoreRecoveryLater()
     if (m_recoveryFile.isEmpty() || m_opening)
         return false;
     m_opening = true;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_openCancel = cancel;
+    const quint64 serial = ++m_openSerial;
     emit openingChanged();
     // As openLater: the autosave read and its media probed on a worker. On
     // the GUI thread a slow disk held the window long enough for the
@@ -1188,14 +1308,19 @@ bool Project::restoreRecoveryLater()
     // the next start offered Recover and stalled again.
     const QString file = m_recoveryFile;
     QPointer<Project> self(this);
-    ioPool()->start([self, file] {
+    ioPool()->start([self, file, cancel, serial] {
         auto doc = std::make_shared<Document>();
         QString error;
-        const bool ok = readFile(file, doc.get(), &error);
-        const QList<MediaInfo> infos = ok ? probeWithProgress(self, doc->media) : QList<MediaInfo>();
-        QMetaObject::invokeMethod(qApp, [self, file, doc, ok, error, infos] {
-            if (!self)
+        const bool ok = readFile(file, doc.get(), &error, cancel.get());
+        if (ok && !cancel->load(std::memory_order_relaxed))
+            seedDocumentProbes(*doc);
+        const QList<MediaInfo> infos = (ok && !cancel->load(std::memory_order_relaxed))
+            ? probeWithProgress(self, doc->media, cancel)
+            : QList<MediaInfo>();
+        QMetaObject::invokeMethod(qApp, [self, file, doc, ok, error, infos, cancel, serial] {
+            if (!self || self->m_openSerial != serial || cancel->load(std::memory_order_relaxed))
                 return;
+            self->m_openCancel.reset();
             self->m_opening = false;
             self->setOpenProgress(0, 0);
             emit self->openingChanged();
@@ -1213,6 +1338,7 @@ bool Project::applyRecovered(const QString &file, bool ok, const Document &doc, 
         if (dirty() || !m_path.isEmpty())
             newProjectTab(0);
         m_history = doc.history;
+        m_mediaExtra = doc.mediaExtra;
         m_pool->beginBatch();
         m_pool->load(doc.media, doc.marks, probed);
         m_pool->setOrganization(doc.organization, probed != nullptr);
@@ -1294,6 +1420,7 @@ int Project::importProject(const QString &path, int bin, bool folder, bool dupli
         emit message(tr("Couldn't import %1: %2").arg(QFileInfo(path).fileName(), error));
         return -1;
     }
+    seedDocumentProbes(doc);
     return importDocument(path, doc, bin, folder, duplicates, hideDependent, nullptr);
 }
 
@@ -1308,6 +1435,7 @@ bool Project::importProjectLater(const QString &path, int bin, bool folder, bool
         const bool ok = readFile(path, doc.get(), &error);
         auto probed = std::make_shared<QHash<QString, MediaInfo>>();
         if (ok) {
+            seedDocumentProbes(*doc);
             const QList<MediaInfo> infos = MediaPool::probeAll(doc->media);
             for (int i = 0; i < infos.size(); ++i)
                 probed->insert(doc->media[i], infos[i]);
@@ -1370,7 +1498,7 @@ int Project::importDocument(const QString &path, const Document &doc, int bin, b
     if (alreadyProbed) {
         probed = *alreadyProbed;
     } else {
-        const QList<MediaInfo> probedList = QtConcurrent::blockingMapped<QList<MediaInfo>>(fresh, &MediaInfo::probe);
+        const QList<MediaInfo> probedList = MediaPool::probeAll(fresh);
         for (int i = 0; i < fresh.size(); ++i)
             probed.insert(fresh[i], probedList[i]);
     }

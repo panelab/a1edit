@@ -73,7 +73,7 @@ QJsonObject forSharing(QJsonObject json)
 QJsonObject comparable(QJsonObject json)
 {
     json = forSharing(json);
-    for (const char *key : {"app", "version", "activeSequence", "openSequences"})
+    for (const char *key : {"app", "version", "minVersion", "schemaVersion", "appVersion", "activeSequence", "openSequences"})
         json.remove(key);
     QJsonObject org = json.value("organization").toObject();
     org.remove("viewState");
@@ -83,6 +83,7 @@ QJsonObject comparable(QJsonObject json)
     for (int i = 0; i < media.size(); ++i) {
         QJsonObject o = media[i].toObject();
         o.remove("relative");
+        o.remove("meta");
         media[i] = o;
     }
     json.insert("media", media);
@@ -494,7 +495,8 @@ bool TeamProject::join(const QString &teamFolder, const QString &localPath)
     QJsonObject json = localize(readJson(file), QFileInfo(file).absolutePath());
     // A version that doesn't read as a project (partial, corrupt) must not
     // be written over whatever is at the local path.
-    if (json.value("app").toString() != QLatin1String("a1edit") || !json.contains("sequences")) {
+    const QString joinApp = json.value("app").toString();
+    if ((joinApp != QLatin1String("a1edit") && joinApp != QLatin1String("premiercro")) || !json.contains("sequences")) {
         emit message(tr("Version %1 of the team project can't be read; nothing was written.").arg(latest));
         return false;
     }

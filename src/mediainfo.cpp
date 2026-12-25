@@ -1,6 +1,8 @@
 #include "mediainfo.h"
 
+#include "compositor.h"
 #include "imageseq.h"
+#include "parallel.h"
 #include "rawsdk.h"
 
 #include <algorithm>
@@ -9,10 +11,16 @@
 #include "ffmpeg.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImageReader>
+#include <QJsonDocument>
 #include <QMutex>
 #include <QReadWriteLock>
+#include <QSaveFile>
 #include <QScopeGuard>
 
 #include <cmath>
@@ -136,29 +144,146 @@ QString MediaInfo::summary() const
     return parts.join(" · ");
 }
 
-// The end of every probe: the native rate kept, the size remembered, and
-// Interpret Footage's rate applied.
+// The end of every probe (and every cache hit): starts from native values,
+// applies Interpret Footage's aspect, field order and frame rate overrides,
+// and updates the global lookup tables used by decoders and renderers.
 static MediaInfo finishProbe(MediaInfo info)
 {
     const QString &path = info.path;
     info.valid = true;
-    info.nativeFpsNum = info.fpsNum;
-    info.nativeFpsDen = info.fpsDen;
+    if (info.nativeDurationUs == 0)
+        info.nativeDurationUs = info.durationUs;
+    if (info.nativeFpsNum <= 0) {
+        info.nativeFpsNum = info.fpsNum;
+        info.nativeFpsDen = info.fpsDen;
+    }
+    if (info.nativePixelAspect <= 0)
+        info.nativePixelAspect = info.pixelAspect > 0 ? info.pixelAspect : 1.0;
+    if (info.nativeFieldOrder.isEmpty())
+        info.nativeFieldOrder = info.fieldOrder.isEmpty() ? QStringLiteral("none") : info.fieldOrder;
+
     QWriteLocker lock(&sizesMutex);
+    // Apply Interpret Footage pixel aspect & field order on top of native info.
+    info.pixelAspect = aspects.value(path, info.nativePixelAspect);
+    info.fieldOrder = fieldOrders.value(path, info.nativeFieldOrder);
+    if (info.hasVideo && info.codedWidth > 0) {
+        if (info.rotation == 90 || info.rotation == 270)
+            info.height = qMax(2, int(info.codedWidth * info.pixelAspect + 0.5));
+        else
+            info.width = qMax(2, int(info.codedWidth * info.pixelAspect + 0.5));
+    }
     if (info.hasVideo)
         sizes.insert(path, QSize(info.width, info.height));
     knownFields.insert(path, info.fieldOrder);
-    if (info.hasVideo && !info.isStill && info.fpsDen > 0)
-        knownRates.insert(path, double(info.fpsNum) / info.fpsDen);
+    if (info.hasVideo && !info.isStill && info.nativeFpsDen > 0)
+        knownRates.insert(path, double(info.nativeFpsNum) / info.nativeFpsDen);
     if (const auto rate = interpreted.value(path, {0, 1}); rate.first > 0 && info.hasVideo && !info.isStill) {
-        const double ratio = (double(rate.first) / rate.second) / (double(info.fpsNum) / std::max(1, info.fpsDen));
+        const double ratio = (double(rate.first) / rate.second) / (double(info.nativeFpsNum) / std::max(1, info.nativeFpsDen));
         ratios.insert(path, ratio);
         info.fpsNum = rate.first;
         info.fpsDen = rate.second;
-        info.durationUs = qint64(info.durationUs / ratio);
+        info.durationUs = qint64(info.nativeDurationUs / ratio);
     } else {
+        info.fpsNum = info.nativeFpsNum;
+        info.fpsDen = info.nativeFpsDen;
+        info.durationUs = info.nativeDurationUs;
         ratios.remove(path);
     }
+    return info;
+}
+
+QJsonObject MediaInfo::toJson() const
+{
+    const double natAspect = nativePixelAspect > 0 ? nativePixelAspect : (pixelAspect > 0 ? pixelAspect : 1.0);
+    int natWidth = width;
+    int natHeight = height;
+    if (hasVideo && codedWidth > 0) {
+        if (rotation == 90 || rotation == 270)
+            natHeight = qMax(2, int(codedWidth * natAspect + 0.5));
+        else
+            natWidth = qMax(2, int(codedWidth * natAspect + 0.5));
+    }
+    QJsonObject o{
+        {"durationUs", double(nativeDurationUs != 0 ? nativeDurationUs : durationUs)},
+        {"hasVideo", hasVideo},
+        {"isStill", isStill},
+        {"width", natWidth},
+        {"height", natHeight},
+        {"codedWidth", codedWidth},
+        {"fpsNum", nativeFpsNum > 0 ? nativeFpsNum : fpsNum},
+        {"fpsDen", nativeFpsNum > 0 ? nativeFpsDen : fpsDen},
+        {"hasAudio", hasAudio},
+        {"sampleRate", sampleRate},
+        {"channels", channels},
+        {"pixelAspect", natAspect},
+        {"fieldOrder", nativeFieldOrder.isEmpty() ? fieldOrder : nativeFieldOrder},
+        {"bitDepth", bitDepth},
+        {"hasAlpha", hasAlpha},
+        {"rotation", rotation},
+    };
+    if (!videoCodec.isEmpty())
+        o.insert("videoCodec", videoCodec);
+    if (!audioCodec.isEmpty())
+        o.insert("audioCodec", audioCodec);
+    if (keyframeGapSec > 0)
+        o.insert("keyframeGapSec", keyframeGapSec);
+    if (!startTimecode.isEmpty())
+        o.insert("startTimecode", startTimecode);
+    if (!hdr.isEmpty())
+        o.insert("hdr", hdr);
+    if (fileSize >= 0) {
+        o.insert("size", double(fileSize));
+        o.insert("mtime", double(fileModifiedMs));
+    }
+    return o;
+}
+
+MediaInfo MediaInfo::fromJson(const QJsonObject &json, const QString &path)
+{
+    MediaInfo info;
+    if (json.isEmpty())
+        return info;
+    info.path = path;
+    info.name = path.isEmpty() ? QString() : QFileInfo(path).fileName();
+    info.hasVideo = json.value("hasVideo").toBool();
+    info.hasAudio = json.value("hasAudio").toBool();
+    if (!info.hasVideo && !info.hasAudio)
+        return info;
+    info.isStill = json.value("isStill").toBool();
+    info.durationUs = qint64(json.value("durationUs").toDouble(info.isStill ? -1 : 0));
+    info.nativeDurationUs = info.durationUs;
+    if (!info.isStill && info.durationUs <= 0)
+        return info;
+    info.width = json.value("width").toInt();
+    info.height = json.value("height").toInt();
+    if (info.hasVideo && (info.width <= 0 || info.height <= 0))
+        return info;
+    info.codedWidth = json.value("codedWidth").toInt(info.width);
+    info.fpsNum = qMax(1, json.value("fpsNum").toInt(30));
+    info.fpsDen = qMax(1, json.value("fpsDen").toInt(1));
+    info.nativeFpsNum = info.fpsNum;
+    info.nativeFpsDen = info.fpsDen;
+    info.videoCodec = json.value("videoCodec").toString();
+    info.keyframeGapSec = qMax(0.0, json.value("keyframeGapSec").toDouble());
+    info.startTimecode = json.value("startTimecode").toString();
+    info.sampleRate = json.value("sampleRate").toInt();
+    info.channels = json.value("channels").toInt();
+    info.audioCodec = json.value("audioCodec").toString();
+    info.nativePixelAspect = json.value("pixelAspect").toDouble(1.0);
+    if (info.nativePixelAspect <= 0)
+        info.nativePixelAspect = 1.0;
+    info.pixelAspect = info.nativePixelAspect;
+    info.nativeFieldOrder = json.value("fieldOrder").toString(QStringLiteral("none"));
+    info.fieldOrder = info.nativeFieldOrder;
+    info.bitDepth = qMax(8, json.value("bitDepth").toInt(8));
+    info.hasAlpha = json.value("hasAlpha").toBool();
+    info.hdr = json.value("hdr").toString();
+    info.rotation = json.value("rotation").toInt();
+    if (json.contains("size"))
+        info.fileSize = qint64(json.value("size").toDouble(-1));
+    if (json.contains("mtime"))
+        info.fileModifiedMs = qint64(json.value("mtime").toDouble(0));
+    info.valid = true;
     return info;
 }
 
@@ -190,19 +315,241 @@ void MediaInfo::forgetProbes()
 }
 
 // Probes are kept per file while its size and modification time and the
-// probe generation hold: import, proxies, ingest, thumbnails and the audio
-// tools each probed the same file again (a container open and stream scan,
-// slow on a network disk). A file that changes is probed afresh; failures
-// aren't kept, so a file that turns up later is found.
+// probe generation hold, AND persisted in the media cache folder so reopening
+// any project after restarting A1Edit resolves unchanged files with a single
+// stat() instead of re-opening them with FFmpeg. Failures aren't kept, so a
+// file that turns up later is found.
 namespace {
+constexpr int kProbeCacheVersion = 1;
+constexpr int kMaxDiskProbeEntries = 10000;
+
 struct KnownProbe {
     qint64 size = -1;
     qint64 modified = 0;
     quint64 generation = 0;
-    MediaInfo info;
+    MediaInfo nativeInfo; // stored before Interpret Footage overrides
 };
 QReadWriteLock knownProbesLock;
 QHash<QString, KnownProbe> knownProbes;
+QString loadedDiskCacheDir;
+std::atomic<bool> diskCacheDirty{false};
+std::atomic<bool> diskCacheSaveQueued{false};
+
+QString diskProbeCachePath()
+{
+    if (qEnvironmentVariableIntValue("A1EDIT_NO_PROBE_CACHE") != 0)
+        return {};
+    const QString dir = Compositor::cacheDirectoryPath();
+    return dir.isEmpty() ? QString() : dir + QStringLiteral("/media-probes.json");
+}
+
+void ensureDiskProbeCacheLoaded()
+{
+    const QString path = diskProbeCachePath();
+    if (path.isEmpty())
+        return;
+    {
+        QReadLocker lock(&knownProbesLock);
+        if (loadedDiskCacheDir == path)
+            return;
+    }
+    QFile file(path);
+    QHash<QString, KnownProbe> loaded;
+    if (file.open(QIODevice::ReadOnly) && file.size() <= 32 * 1024 * 1024) {
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        if (root.value("version").toInt() == kProbeCacheVersion) {
+            const quint64 gen = probeGeneration.load();
+            const QJsonObject entries = root.value("entries").toObject();
+            loaded.reserve(entries.size());
+            for (auto it = entries.begin(); it != entries.end(); ++it) {
+                const QJsonObject obj = it.value().toObject();
+                const qint64 sz = qint64(obj.value("size").toDouble(-1));
+                const qint64 mt = qint64(obj.value("mtime").toDouble(0));
+                if (sz < 0)
+                    continue;
+                MediaInfo info = MediaInfo::fromJson(obj.value("info").toObject(), it.key());
+                if (!info.valid)
+                    continue;
+                info.fileSize = sz;
+                info.fileModifiedMs = mt;
+                loaded.insert(it.key(), {sz, mt, gen, std::move(info)});
+            }
+        }
+    }
+    QWriteLocker lock(&knownProbesLock);
+    if (loadedDiskCacheDir == path)
+        return;
+    loadedDiskCacheDir = path;
+    for (auto it = loaded.begin(); it != loaded.end(); ++it)
+        if (!knownProbes.contains(it.key()))
+            knownProbes.insert(it.key(), std::move(it.value()));
+}
+
+void scheduleDiskProbeCacheSave()
+{
+    if (diskProbeCachePath().isEmpty() || shuttingDown())
+        return;
+    diskCacheDirty.store(true, std::memory_order_release);
+    bool expected = false;
+    if (!diskCacheSaveQueued.compare_exchange_strong(expected, true))
+        return;
+    backgroundPool()->start([] {
+        becomeBackgroundThread();
+        // Brief coalesce so batch probes write once instead of per file.
+        for (int i = 0; i < 10 && !shuttingDown(); ++i)
+            QThread::msleep(30);
+        diskCacheSaveQueued.store(false, std::memory_order_release);
+        MediaInfo::saveProbeCache();
+    });
+}
+
+struct ProbeInterrupt {
+    const std::atomic<bool> *cancel = nullptr;
+    QElapsedTimer clock;
+    qint64 timeoutMs = 10'000;
+    std::atomic<bool> abortedByCancel{false};
+    std::atomic<bool> abortedByTimeout{false};
+};
+
+int probeInterruptCb(void *opaque)
+{
+    auto *guard = static_cast<ProbeInterrupt *>(opaque);
+    if (!guard)
+        return 0;
+    if ((guard->cancel && guard->cancel->load(std::memory_order_relaxed)) || shuttingDown()) {
+        guard->abortedByCancel.store(true, std::memory_order_relaxed);
+        return 1;
+    }
+    if (guard->timeoutMs > 0 && guard->clock.elapsed() >= guard->timeoutMs) {
+        guard->abortedByTimeout.store(true, std::memory_order_relaxed);
+        return 1;
+    }
+    return 0;
+}
+
+qint64 probeTimeoutMs()
+{
+    const int env = qEnvironmentVariableIntValue("A1EDIT_PROBE_TIMEOUT_MS");
+    return env > 0 ? qint64(env) : 10'000;
+}
+
+// Fast-path still image header probe using QImageReader (avoids FFmpeg open
+// and full image decode for standard 8-bit single-frame PNG/JPEG/BMP/WebP).
+bool probeStillFast(const QString &path, MediaInfo *out)
+{
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix != QLatin1String("png") && suffix != QLatin1String("jpg") && suffix != QLatin1String("jpeg")
+        && suffix != QLatin1String("bmp") && suffix != QLatin1String("webp"))
+        return false;
+    QImageReader reader(path);
+    if (!reader.canRead())
+        return false;
+    if (reader.supportsAnimation() && reader.imageCount() != 1)
+        return false;
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() <= 0 || size.height() <= 0)
+        return false;
+    const QImage::Format fmt = reader.imageFormat();
+    bool hasAlpha = false;
+    switch (fmt) {
+    case QImage::Format_RGB32:
+    case QImage::Format_RGB888:
+    case QImage::Format_BGR888:
+    case QImage::Format_RGBX8888:
+    case QImage::Format_Grayscale8:
+        hasAlpha = false;
+        break;
+    case QImage::Format_ARGB32:
+    case QImage::Format_ARGB32_Premultiplied:
+    case QImage::Format_RGBA8888:
+    case QImage::Format_RGBA8888_Premultiplied:
+        hasAlpha = true;
+        break;
+    default:
+        // 16-bit, float, indexed (may carry tRNS alpha), or unknown: let FFmpeg decide.
+        return false;
+    }
+    int rotation = 0;
+    switch (int(reader.transformation())) {
+    case QImageIOHandler::TransformationRotate180:
+        rotation = 180;
+        break;
+    case QImageIOHandler::TransformationRotate90:
+    case QImageIOHandler::TransformationMirrorAndRotate90:
+        rotation = 90;
+        break;
+    case QImageIOHandler::TransformationRotate270:
+    case QImageIOHandler::TransformationFlipAndRotate90:
+        rotation = 270;
+        break;
+    default:
+        break;
+    }
+    out->hasVideo = true;
+    out->isStill = true;
+    out->hasAudio = false;
+    out->durationUs = -1;
+    out->codedWidth = size.width();
+    out->width = size.width();
+    out->height = size.height();
+    out->rotation = rotation;
+    if (rotation == 90 || rotation == 270)
+        std::swap(out->width, out->height);
+    out->fpsNum = indeterminateNum.load();
+    out->fpsDen = indeterminateDen.load();
+    out->nativeFpsNum = out->fpsNum;
+    out->nativeFpsDen = out->fpsDen;
+    out->bitDepth = 8;
+    out->hasAlpha = hasAlpha;
+    out->videoCodec = (suffix == QLatin1String("jpg") || suffix == QLatin1String("jpeg")) ? QStringLiteral("mjpeg") : suffix;
+    return true;
+}
+
+bool isSelfDescribingContainer(const AVFormatContext *format)
+{
+    if (!format || !format->iformat || !format->iformat->name)
+        return false;
+    const QByteArrayView name(format->iformat->name);
+    return name.startsWith("mov,") || name.startsWith("matroska") || name == "avi"
+           || name == "wav" || name == "flac" || name == "ogg" || name == "mp3" || name == "aiff";
+}
+
+// Checks whether avformat_open_input() already populated every stream field
+// MediaInfo needs (common for MP4/MOV/WAV/FLAC), avoiding avformat_find_stream_info().
+bool headersComplete(AVFormatContext *format)
+{
+    if (!isSelfDescribingContainer(format) || format->nb_streams == 0)
+        return false;
+    int v = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (v >= 0 && (format->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+        v = -1;
+    const int a = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    if (v < 0 && a < 0)
+        return false;
+    const bool hasContainerDur = format->duration != AV_NOPTS_VALUE && format->duration > 0;
+    if (v >= 0) {
+        const AVStream *s = format->streams[v];
+        const AVCodecParameters *par = s->codecpar;
+        if (!par || par->codec_id == AV_CODEC_ID_NONE || par->width <= 0 || par->height <= 0
+            || par->format == AV_PIX_FMT_NONE)
+            return false;
+        const bool hasDur = hasContainerDur || (s->duration != AV_NOPTS_VALUE && s->duration > 0);
+        const AVRational rate = av_guess_frame_rate(format, const_cast<AVStream *>(s), nullptr);
+        if (!hasDur || rate.num <= 0 || rate.den <= 0)
+            return false;
+    }
+    if (a >= 0) {
+        const AVStream *s = format->streams[a];
+        const AVCodecParameters *par = s->codecpar;
+        if (!par || par->codec_id == AV_CODEC_ID_NONE || par->sample_rate <= 0
+            || par->ch_layout.nb_channels <= 0)
+            return false;
+        const bool hasDur = hasContainerDur || (s->duration != AV_NOPTS_VALUE && s->duration > 0);
+        if (!hasDur)
+            return false;
+    }
+    return true;
+}
 }
 
 static void forgetProbe(const QString &path)
@@ -211,36 +558,117 @@ static void forgetProbe(const QString &path)
     knownProbes.remove(path);
 }
 
-MediaInfo MediaInfo::probe(const QString &path)
+void MediaInfo::seedProbe(const QString &path, const QJsonObject &meta)
 {
+    if (path.isEmpty() || meta.isEmpty() || (path.contains(u'%') && imageseq::isPattern(path)))
+        return;
+    const qint64 expectedSize = qint64(meta.value("size").toDouble(-1));
+    const qint64 expectedMtime = qint64(meta.value("mtime").toDouble(0));
+    if (expectedSize < 0)
+        return;
+    MediaInfo info = MediaInfo::fromJson(meta, path);
+    if (!info.valid)
+        return;
+    info.fileSize = expectedSize;
+    info.fileModifiedMs = expectedMtime;
+    const quint64 gen = probeGeneration.load();
+    QWriteLocker lock(&knownProbesLock);
+    if (const auto it = knownProbes.constFind(path); it != knownProbes.constEnd()
+        && it->size == expectedSize && it->modified == expectedMtime && it->generation == gen)
+        return;
+    if (knownProbes.size() > 20000)
+        knownProbes.clear();
+    knownProbes.insert(path, {expectedSize, expectedMtime, gen, std::move(info)});
+}
+
+void MediaInfo::saveProbeCache()
+{
+    const QString path = diskProbeCachePath();
+    if (path.isEmpty() || !diskCacheDirty.exchange(false, std::memory_order_acq_rel))
+        return;
+    QJsonObject entries;
+    {
+        QReadLocker lock(&knownProbesLock);
+        int written = 0;
+        for (auto it = knownProbes.cbegin(); it != knownProbes.cend() && written < kMaxDiskProbeEntries; ++it) {
+            if (!it->nativeInfo.valid || it->size < 0)
+                continue;
+            entries.insert(it.key(), QJsonObject{
+                {"size", double(it->size)},
+                {"mtime", double(it->modified)},
+                {"info", it->nativeInfo.toJson()},
+            });
+            ++written;
+        }
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(QJsonObject{{"version", kProbeCacheVersion}, {"entries", entries}})
+                   .toJson(QJsonDocument::Compact));
+    file.commit();
+}
+
+MediaInfo MediaInfo::probe(const QString &path, const std::atomic<bool> *cancel)
+{
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        MediaInfo cancelled;
+        cancelled.path = path;
+        cancelled.name = QFileInfo(path).fileName();
+        cancelled.error = tr("Cancelled.");
+        return cancelled;
+    }
     // A pattern has a %d token: anything else skips the regex and a stat.
     if (path.contains(u'%') && imageseq::isPattern(path))
-        return probeFile(path);
+        return probeFile(path, cancel);
+    ensureDiskProbeCacheLoaded();
     const QFileInfo file(path);
+    if (!file.isFile()) {
+        MediaInfo missing;
+        missing.path = path;
+        missing.name = file.fileName();
+        missing.error = tr("%1 is missing.").arg(path);
+        return missing;
+    }
     const qint64 size = file.size();
     const qint64 modified = file.lastModified().toMSecsSinceEpoch();
     const quint64 generation = probeGeneration.load();
     {
         QReadLocker lock(&knownProbesLock);
         if (const auto it = knownProbes.constFind(path); it != knownProbes.constEnd() && it->size == size
-            && it->modified == modified && it->generation == generation && size >= 0)
-            return it->info;
+            && it->modified == modified && it->generation == generation && size >= 0) {
+            MediaInfo hit = it->nativeInfo;
+            lock.unlock();
+            return finishProbe(std::move(hit));
+        }
     }
-    MediaInfo info = probeFile(path);
-    if (info.valid) {
-        QWriteLocker lock(&knownProbesLock);
-        if (knownProbes.size() > 20000)
-            knownProbes.clear();
-        knownProbes.insert(path, {size, modified, generation, info});
+    MediaInfo native = probeFile(path, cancel);
+    if (native.valid) {
+        native.fileSize = size;
+        native.fileModifiedMs = modified;
+        {
+            QWriteLocker lock(&knownProbesLock);
+            if (knownProbes.size() > 20000)
+                knownProbes.clear();
+            knownProbes.insert(path, {size, modified, generation, native});
+        }
+        scheduleDiskProbeCacheSave();
+        return finishProbe(std::move(native));
     }
-    return info;
+    return native;
 }
 
-MediaInfo MediaInfo::probeFile(const QString &path)
+MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *cancel)
 {
     MediaInfo info;
     info.path = path;
     info.name = QFileInfo(path).fileName();
+
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        info.error = tr("Cancelled.");
+        return info;
+    }
 
     // An image sequence: the first still says the size and format; the
     // numbers it spans say how long it runs at the indeterminate rate.
@@ -250,7 +678,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             info.error = tr("%1 is missing.").arg(path);
             return info;
         }
-        MediaInfo first = probe(run->files.first());
+        MediaInfo first = probe(run->files.first(), cancel);
         if (!first.valid || !first.hasVideo) {
             info.error = first.error.isEmpty() ? tr("%1 has no picture.").arg(info.name) : first.error;
             return info;
@@ -261,25 +689,22 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         first.hasAudio = false;
         first.fpsNum = indeterminateNum;
         first.fpsDen = indeterminateDen;
+        first.nativeFpsNum = first.fpsNum;
+        first.nativeFpsDen = first.fpsDen;
         first.durationUs = qint64(std::llround(run->frames() * 1e6 * first.fpsDen / first.fpsNum));
+        first.nativeDurationUs = first.durationUs;
         imageseq::rememberRate(path, first.fpsNum, first.fpsDen);
-        {
-            // Interpret Footage's pixel aspect and field order, as for any file.
-            QReadLocker lock(&sizesMutex);
-            first.pixelAspect = aspects.value(path, first.nativePixelAspect);
-            first.fieldOrder = fieldOrders.value(path, first.nativeFieldOrder);
-        }
-        // A portrait still (EXIF rotation 90/270) already has its width and
-        // height swapped by the probe: the stored width is now the height.
-        if (const int rotation = ff::exifRotation(run->files.first()); rotation == 90 || rotation == 270)
-            first.height = qMax(2, int(first.codedWidth * first.pixelAspect + 0.5));
-        else
-            first.width = qMax(2, int(first.codedWidth * first.pixelAspect + 0.5));
         return finishProbe(first);
     }
 
     if (!QFileInfo(path).isFile()) {
         info.error = tr("%1 is missing.").arg(path);
+        return info;
+    }
+
+    // Fast path for standard 8-bit still images (header read only, no FFmpeg decode).
+    if (probeStillFast(path, &info)) {
+        info.valid = true;
         return info;
     }
 
@@ -307,46 +732,88 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             info.fpsNum /= g;
             info.fpsDen /= g;
         }
+        info.nativeFpsNum = info.fpsNum;
+        info.nativeFpsDen = info.fpsDen;
         info.isStill = raw.frames == 1;
         info.durationUs = info.isStill ? -1 : qint64(std::llround(raw.frames * 1e6 / fps));
         info.videoCodec = vendor == rawsdk::Braw ? "braw" : "r3d";
-        return finishProbe(info);
+        info.valid = true;
+        return info;
     }
 
+    ProbeInterrupt guard;
+    guard.cancel = cancel;
+    guard.timeoutMs = probeTimeoutMs();
+    guard.clock.start();
+
+    auto openWithGuard = [&](AVFormatContext **outFormat) -> int {
+        *outFormat = avformat_alloc_context();
+        if (!*outFormat)
+            return AVERROR(ENOMEM);
+        (*outFormat)->interrupt_callback.callback = probeInterruptCb;
+        (*outFormat)->interrupt_callback.opaque = &guard;
+        return avformat_open_input(outFormat, path.toUtf8().constData(), nullptr, nullptr);
+    };
+
     AVFormatContext *format = nullptr;
-    int result = avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr);
+    int result = openWithGuard(&format);
     if (result < 0) {
-        info.error = tr("Can't open %1: %2").arg(info.name, ff::errorString(result));
+        info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
+                   : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
+                   : tr("Can't open %1: %2").arg(info.name, ff::errorString(result));
         return info;
     }
     auto close = qScopeGuard([&] { avformat_close_input(&format); });
 
-    // Self-describing containers (MP4/MOV, MKV/WebM, AVI, WAV, FLAC, OGG, MP3)
-    // carry every stream's parameters in their headers: use a short probe first,
-    // falling back to a full probe only if a stream still lacks essential info.
-    const int64_t defaultProbeSize = format->probesize;
-    const int64_t defaultAnalyze = format->max_analyze_duration;
-    ff::tuneFastProbe(format);
-    const bool fastProbed = format->probesize != defaultProbeSize || format->max_analyze_duration != defaultAnalyze;
-    if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
-        info.error = tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
-        return info;
-    }
-    if (fastProbed) {
-        int v = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
-        if (v >= 0 && (format->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC))
-            v = -1;
-        const int a = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
-        const bool needVideo = v >= 0 && (format->streams[v]->codecpar->width <= 0 || format->streams[v]->codecpar->height <= 0
-                                          || format->streams[v]->codecpar->format == AV_PIX_FMT_NONE);
-        const bool needAudio = a >= 0 && (format->streams[a]->codecpar->sample_rate <= 0
-                                          || format->streams[a]->codecpar->ch_layout.nb_channels <= 0);
-        if ((v < 0 && a < 0) || needVideo || needAudio) {
-            avformat_close_input(&format);
-            if ((result = avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr)) < 0
-                || (result = avformat_find_stream_info(format, nullptr)) < 0) {
-                info.error = tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
-                return info;
+    // If avformat_open_input() already gave us complete stream headers (e.g.
+    // MP4/MOV/WAV/FLAC), skip avformat_find_stream_info() completely.
+    if (!headersComplete(format)) {
+        // Discard subtitle/data/attachment streams so FFmpeg doesn't decode them.
+        int bestV = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (bestV >= 0 && (format->streams[bestV]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+            bestV = -1;
+        const int bestA = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (bestV >= 0 || bestA >= 0) {
+            for (unsigned i = 0; i < format->nb_streams; ++i)
+                if (int(i) != bestV && int(i) != bestA)
+                    format->streams[i]->discard = AVDISCARD_ALL;
+        }
+        const int64_t defaultProbeSize = format->probesize;
+        const int64_t defaultAnalyze = format->max_analyze_duration;
+        ff::tuneFastProbe(format);
+        const bool fastProbed = format->probesize != defaultProbeSize || format->max_analyze_duration != defaultAnalyze;
+        if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
+            info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
+                       : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
+                       : tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
+            return info;
+        }
+        if (fastProbed && !guard.abortedByCancel.load() && !guard.abortedByTimeout.load()) {
+            int v = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+            if (v >= 0 && (format->streams[v]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+                v = -1;
+            const int a = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+            const bool needVideo = v >= 0 && (format->streams[v]->codecpar->width <= 0 || format->streams[v]->codecpar->height <= 0
+                                              || format->streams[v]->codecpar->format == AV_PIX_FMT_NONE);
+            const bool needAudio = a >= 0 && (format->streams[a]->codecpar->sample_rate <= 0
+                                              || format->streams[a]->codecpar->ch_layout.nb_channels <= 0);
+            if ((v < 0 && a < 0) || needVideo || needAudio) {
+                avformat_close_input(&format);
+                if ((result = openWithGuard(&format)) < 0) {
+                    info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
+                               : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
+                               : tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
+                    return info;
+                }
+                // Cap retry so huge/corrupt streams still remain bounded.
+                format->probesize = std::min<int64_t>(format->probesize > 0 ? format->probesize : 5'000'000, 2 * 1024 * 1024);
+                format->max_analyze_duration = AV_TIME_BASE;
+                if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
+                    info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
+                               : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
+                               : tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
+                    return info;
+                }
             }
         }
     }
@@ -407,13 +874,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             info.nativeFieldOrder = "none";
         }
         info.fieldOrder = info.nativeFieldOrder;
-        {
-            // Interpret Footage overrides what the file says.
-            QReadLocker lock(&sizesMutex);
-            info.pixelAspect = aspects.value(path, info.nativePixelAspect);
-            info.fieldOrder = fieldOrders.value(path, info.nativeFieldOrder);
-        }
-        info.width = qMax(2, int(par->width * info.pixelAspect + 0.5));
+        info.width = qMax(2, int(par->width * info.nativePixelAspect + 0.5));
         info.height = par->height;
         if (const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(AVPixelFormat(par->format))) {
             info.bitDepth = descriptor->comp[0].depth;
@@ -449,6 +910,7 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         int rotation = ff::displayRotation(stream);
         if (rotation == 0 && info.isStill)
             rotation = ff::exifRotation(path);
+        info.rotation = rotation;
         if (rotation == 90 || rotation == 270)
             std::swap(info.width, info.height);
 
@@ -463,6 +925,8 @@ MediaInfo MediaInfo::probeFile(const QString &path)
             info.fpsNum = indeterminateNum;
             info.fpsDen = indeterminateDen;
         }
+        info.nativeFpsNum = info.fpsNum;
+        info.nativeFpsDen = info.fpsDen;
         if (info.durationUs <= 0 && stream->duration != AV_NOPTS_VALUE)
             info.durationUs = av_rescale_q(stream->duration, stream->time_base, AV_TIME_BASE_Q);
         // A last frame written a little short (FFmpeg 7.1 and later's MP4s:
@@ -496,5 +960,6 @@ MediaInfo MediaInfo::probeFile(const QString &path)
         return info;
     }
 
-    return finishProbe(info);
+    info.valid = true;
+    return info;
 }

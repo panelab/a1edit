@@ -75,6 +75,9 @@ public:
     // Open with the parse and the media probes on a worker: opening is true
     // meanwhile, then openFinished(ok, path). False while one is opening.
     Q_INVOKABLE bool openLater(const QString &path);
+    // Cancels an in-flight openLater() or restoreRecoveryLater() immediately,
+    // interrupting active FFmpeg probes and dismissing the opening overlay.
+    Q_INVOKABLE void cancelOpen();
     Q_PROPERTY(bool opening READ opening NOTIFY openingChanged)
     bool opening() const { return m_opening; }
     // How far the worker is with the project's media, for the overlay:
@@ -192,6 +195,8 @@ public:
     struct Document {
         QStringList media;
         QHash<QString, QPair<qint64, qint64>> marks;
+        QHash<QString, QJsonObject> mediaMeta;  // cached MediaInfo per media path
+        QHash<QString, QJsonObject> mediaExtra; // unknown per-media keys from newer versions
         QVector<SequenceEntry> sequences;
         int active = 1;
         QList<int> open;
@@ -202,6 +207,10 @@ public:
         // Top-level keys other parts of the app keep in the file (review
         // notes, team and production links), saved and read back as they are.
         QJsonObject extra;
+        int formatVersion = 2;
+        int schemaVersion = 3;
+        QString savedByAppVersion;
+        bool newerFormat = false;
         // The active sequence, for callers that only care about one.
         TimelineState state() const;
     };
@@ -214,7 +223,8 @@ public:
     void addSection(const QString &key, std::function<QJsonValue()> save, std::function<void(const QJsonValue &)> load);
     // Marks the project changed for edits outside the undo stack.
     Q_INVOKABLE void markChanged();
-    static bool readFile(const QString &path, Document *document, QString *error);
+    static bool readFile(const QString &path, Document *document, QString *error,
+                         const std::atomic<bool> *cancel = nullptr);
     Document document() const;
     // Puts a document read (and its media probed) elsewhere in place, as
     // open() does after reading (the team project's merge reads on a worker).
@@ -278,6 +288,8 @@ private:
     int m_openDone = 0, m_openTotal = 0;
     bool relinkFileWith(const QString &from, const QString &to, const QString &orphans, const MediaInfo &probed);
     bool m_opening = false;
+    std::shared_ptr<std::atomic<bool>> m_openCancel;
+    quint64 m_openSerial = 0;
     mutable QString m_title, m_titleFor;
     QDateTime m_recoveryModified;
     int applyRelinks(const FolderMatch &match, int total);
@@ -306,6 +318,8 @@ private:
     quint64 m_mediaEdits = 0; // advances on history, media and view edits
     bool m_autosavePending = false; // an auto-save waits for the write in flight
     QJsonObject m_unknownExtra; // top-level keys no section reads, kept for saving
+    QJsonObject m_unknownSettings; // unknown Project Settings keys from newer versions
+    QHash<QString, QJsonObject> m_mediaExtra; // unknown per-media keys from newer versions
     // Versions wait while I'm working (typing, dragging, playing) and are
     // written once things go quiet, or anyway when a whole further interval
     // has passed waiting.

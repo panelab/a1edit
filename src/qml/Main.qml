@@ -948,13 +948,13 @@ ApplicationWindow {
             // General > When Opening a Project: the Open dialog, or Home first.
             { id: "file.open", label: qsTr("Open Project…"), category: qsTr("File"), keys: ["Ctrl+O"],
               run: () => win.guardUnsaved(() => { if (prefs.generalOpenProject === "home" && !win.showHome) win.showHome = true
-                                                  else win.openFiles("open", qsTr("Open Project"), false, qsTr("A1Edit project"), ["*.a1edit"]) }) },
+                                                  else win.openFiles("open", qsTr("Open Project"), false, qsTr("A1Edit project"), ["*.a1edit", "*.pcro"]) }) },
             { id: "file.openInNewTab", label: qsTr("Open in New Project Tab…"), category: qsTr("File"), keys: [],
-              run: () => win.openFiles("openTab", qsTr("Open in New Project Tab"), false, qsTr("A1Edit project"), ["*.a1edit"]) },
+              run: () => win.openFiles("openTab", qsTr("Open in New Project Tab"), false, qsTr("A1Edit project"), ["*.a1edit", "*.pcro"]) },
             { id: "file.newProjectTab", label: qsTr("New Project Tab"), category: qsTr("File"), keys: [],
               run: () => { project.newProjectTab(program.position); win.showHome = false } },
             { id: "file.openReadOnly", label: qsTr("Open Project Read-Only…"), category: qsTr("File"), keys: [],
-              run: () => win.guardUnsaved(() => win.openFiles("openReadOnly", qsTr("Open Project Read-Only"), false, qsTr("A1Edit project"), ["*.a1edit"])) },
+              run: () => win.guardUnsaved(() => win.openFiles("openReadOnly", qsTr("Open Project Read-Only"), false, qsTr("A1Edit project"), ["*.a1edit", "*.pcro"])) },
             { id: "file.closeProject", label: qsTr("Close Project"), category: qsTr("File"), keys: ["Ctrl+Shift+W"], run: () => win.guardUnsaved(() => { project.newProject(); session.loadSource(""); win.showHome = true }) },
             { id: "file.save", label: qsTr("Save"), category: qsTr("File"), keys: ["Ctrl+S"], run: () => win.saveProject(false) },
             { id: "file.saveAs", label: qsTr("Save As…"), category: qsTr("File"), keys: ["Ctrl+Shift+S"], run: () => win.saveProject(true) },
@@ -4966,6 +4966,12 @@ ApplicationWindow {
     }
     // A project opening on a worker: what it is doing, over the window, so
     // a big project on a slow disk doesn't look like a frozen A1Edit.
+    // Cancel (or Escape) aborts in-flight probes and returns control at once.
+    Shortcut {
+        sequence: StandardKey.Cancel
+        enabled: project.opening
+        onActivated: project.cancelOpen()
+    }
     Rectangle {
         objectName: "openingOverlay"
         parent: Overlay.overlay
@@ -4976,14 +4982,14 @@ ApplicationWindow {
         MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (wheel) => wheel.accepted = true }
         Rectangle {
             anchors.centerIn: parent
-            width: Math.max(280, openingLabel.implicitWidth + 48)
-            height: 76
+            width: Math.max(300, openingLabel.implicitWidth + 48)
+            height: 114
             radius: 8
             color: Style.panel
             border.color: Style.border
             Column {
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: 12
                 Text {
                     id: openingLabel
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -4994,14 +5000,34 @@ ApplicationWindow {
                     renderType: Text.NativeRendering
                 }
                 Rectangle {
+                    id: openingBar
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 232; height: 4; radius: 2
+                    width: 240; height: 4; radius: 2
                     color: Style.border
+                    clip: true
                     Rectangle {
                         height: parent.height; radius: 2
                         color: Style.accent
+                        visible: project.openTotal > 0
                         width: project.openTotal > 0 ? parent.width * project.openDone / project.openTotal : 0
                     }
+                    Rectangle {
+                        id: openingPulse
+                        height: parent.height; width: 72; radius: 2
+                        color: Style.accent
+                        visible: project.opening && project.openTotal === 0
+                        SequentialAnimation on x {
+                            running: openingPulse.visible
+                            loops: Animation.Infinite
+                            NumberAnimation { from: -72; to: openingBar.width; duration: 1100; easing.type: Easing.InOutQuad }
+                        }
+                    }
+                }
+                PButton {
+                    objectName: "cancelOpenButton"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTr("Cancel")
+                    onClicked: project.cancelOpen()
                 }
             }
         }

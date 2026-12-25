@@ -37168,6 +37168,170 @@ private slots:
         QVERIFY(nv12Ms < 20.0);
     }
 
+    void projectBackwardAndForwardCompatibility()
+    {
+        QTemporaryDir dir;
+        QString error;
+
+        // 1. Legacy .pcro extension & "premiercro" app identifier.
+        QVERIFY(Project::isProjectFile("/tmp/old.pcro"));
+        QVERIFY(Project::isProjectFile("/tmp/new.a1edit"));
+        const QString pcroPath = dir.filePath("legacy.pcro");
+        write(pcroPath, R"({
+            "app": "premiercro",
+            "version": 1,
+            "media": [{"path": "/media/old.mp4", "in": 100, "out": 200}],
+            "sequence": {
+                "fps": [24, 1],
+                "size": [1920, 1080],
+                "tracks": [{"video": true}, {"video": false}],
+                "markers": [12, 48],
+                "clips": [{
+                    "id": 1, "kind": "media", "path": "/media/old.mp4",
+                    "track": 0, "start": 0, "duration": 24, "in": 0, "video": true,
+                    "x": 15, "y": -10, "scale": 1.25, "rotation": 5, "opacity": 0.8
+                }]
+            }
+        })");
+        Project::Document legacyDoc;
+        QVERIFY2(Project::readFile(pcroPath, &legacyDoc, &error), qPrintable(error));
+        QCOMPARE(legacyDoc.formatVersion, 1);
+        QVERIFY(!legacyDoc.newerFormat);
+        QCOMPARE(legacyDoc.sequences.size(), 1);
+        QCOMPARE(legacyDoc.state().markers.size(), 2);
+        QCOMPARE(legacyDoc.state().clips.size(), 1);
+        QCOMPARE(legacyDoc.state().clips.first().effect("motion")->params["scale"].value, 125.0);
+        QCOMPARE(legacyDoc.state().clips.first().effect("opacity")->params["opacity"].value, 80.0);
+
+        // 2. Forward-compatible newer project (version > 2, minVersion <= 2): opens and preserves unknown fields.
+        const QString futurePath = dir.filePath("future.a1edit");
+        write(futurePath, R"({
+            "app": "a1edit",
+            "version": 5,
+            "minVersion": 2,
+            "schemaVersion": 9,
+            "appVersion": "1.2.0",
+            "futureTopLevel": {"feature": "ai-director"},
+            "media": [{"path": "/media/clip.mp4", "in": 0, "out": 1000, "futureMediaTag": "camA"}],
+            "sequences": [{
+                "id": 1, "name": "Main",
+                "sequence": {
+                    "fps": [30, 1], "size": [1920, 1080],
+                    "tracks": [{"video": true}, {"video": false}],
+                    "clips": []
+                }
+            }],
+            "activeSequence": 1,
+            "openSequences": [1],
+            "organization": {"bins": [], "futureOrgSection": {"pinned": true}},
+            "settings": {"viewerGamma": 2.2, "futureProjectSetting": "enabled"}
+        })");
+        Project::Document futureDoc;
+        QVERIFY2(Project::readFile(futurePath, &futureDoc, &error), qPrintable(error));
+        QVERIFY(futureDoc.newerFormat);
+        QCOMPARE(futureDoc.savedByAppVersion, QStringLiteral("1.2.0"));
+
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        QSignalSpy msgSpy(&project, &Project::message);
+        QVERIFY(project.open(futurePath));
+        QVERIFY(std::any_of(msgSpy.begin(), msgSpy.end(), [](const QList<QVariant> &args) {
+            return args.first().toString().contains("1.2.0");
+        }));
+
+        // Save back and verify zero data loss on unknown top-level, settings, organization, and media keys.
+        const QString savedPath = dir.filePath("future-resaved.a1edit");
+        QVERIFY(project.save(savedPath));
+        QFile resaved(savedPath);
+        QVERIFY(resaved.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(resaved.readAll()).object();
+        QCOMPARE(root.value("version").toInt(), 2);
+        QCOMPARE(root.value("minVersion").toInt(), 2);
+        QVERIFY(root.value("schemaVersion").toInt() >= 3);
+        QCOMPARE(root.value("futureTopLevel").toObject().value("feature").toString(), QStringLiteral("ai-director"));
+        QCOMPARE(root.value("settings").toObject().value("futureProjectSetting").toString(), QStringLiteral("enabled"));
+        QCOMPARE(root.value("organization").toObject().value("futureOrgSection").toObject().value("pinned").toBool(), true);
+        QCOMPARE(root.value("media").toArray().first().toObject().value("futureMediaTag").toString(), QStringLiteral("camA"));
+
+        // 3. Truly incompatible future project (minVersion > 2) refuses with version hint.
+        const QString breakingPath = dir.filePath("breaking.a1edit");
+        write(breakingPath, R"({
+            "app": "a1edit",
+            "version": 99,
+            "minVersion": 99,
+            "appVersion": "9.0.0",
+            "sequences": []
+        })");
+        Project::Document breakingDoc;
+        QString breakingErr;
+        QVERIFY(!Project::readFile(breakingPath, &breakingDoc, &breakingErr));
+        QVERIFY2(breakingErr.contains("9.0.0"), qPrintable(breakingErr));
+
+        // 4. MediaPool::remapOrganization preserves channelMaps.
+        QJsonObject org;
+        org.insert("channelMaps", QJsonObject{{"/old/a.mov", QJsonArray{QJsonObject{{"kind", "mono"}, {"left", 0}}}}});
+        const QJsonObject remapped = MediaPool::remapOrganization(org, {{"/old/a.mov", "/new/a.mov"}});
+        QVERIFY(remapped.value("channelMaps").toObject().contains("/new/a.mov"));
+    }
+
+    void projectProbeCacheAndCancelOpen()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString projPath = dir.filePath("cached.a1edit");
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+
+        // Probe real media (video + still PNG), save project, verify embedded "meta".
+        const QString stillPath = dir.filePath("still.png");
+        QImage img(64, 48, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(stillPath, "PNG"));
+
+        QVERIFY(pool.addNow(m_colors));
+        QVERIFY(pool.addNow(stillPath));
+        const MediaInfo *stillInfo = pool.info(stillPath);
+        QVERIFY(stillInfo && stillInfo->valid && stillInfo->isStill && stillInfo->hasAlpha);
+        QCOMPARE(stillInfo->width, 64);
+        QCOMPARE(stillInfo->height, 48);
+
+        QVERIFY(project.save(projPath));
+        QFile f(projPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray mediaArr = QJsonDocument::fromJson(f.readAll()).object().value("media").toArray();
+        QCOMPARE(mediaArr.size(), 2);
+        QVERIFY(!mediaArr.at(0).toObject().value("meta").toObject().isEmpty());
+        QVERIFY(!mediaArr.at(1).toObject().value("meta").toObject().isEmpty());
+
+        // Clear in-memory probes and verify reopen seeds probes and keeps Interpret Footage working.
+        MediaInfo::forgetProbes();
+        MediaPool pool2;
+        Timeline timeline2(&pool2);
+        Project project2(&pool2, &timeline2, dir.filePath("state2"));
+        QVERIFY(project2.open(projPath));
+        QVERIFY(pool2.info(m_colors) && pool2.info(m_colors)->valid);
+        QVERIFY(pool2.info(stillPath) && pool2.info(stillPath)->valid);
+
+        // Cancelled probe returns immediately without opening FFmpeg.
+        std::atomic<bool> alreadyCancelled{true};
+        const MediaInfo cancelled = MediaInfo::probe(m_colors, &alreadyCancelled);
+        QVERIFY(!cancelled.valid);
+
+        // cancelOpen() dismisses an in-flight openLater() immediately and cleanly.
+        QSignalSpy finished(&project2, &Project::openFinished);
+        QVERIFY(project2.openLater(projPath));
+        QVERIFY(project2.opening());
+        project2.cancelOpen();
+        QVERIFY(!project2.opening());
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.first().first().toBool(), false);
+        QTest::qWait(100);
+        QCOMPARE(finished.size(), 1);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

@@ -6,6 +6,24 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.10-beta] - 2026-12-25
+
+Much faster project opening with cancel support, persistent media probe caching, and full backward and forward project compatibility across versions.
+
+### Added
+
+- Cancel button and Escape shortcut on the project opening overlay so opening a slow or unreachable project can be cancelled immediately.
+- Persistent disk probe cache (`media-probes.json` in the media cache) and embedded media probe metadata in `.a1edit` project files so reopening projects resolves unchanged media without re-probing through FFmpeg.
+- Project version metadata (`appVersion`, `minVersion`, `schemaVersion`) with forward-compatible loading and round-trip preservation of unknown top-level, project settings, organization, and media keys from newer versions.
+- Backward compatibility for legacy `.pcro` (`premiercro`) projects alongside `.a1edit` v1 and v2 projects.
+
+### Fixed
+
+- Stop reading 8 MB per video synchronously for camera log detection while opening a project; defer log sniffing to background workers.
+- Add per-file probe timeouts and immediate FFmpeg I/O interrupt cancellation so slow network/cloud drives or malformed streams can no longer stall project opening.
+- Run project-open media probes on a dedicated I/O pool instead of contending with startup tasks on the global thread pool, skip `avformat_find_stream_info` when container headers are already complete, and fast-path standard 8-bit still image headers.
+- Preserve custom audio channel maps (`channelMaps`) when relinking, moving, or collecting project media.
+
 ## [0.0.9-beta] - 2026-12-23
 
 ### Changed
@@ -308,7 +326,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...HEAD
+[0.0.10-beta]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...v0.0.10-beta
 [0.0.9-beta]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...v0.0.9-beta
 [0.0.8-beta]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...v0.0.8-beta
 [0.0.7-beta]: https://github.com/panelab/a1edit/compare/v0.0.6-beta...v0.0.7-beta

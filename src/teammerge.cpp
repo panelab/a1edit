@@ -43,8 +43,8 @@ Place placeOf(const QStringList &p)
         return {Rule::Object};
     const QString &top = p[0];
     if (n == 1) {
-        if (top == "app" || top == "version" || top == "activeSequence" || top == "openSequences" || top == "team"
-            || top == "production")
+        if (top == "app" || top == "version" || top == "minVersion" || top == "schemaVersion" || top == "appVersion"
+            || top == "activeSequence" || top == "openSequences" || top == "team" || top == "production")
             return {Rule::Mine};
         if (top == "media")
             return {Rule::Keyed, "path"};
@@ -52,6 +52,11 @@ Place placeOf(const QStringList &p)
             return {Rule::Keyed, "id"};
         if (top == "organization" || top == "settings")
             return {Rule::Object};
+        return {Rule::Atomic};
+    }
+    if (top == "media") {
+        if (n == 3 && (p[2] == "meta" || p[2] == "relative"))
+            return {Rule::Mine};
         return {Rule::Atomic};
     }
     if (top == "sequences") {

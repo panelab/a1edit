@@ -3461,7 +3461,7 @@ int Timeline::importInterchange(const QString &path)
                 unknown.append(media);
             }
         }
-        const QList<MediaInfo> infos = QtConcurrent::blockingMapped<QList<MediaInfo>>(unknown, &MediaInfo::probe);
+        const QList<MediaInfo> infos = MediaPool::probeAll(unknown);
         for (int i = 0; i < unknown.size(); ++i)
             probed.insert(unknown[i], infos[i]);
     }

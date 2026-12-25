@@ -36,6 +36,11 @@ inline void tuneFastProbe(AVFormatContext *format)
         || name == "wav" || name == "flac" || name == "ogg" || name == "mp3" || name == "aiff") {
         format->probesize = std::min<int64_t>(format->probesize > 0 ? format->probesize : 5'000'000, 512 * 1024);
         format->max_analyze_duration = AV_TIME_BASE / 10;
+        if (name.startsWith("mov,") || name.startsWith("matroska") || name == "avi")
+            format->fps_probe_size = 2;
+    } else if (name == "mpegts" || name == "mxf" || name == "flv" || name == "asf" || name == "gif") {
+        format->probesize = std::min<int64_t>(format->probesize > 0 ? format->probesize : 5'000'000, 1024 * 1024);
+        format->max_analyze_duration = AV_TIME_BASE / 2;
     }
 }
 
