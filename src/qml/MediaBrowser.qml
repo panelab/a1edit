@@ -157,8 +157,8 @@ Item {
             sortReversed: false
             nameFilters: ["*.mp4", "*.mov", "*.mkv", "*.webm", "*.avi", "*.mxf", "*.m4v", "*.mts", "*.m2ts", "*.mpg", "*.wmv",
                           "*.wav", "*.mp3", "*.aac", "*.m4a", "*.flac", "*.ogg", "*.opus", "*.aif", "*.aiff",
-                          "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.a1edit", "*.pcro",
-                          "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.psd", "*.dng", "*.cine", "*.dv", "*.m2t", "*.vob", "*.wma", "*.caf", "*.bwf",
+                          "*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.gif", "*.webp", "*.svg", "*.a1edit", "*.pcro",
+                          "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2", "*.dng", "*.cine", "*.dv", "*.m2t", "*.vob", "*.wma", "*.caf", "*.bwf",
                           "*.MP4", "*.MOV", "*.MKV", "*.WAV", "*.MP3", "*.PNG", "*.JPG", "*.JPEG"]
             caseSensitive: false
         }

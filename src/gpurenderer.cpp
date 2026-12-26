@@ -714,8 +714,9 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // Converted once per frame and tone map, and kept on the GPU while
         // the frame lives: a paused redraw doesn't convert it again.
         const hdr::ToneMap &map = layer.toneMap;
+        const bool premulRgba = frame.format == VideoFrame::RGBA || frame.format == VideoFrame::RGBA64;
         lifted = compensate;
-        premultiplied = compensate;
+        premultiplied = compensate || premulRgba;
         const UploadKey key{3, quint64(quintptr(layer.frame.get())),
                             quint64(qHashMulti(0, map.method, map.gain, map.contrast, map.knee, map.highlightSat, map.gamutCompress,
                                                compensate, m_working, m_outputMap.method, m_outputMap.knee, colorpipe::options().hdrWhite.load()))};
@@ -731,14 +732,17 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
                 texture = keepUpload(updates, key, deep.convertToFormat(QImage::Format_RGBA16FPx4_Premultiplied),
                                      QRhiTexture::RGBA16F, layer.frame);
             } else if (frame.format == VideoFrame::RGBA64 && m_halfFloatTargets) {
-                // A 16-bit export's frames go up whole, in floats.
+                // A 16-bit export's frames go up whole, in premultiplied floats
+                // so bilinear sampling never creates dark fringes on transparent edges.
                 const bool full = deepFormat() == QRhiTexture::RGBA32F;
-                const QImage deep = stored.toSignal({}).convertToFormat(full ? QImage::Format_RGBA32FPx4 : QImage::Format_RGBA16FPx4);
+                const QImage deep = stored.toSignal({}).convertToFormat(full ? QImage::Format_RGBA32FPx4_Premultiplied
+                                                                             : QImage::Format_RGBA16FPx4_Premultiplied);
                 texture = keepUpload(updates, key, deep, full ? QRhiTexture::RGBA32F : QRhiTexture::RGBA16F, layer.frame);
             } else {
                 QImage image = stored.toImage({}, map);
-                if (image.format() != QImage::Format_RGBA8888 && image.format() != QImage::Format_RGBA8888_Premultiplied)
-                    image = std::move(image).convertToFormat(QImage::Format_RGBA8888);
+                const QImage::Format want = premulRgba ? QImage::Format_RGBA8888_Premultiplied : QImage::Format_RGBA8888;
+                if (image.format() != want)
+                    image = std::move(image).convertToFormat(want);
                 texture = keepUpload(updates, key, image, QRhiTexture::RGBA8, layer.frame);
             }
         }
@@ -797,7 +801,19 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             t0 = upload(full, QRhiTexture::R16, 0, 2);
             t1 = upload(half, QRhiTexture::RG16, 1, 4);
         } else {
-            t0 = upload(full, QRhiTexture::RGBA8, 0, 4);
+            // Premultiply straight VideoFrame::RGBA once on GPU upload so
+            // hardware bilinear filtering never creates dark fringes along
+            // transparent edges (matches Layer::Image; shader unpremultiplies
+            // via wipe.w == 1).
+            const UploadKey key{2, quint64(quintptr(layer.frame.get())), 0};
+            Texture *texture = keptUpload(key);
+            if (!texture) {
+                const QImage straight(frame.data(0), frame.width, frame.height, frame.stride(0), QImage::Format_RGBA8888);
+                const QImage premul = straight.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+                texture = keepUpload(updates, key, premul, QRhiTexture::RGBA8, layer.frame);
+            }
+            t0 = texture ? texture->texture : nullptr;
+            premultiplied = true;
         }
         yuv = yuvMatrix(frame.colorspace, frame.fullRange, frame.bits);
         sampleScale = frame.sampleScale();

@@ -2,6 +2,7 @@
 
 #include "effects.h"
 #include "expressions.h"
+#include "imageload.h"
 #include "timelinestate.h"
 #include "parallel.h"
 
@@ -615,9 +616,7 @@ std::shared_ptr<const SpriteSet> loadSprite(const QString &path)
 {
     g_spriteDecodes.fetch_add(1, std::memory_order_relaxed);
     auto set = std::make_shared<SpriteSet>();
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    QImage image = reader.read();
+    QImage image = imageload::loadAny(path);
     if (image.isNull())
         return set;
     if (std::max(image.width(), image.height()) > 512)

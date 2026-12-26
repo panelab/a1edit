@@ -16,6 +16,7 @@
 #include "ffmpeg.h"
 
 #include "compositor.h"
+#include "imageload.h"
 #include "bgremove.h"
 #include "audiodecoder.h"
 #include "audiodsp.h"
@@ -4234,7 +4235,7 @@ bool Exporter::encode(const SequenceSet &inputScene, qint64 from, qint64 to, con
     // at the sequence's own size and rate, where they match pixel for pixel.
     renderOptions.usePreviews = settings.usePreviews && settings.fpsNum <= 0
                                 && (settings.width <= 0 || (settings.width == root->width && settings.height == root->height));
-    const QImage overlayImage = settings.effects && !settings.imageOverlay.isEmpty() ? QImage(settings.imageOverlay) : QImage();
+    const QImage overlayImage = settings.effects && !settings.imageOverlay.isEmpty() ? imageload::loadAny(settings.imageOverlay) : QImage();
     const qint64 startFrame = parseTimecode(settings.startTimecode, outputRate);
     const QString overlayName = settings.nameOverlay;
     const QString outputName = settings.outputNameHint.isEmpty() ? path : settings.outputNameHint;
@@ -5284,7 +5285,7 @@ void Exporter::renderPreview(qint64 frame, const QVariantMap &map)
     s.fpsNum = 0;
     const int w = s.width > 0 ? s.width : state->width, h = s.height > 0 ? s.height : state->height;
     if (s.imageAbsolute && s.imagePixels <= 0 && !s.imageOverlay.isEmpty())
-        s.imagePixels = QImageReader(s.imageOverlay).size().width();
+        s.imagePixels = imageload::probeSize(s.imageOverlay).width();
     if (w > 960) {
         s.width = 960;
         s.height = qMax(2, int(std::lround(h * 960.0 / w)) / 2 * 2);

@@ -26,6 +26,7 @@ win32: LIBS += -luser32 -ldxgi -lole32 -lpsapi
 macx {
     LIBS += -framework Carbon -framework CoreGraphics -framework ApplicationServices \
             -framework CoreMedia -framework Foundation -framework AppKit -framework Metal -framework IOKit \
+            -framework ImageIO -framework CoreFoundation \
             -framework UniformTypeIdentifiers -weak_framework ScreenCaptureKit
     # Objective-C++ for the macOS-only parts (loopback_mac.mm: ScreenCaptureKit).
     OBJECTIVE_SOURCES += $$files($$PWD/*.mm)

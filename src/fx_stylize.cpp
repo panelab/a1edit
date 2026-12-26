@@ -6,6 +6,7 @@
 #include "compositor.h"
 #include "fx_auto.h"
 #include "effects.h"
+#include "imageload.h"
 
 #include <QColorSpace>
 #include <QCoreApplication>
@@ -827,7 +828,8 @@ QImage matteImage(const QString &path)
             return it->image;
         }
     }
-    const QImage image = QImage(path).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage raw = imageload::loadAny(path);
+    const QImage image = raw.isNull() ? QImage() : raw.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QMutexLocker lock(&mutex);
     if (cache.size() >= 8 && !cache.contains(path)) {
         auto oldest = cache.begin();
