@@ -1933,12 +1933,14 @@ private:
     mutable std::shared_ptr<Compositor> m_previewCompositor;
     int applyLoudnessMatch(const QHash<int, double> &measured, double target);
     QStringList clipPartTexts(int id, qint64 frame) const;
+    const QStringList &cachedClipPartTexts(int id, qint64 frame) const;
     // `texts` (clipPartTexts() of this clip, unchanged, at another frame)
     // moved to `frame`: only keyed params and keyed colors made again.
     // False when the parts don't line up with the clip.
     bool keyedPartsAt(int id, qint64 frame, QStringList &texts) const;
     struct PropertiesMemo {
         quint64 revision = ~quint64(0);
+        int pluginRevision = -1;
         qint64 frame = 0;
         QVariantList ids;
         QString key;

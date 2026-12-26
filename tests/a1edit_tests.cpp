@@ -13069,6 +13069,251 @@ private slots:
             t.propertiesKey({id}, 10);
         qInfo("propertiesKey with 3 masks: %.3f ms", timer.nsecsElapsed() / 1e6 / 100);
     }
+    void propertiesKeyDirectHashEquivalence()
+    {
+        Timeline t;
+        t.setSequenceFormat(1920, 1080, 30, 1);
+        int a = 0, b = 0;
+        t.editWith("two clips", [&](TimelineState &state) {
+            a = state.placeSynthetic("matte", 0, 0, -1, 120).first();
+            b = state.placeSynthetic("matte", 120, 0, -1, 120).first();
+        });
+        QVERIFY(t.addEffect({a, b}, "blur"));
+        QVERIFY(t.addEffect({a, b}, "brightness"));
+        QVERIFY(t.addEffect({a}, "colorMode"));
+        const int blurA = int(t.state().find(a)->effects.size()) - 3;
+        const int brightA = blurA + 1;
+        const int blurB = int(t.state().find(b)->effects.size()) - 2;
+        const QVariantList both{a, b};
+
+        auto findGroup = [](const QVariantList &groups, const QString &type) {
+            for (const QVariant &g : groups)
+                if (g.toMap().value("type").toString() == type)
+                    return g.toMap();
+            return QVariantMap();
+        };
+        auto findParam = [](const QVariantMap &group, const QString &key) {
+            for (const QVariant &p : group.value("params").toList())
+                if (p.toMap().value("key").toString() == key)
+                    return p.toMap();
+            return QVariantMap();
+        };
+
+        // 1. Numeric value change changes propertiesKey.
+        QString prev = t.propertiesKey(both, 10);
+        QVERIFY(!prev.isEmpty());
+        QVERIFY(t.setSharedProperty(both, "blur", "blurriness", 18.5, 10));
+        QString next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findParam(findGroup(t.sharedProperties(both, 10), "blur"), "blurriness").value("value").toDouble(), 18.5);
+        QCOMPARE(findParam(findGroup(t.sharedProperties(both, 10), "blur"), "blurriness").value("mixed").toBool(), false);
+        prev = next;
+
+        // 2. Mixed state change (only secondary clip diverges) changes propertiesKey.
+        QVERIFY(t.setParam(b, blurB, "blurriness", 42.0, 10));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findParam(findGroup(t.sharedProperties(both, 10), "blur"), "blurriness").value("mixed").toBool(), true);
+        prev = next;
+
+        // 3. Keyed/animated state toggle at the same value changes propertiesKey.
+        QVERIFY(t.setSharedAnimated(both, "blur", "blurriness", true, 10));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findParam(findGroup(t.sharedProperties(both, 10), "blur"), "blurriness").value("animated").toBool(), true);
+        prev = next;
+        QVERIFY(t.setSharedAnimated(both, "blur", "blurriness", false, 10));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findParam(findGroup(t.sharedProperties(both, 10), "blur"), "blurriness").value("animated").toBool(), false);
+        prev = next;
+
+        // 4. Effect enabled state toggle changes propertiesKey.
+        QVERIFY(t.setSharedEffectEnabled(both, "blur", false));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findGroup(t.sharedProperties(both, 10), "blur").value("enabled").toBool(), false);
+        prev = next;
+        QVERIFY(t.setSharedEffectEnabled(both, "blur", true));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findGroup(t.sharedProperties(both, 10), "blur").value("enabled").toBool(), true);
+        prev = next;
+
+        // 5. Effect order change changes propertiesKey.
+        QVERIFY(t.moveEffect(a, blurA, brightA));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(t.moveEffect(a, brightA, blurA));
+        QVERIFY(t.propertiesKey({a}, 10) != next);
+
+        // 6. Color Mode shown parameter change changes propertiesKey.
+        prev = t.propertiesKey({a}, 10);
+        QVERIFY(t.setSharedProperty({a}, "colorMode", "temperature", 0.35, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        QCOMPARE(findParam(findGroup(t.sharedProperties({a}, 10), "colorMode"), "temperature").value("value").toDouble(), 0.35);
+
+        // 7. Effect string / preset metadata change changes propertiesKey.
+        prev = t.propertiesKey({a}, 10);
+        QVERIFY(t.setString(a, blurA, "preset", "SoftGlow"));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setString(a, blurA, "preset", "CrispGlow"));
+        QVERIFY(t.propertiesKey({a}, 10) != prev);
+
+        // 8. Secondary clip speed & reverse changes change propertiesKey.
+        prev = t.propertiesKey(both, 10);
+        QVERIFY(t.setSpeed({b}, 1.5, false, false));
+        next = t.propertiesKey(both, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setSpeed({b}, 1.5, true, false));
+        QVERIFY(t.propertiesKey(both, 10) != prev);
+
+        // 9. Mask cards: every visible mask field change changes propertiesKey.
+        prev = t.propertiesKey({a}, 10);
+        t.drawMask(a, blurA, 10, 1);
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.renameMask(a, blurA, 1, "Subject"));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setParam(a, blurA, "maskFeather", 22.0, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setParam(a, blurA, "maskOpacity", 65.0, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setParam(a, blurA, "maskExpansion", 8.0, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setParam(a, blurA, "maskBlend", 2.0, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        QVERIFY(t.setParam(a, blurA, "maskInvert", 1.0, 10));
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        prev = next;
+        t.editWith("track maskX", [&](TimelineState &state) {
+            state.find(a)->effects[blurA].params["maskX"].setKey(0.0, 0.5);
+        });
+        next = t.propertiesKey({a}, 10);
+        QVERIFY(next != prev);
+        const QVariantList cards = t.maskCards(a, 10);
+        QCOMPARE(cards.size(), 1);
+        QCOMPARE(cards[0].toMap().value("name").toString(), QStringLiteral("Subject"));
+        QCOMPARE(cards[0].toMap().value("feather").toDouble(), 22.0);
+        QCOMPARE(cards[0].toMap().value("opacity").toDouble(), 65.0);
+        QCOMPARE(cards[0].toMap().value("expansion").toDouble(), 8.0);
+        QCOMPARE(cards[0].toMap().value("blend").toInt(), 2);
+        QCOMPARE(cards[0].toMap().value("invert").toBool(), true);
+        QCOMPARE(cards[0].toMap().value("tracked").toBool(), true);
+
+        // 10. -0.0 and +0.0 must produce the exact same propertiesKey (single & multi-clip, param & mask).
+        t.editWith("pos zero", [&](TimelineState &state) {
+            state.find(a)->effects[blurA].params["blurriness"] = Param{+0.0, {}};
+            state.find(a)->effects[blurA].params["maskExpansion"] = Param{+0.0, {}};
+            state.find(b)->effects[blurB].params["blurriness"] = Param{+0.0, {}};
+        });
+        const QString posZeroSingle = t.propertiesKey({a}, 10);
+        const QString posZeroMulti = t.propertiesKey(both, 10);
+        t.editWith("neg zero", [&](TimelineState &state) {
+            state.find(a)->effects[blurA].params["blurriness"] = Param{-0.0, {}};
+            state.find(a)->effects[blurA].params["maskExpansion"] = Param{-0.0, {}};
+            state.find(b)->effects[blurB].params["blurriness"] = Param{-0.0, {}};
+        });
+        QCOMPARE(t.propertiesKey({a}, 10), posZeroSingle);
+        QCOMPARE(t.propertiesKey(both, 10), posZeroMulti);
+
+        // 11. Plugin rescan invalidates PropertiesMemo via m_pluginRevision.
+        const QString customPluginType = QStringLiteral("testPlugin.propertiesMemoCheck");
+        t.editWith("unregistered plugin", [&](TimelineState &state) {
+            Effect fx;
+            fx.type = customPluginType;
+            fx.params["gain"] = Param{3.0, {}};
+            state.find(a)->effects.append(fx);
+        });
+        const QString beforePluginScan = t.propertiesKey({a}, 10);
+        QVERIFY(findGroup(t.sharedProperties({a}, 10), customPluginType).isEmpty());
+        EffectDef pluginDef;
+        pluginDef.type = customPluginType;
+        pluginDef.name = QStringLiteral("Properties Memo Test Plugin");
+        pluginDef.video = true;
+        pluginDef.params.append({QStringLiteral("gain"), QStringLiteral("Gain"), 0.0, -24.0, 24.0, 0.5, 1, QStringLiteral(" dB"), {}, true});
+        effects::addPlugins({pluginDef});
+        t.scanAudioPlugins({});
+        const QString afterPluginScan = t.propertiesKey({a}, 10);
+        QVERIFY(afterPluginScan != beforePluginScan);
+        QVERIFY(!findGroup(t.sharedProperties({a}, 10), customPluginType).isEmpty());
+    }
+    void propertiesKeyBenchmark()
+    {
+        // 1. Multi-effect, masked, keyframed single clip (1,000 uncached calls).
+        Timeline single;
+        single.setSequenceFormat(1920, 1080, 30, 1);
+        int clipId = 0;
+        single.editWith("clip", [&](TimelineState &state) {
+            clipId = state.placeSynthetic("matte", 0, 0, -1, 1200).first();
+        });
+        for (const char *fx : {"blur", "brightness", "colorMode", "sharpen", "vignette", "mosaic"})
+            QVERIFY(single.addEffect({clipId}, fx));
+        const int blurIdx = int(single.state().find(clipId)->effects.size()) - 6;
+        single.drawMask(clipId, blurIdx, 0, 1);
+        single.drawMask(clipId, blurIdx, 0, 2);
+        single.drawMask(clipId, -2, 0, 1);
+        QVERIFY(single.renameMask(clipId, blurIdx, 2, "Subject"));
+        single.editWith("keyframes", [&](TimelineState &state) {
+            Clip *c = state.find(clipId);
+            c->effects[blurIdx].params["blurriness"].setKey(0.0, 2.0);
+            c->effects[blurIdx].params["blurriness"].setKey(40.0, 42.0);
+            c->effects[blurIdx].params["maskFeather"].setKey(0.0, 5.0);
+            c->effects[blurIdx].params["maskFeather"].setKey(40.0, 55.0);
+        });
+        const QVariantList singleIds{clipId};
+        QVERIFY(!single.propertiesKey(singleIds, 0).isEmpty()); // warm up
+        QElapsedTimer timer;
+        timer.start();
+        qsizetype singleChecksum = 0;
+        for (int i = 0; i < 1000; ++i)
+            singleChecksum += single.propertiesKey(singleIds, i + 1).size();
+        const double singleMs = timer.nsecsElapsed() / 1e6;
+        qInfo("BENCH propertiesKey single (1000 uncached, 6 fx + 3 masks + keyed): %.2f ms (%.2f us/call, checksum=%lld)",
+              singleMs, singleMs * 1000.0 / 1000.0, qint64(singleChecksum));
+        QVERIFY(singleChecksum > 0);
+
+        // 2. Multi-clip selection (25 clips x 3 effects, keyframed, 1,000 uncached calls).
+        Timeline multi;
+        multi.setSequenceFormat(1920, 1080, 30, 1);
+        QVariantList multiIds;
+        multi.editWith("clips", [&](TimelineState &state) {
+            for (int i = 0; i < 25; ++i)
+                multiIds << state.placeSynthetic("matte", i * 1200, 0, -1, 1200).first();
+        });
+        QVERIFY(multi.addEffect(multiIds, "blur"));
+        QVERIFY(multi.addEffect(multiIds, "brightness"));
+        QVERIFY(multi.addEffect(multiIds, "colorMode"));
+        multi.editWith("multi keyframes", [&](TimelineState &state) {
+            Clip *c = state.find(multiIds.first().toInt());
+            c->effect("blur")->params["blurriness"].setKey(0.0, 1.0);
+            c->effect("blur")->params["blurriness"].setKey(40.0, 30.0);
+        });
+        QVERIFY(!multi.propertiesKey(multiIds, 0).isEmpty()); // warm up
+        timer.restart();
+        qsizetype multiChecksum = 0;
+        for (int i = 0; i < 1000; ++i)
+            multiChecksum += multi.propertiesKey(multiIds, i + 1).size();
+        const double multiMs = timer.nsecsElapsed() / 1e6;
+        qInfo("BENCH propertiesKey multi (1000 uncached, 25 clips x 3 fx + keyed): %.2f ms (%.2f us/call, checksum=%lld)",
+              multiMs, multiMs * 1000.0 / 1000.0, qint64(multiChecksum));
+        QVERIFY(multiChecksum > 0);
+    }
     void rollDocumentRange()
     {
         Timeline t;
