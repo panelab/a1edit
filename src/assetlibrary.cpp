@@ -78,7 +78,10 @@ void AssetLibrary::setFolder(const QString &folder)
     m_watcher.addPath(itemsDir());
     m_poll.start();
     m_stamps.clear();
+    m_byId.clear();
+    m_index.clear();
     m_items.clear();
+    m_scanned = false;
     emit folderChanged();
     refresh();
 }
@@ -102,13 +105,13 @@ void AssetLibrary::setAuthor(const QString &author)
 // The items folder as it is now: each item file's stamp, and the items
 // whose stamp differs from `known` read again (any thread).
 AssetLibrary::Scan AssetLibrary::scan(const QString &itemsDir, const QString &assetsDir, const QHash<QString, qint64> &known,
-                                      const QHash<QString, QVariantMap> &cached)
+                                      const QHash<QString, QVariantMap> &cached, bool haveBaseline)
 {
     Scan out;
     const QFileInfoList files = QDir(itemsDir).entryInfoList({"*.json"}, QDir::Files);
     for (const QFileInfo &file : files)
         out.stamps.insert(file.completeBaseName(), file.lastModified().toMSecsSinceEpoch() ^ file.size());
-    if (out.stamps == known && !known.isEmpty()) {
+    if (haveBaseline && out.stamps == known) {
         out.unchanged = true;
         return out;
     }
@@ -134,7 +137,7 @@ AssetLibrary::Scan AssetLibrary::scan(const QString &itemsDir, const QString &as
 
 void AssetLibrary::refresh()
 {
-    applyScan(scan(itemsDir(), assetsDir(), m_stamps, m_byId));
+    applyScan(scan(itemsDir(), assetsDir(), m_stamps, m_byId, m_scanned));
 }
 
 void AssetLibrary::refreshLater()
@@ -145,8 +148,9 @@ void AssetLibrary::refreshLater()
         return;
     m_scanning = true;
     QPointer<AssetLibrary> self(this);
-    ioPool()->start([self, items = itemsDir(), assets = assetsDir(), known = m_stamps, cached = m_byId, folder = m_folder] {
-        const Scan found = scan(items, assets, known, cached);
+    ioPool()->start([self, items = itemsDir(), assets = assetsDir(), known = m_stamps, cached = m_byId,
+                     haveBaseline = m_scanned, folder = m_folder] {
+        const Scan found = scan(items, assets, known, cached, haveBaseline);
         QMetaObject::invokeMethod(qApp, [self, found, folder] {
             if (!self)
                 return;
@@ -161,6 +165,7 @@ void AssetLibrary::applyScan(const Scan &found)
 {
     if (found.unchanged)
         return;
+    m_scanned = true;
     m_stamps = found.stamps;
     m_byId = found.items;
     // Oldest first. Items added in the same instant (or by an older version
@@ -356,6 +361,7 @@ bool AssetLibrary::remove(const QString &id)
         QFile::remove(QDir(assetsDir()).filePath(existing.value("asset").toString()));
     const bool ok = QFile::remove(QDir(itemsDir()).filePath(id + ".json"));
     m_stamps.clear();
+    m_scanned = false;
     refresh();
     return ok;
 }

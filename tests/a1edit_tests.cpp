@@ -35,6 +35,7 @@
 #include <new>
 
 #include "cards.h"
+#include "parallel.h"
 #include "hdrsoft.h"
 #include "hdroutput.h"
 #include "ofxhost.h"
@@ -4107,6 +4108,125 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(first + other.rowCount(), 2);
     }
 
+    void autosaveSkipsIdleRewritesAndRetriesAfterFailure()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.path());
+        TimelineState state = TimelineState::makeDefault();
+        state.place(fakeMedia("/media/a.mp4", 3, true, false), -1, -1, 0, 0, -1, false);
+        timeline.reset(state);
+        const int clipId = timeline.topVideoClipAt(1);
+        QVERIFY(clipId > 0);
+        QVERIFY(timeline.setParam(clipId, 1, "opacity", 80.0, 0));
+        QVERIFY(project.dirty());
+
+        auto drainAutosave = [] {
+            QThreadPool::globalInstance()->waitForDone();
+            QCoreApplication::processEvents();
+        };
+        auto stampPast = [](const QString &path) {
+            const QDateTime past = QDateTime::currentDateTimeUtc().addSecs(-120);
+            QFile f(path);
+            if (!f.open(QIODevice::ReadWrite))
+                return QDateTime();
+            const bool ok = f.setFileTime(past, QFileDevice::FileModificationTime);
+            f.close();
+            return ok ? QFileInfo(path).lastModified() : QDateTime();
+        };
+
+        const QDir folder(dir.path());
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        QTRY_COMPARE(folder.entryList({"autosave-*.a1edit"}).size(), 1);
+        drainAutosave();
+        const QString recoveryPath = folder.filePath(folder.entryList({"autosave-*.a1edit"}).first());
+
+        // 4 more idle autosave() calls (5 total with zero new edits): 1 write total, 4 skipped.
+        const QDateTime past = stampPast(recoveryPath);
+        QVERIFY(past.isValid());
+        int idleRewrites = 0;
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+            drainAutosave();
+            if (QFileInfo(recoveryPath).lastModified() != past)
+                ++idleRewrites;
+        }
+        QCOMPARE(idleRewrites, 0);
+
+        // A merged timeline edit (same undo index!) still triggers a fresh autosave.
+        const int undoIndexBefore = timeline.undoStack()->index();
+        QVERIFY(timeline.setParam(clipId, 1, "opacity", 40.0, 0));
+        QCOMPARE(timeline.undoStack()->index(), undoIndexBefore);
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        drainAutosave();
+        QVERIFY(QFileInfo(recoveryPath).lastModified() > past.addSecs(60));
+
+        // External settings adoption also triggers a fresh autosave while dirty.
+        const QDateTime past2 = stampPast(recoveryPath);
+        QVERIFY(past2.isValid());
+        project.adoptSettings({{"videoDisplayFormat", "frames"}});
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        drainAutosave();
+        QVERIFY(QFileInfo(recoveryPath).lastModified() > past2.addSecs(60));
+
+        // If the recovery file disappears on disk, the next autosave recreates it.
+        QVERIFY(QFile::remove(recoveryPath));
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        QTRY_VERIFY(QFileInfo(recoveryPath).isFile());
+        drainAutosave();
+
+        // A failed background write does NOT mark the revision saved, so the
+        // next autosave retries with zero new edits once the failure clears.
+        project.markChanged();
+        QVERIFY(QFile::remove(recoveryPath));
+        QVERIFY(QDir().mkdir(recoveryPath));
+        QSignalSpy warning(&project, &Project::message);
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        QTRY_COMPARE(warning.size(), 1);
+        drainAutosave();
+        QVERIFY(QDir().rmdir(recoveryPath));
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        QTRY_VERIFY(QFileInfo(recoveryPath).isFile());
+        drainAutosave();
+
+        // Once the retry succeeded, idle autosave skips again—including when
+        // parked as a dirty tab and after resuming that tab.
+        const QDateTime past3 = stampPast(recoveryPath);
+        QVERIFY(past3.isValid());
+        QVERIFY(project.newProjectTab(0));
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        drainAutosave();
+        QCOMPARE(QFileInfo(recoveryPath).lastModified(), past3);
+        project.switchProjectTab(0, 0);
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        drainAutosave();
+        QCOMPARE(QFileInfo(recoveryPath).lastModified(), past3);
+
+        // Measure 500-clip project autosave serialization+write vs skipped idle calls.
+        TimelineState large = TimelineState::makeDefault();
+        for (int i = 0; i < 500; ++i)
+            large.place(fakeMedia(QString("/media/clip_%1.mp4").arg(i % 40), 3, true, false), -1, -1, i * 30, 0, 1, false);
+        timeline.reset(large);
+        project.markChanged();
+        QElapsedTimer clock;
+        clock.start();
+        QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+        drainAutosave();
+        const double firstMs = clock.nsecsElapsed() / 1e6;
+        const QStringList files = folder.entryList({"autosave-*.a1edit"});
+        QCOMPARE(files.size(), 1);
+        const qint64 bytes = QFileInfo(folder.filePath(files.first())).size();
+        clock.restart();
+        for (int i = 0; i < 4; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(&project, "autosave"));
+            drainAutosave();
+        }
+        const double idleMs = clock.nsecsElapsed() / 1e6;
+        qInfo("autosave 500-clip (%lld bytes): 1st write %.2f ms, 4 idle calls %.3f ms total (%.3f ms/call)",
+              bytes, firstMs, idleMs, idleMs / 4.0);
+    }
+
     void saveWhileEditingAtSameDepth()
     {
         QTemporaryDir dir;
@@ -4942,6 +5062,61 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY(shared.remove(logoId));
         library.refresh();
         QCOMPARE(library.items().size(), 3);
+    }
+
+    void assetLibraryEmptyPollIsSilentAndFolderSwitchClearsCache()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        AssetLibrary library(&timeline, &pool);
+        const QString emptyDir = dir.filePath("empty");
+        const QString populatedDir = dir.filePath("populated");
+        library.setFolder(emptyDir);
+        QCOMPARE(library.items().size(), 0);
+
+        // After the initial baseline scan, 5 repeated synchronous and async
+        // empty-folder polls emit itemsChanged 0 times.
+        QSignalSpy changed(&library, &AssetLibrary::itemsChanged);
+        for (int i = 0; i < 5; ++i)
+            library.refresh();
+        QCOMPARE(changed.size(), 0);
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(&library, "refreshLater"));
+            ioPool()->waitForDone();
+            QCoreApplication::processEvents();
+        }
+        QCOMPARE(changed.size(), 0);
+
+        // Switching from a populated folder to an empty folder clears m_items,
+        // m_byId and m_index cleanly, and subsequent polls stay silent.
+        library.setFolder(populatedDir);
+        const QString paletteId = library.addPalette("Brand", {"#112233"});
+        QVERIFY(!paletteId.isEmpty());
+        QCOMPARE(library.items().size(), 1);
+        QVERIFY(!library.item(paletteId).isEmpty());
+
+        library.setFolder(emptyDir);
+        QCOMPARE(library.items().size(), 0);
+        QVERIFY(library.item(paletteId).isEmpty());
+        changed.clear();
+        for (int i = 0; i < 5; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(&library, "refreshLater"));
+            ioPool()->waitForDone();
+            QCoreApplication::processEvents();
+        }
+        QCOMPARE(changed.size(), 0);
+
+        // Removing the last item clears the cache and stays silent on later polls.
+        library.setFolder(populatedDir);
+        QCOMPARE(library.items().size(), 1);
+        QVERIFY(library.remove(paletteId));
+        QCOMPARE(library.items().size(), 0);
+        QVERIFY(library.item(paletteId).isEmpty());
+        changed.clear();
+        for (int i = 0; i < 5; ++i)
+            library.refresh();
+        QCOMPARE(changed.size(), 0);
     }
 
     void keyframesInterpolateOnSourceTime()

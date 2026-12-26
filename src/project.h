@@ -316,7 +316,23 @@ private:
     std::unique_ptr<QLockFile> m_lock;
     QTimer m_versionTimer;
     quint64 m_mediaEdits = 0; // advances on history, media and view edits
+    quint64 m_settingsRevision = 0; // advances on project settings changes
+    quint64 m_timelineRevision = 0; // advances on timeline state changes (including merged edits)
+    quint64 m_tabSnapshotGen = 0;
     bool m_autosavePending = false; // an auto-save waits for the write in flight
+    bool m_autosaveInFlight = false;
+    struct AutosaveRevision {
+        QString file;
+        quint64 mediaEdits = 0;
+        int undoIndex = 0;
+        int cleanGeneration = 0;
+        quint64 settingsRevision = 0;
+        quint64 timelineRevision = 0;
+        bool operator==(const AutosaveRevision &other) const = default;
+    };
+    AutosaveRevision currentAutosaveRevision() const;
+    bool m_hasSavedRecovery = false;
+    AutosaveRevision m_savedRecovery;
     QJsonObject m_unknownExtra; // top-level keys no section reads, kept for saving
     QJsonObject m_unknownSettings; // unknown Project Settings keys from newer versions
     QHash<QString, QJsonObject> m_mediaExtra; // unknown per-media keys from newer versions
@@ -360,6 +376,8 @@ private:
         std::shared_ptr<QUndoStack> history;
         QString recovery;
         bool mediaDirty = false;
+        bool recoverySaved = false;
+        quint64 snapshotGen = 0;
     };
     void ensureTabSlot();
     void snapshotActiveTab(qint64 currentPlayhead);
