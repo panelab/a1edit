@@ -583,6 +583,25 @@ AudioDecoder *Compositor::audio(qint64 key, const QString &path, int channels, b
     return it->second.decoder.get();
 }
 
+void Compositor::clearDecoders()
+{
+    m_video.clear();
+    m_audio.clear();
+    m_audioFx.clear();
+    m_frozen.clear();
+    m_lfeState.clear();
+    m_echoFrames.clear();
+    m_titles.clear();
+    m_videoPlans.clear();
+    m_mixPlans.clear();
+    m_stretchShifts.clear();
+    m_stretchOnsets.clear();
+    m_styled = {};
+    m_captions.clear();
+    m_bannerKey.clear();
+    m_bannerImage = {};
+}
+
 void Compositor::trim(quint64 keepAfter)
 {
     // The least recently used first, in one sorted pass (a scan per

@@ -90,6 +90,7 @@ Player::Player(QObject *parent)
             m_draft = false;
             ++m_generation;
             m_ahead.clear();
+            m_behind.clear();
         }
         requestRender();
     });
@@ -334,11 +335,32 @@ void Player::setScene(const SequenceSet &scene)
                     ++it;
                 }
             }
+            for (auto it = m_behind.begin(); it != m_behind.end();) {
+                if ((it->first >= from && it->first < to) || it->second.generation != previousGeneration) {
+                    it = m_behind.erase(it);
+                } else {
+                    it->second.generation = m_generation;
+                    ++it;
+                }
+            }
             if (m_frame.generation == previousGeneration && !(m_frame.frame >= from && m_frame.frame < to))
                 m_frame.generation = m_generation;
         } else {
             m_ahead.clear();
+            m_behind.clear();
+            m_split = {};
+            m_splitFor.clear();
+            m_splitBefore.reset();
         }
+        bool hasClips = false;
+        for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend(); ++it) {
+            if (!it->clips.isEmpty()) {
+                hasClips = true;
+                break;
+            }
+        }
+        if (!hasClips)
+            m_releaseDecoders = true;
     }
     if (format || oldDuration != m_duration)
         emit durationChanged();
@@ -374,9 +396,41 @@ void Player::setRenderOptions(const RenderOptions &options)
         m_optionsDirty = true;
         ++m_generation;
         m_ahead.clear();
+        m_behind.clear();
     }
     emit optionsChanged();
     requestRender();
+}
+
+void Player::releaseMedia()
+{
+    pause();
+    stopAudio();
+    if (m_feed)
+        m_feed->releaseMedia();
+    {
+        std::lock_guard lock(m_mutex);
+        ++m_generation;
+        m_ahead.clear();
+        m_behind.clear();
+        m_frame = {};
+        m_split = {};
+        m_splitFor.clear();
+        m_splitBefore.reset();
+        m_muteInput.clear();
+        m_muteOutput.clear();
+        m_beforeScene = {};
+        m_jumpTo = -1;
+        m_releaseDecoders = true;
+        m_preroll->setGeneration(m_generation);
+    }
+    m_wake.notify_all();
+}
+
+int Player::behindCacheSize() const
+{
+    std::lock_guard lock(m_mutex);
+    return int(m_behind.size());
 }
 
 void Player::setUseProxies(bool on)
@@ -496,6 +550,7 @@ void Player::setViewSize(QSizeF pixels, bool zoomed)
         std::lock_guard lock(m_mutex);
         ++m_generation;
         m_ahead.clear();
+        m_behind.clear();
     }
     requestRender();
 }
@@ -517,6 +572,7 @@ void Player::refreshScale()
         std::lock_guard lock(m_mutex);
         ++m_generation;
         m_ahead.clear();
+        m_behind.clear();
     }
     emit resolutionChanged();
     requestRender();
@@ -808,9 +864,23 @@ void Player::renderLoop()
     };
 
     while (!m_quit) {
-        m_wake.wait(lock, [&] { return m_quit || m_wantPending || wantsPrefetch(); });
+        m_wake.wait(lock, [&] { return m_quit || m_releaseDecoders || m_wantPending || wantsPrefetch(); });
         if (m_quit)
             break;
+        if (m_releaseDecoders) {
+            m_releaseDecoders = false;
+            m_preroll->setGeneration(m_generation);
+            startsGeneration = 0;
+            starts.clear();
+            prerolled.clear();
+            pinned = {};
+            lock.unlock();
+            compositor.clearDecoders();
+            m_openVideoDecoders.store(compositor.openVideoDecoders(), std::memory_order_relaxed);
+            lock.lock();
+            if (!m_wantPending && !wantsPrefetch())
+                continue;
+        }
 
         const bool requested = m_wantPending;
         const qint64 frame = requested ? m_wantFrame : nextPrefetch();
@@ -833,7 +903,8 @@ void Player::renderLoop()
             // few are kept: scrubbing back over them shows them again rather
             // than rendering what was just made.
             while (!m_ahead.empty() && m_ahead.begin()->first < frame) {
-                m_behind.insert_or_assign(m_ahead.begin()->first, std::move(m_ahead.begin()->second));
+                if (m_ahead.begin()->second.generation == generation)
+                    m_behind.insert_or_assign(m_ahead.begin()->first, std::move(m_ahead.begin()->second));
                 m_ahead.erase(m_ahead.begin());
             }
             if (m_frame.generation == generation && m_frame.frame != frame)
@@ -969,6 +1040,7 @@ void Player::renderLoop()
         } catch (...) {
             ok = false;
         }
+        m_openVideoDecoders.store(compositor.openVideoDecoders(), std::memory_order_relaxed);
         const double renderMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         lock.lock();
         // Frames made while playing are what Auto resolution watches.
@@ -1146,6 +1218,7 @@ void Player::pause()
             std::lock_guard lock(m_mutex);
             ++m_generation;
             m_ahead.clear();
+            m_behind.clear();
         }
         requestRender();
     }
@@ -1227,6 +1300,7 @@ void Player::startPlayback()
         std::lock_guard lock(m_mutex);
         ++m_generation;
         m_ahead.clear();
+        m_behind.clear();
     }
     if (was && m_audioLive && m_sink && !m_native) {
         // A seek, shuttle step or loop while playing: the device stream

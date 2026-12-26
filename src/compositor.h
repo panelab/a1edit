@@ -373,6 +373,10 @@ public:
     static void gradeDeep(QImage &image, const ColorParams &color);
 
     void setOptions(const RenderOptions &options) { m_options = options; }
+    // Releases every open video/audio decoder (and its scrub cache) and
+    // per-sequence caches: called when closing or switching projects.
+    void clearDecoders();
+    int openVideoDecoders() const { return int(m_video.size()); }
     // Playback pre-roll: video() adopts the decoders `inbox` holds.
     void setPreroll(std::shared_ptr<PrerollInbox> inbox) { m_preroll = std::move(inbox); }
     // On a worker: opens the decoders root clip `clipId` draws with at

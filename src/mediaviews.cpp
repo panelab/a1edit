@@ -98,7 +98,7 @@ QThreadPool *thumbnailPool()
         // One thread on a 2 or 4 thread machine (two took a whole Celeron).
         p->setMaxThreadCount(qBound(1, QThread::idealThreadCount() / 3, 6));
         p->setThreadPriority(QThread::LowPriority);
-        p->setExpiryTimeout(30000);
+        p->setExpiryTimeout(15000);
         return p;
     }();
     return pool;
@@ -152,7 +152,7 @@ VideoDecoder *thumbnailDecoder(const QString &path)
     open.insert(open.begin(), {path, modified, std::move(decoder)});
     // Enough open files for a screenful of tiles (three meant reopening a
     // container and codec for nearly every tile of a 200-clip bin).
-    if (open.size() > 6) // six per thread, threads expire after 30 s idle
+    if (open.size() > 3) // three per thread, threads expire after 15 s idle
         open.pop_back();
     return open.front().decoder.get();
 }

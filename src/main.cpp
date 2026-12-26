@@ -719,10 +719,10 @@ int main(int argc, char *argv[])
         // programs bounds the decoders kept open (about 0.4 GB each at 4K).
         const double ramGb = prefs.availableRamGb();
         options.maxDecoders = qBound(2, prefs.get("memoryMaxDecoders").toInt(), lean ? 4 : qMax(2, int(ramGb / 0.4)));
-        // The scrub caches take an eighth of that RAM between them (a fixed
-        // 1 GB before, on a 4 GB laptop too), half as much under pressure.
+        // The scrub caches take up to 4% of allowed RAM (capped at 768 MB in
+        // VideoDecoder), half as much under pressure.
         Settings::setMemoryState(prefs.availableRamGb(), memoryPressure);
-        VideoDecoder::setScrubBudget(qint64(ramGb * (memoryPressure ? 0.0625 : 0.125) * 1024.0) << 20);
+        VideoDecoder::setScrubBudget(qint64(ramGb * (memoryPressure ? 0.02 : 0.04) * 1024.0) << 20);
         options.useProxies = program.useProxies();
         RenderOptions programOptions = options;
         programOptions.usePreviews = true;
@@ -1073,7 +1073,20 @@ int main(int argc, char *argv[])
                     WaveformStore::instance()->peaks(path);
     });
 
+    quint64 lastProjectSerial = timeline.projectSerial();
+    QPointer<QQmlApplicationEngine> qmlEngine;
     auto syncSequence = [&] {
+        const quint64 serial = timeline.projectSerial();
+        if (serial != lastProjectSerial) {
+            lastProjectSerial = serial;
+            program.releaseMedia();
+            ProgramView::trimGpuMemory();
+            if (qmlEngine)
+                QMetaObject::invokeMethod(qmlEngine, [qmlEngine] {
+                    if (qmlEngine)
+                        qmlEngine->collectGarbage();
+                }, Qt::QueuedConnection);
+        }
         const SequenceSet scene = timeline.scene();
         // The monitors compile a transition shader's pipelines ahead of
         // playback only once a sequence has a transition it draws (#111).
@@ -1251,6 +1264,7 @@ int main(int argc, char *argv[])
     windowFilters->add(&project);
     project.setBusyCheck([&] { return program.playing() || source.playing(); });
     QQmlApplicationEngine engine;
+    qmlEngine = &engine;
     // Network images and media the interface loads say they're A1Edit
     // (Openverse refuses generic clients).
     AppNetworkFactory networkFactory;

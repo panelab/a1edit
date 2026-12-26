@@ -35605,6 +35605,133 @@ private slots:
         QCOMPARE(player.position(), 75);
     }
 
+    void scrubBudgetBoundsAndCompositorClear()
+    {
+        const qint64 savedBudget = VideoDecoder::scrubBudget();
+        const auto restore = qScopeGuard([savedBudget] { VideoDecoder::setScrubBudget(savedBudget); });
+
+        VideoDecoder::setScrubBudget(10ll << 20);
+        QCOMPARE(VideoDecoder::scrubBudget(), 64ll << 20);
+        VideoDecoder::setScrubBudget(8192ll << 20);
+        QCOMPARE(VideoDecoder::scrubBudget(), 768ll << 20);
+        QVERIFY(VideoDecoder::perDecoderScrubBudget() <= (256ll << 20));
+        QVERIFY(VideoDecoder::perDecoderScrubBudget() > 0);
+
+        if (m_colors.isEmpty())
+            return;
+
+        TimelineState state = TimelineState::makeDefault(1, 0);
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.width = 64;
+        state.height = 48;
+        Clip clip;
+        clip.id = 1;
+        clip.track = 0;
+        clip.video = true;
+        clip.kind = QStringLiteral("media");
+        clip.path = m_colors;
+        clip.start = 0;
+        clip.duration = 30;
+        state.clips.append(clip);
+
+        SequenceSet scene;
+        scene.root = 0;
+        scene.sequences.insert(0, state);
+
+        Compositor compositor(RenderOptions{false});
+        const qint64 beforeBytes = VideoDecoder::scrubCachedBytes();
+        compositor.layers(scene, 24, 1.0);
+        // Stepping back across frames populates the decoder's m_back scrub cache.
+        compositor.layers(scene, 14, 1.0);
+        QCOMPARE(compositor.openVideoDecoders(), 1);
+        QVERIFY(VideoDecoder::scrubCachedBytes() > beforeBytes);
+
+        compositor.clearDecoders();
+        QCOMPARE(compositor.openVideoDecoders(), 0);
+        QCOMPARE(VideoDecoder::scrubCachedBytes(), beforeBytes);
+    }
+
+    void playerReleasesBehindCacheAndDecodersOnReset()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        state.fpsNum = 10;
+        state.fpsDen = 1;
+        state.width = 64;
+        state.height = 48;
+        Clip clip;
+        clip.id = 1;
+        clip.track = 0;
+        clip.video = true;
+        clip.kind = QStringLiteral("media");
+        clip.path = m_colors;
+        clip.start = 0;
+        clip.duration = 30;
+        state.clips.append(clip);
+
+        Player player;
+        player.setScrubAudio(false);
+        player.setRenderOptions(RenderOptions{false});
+        player.setState(state);
+
+        player.seek(2);
+        QTRY_COMPARE(player.shownFrame(), 2);
+        player.seek(6);
+        QTRY_COMPARE(player.shownFrame(), 6);
+        player.seek(12);
+        QTRY_COMPARE(player.shownFrame(), 12);
+        QVERIFY(player.behindCacheSize() >= 2);
+        QCOMPARE(player.openVideoDecoders(), 1);
+
+        // An audio-only edit keeps the behind cache intact for scrubbing.
+        TimelineState audioEdited = state;
+        Clip audioClip;
+        audioClip.id = 2;
+        audioClip.track = 1;
+        audioClip.video = false;
+        audioClip.kind = QStringLiteral("media");
+        audioClip.path = m_colors;
+        audioClip.start = 0;
+        audioClip.duration = 20;
+        audioEdited.clips.append(audioClip);
+        player.setState(audioEdited);
+        QVERIFY(player.behindCacheSize() >= 2);
+
+        // Changing view size invalidates the generation and clears m_behind.
+        player.setViewSize(QSizeF(640, 360));
+        QCOMPARE(player.behindCacheSize(), 0);
+
+        // Repopulate m_behind, then clear the scene (empty project): both
+        // m_behind and open decoders must be released.
+        player.seek(4);
+        QTRY_COMPARE(player.shownFrame(), 4);
+        player.seek(8);
+        QTRY_COMPARE(player.shownFrame(), 8);
+        QVERIFY(player.behindCacheSize() >= 1);
+        QCOMPARE(player.openVideoDecoders(), 1);
+
+        TimelineState empty = TimelineState::makeDefault(1, 1);
+        player.setState(empty);
+        QCOMPARE(player.behindCacheSize(), 0);
+        QTRY_COMPARE(player.openVideoDecoders(), 0);
+
+        // Repopulate again, then verify explicit releaseMedia() drops both.
+        player.setState(state);
+        player.seek(3);
+        QTRY_COMPARE(player.shownFrame(), 3);
+        player.seek(9);
+        QTRY_COMPARE(player.shownFrame(), 9);
+        QVERIFY(player.behindCacheSize() >= 1);
+        QCOMPARE(player.openVideoDecoders(), 1);
+
+        player.releaseMedia();
+        QCOMPARE(player.behindCacheSize(), 0);
+        QTRY_COMPARE(player.openVideoDecoders(), 0);
+    }
+
     void targetedNavigationMatchesScans()
     {
         MediaPool pool;
