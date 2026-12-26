@@ -58,6 +58,16 @@ QByteArray readableText(const QByteArray &bytes); // for it, and tests
 // What logTransferFor last answered for `path`, without touching the file
 // (no stat): -1 when it hasn't been asked yet. For the GUI thread.
 int cachedLogTransferFor(const QString &path);
+// Persists the log-transfer cache to log-transfers.json in the media cache
+// folder when new entries were recorded. Called automatically on a debounced
+// background timer and from MediaInfo::saveProbeCache().
+void saveLogTransferCache();
+// Clears in-memory log-transfer caches (simulating a cold restart) and resets
+// the scan byte counter for tests.
+void clearLogTransferCacheForTest();
+// Total media bytes read by logTransferFor() scans since startup or the last
+// clearLogTransferCacheForTest() call.
+qint64 logTransferBytesRead();
 QString logTransferName(int transfer);
 // Source Settings > Color Space Override: what a file is taken to be,
 // whatever its metadata says: 0 Rec. 709, a LogTransfer, or -1 to go back

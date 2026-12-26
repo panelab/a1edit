@@ -1,4 +1,5 @@
 #include "colorlut.h"
+#include "compositor.h"
 #include "parallel.h"
 
 #include "effects.h"
@@ -7,15 +8,20 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMutex>
+#include <QReadWriteLock>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QTextStream>
+#include <QThread>
 #include <QXmlStreamReader>
 #include <QtEndian>
 #include <algorithm>
@@ -2268,15 +2274,169 @@ bool lumetri::writeCube(const QString &path, const QVector<const Effect *> &effe
 namespace colorpipe {
 
 namespace {
+constexpr int kLogCacheVersion = 1;
+constexpr int kMaxDiskLogEntries = 20000;
+
+struct KnownLogTransfer {
+    qint64 size = -1;
+    qint64 modified = 0;
+    int transfer = 0;
+};
+
+// Protects `knownLogTransfers` and `loadedDiskCachePath`.
+QReadWriteLock logCacheLock;
+QHash<QString, KnownLogTransfer> knownLogTransfers;
+QString loadedDiskCachePath;
+// Serializes atomic writes to log-transfers.json across debounced and shutdown flushes.
+QMutex logSaveFileMutex;
+std::atomic<bool> diskLogCacheDirty{false};
+std::atomic<bool> diskLogCacheSaveQueued{false};
+std::atomic<qint64> logScannedBytes{0};
+
 // The last answer per path, for the GUI's no-stat lookup.
 QMutex lastMutex;
 QHash<QString, int> lastByPath;
+
+QString diskLogCachePath()
+{
+    if (qEnvironmentVariableIntValue("A1EDIT_NO_PROBE_CACHE") != 0)
+        return {};
+    const QString dir = Compositor::cacheDirectoryPath();
+    return dir.isEmpty() ? QString() : dir + QStringLiteral("/log-transfers.json");
+}
+
+bool isValidLogTransferValue(int transfer)
+{
+    return transfer == 0 || (transfer >= SLog3 && transfer <= LastTransfer);
+}
+
+void ensureDiskLogCacheLoaded()
+{
+    const QString path = diskLogCachePath();
+    if (path.isEmpty())
+        return;
+    {
+        QReadLocker lock(&logCacheLock);
+        if (loadedDiskCachePath == path)
+            return;
+    }
+    QFile file(path);
+    QHash<QString, KnownLogTransfer> loaded;
+    if (file.open(QIODevice::ReadOnly) && file.size() <= 32 * 1024 * 1024) {
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        if (root.value(QStringLiteral("version")).toInt() == kLogCacheVersion) {
+            const QJsonObject entries = root.value(QStringLiteral("entries")).toObject();
+            loaded.reserve(qMin(int(entries.size()), kMaxDiskLogEntries));
+            for (auto it = entries.begin(); it != entries.end() && loaded.size() < kMaxDiskLogEntries; ++it) {
+                const QJsonObject obj = it.value().toObject();
+                const qint64 sz = obj.value(QStringLiteral("size")).toInteger(-1);
+                const qint64 mt = obj.value(QStringLiteral("mtime")).toInteger(0);
+                const int transfer = obj.value(QStringLiteral("transfer")).toInt(-1);
+                if (sz < 0 || !isValidLogTransferValue(transfer))
+                    continue;
+                loaded.insert(it.key(), {sz, mt, transfer});
+            }
+        }
+    }
+    QWriteLocker lock(&logCacheLock);
+    if (loadedDiskCachePath == path)
+        return;
+    const bool switchingDir = !loadedDiskCachePath.isEmpty();
+    loadedDiskCachePath = path;
+    if (switchingDir) {
+        // Cache directory switched at runtime (e.g. Production scratch disk or test):
+        // replace RAM entries with the new directory's cache so old entries don't bleed over.
+        diskLogCacheDirty.store(false, std::memory_order_release);
+        knownLogTransfers = std::move(loaded);
+        QMutexLocker last(&lastMutex);
+        lastByPath.clear();
+    } else {
+        for (auto it = loaded.begin(); it != loaded.end(); ++it)
+            if (!knownLogTransfers.contains(it.key()))
+                knownLogTransfers.insert(it.key(), it.value());
+    }
+}
+
+void scheduleDiskLogCacheSave()
+{
+    if (diskLogCachePath().isEmpty() || shuttingDown())
+        return;
+    diskLogCacheDirty.store(true, std::memory_order_release);
+    bool expected = false;
+    if (!diskLogCacheSaveQueued.compare_exchange_strong(expected, true))
+        return;
+    backgroundPool()->start([] {
+        becomeBackgroundThread();
+        // Brief coalesce so batch scans write once instead of per file.
+        for (int i = 0; i < 10 && !shuttingDown(); ++i)
+            QThread::msleep(30);
+        diskLogCacheSaveQueued.store(false, std::memory_order_release);
+        saveLogTransferCache();
+    });
+}
 }
 
 int cachedLogTransferFor(const QString &path)
 {
     QMutexLocker lock(&lastMutex);
     return lastByPath.value(path, -1);
+}
+
+void saveLogTransferCache()
+{
+    QMutexLocker saveLock(&logSaveFileMutex);
+    const QString path = diskLogCachePath();
+    if (path.isEmpty() || !diskLogCacheDirty.exchange(false, std::memory_order_acq_rel))
+        return;
+    QJsonObject entries;
+    {
+        QReadLocker lock(&logCacheLock);
+        if (!loadedDiskCachePath.isEmpty() && loadedDiskCachePath != path)
+            return;
+        int written = 0;
+        for (auto it = knownLogTransfers.cbegin(); it != knownLogTransfers.cend() && written < kMaxDiskLogEntries; ++it) {
+            if (it->size < 0 || !isValidLogTransferValue(it->transfer))
+                continue;
+            entries.insert(it.key(), QJsonObject{
+                {QStringLiteral("size"), it->size},
+                {QStringLiteral("mtime"), it->modified},
+                {QStringLiteral("transfer"), it->transfer},
+            });
+            ++written;
+        }
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    const QByteArray payload = QJsonDocument(QJsonObject{
+        {QStringLiteral("version"), kLogCacheVersion},
+        {QStringLiteral("entries"), entries},
+    }).toJson(QJsonDocument::Compact);
+    if (file.write(payload) != payload.size())
+        return;
+    file.commit();
+}
+
+void clearLogTransferCacheForTest()
+{
+    QMutexLocker saveLock(&logSaveFileMutex);
+    diskLogCacheDirty.store(false, std::memory_order_release);
+    {
+        QWriteLocker lock(&logCacheLock);
+        knownLogTransfers.clear();
+        loadedDiskCachePath.clear();
+    }
+    {
+        QMutexLocker last(&lastMutex);
+        lastByPath.clear();
+    }
+    logScannedBytes.store(0, std::memory_order_relaxed);
+}
+
+qint64 logTransferBytesRead()
+{
+    return logScannedBytes.load(std::memory_order_relaxed);
 }
 
 // The stretches of readable text in `bytes`, 8 characters and up, with a NUL
@@ -2316,19 +2476,28 @@ QByteArray readableText(const QByteArray &bytes)
 
 int logTransferFor(const QString &path)
 {
-    static QMutex mutex;
-    static QHash<QString, int> cache;
+    ensureDiskLogCacheLoaded();
     // By path, size and modification time: a file replaced at the same path
     // (re-encoded media) is looked at again.
     const QFileInfo info(path);
-    const QString cacheKey = path + QLatin1Char('|') + QString::number(info.size()) + QLatin1Char('|')
-                             + QString::number(info.lastModified().toMSecsSinceEpoch());
+    if (!info.isFile()) {
+        QMutexLocker last(&lastMutex);
+        if (lastByPath.size() > kMaxDiskLogEntries)
+            lastByPath.clear();
+        lastByPath.insert(path, 0);
+        return 0;
+    }
+    const qint64 size = info.size();
+    const qint64 modified = info.lastModified().toMSecsSinceEpoch();
     {
-        QMutexLocker lock(&mutex);
-        if (auto it = cache.constFind(cacheKey); it != cache.constEnd()) {
-            const int known = *it;
+        QReadLocker lock(&logCacheLock);
+        if (const auto it = knownLogTransfers.constFind(path);
+            it != knownLogTransfers.constEnd() && it->size == size && it->modified == modified && size >= 0) {
+            const int known = it->transfer;
             lock.unlock();
             QMutexLocker last(&lastMutex);
+            if (lastByPath.size() > kMaxDiskLogEntries)
+                lastByPath.clear();
             lastByPath.insert(path, known);
             return known;
         }
@@ -2339,13 +2508,15 @@ int logTransferFor(const QString &path)
     // or the end of the file, so look in both.
     int found = 0;
     QFile file(path);
-    if (file.open(QIODevice::ReadOnly)) {
+    const bool opened = file.open(QIODevice::ReadOnly);
+    if (opened) {
         const qint64 window = 4 << 20;
         QByteArray bytes = file.read(window);
         if (file.size() > window) {
             file.seek(qMax(window, file.size() - window));
             bytes += file.read(window);
         }
+        logScannedBytes.fetch_add(bytes.size(), std::memory_order_relaxed);
         const QByteArray lower = readableText(bytes).toLower();
         struct Mark { const char *text; int transfer; };
         // Longer names first, so "s-log3" isn't read as "s-log" or
@@ -2396,13 +2567,18 @@ int logTransferFor(const QString &path)
             && !lower.contains("s-log3-cine"))
             found = SLog3Gamut3;
     }
-    QMutexLocker lock(&mutex);
-    if (cache.size() > 20000)
-        cache.clear();
-    cache.insert(cacheKey, found);
+    if (opened && size >= 0) {
+        {
+            QWriteLocker lock(&logCacheLock);
+            if (knownLogTransfers.size() >= kMaxDiskLogEntries && !knownLogTransfers.contains(path))
+                knownLogTransfers.clear();
+            knownLogTransfers.insert(path, {size, modified, found});
+        }
+        scheduleDiskLogCacheSave();
+    }
     {
         QMutexLocker last(&lastMutex);
-        if (lastByPath.size() > 20000)
+        if (lastByPath.size() > kMaxDiskLogEntries)
             lastByPath.clear();
         lastByPath.insert(path, found);
     }
