@@ -60,9 +60,13 @@
 #include "vst3host.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QJSValue>
 #include <QRegularExpression>
+#include <QtEndian>
+#include <array>
 #include <cmath>
+#include <cstring>
 
 namespace {
 
@@ -9400,16 +9404,22 @@ namespace {
 // graphic layer's; of Opacity only the opacity and blend, not the mask).
 bool propertyShown(const QString &type, const QString &key)
 {
-    if (type == "opacity")
-        return key == "opacity" || key == "blend";
-    if (type == "volume")
-        return key == "level" || key == "mute";
+    if (type == QLatin1StringView("opacity"))
+        return key == QLatin1StringView("opacity") || key == QLatin1StringView("blend");
+    if (type == QLatin1StringView("volume"))
+        return key == QLatin1StringView("level") || key == QLatin1StringView("mute");
     // Color Mode's quick controls; the rest is the Color panel's.
-    if (type == "colorMode")
-        return QStringList{"lumOn", "contrast", "pivot", "exposure", "black", "chromaOn", "temperature", "tint",
-                           "saturation", "detailOn", "texture", "sharpness"}.contains(key);
+    if (type == QLatin1StringView("colorMode")) {
+        static const QSet<QString> kColorModeKeys{
+            QStringLiteral("lumOn"),       QStringLiteral("contrast"),    QStringLiteral("pivot"),
+            QStringLiteral("exposure"),    QStringLiteral("black"),       QStringLiteral("chromaOn"),
+            QStringLiteral("temperature"), QStringLiteral("tint"),        QStringLiteral("saturation"),
+            QStringLiteral("detailOn"),    QStringLiteral("texture"),     QStringLiteral("sharpness"),
+        };
+        return kColorModeKeys.contains(key);
+    }
     // An effect's masks are the Mask rows' (Effect Controls), not its card's.
-    return !key.startsWith(QLatin1String("mask"));
+    return !key.startsWith(QLatin1StringView("mask"));
 }
 
 int firstEffect(const Clip &clip, const QString &type)
@@ -9431,57 +9441,218 @@ int maskEffect(const Clip &clip, int effect)
     }
     return firstEffect(clip, "opacity");
 }
+
+bool takesMasks(const Effect &effect);
+
+// Incremental deterministic hasher for Timeline::propertiesKey(): buffers
+// fields on the stack before feeding QCryptographicHash, avoiding
+// QVariant/QJson/QByteArray allocations.
+class PropertiesHasher {
+public:
+    PropertiesHasher() : m_hash(QCryptographicHash::Sha1) {}
+
+    void addTag(char tag) { appendBytes(&tag, 1); }
+
+    void addBool(bool value)
+    {
+        const char byte = value ? 1 : 0;
+        appendBytes(&byte, 1);
+    }
+
+    void addInt(int value)
+    {
+        const qint32 le = qToLittleEndian<qint32>(value);
+        appendBytes(reinterpret_cast<const char *>(&le), sizeof(le));
+    }
+
+    void addDouble(double value)
+    {
+        // Normalize -0.0 to +0.0 and collapse NaN payloads so equivalent
+        // IEEE-754 values always hash identically.
+        if (value == 0.0)
+            value = 0.0;
+        else if (std::isnan(value))
+            value = std::numeric_limits<double>::quiet_NaN();
+        quint64 bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        bits = qToLittleEndian<quint64>(bits);
+        appendBytes(reinterpret_cast<const char *>(&bits), sizeof(bits));
+    }
+
+    void addString(QStringView text)
+    {
+        addInt(int(text.size()));
+        if (!text.isEmpty())
+            appendBytes(reinterpret_cast<const char *>(text.utf16()), text.size() * qsizetype(sizeof(char16_t)));
+    }
+
+    void addStringList(const QStringList &list)
+    {
+        addInt(int(list.size()));
+        for (const QString &item : list)
+            addString(item);
+    }
+
+    QString finish()
+    {
+        flush();
+        return QString::fromLatin1(m_hash.result().toHex());
+    }
+
+private:
+    void flush()
+    {
+        if (m_len > 0) {
+            m_hash.addData(QByteArrayView(m_buf, m_len));
+            m_len = 0;
+        }
+    }
+
+    void appendBytes(const char *data, qsizetype count)
+    {
+        if (count <= 0)
+            return;
+        if (count <= kBufSize - m_len) {
+            std::memcpy(m_buf + m_len, data, size_t(count));
+            m_len += count;
+            return;
+        }
+        flush();
+        if (count < kBufSize) {
+            std::memcpy(m_buf, data, size_t(count));
+            m_len = count;
+        } else {
+            m_hash.addData(QByteArrayView(data, count));
+        }
+    }
+
+    static constexpr qsizetype kBufSize = 2048;
+    QCryptographicHash m_hash;
+    char m_buf[kBufSize];
+    qsizetype m_len = 0;
+};
+
+struct SharedPropertyGroup {
+    const QString &type;
+    const QString &name;
+    bool video = true;
+    int clips = 0;
+    bool applied = false;
+    bool enabled = true;
+};
+
+struct MaskCardFields {
+    int effect = 0;
+    int slot = 0;
+    QString name;
+    QString effectName;
+    bool unassigned = false;
+    int shape = 0;
+    double feather = 0;
+    double opacity = 0;
+    double expansion = 0;
+    int blend = 0;
+    bool invert = false;
+    bool tracked = false;
+};
+
+struct MaskSlotKeys {
+    QString shape, name, feather, opacity, expansion, blend, invert, x;
+};
+
+const MaskSlotKeys &maskSlotKeys(int slot)
+{
+    static const std::array<MaskSlotKeys, effects::kMaxMasks> table = [] {
+        std::array<MaskSlotKeys, effects::kMaxMasks> entries;
+        for (int s = 1; s <= effects::kMaxMasks; ++s) {
+            MaskSlotKeys &k = entries[s - 1];
+            k.shape = effects::maskKey(s, QLatin1StringView("Shape"));
+            k.name = effects::maskKey(s, QLatin1StringView("Name"));
+            k.feather = effects::maskKey(s, QLatin1StringView("Feather"));
+            k.opacity = effects::maskKey(s, QLatin1StringView("Opacity"));
+            k.expansion = effects::maskKey(s, QLatin1StringView("Expansion"));
+            k.blend = effects::maskKey(s, QLatin1StringView("Blend"));
+            k.invert = effects::maskKey(s, QLatin1StringView("Invert"));
+            k.x = effects::maskKey(s, QLatin1StringView("X"));
+        }
+        return entries;
+    }();
+    return table[slot - 1];
 }
 
-QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) const
+template <typename KeyTimeFn, typename BeginGroupFn, typename ParamFn, typename EndGroupFn>
+void visitSharedProperties(const QVector<const Clip *> &clips, qint64 frame, KeyTimeFn &&keyTimeOf,
+                           BeginGroupFn &&onGroupBegin, ParamFn &&onParam, EndGroupFn &&onGroupEnd)
 {
-    QVector<const Clip *> clips;
-    const auto lookup = m_state.finder(ids.size());
-    for (const QVariant &id : ids)
-        if (const Clip *clip = lookup(id.toInt()))
-            clips.append(clip);
     if (clips.isEmpty())
-        return {};
+        return;
     // Every kind any of them has (linked video and audio show both), in
     // order of first appearance; each covers the clips that have it.
     QStringList types;
     QSet<QString> seenTypes;
-    for (const Clip *clip : clips)
+    bool anyVideo = false;
+    for (const Clip *clip : clips) {
+        if (clip->video)
+            anyVideo = true;
         for (const Effect &effect : clip->effects)
             // Every applied effect gets its card (Premiere 25.2); Lumetri's
             // hundreds of controls stay in the Color panel. Two of one kind
             // show the first, as the shared edit targets it. (Unknown types
             // drop out below; the catalog search is linear, so it waits.)
             // Unassigned masks get mask cards of their own instead.
-            if (effect.type != QLatin1String("lumetri") && effect.type != QLatin1String("masks") && !seenTypes.contains(effect.type)) {
+            if (effect.type != QLatin1StringView("lumetri") && effect.type != QLatin1StringView("masks")
+                && !seenTypes.contains(effect.type)) {
                 seenTypes.insert(effect.type);
                 types.append(effect.type);
             }
+    }
     // Crop always shows for video (Premiere 25's Properties): the first
     // change adds the Crop effect, so until then it reads as its defaults.
-    if (std::any_of(clips.begin(), clips.end(), [](const Clip *c) { return c->video; }) && !types.contains("crop")) {
-        const int after = std::max(int(types.indexOf("opacity")), int(types.indexOf("motion")));
-        types.insert(after + 1, "crop");
+    if (anyVideo && !seenTypes.contains(QStringLiteral("crop"))) {
+        const int after = std::max(int(types.indexOf(QLatin1StringView("opacity"))),
+                                   int(types.indexOf(QLatin1StringView("motion"))));
+        types.insert(after + 1, QStringLiteral("crop"));
     }
-    QVariantList out;
+    QVector<const Clip *> having;
+    QVector<int> indexOf;
+    QVector<double> timeOf;
+    having.reserve(clips.size());
+    indexOf.reserve(clips.size());
+    timeOf.reserve(clips.size());
     for (const QString &type : types) {
         const EffectDef *def = effects::find(type);
         if (!def)
             continue;
+        const bool anyShown = std::any_of(def->params.begin(), def->params.end(),
+                                          [&](const ParamDef &p) { return propertyShown(type, p.key); });
+        if (!anyShown)
+            continue;
         // Each clip's effect index and time, found once per card rather
         // than once per parameter (500 selected titles: 11.7 ms to x).
-        QVector<const Clip *> having;
-        QVector<int> indexOf;
-        QVector<double> timeOf;
+        having.clear();
+        indexOf.clear();
+        timeOf.clear();
+        const bool isCrop = type == QLatin1StringView("crop");
+        bool enabled = false;
         for (const Clip *clip : clips) {
             const int index = firstEffect(*clip, type);
-            if (index >= 0 || (type == "crop" && clip->video)) {
+            if (index >= 0 || (isCrop && clip->video)) {
                 having.append(clip);
                 indexOf.append(index);
-                timeOf.append(keyTime(*clip, qBound(clip->start, frame, clip->end() - 1)));
+                timeOf.append(keyTimeOf(*clip, qBound(clip->start, frame, clip->end() - 1)));
+                if (index < 0 || clip->effects[index].enabled)
+                    enabled = true;
             }
         }
-        QVariantList params;
+        const SharedPropertyGroup group{
+            type,
+            def->name,
+            def->video,
+            int(having.size()),
+            !def->intrinsic && !def->layer && type != QLatin1StringView("colorMode") && !isCrop,
+            enabled,
+        };
+        onGroupBegin(group);
         for (const ParamDef &p : def->params) {
             if (!propertyShown(type, p.key))
                 continue;
@@ -9503,62 +9674,97 @@ QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) c
                 else if (std::abs(value - first) > 1e-6)
                     mixed = true;
             }
-            params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"value", first}, {"mixed", mixed}, {"animated", animated},
-                                      {"min", p.min}, {"max", p.max}, {"step", p.step}, {"decimals", p.decimals}, {"suffix", p.suffix},
-                                      {"choices", p.choices}, {"defaultValue", p.defaultValue}});
+            onParam(p, first, mixed, animated);
         }
-        if (!params.isEmpty())
-            out.append(QVariantMap{{"type", type}, {"name", def->name}, {"video", def->video}, {"clips", int(having.size())}, {"params", params},
-                                   {"applied", !def->intrinsic && !def->layer && type != "colorMode" && type != "crop"},
-                                   {"enabled", [&] {
-                                        for (int k = 0; k < having.size(); ++k)
-                                            if (indexOf[k] < 0 || having[k]->effects[indexOf[k]].enabled)
-                                                return true;
-                                        return false;
-                                    }()}});
+        onGroupEnd(group);
     }
-    return out;
 }
 
-namespace {
-bool takesMasks(const Effect &effect);
+template <typename KeyTimeFn, typename MaskCardFn>
+void visitMaskCards(const Clip *clip, qint64 frame, KeyTimeFn &&keyTimeOf, MaskCardFn &&onCard)
+{
+    if (!clip || !clip->video)
+        return;
+    const double time = keyTimeOf(*clip, qBound(clip->start, frame, clip->end() - 1));
+    for (int i = 0; i < clip->effects.size(); ++i) {
+        const Effect &fx = clip->effects[i];
+        if (fx.type == QLatin1StringView("colorMask") || !takesMasks(fx))
+            continue;
+        const EffectDef *def = effects::find(fx.type);
+        const bool unassigned = fx.type == QLatin1StringView("masks");
+        const QString effectName = unassigned ? Timeline::tr("Unassigned") : def ? def->name : fx.type;
+        for (int slot = 1; slot <= effects::kMaxMasks; ++slot) {
+            const MaskSlotKeys &k = maskSlotKeys(slot);
+            // Masks past the first are stored only once made: most slots
+            // stop at one lookup.
+            if (slot > 1 && !fx.params.contains(k.shape))
+                continue;
+            const double shapeVal = fx.param(k.shape, time);
+            if (shapeVal < 1)
+                continue;
+            QString own;
+            if (const auto nameIt = fx.strings.constFind(k.name); nameIt != fx.strings.cend())
+                own = nameIt->toString();
+            const auto xIt = fx.params.constFind(k.x);
+            const MaskCardFields card{
+                i,
+                slot,
+                own.isEmpty() ? Timeline::tr("Mask (%1)").arg(slot) : own,
+                effectName,
+                unassigned,
+                int(shapeVal),
+                fx.param(k.feather, time),
+                fx.param(k.opacity, time),
+                fx.param(k.expansion, time),
+                int(fx.param(k.blend, time)),
+                fx.param(k.invert, time) >= 0.5,
+                xIt != fx.params.cend() && xIt->animated(),
+            };
+            onCard(card);
+        }
+    }
+}
+}
+
+QVariantList Timeline::sharedProperties(const QVariantList &ids, qint64 frame) const
+{
+    QVector<const Clip *> clips;
+    clips.reserve(ids.size());
+    const auto lookup = m_state.finder(ids.size());
+    for (const QVariant &id : ids)
+        if (const Clip *clip = lookup(id.toInt()))
+            clips.append(clip);
+    QVariantList out;
+    QVariantList params;
+    visitSharedProperties(
+        clips, frame,
+        [this](const Clip &clip, qint64 at) { return keyTime(clip, at); },
+        [&](const SharedPropertyGroup &) { params = QVariantList(); },
+        [&](const ParamDef &p, double value, bool mixed, bool animated) {
+            params.append(QVariantMap{{"key", p.key}, {"label", p.label}, {"value", value}, {"mixed", mixed}, {"animated", animated},
+                                      {"min", p.min}, {"max", p.max}, {"step", p.step}, {"decimals", p.decimals}, {"suffix", p.suffix},
+                                      {"choices", p.choices}, {"defaultValue", p.defaultValue}});
+        },
+        [&](const SharedPropertyGroup &g) {
+            out.append(QVariantMap{{"type", g.type}, {"name", g.name}, {"video", g.video}, {"clips", g.clips}, {"params", params},
+                                   {"applied", g.applied}, {"enabled", g.enabled}});
+        });
+    return out;
 }
 
 QVariantList Timeline::maskCards(int id, qint64 frame) const
 {
     QVariantList out;
-    const Clip *clip = m_state.find(id);
-    if (!clip || !clip->video)
-        return out;
-    const double time = keyTime(*clip, qBound(clip->start, frame, clip->end() - 1));
-    for (int i = 0; i < clip->effects.size(); ++i) {
-        const Effect &fx = clip->effects[i];
-        if (fx.type == QLatin1String("colorMask") || !takesMasks(fx))
-            continue;
-        const EffectDef *def = effects::find(fx.type);
-        for (int slot = 1; slot <= effects::kMaxMasks; ++slot) {
-            const auto K = [slot](const char *suffix) { return effects::maskKey(slot, QLatin1StringView(suffix)); };
-            // Masks past the first are stored only once made: most slots
-            // stop at one lookup.
-            const QString shapeKey = K("Shape");
-            if (slot > 1 && !fx.params.contains(shapeKey))
-                continue;
-            if (fx.param(shapeKey, time) < 1)
-                continue;
-            const QString own = fx.strings.value(K("Name")).toString();
-            out.append(QVariantMap{{"effect", i}, {"slot", slot},
-                                   {"name", own.isEmpty() ? tr("Mask (%1)").arg(slot) : own},
-                                   {"effectName", fx.type == QLatin1String("masks") ? tr("Unassigned") : def ? def->name : fx.type},
-                                   {"unassigned", fx.type == QLatin1String("masks")},
-                                   {"shape", int(fx.param(K("Shape"), time))},
-                                   {"feather", fx.param(K("Feather"), time)},
-                                   {"opacity", fx.param(K("Opacity"), time)},
-                                   {"expansion", fx.param(K("Expansion"), time)},
-                                   {"blend", int(fx.param(K("Blend"), time))},
-                                   {"invert", fx.param(K("Invert"), time) >= 0.5},
-                                   {"tracked", fx.params.value(K("X")).animated()}});
-        }
-    }
+    visitMaskCards(
+        m_state.find(id), frame,
+        [this](const Clip &clip, qint64 at) { return keyTime(clip, at); },
+        [&](const MaskCardFields &card) {
+            out.append(QVariantMap{{"effect", card.effect}, {"slot", card.slot}, {"name", card.name},
+                                   {"effectName", card.effectName}, {"unassigned", card.unassigned},
+                                   {"shape", card.shape}, {"feather", card.feather}, {"opacity", card.opacity},
+                                   {"expansion", card.expansion}, {"blend", card.blend},
+                                   {"invert", card.invert}, {"tracked", card.tracked}});
+        });
     return out;
 }
 
@@ -9584,54 +9790,126 @@ QString Timeline::propertiesKey(const QVariantList &ids, qint64 frame) const
     // animated, give the same key without building and hashing their maps.
     constexpr qint64 still = std::numeric_limits<qint64>::min();
     PropertiesMemo &memo = m_propertiesMemo;
-    const bool current = memo.revision == m_revision && memo.ids == ids;
+    const bool current = memo.revision == m_revision && memo.pluginRevision == m_pluginRevision && memo.ids == ids;
     if (current && (memo.frame == still || memo.frame == frame))
         return memo.key;
-    const qint64 frameKey = current || anyAnimated(ids) ? frame : still;
-    QByteArray bytes = QJsonDocument(QJsonArray::fromVariantList(sharedProperties(ids, frame))).toJson(QJsonDocument::Compact);
+
+    QVector<const Clip *> clips;
+    clips.reserve(ids.size());
+    const Clip *firstClip = nullptr;
+    const Clip *videoClip = nullptr;
+    int videoCount = 0;
+    const auto lookup = m_state.finder(ids.size());
+    for (int k = 0; k < ids.size(); ++k) {
+        if (const Clip *c = lookup(ids[k].toInt())) {
+            clips.append(c);
+            if (k == 0)
+                firstClip = c;
+            if (c->video && ++videoCount == 1)
+                videoClip = c;
+        }
+    }
+    const auto clipsAnimated = [&clips] {
+        for (const Clip *c : clips)
+            for (const Effect &e : c->effects)
+                for (const Param &p : e.params)
+                    if (p.animated())
+                        return true;
+        return false;
+    };
+    const qint64 frameKey = current || clipsAnimated() ? frame : still;
+    const auto keyTimeOf = [this](const Clip &clip, qint64 at) { return keyTime(clip, at); };
+
+    PropertiesHasher hasher;
+    hasher.addTag('A');
+    visitSharedProperties(
+        clips, frame, keyTimeOf,
+        [&](const SharedPropertyGroup &g) {
+            hasher.addTag('G');
+            hasher.addString(g.type);
+            hasher.addString(g.name);
+            hasher.addBool(g.video);
+            hasher.addInt(g.clips);
+            hasher.addBool(g.applied);
+            hasher.addBool(g.enabled);
+        },
+        [&](const ParamDef &p, double value, bool mixed, bool animated) {
+            hasher.addTag('P');
+            hasher.addString(p.key);
+            hasher.addString(p.label);
+            hasher.addDouble(value);
+            hasher.addBool(mixed);
+            hasher.addBool(animated);
+            hasher.addDouble(p.min);
+            hasher.addDouble(p.max);
+            hasher.addDouble(p.step);
+            hasher.addInt(p.decimals);
+            hasher.addString(p.suffix);
+            hasher.addStringList(p.choices);
+            hasher.addDouble(p.defaultValue);
+        },
+        [&](const SharedPropertyGroup &) {
+            hasher.addTag('E');
+        });
+
     // The panel reads the first clip whole (clipData) and every clip's
     // speed (speedInfo); the rest of the others' maps cost 0.5 ms each.
-    const auto lookup = m_state.finder(ids.size() * 2);
-    for (int k = 1; k < ids.size(); ++k)
-        if (const Clip *c = lookup(ids[k].toInt())) {
-            bytes += QByteArray::number(c->speed, 'g', 9);
-            bytes += c->reverse ? 'r' : 'f';
-        }
-    {
-        const QVariant &id = ids.first();
-        // The first clip as Effect Controls reads it: its own values and
-        // every effect's, each effect's texts kept between edits
-        // (clipPartTexts), so an edit to one of 17 effects doesn't build
-        // and write the whole clip again. More than the cards show (the
-        // intrinsic effects' values too, which the shared groups above
-        // carry anyway), never less.
-        for (const QString &text : clipPartTexts(id.toInt(), frame)) {
-            bytes.append(reinterpret_cast<const char *>(text.constData()), text.size() * qsizetype(sizeof(QChar)));
-            bytes += '\x1e';
-        }
-        // Each effect's strings too (a graphic's Align, Font, Bold/Italic,
-        // colours, layer name): a string edit left the key as it was, and
-        // the panel didn't refetch.
-        if (const Clip *first = lookup(id.toInt()))
-            for (const Effect &e : first->effects)
-                for (auto it = e.strings.cbegin(); it != e.strings.cend(); ++it) {
-                    bytes += it.key().toUtf8();
-                    bytes += '=';
-                    bytes += it.value().toString().toUtf8();
-                    bytes += '\x1f';
-                }
+    hasher.addTag('B');
+    for (int k = firstClip ? 1 : 0; k < clips.size(); ++k) {
+        const Clip *c = clips[k];
+        hasher.addDouble(c->speed);
+        hasher.addBool(c->reverse);
     }
+
+    // The first clip as Effect Controls reads it: its own values and every
+    // effect's, each effect's texts kept between edits (clipPartTexts), so
+    // an edit to one of 17 effects doesn't build and write the whole clip
+    // again. More than the cards show (the intrinsic effects' values too,
+    // which the shared groups above carry anyway), never less.
+    hasher.addTag('C');
+    const QStringList &parts = cachedClipPartTexts(ids.first().toInt(), frame);
+    hasher.addInt(int(parts.size()));
+    for (const QString &text : parts)
+        hasher.addString(text);
+
+    // Each effect's strings too (a graphic's Align, Font, Bold/Italic,
+    // colours, layer name): a string edit left the key as it was, and the
+    // panel didn't refetch.
+    hasher.addTag('D');
+    if (firstClip) {
+        hasher.addInt(int(firstClip->effects.size()));
+        for (const Effect &e : firstClip->effects) {
+            hasher.addInt(int(e.strings.size()));
+            for (auto it = e.strings.cbegin(); it != e.strings.cend(); ++it) {
+                hasher.addString(it.key());
+                hasher.addString(it.value().toString());
+            }
+        }
+    }
+
     // One video clip (its linked audio aside): its mask cards.
-    {
-        int video = 0, count = 0;
-        for (const QVariant &v : ids)
-            if (const Clip *c = lookup(v.toInt()); c && c->video && ++count == 1)
-                video = c->id;
-        if (count == 1)
-            bytes += QJsonDocument(QJsonArray::fromVariantList(maskCards(video, frame))).toJson(QJsonDocument::Compact);
+    hasher.addTag('M');
+    if (videoCount == 1) {
+        visitMaskCards(videoClip, frame, keyTimeOf, [&](const MaskCardFields &card) {
+            hasher.addTag('m');
+            hasher.addInt(card.effect);
+            hasher.addInt(card.slot);
+            hasher.addString(card.name);
+            hasher.addString(card.effectName);
+            hasher.addBool(card.unassigned);
+            hasher.addInt(card.shape);
+            hasher.addDouble(card.feather);
+            hasher.addDouble(card.opacity);
+            hasher.addDouble(card.expansion);
+            hasher.addInt(card.blend);
+            hasher.addBool(card.invert);
+            hasher.addBool(card.tracked);
+        });
     }
-    memo.key = QString::number(quint64(qHash(bytes, 0)), 16) + u'-' + QString::number(bytes.size());
+
+    memo.key = hasher.finish();
     memo.revision = m_revision;
+    memo.pluginRevision = m_pluginRevision;
     memo.frame = frameKey;
     memo.ids = ids;
     return memo.key;
@@ -13620,7 +13898,7 @@ static void writeJson(QString &out, const QVariant &value)
     case QMetaType::Float: {
         const double d = value.toDouble();
         if (qIsFinite(d))
-            out += QString::number(d, 'g', QLocale::FloatingPointShortest);
+            out += QString::number(d == 0.0 ? 0.0 : d, 'g', QLocale::FloatingPointShortest);
         else
             out += QLatin1String("null");
         return;
@@ -13694,36 +13972,43 @@ QStringList Timeline::clipJson(int id, qint64 frame, const QStringList &types) c
     return parts;
 }
 
-QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) const
+const QStringList &Timeline::cachedClipPartTexts(int id, qint64 frame) const
 {
+    static const QStringList empty;
     // Every part's text, kept for the last few clips asked (Color asks three
-    // times per refresh while playing): rebuilt only when the clip may have
-    // changed, or the playhead moved over an animated one.
+    // times per refresh while playing, and propertiesKey shares the same memo):
+    // rebuilt only when the clip may have changed, or updated in place for
+    // keyed params when the playhead moved over an animated clip.
     constexpr qint64 still = std::numeric_limits<qint64>::min();
-    QStringList all;
-    bool found = false;
     for (PartsMemo &memo : m_partsMemo) {
         if (memo.revision != m_revision || memo.pluginRevision != m_pluginRevision || memo.id != id)
             continue;
         // The animation status was determined when the entry was built.
         if (memo.frame != still && memo.frame != frame) {
             QStringList moved = memo.texts;
-            if (!keyedPartsAt(id, frame, moved))
-                break;
-            memo.frame = frame;
-            memo.texts = std::move(moved);
+            if (keyedPartsAt(id, frame, moved)) {
+                memo.frame = frame;
+                memo.texts = std::move(moved);
+            } else {
+                memo.texts = clipPartTexts(id, frame);
+                memo.frame = frame;
+            }
         }
-        all = memo.texts;
-        found = true;
-        break;
+        return memo.texts;
     }
-    if (!found) {
-        const qint64 frameKey = anyAnimated({id}) ? frame : still;
-        all = clipPartTexts(id, frame);
-        if (m_partsMemo.size() >= 4)
-            m_partsMemo.removeFirst();
-        m_partsMemo.append({m_revision, m_pluginRevision, id, frameKey, all});
-    }
+    const qint64 frameKey = anyAnimated({id}) ? frame : still;
+    QStringList all = clipPartTexts(id, frame);
+    if (all.isEmpty())
+        return empty;
+    if (m_partsMemo.size() >= 4)
+        m_partsMemo.removeFirst();
+    m_partsMemo.append({m_revision, m_pluginRevision, id, frameKey, std::move(all)});
+    return m_partsMemo.last().texts;
+}
+
+QVariantMap Timeline::clipParts(int id, qint64 frame, const QStringList &known) const
+{
+    const QStringList &all = cachedClipPartTexts(id, frame);
     if (all.isEmpty())
         return {{"count", 0}, {"at", QVariantList()}, {"texts", QStringList()}};
     QVariantList at;
@@ -13765,7 +14050,7 @@ bool Timeline::keyedPartsAt(int id, qint64 frame, QStringList &texts) const
     const Clip *clip = m_state.find(id);
     if (!clip || texts.isEmpty())
         return false;
-    const double time = keyTime(*clip, frame);
+    const double time = keyTime(*clip, frame < 0 ? clip->start : frame);
     QString text;
     // The parts in clipPartTexts()' order: the clip's own, then each
     // effect's head, its params (Puppet's unused pins left out) and strings.
@@ -13776,6 +14061,16 @@ bool Timeline::keyedPartsAt(int id, qint64 frame, QStringList &texts) const
         if (!def)
             continue;
         const bool puppet = puppet::handles(effect.type);
+        bool anyEffectAnimated = false;
+        for (const Param &param : effect.params)
+            if (param.animated()) {
+                anyEffectAnimated = true;
+                break;
+            }
+        if (!anyEffectAnimated && !puppet) {
+            part += def->params.size() + def->strings.size();
+            continue;
+        }
         for (const ParamDef &p : def->params) {
             if (puppet && puppet::unusedPinParam(effect, p.key))
                 continue;
