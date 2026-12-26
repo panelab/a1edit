@@ -175,7 +175,7 @@ ColumnLayout {
                 onClicked: {
                     const id = sheet.graphicId, name = fieldRow.modelData.name
                     win.chooseFile(false, qsTr("Replace Media"), "", qsTr("Pictures and video"),
-                                   ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.tif", "*.tiff", "*.mp4", "*.mov", "*.mkv", "*.webm"],
+                                   ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2", "*.mp4", "*.mov", "*.mkv", "*.webm"],
                                    (p) => timeline.setTemplateField(id, name, p))
                 }
             }

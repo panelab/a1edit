@@ -134,6 +134,10 @@
 #include "agentjobs.h"
 #include "formattemplates.h"
 #include "watchfolders.h"
+#include "imageload.h"
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
 #include "captionanim.h"
 #include "commandregistry.h"
 #include "mcpserver.h"
@@ -37632,6 +37636,366 @@ private slots:
         QVERIFY(stacked > 0);
         QCOMPARE(timeline.state().tracks.size(), tracksBeforeFull + 1);
         QCOMPARE(timeline.state().trackName(timeline.state().find(stacked)->track), QStringLiteral("V2"));
+    }
+
+    void clipboardPasteTransparentPngSynchronousPlacement()
+    {
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard != nullptr);
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        const QString projPath = dir.filePath("clip.a1edit");
+        QVERIFY(project.save(projPath));
+
+        // Build a transparent PNG with clear, semi-transparent, and opaque regions.
+        QImage src(32, 16, QImage::Format_RGBA8888);
+        src.fill(QColor(0, 0, 0, 0));
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 10; x < 22; ++x)
+                src.setPixelColor(x, y, QColor(20, 210, 40, 160));
+            for (int x = 22; x < 32; ++x)
+                src.setPixelColor(x, y, QColor(240, 30, 30, 255));
+        }
+        QByteArray pngBytes;
+        {
+            QBuffer buf(&pngBytes);
+            QVERIFY(buf.open(QIODevice::WriteOnly));
+            QVERIFY(src.save(&buf, "PNG"));
+        }
+
+        auto *mime = new QMimeData;
+        mime->setData(QStringLiteral("image/png"), pngBytes);
+        clipboard->setMimeData(mime);
+
+        // pasteClipboard() must synchronously import via addNow() so placeMedia()
+        // immediately succeeds without failing with "can't be placed".
+        const QVariantMap pasted = project.pasteClipboard(0, true);
+        QCOMPARE(pasted.value("kind").toString(), QStringLiteral("image"));
+        const QString pastedPath = pasted.value("path").toString();
+        QVERIFY(pastedPath.endsWith(QStringLiteral(".png")));
+        QVERIFY(QFileInfo::exists(pastedPath));
+
+        const MediaInfo *info = pool.info(pastedPath);
+        QVERIFY(info != nullptr && info->valid);
+        QVERIFY(info->isStill);
+        QVERIFY(info->hasAlpha);
+        QCOMPARE(info->width, 32);
+        QCOMPARE(info->height, 16);
+
+        const QVariantList placed = timeline.placeMedia(pastedPath, 0, -1, false, -1, -1, 0, 1);
+        QVERIFY2(!placed.isEmpty(), "placeMedia() must succeed immediately after pasteClipboard()");
+        QCOMPARE(timeline.rowCount(), 1);
+
+        // Decoded pixels must preserve exact straight alpha.
+        VideoDecoder decoder(pastedPath, false);
+        QVERIFY(decoder.isOpen());
+        const VideoFramePtr frame = decoder.frame(0);
+        QVERIFY(frame != nullptr);
+        const QImage decoded = frame->toImage().convertToFormat(QImage::Format_RGBA8888);
+        QCOMPARE(decoded.pixelColor(4, 8).alpha(), 0);
+        QCOMPARE(decoded.pixelColor(16, 8).alpha(), 160);
+        QCOMPARE(decoded.pixelColor(28, 8).alpha(), 255);
+        QCOMPARE(decoded.pixelColor(28, 8).red(), 240);
+
+        // Corrupt PNG payload must fail cleanly and leave no orphan file.
+        const int beforeCount = QDir(dir.filePath("Pasted")).entryList(QDir::Files).size();
+        auto *badMime = new QMimeData;
+        badMime->setData(QStringLiteral("image/png"), QByteArray("\x89PNG\r\n\x1a\nCORRUPT", 15));
+        clipboard->setMimeData(badMime);
+        const QVariantMap badRes = project.pasteClipboard(0, true);
+        QCOMPARE(badRes.value("kind").toString(), QStringLiteral("none"));
+        QCOMPARE(QDir(dir.filePath("Pasted")).entryList(QDir::Files).size(), beforeCount);
+
+        // Local file URLs with forTimeline=true split folders (imported) vs regular
+        // media files (returned for addBatchLater without double-probing via importFiles).
+        const QString extraImg = dir.filePath("url_sample.png");
+        QVERIFY(src.save(extraImg, "PNG"));
+        const QString subFolder = dir.filePath("sub");
+        QVERIFY(QDir().mkpath(subFolder));
+        auto *urlMime = new QMimeData;
+        urlMime->setUrls({QUrl::fromLocalFile(extraImg), QUrl::fromLocalFile(subFolder)});
+        clipboard->setMimeData(urlMime);
+        const QVariantMap urlRes = project.pasteClipboard(0, true);
+        QCOMPARE(urlRes.value("kind").toString(), QStringLiteral("files"));
+        QCOMPARE(urlRes.value("paths").toStringList(), QStringList{QFileInfo(extraImg).absoluteFilePath()});
+        QCOMPARE(urlRes.value("importedCount").toInt(), 1);
+        QVERIFY(pool.info(extraImg) == nullptr); // not double-probed by importFiles()
+        QTRY_COMPARE(pool.pending(), 0);
+    }
+
+    void clipboardPasteWebpAndSvgPreservesTransparency()
+    {
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard != nullptr);
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        QVERIFY(project.save(dir.filePath("proj.a1edit")));
+
+        // 1) Raw image/svg+xml MIME payload -> synchronous import + alpha preserved.
+        const QByteArray svgBytes(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\">"
+            "<rect x=\"32\" y=\"0\" width=\"32\" height=\"32\" fill=\"#20d050\" fill-opacity=\"0.5\"/>"
+            "</svg>");
+        {
+            auto *mime = new QMimeData;
+            mime->setData(QStringLiteral("image/svg+xml"), svgBytes);
+            clipboard->setMimeData(mime);
+            const QVariantMap pasted = project.pasteClipboard(0, true);
+            QCOMPARE(pasted.value("kind").toString(), QStringLiteral("image"));
+            const QString path = pasted.value("path").toString();
+            QVERIFY(QFileInfo::exists(path));
+            const MediaInfo *info = pool.info(path);
+            QVERIFY(info != nullptr && info->valid && info->hasAlpha);
+            QCOMPARE(info->width, 64);
+            QCOMPARE(info->height, 32);
+            QVERIFY(!timeline.placeMedia(path, 0, -1, false, -1, -1, 0, 1).isEmpty());
+
+            VideoDecoder decoder(path, false);
+            QVERIFY(decoder.isOpen());
+            const QImage img = decoder.frameAt(0);
+            QCOMPARE(img.pixelColor(8, 16).alpha(), 0);
+            QVERIFY(qAbs(img.pixelColor(48, 16).alpha() - 128) <= 3);
+        }
+
+        // 2) Raw image/webp MIME payload (even when Qt lacks libqwebp so hasImage() is false).
+        const QString srcPng = dir.filePath("src.png");
+        QImage src(32, 32, QImage::Format_RGBA8888);
+        src.fill(QColor(0, 0, 0, 0));
+        for (int y = 0; y < 32; ++y)
+            for (int x = 16; x < 32; ++x)
+                src.setPixelColor(x, y, QColor(40, 160, 240, 255));
+        QVERIFY(src.save(srcPng, "PNG"));
+
+        const QString webpTmp = dir.filePath("alpha.webp");
+        QProcess ff;
+        ff.start(QStringLiteral("ffmpeg"),
+                 {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                  QStringLiteral("-y"), QStringLiteral("-i"), srcPng,
+                  QStringLiteral("-c:v"), QStringLiteral("libwebp"), QStringLiteral("-lossless"), QStringLiteral("1"),
+                  webpTmp});
+        if (ff.waitForFinished(15'000) && ff.exitCode() == 0 && QFileInfo::exists(webpTmp)) {
+            QFile f(webpTmp);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray webpBytes = f.readAll();
+            QVERIFY(webpBytes.startsWith("RIFF") && webpBytes.mid(8, 4) == "WEBP");
+
+            auto *mime = new QMimeData;
+            mime->setData(QStringLiteral("image/webp"), webpBytes);
+            clipboard->setMimeData(mime);
+            const QVariantMap pasted = project.pasteClipboard(0, true);
+            QCOMPARE(pasted.value("kind").toString(), QStringLiteral("image"));
+            const QString path = pasted.value("path").toString();
+            QVERIFY(QFileInfo::exists(path));
+            const MediaInfo *info = pool.info(path);
+            QVERIFY(info != nullptr && info->valid && info->hasAlpha);
+            QVERIFY(!timeline.placeMedia(path, 30, -1, false, -1, -1, 0, 1).isEmpty());
+
+            VideoDecoder decoder(path, false);
+            QVERIFY(decoder.isOpen());
+            const QImage img = decoder.frameAt(0);
+            QCOMPARE(img.pixelColor(4, 16).alpha(), 0);
+            QCOMPARE(img.pixelColor(24, 16).alpha(), 255);
+            QVERIFY(qAbs(img.pixelColor(24, 16).blue() - 240) <= 2);
+        }
+
+        // 3) Raw image/tiff MIME payload -> transcoded to compressed lossless .png with alpha.
+        const QString tiffTmp = dir.filePath("alpha.tiff");
+        QProcess ffTiff;
+        ffTiff.start(QStringLiteral("ffmpeg"),
+                     {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                      QStringLiteral("-y"), QStringLiteral("-i"), srcPng,
+                      QStringLiteral("-pix_fmt"), QStringLiteral("rgba"), tiffTmp});
+        if (ffTiff.waitForFinished(15'000) && ffTiff.exitCode() == 0 && QFileInfo::exists(tiffTmp)) {
+            QFile f(tiffTmp);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            auto *mime = new QMimeData;
+            mime->setData(QStringLiteral("image/tiff"), f.readAll());
+            clipboard->setMimeData(mime);
+            const QVariantMap pasted = project.pasteClipboard(0, true);
+            QCOMPARE(pasted.value("kind").toString(), QStringLiteral("image"));
+            const QString path = pasted.value("path").toString();
+            QVERIFY(path.endsWith(QStringLiteral(".png")));
+            const MediaInfo *info = pool.info(path);
+            QVERIFY(info != nullptr && info->valid && info->hasAlpha);
+            VideoDecoder decoder(path, false);
+            QVERIFY(decoder.isOpen());
+            QCOMPARE(decoder.frameAt(0).pixelColor(4, 16).alpha(), 0);
+            QCOMPARE(decoder.frameAt(0).pixelColor(24, 16).alpha(), 255);
+        }
+    }
+
+    void clipboardPrecedenceOverInternalCopy()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        QVERIFY(clipboard != nullptr);
+        QTemporaryDir dir;
+        MediaPool pool;
+        pool.load({m_colors}, {});
+        Timeline timeline(&pool);
+        Project project(&pool, &timeline, dir.filePath("state"));
+        timeline.placeMedia(m_colors, 0);
+
+        // Older OS clipboard image copied BEFORE an internal copy.
+        QImage img(8, 8, QImage::Format_RGBA8888);
+        img.fill(QColor(255, 0, 0, 255));
+        clipboard->setImage(img);
+        QVERIFY(project.hasNewerClipboardMedia());
+
+        // Internal clip copy records current OS clipboard token -> internal wins.
+        QVERIFY(timeline.copySelection());
+        project.noteInternalCopy();
+        QVERIFY(!project.hasNewerClipboardMedia());
+        QVERIFY(timeline.hasClipboard());
+
+        // Newer OS clipboard image overrides internal paste WITHOUT clearing Timeline::m_clipboard.
+        QImage img2(8, 8, QImage::Format_RGBA8888);
+        img2.fill(QColor(0, 255, 0, 128));
+        clipboard->setImage(img2);
+        QVERIFY(project.hasNewerClipboardMedia());
+        QVERIFY(timeline.hasClipboard()); // Paste Attributes remains intact!
+
+        // Plain text on OS clipboard must NEVER override internal timeline paste.
+        clipboard->setText(QStringLiteral("plain text copied from browser"));
+        QVERIFY(!project.hasNewerClipboardMedia());
+        QVERIFY(timeline.hasClipboard());
+
+        // Existing local file URL on OS clipboard DOES count as newer clipboard media.
+        const QString file = dir.filePath("local.png");
+        QVERIFY(img2.save(file, "PNG"));
+        auto *urlMime = new QMimeData;
+        urlMime->setUrls({QUrl::fromLocalFile(file)});
+        clipboard->setMimeData(urlMime);
+        QVERIFY(project.hasNewerClipboardMedia());
+
+        // Another internal copy resets precedence back to internal clips.
+        project.noteInternalCopy();
+        QVERIFY(!project.hasNewerClipboardMedia());
+    }
+
+    void allImageFormatsAlphaDecodeCompositeAndExtensions()
+    {
+        // Verify full 20-extension coverage in MediaPool & WatchFolders.
+        const QStringList expectedExts{
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg",
+            "heic", "heif", "avif", "jxl", "tga", "ico", "icns", "psd", "exr", "dpx", "jp2"
+        };
+        const QStringList &patterns = MediaPool::mediaFilePatterns();
+        for (const QString &ext : expectedExts) {
+            QVERIFY2(patterns.contains(QStringLiteral("*.") + ext), qPrintable("MediaPool missing *." + ext));
+            QVERIFY2(WatchFolders::isMedia(QStringLiteral("/tmp/sample.") + ext), qPrintable("WatchFolders missing ." + ext));
+        }
+
+        // Animated WebP header detection (VP8X animation bit 0x02 and ANIM chunk).
+        {
+            QByteArray animVp8x("RIFF\x20\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00", 30);
+            QVERIFY(imageload::isAnimatedWebpBytes(animVp8x));
+            QByteArray staticVp8x("RIFF\x20\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x00\x00", 30);
+            QVERIFY(!imageload::isAnimatedWebpBytes(staticVp8x));
+        }
+
+        QTemporaryDir dir;
+        // Source transparent image: left half transparent, right half pure white opaque.
+        // Using white over white background exposes any straight-alpha bilinear dark fringe!
+        QImage src(64, 32, QImage::Format_RGBA8888);
+        src.fill(QColor(0, 0, 0, 0));
+        for (int y = 0; y < 32; ++y)
+            for (int x = 32; x < 64; ++x)
+                src.setPixelColor(x, y, QColor(255, 255, 255, 255));
+
+        const QString pngPath = dir.filePath("alpha.png");
+        QVERIFY(src.save(pngPath, "PNG"));
+
+        const QString svgPath = dir.filePath("alpha.svg");
+        write(svgPath, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"32\">"
+                       "<rect x=\"32\" y=\"0\" width=\"32\" height=\"32\" fill=\"#ffffff\"/></svg>");
+
+        QStringList formatsToTest{pngPath, svgPath};
+
+        auto runFfmpeg = [](const QStringList &args) {
+            QProcess p;
+            p.start(QStringLiteral("ffmpeg"), args);
+            return p.waitForFinished(15'000) && p.exitCode() == 0;
+        };
+
+        const QString webpPath = dir.filePath("alpha.webp");
+        if (runFfmpeg({"-hide_banner", "-loglevel", "error", "-y", "-i", pngPath, "-c:v", "libwebp", "-lossless", "1", webpPath}))
+            formatsToTest.append(webpPath);
+
+        const QString tiffPath = dir.filePath("alpha.tiff");
+        if (runFfmpeg({"-hide_banner", "-loglevel", "error", "-y", "-i", pngPath, "-pix_fmt", "rgba", tiffPath}))
+            formatsToTest.append(tiffPath);
+
+        const QString gifPath = dir.filePath("alpha.gif");
+        if (runFfmpeg({"-hide_banner", "-loglevel", "error", "-y", "-i", pngPath,
+                       "-vf", "split[s0][s1];[s0]palettegen=reserve_transparent=1[p];[s1][p]paletteuse", gifPath}))
+            formatsToTest.append(gifPath);
+
+        // Full-frame white background (96x48) so the scaled 64x32 transparent
+        // foreground composites over solid white across every pixel.
+        QImage bg(96, 48, QImage::Format_RGBA8888);
+        bg.fill(QColor(255, 255, 255, 255));
+        const QString bgPath = dir.filePath("white_bg.png");
+        QVERIFY(bg.save(bgPath, "PNG"));
+
+        for (const QString &path : std::as_const(formatsToTest)) {
+            const QByteArray label = QFileInfo(path).fileName().toUtf8();
+            const MediaInfo info = MediaInfo::probe(path);
+            QVERIFY2(info.valid && info.hasVideo && info.isStill, label.constData());
+            QVERIFY2(info.hasAlpha, label.constData());
+            QCOMPARE(info.width, 64);
+            QCOMPARE(info.height, 32);
+
+            // imageload::probeSize & loadAny (used by layerImage / imageOverlay / loadSprite / etc.)
+            QCOMPARE(imageload::probeSize(path), QSize(64, 32));
+            const QImage loaded = imageload::loadAny(path);
+            QVERIFY2(!loaded.isNull(), label.constData());
+            QCOMPARE(loaded.pixelColor(8, 16).alpha(), 0);
+            QCOMPARE(loaded.pixelColor(48, 16).alpha(), 255);
+
+            // VideoDecoder preserves alpha in both frame() and frameAt().
+            VideoDecoder decoder(path, false);
+            QVERIFY2(decoder.isOpen() && decoder.isStill(), label.constData());
+            const VideoFramePtr vf = decoder.frame(0);
+            QVERIFY2(vf && vf->format == VideoFrame::RGBA, label.constData());
+            const QImage at = decoder.frameAt(0);
+            QCOMPARE(at.pixelColor(8, 16).alpha(), 0);
+            QCOMPARE(at.pixelColor(48, 16).alpha(), 255);
+
+            // Composite white-over-white at fractional scale (133%) so bilinear
+            // filtering samples across the alpha boundary: zero dark fringe allowed!
+            MediaPool pool;
+            QVERIFY(pool.addNow(bgPath));
+            QVERIFY(pool.addNow(path));
+            TimelineState state = TimelineState::makeDefault();
+            state.width = 96;
+            state.height = 48;
+            const MediaInfo *bgInfo = pool.info(bgPath);
+            const MediaInfo *fgInfo = pool.info(path);
+            QVERIFY(bgInfo && fgInfo);
+            state.place(*bgInfo, -1, -1, 0, 0, -1, false);
+            const QList<int> fgIds = state.place(*fgInfo, -1, -1, 0, 1, -1, false);
+            QVERIFY(!fgIds.isEmpty());
+            if (Clip *fgClip = state.find(fgIds.first()))
+                if (Effect *motion = fgClip->effect("motion"))
+                    motion->params["scale"].value = 133.0;
+
+            Compositor comp(RenderOptions{false});
+            const FrameLayers layers = comp.layers(state, 0, 1.0);
+            const QImage rendered = Compositor::flatten(layers, QSize(96, 48)).convertToFormat(QImage::Format_RGBA8888);
+            QVERIFY2(!rendered.isNull(), label.constData());
+            for (int x = 0; x < rendered.width(); ++x) {
+                const QColor c = rendered.pixelColor(x, 24);
+                QVERIFY2(c.red() >= 250 && c.green() >= 250 && c.blue() >= 250,
+                         qPrintable(QString("%1 dark fringe at x=%2: rgb(%3,%4,%5)")
+                                        .arg(QString::fromUtf8(label)).arg(x).arg(c.red()).arg(c.green()).arg(c.blue())));
+            }
+        }
     }
 
 private:

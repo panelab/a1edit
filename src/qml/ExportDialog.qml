@@ -1077,7 +1077,7 @@ PDialog {
                         label: qsTr("Image Overlay")
                         visible: dialog.hasVideo
                         Label { Layout.preferredWidth: 160; text: dialog.opts.imageOverlay ? dialog.opts.imageOverlay.split("/").pop() : qsTr("None"); elide: Text.ElideMiddle }
-                        PButton { text: qsTr("Select…"); onClicked: win.openFiles("export:overlay", qsTr("Choose an Image"), false, qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]) }
+                        PButton { text: qsTr("Select…"); onClicked: win.openFiles("export:overlay", qsTr("Choose an Image"), false, qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2"]) }
                         PButton { text: qsTr("None"); visible: !!dialog.opts.imageOverlay; onClicked: dialog.set("imageOverlay", "") }
                     }
                     Row2 {

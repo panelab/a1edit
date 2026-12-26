@@ -4,6 +4,7 @@
 #include "fx_modern.h"
 #include "ofxhost.h"
 #include "imageedit.h"
+#include "imageload.h"
 #include "interfacefont.h"
 #include "shapelayer.h"
 #include "textpath.h"
@@ -1160,11 +1161,7 @@ QSize layerImageSize(const QString &file)
         if (const auto it = sizes.constFind(file); it != sizes.constEnd() && it->first == modified)
             return it->second;
     }
-    QImageReader reader(file);
-    reader.setAutoTransform(true);
-    QSize size = reader.size();
-    if (reader.transformation() & QImageIOHandler::TransformationRotate90)
-        size.transpose();
+    const QSize size = imageload::probeSize(file);
     QMutexLocker lock(&mutex);
     if (sizes.size() > 512)
         sizes.clear();
@@ -1198,10 +1195,9 @@ QImage layerImage(const QString &path)
         }
     }
     // Decoded outside the lock, so other threads' layers don't wait for it.
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    QImage image = reader.read();
-    image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
+    QImage image = imageload::loadAny(path);
+    if (!image.isNull())
+        image = image.convertToFormat(image.depth() > 32 ? QImage::Format_RGBA64_Premultiplied : QImage::Format_ARGB32_Premultiplied);
     QMutexLocker lock(&mutex);
     if (cache.size() > 32)
         cache.clear();

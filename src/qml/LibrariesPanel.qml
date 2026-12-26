@@ -248,7 +248,7 @@ Item {
         PMenuItem {
             text: qsTr("Image or Logo File...")
             onTriggered: Ui.collab.chooseFile(false, qsTr("Add to Library"), "", qsTr("Images"),
-                                              ["*.png", "*.jpg", "*.jpeg", "*.svg", "*.webp", "*.tif", "*.tiff", "*.gif", "*.psd"],
+                                              ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2"],
                                               (path) => assetLibrary.addFileLater(path))
         }
         PMenuItem {

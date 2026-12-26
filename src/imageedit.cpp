@@ -3,6 +3,7 @@
 #include <atomic>
 
 #include "compositor.h"
+#include "imageload.h"
 #include "inpaint.h"
 #include "matte.h"
 #include "mediapool.h"
@@ -335,9 +336,7 @@ Registry &registry()
 
 QImage readImage(const QString &path)
 {
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    return reader.read();
+    return imageload::loadAny(path);
 }
 
 } // namespace
@@ -693,7 +692,7 @@ bool Editor::open(const QString &path)
 {
     // Only the header here; the decode (hundreds of ms for a big JPEG, TIFF
     // or HEIC) runs on a worker.
-    if (!QImageReader(path).canRead()) {
+    if (!imageload::probeSize(path).isValid()) {
         m_status = tr("Couldn't open %1 as a picture.").arg(QFileInfo(path).fileName());
         return false;
     }

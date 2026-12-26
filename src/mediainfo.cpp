@@ -1,6 +1,7 @@
 #include "mediainfo.h"
 
 #include "compositor.h"
+#include "imageload.h"
 #include "imageseq.h"
 #include "parallel.h"
 #include "rawsdk.h"
@@ -320,7 +321,7 @@ void MediaInfo::forgetProbes()
 // stat() instead of re-opening them with FFmpeg. Failures aren't kept, so a
 // file that turns up later is found.
 namespace {
-constexpr int kProbeCacheVersion = 1;
+constexpr int kProbeCacheVersion = 2;
 constexpr int kMaxDiskProbeEntries = 10000;
 
 struct KnownProbe {
@@ -440,6 +441,8 @@ bool probeStillFast(const QString &path, MediaInfo *out)
     const QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix != QLatin1String("png") && suffix != QLatin1String("jpg") && suffix != QLatin1String("jpeg")
         && suffix != QLatin1String("bmp") && suffix != QLatin1String("webp"))
+        return false;
+    if (suffix == QLatin1String("webp") && imageload::isAnimatedWebp(path))
         return false;
     QImageReader reader(path);
     if (!reader.canRead())
@@ -702,6 +705,18 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         return info;
     }
 
+    // Native probe for formats where SVG / macOS ImageIO / animated WebP
+    // should run before FFmpeg (avoids dropped HEIC/AVIF auxv alpha and
+    // FFmpeg webp ANIM failures).
+    if (imageload::preferNative(path) && imageload::probeNative(path, &info)) {
+        info.fpsNum = indeterminateNum.load();
+        info.fpsDen = indeterminateDen.load();
+        info.nativeFpsNum = info.fpsNum;
+        info.nativeFpsDen = info.fpsDen;
+        info.valid = true;
+        return info;
+    }
+
     // Fast path for standard 8-bit still images (header read only, no FFmpeg decode).
     if (probeStillFast(path, &info)) {
         info.valid = true;
@@ -755,9 +770,28 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         return avformat_open_input(outFormat, path.toUtf8().constData(), nullptr, nullptr);
     };
 
+    auto tryNativeFallback = [&]() -> bool {
+        if (guard.abortedByCancel.load() || guard.abortedByTimeout.load())
+            return false;
+        MediaInfo nativeInfo;
+        nativeInfo.path = info.path;
+        nativeInfo.name = info.name;
+        if (!imageload::probeNative(path, &nativeInfo))
+            return false;
+        nativeInfo.fpsNum = indeterminateNum.load();
+        nativeInfo.fpsDen = indeterminateDen.load();
+        nativeInfo.nativeFpsNum = nativeInfo.fpsNum;
+        nativeInfo.nativeFpsDen = nativeInfo.fpsDen;
+        nativeInfo.valid = true;
+        info = std::move(nativeInfo);
+        return true;
+    };
+
     AVFormatContext *format = nullptr;
     int result = openWithGuard(&format);
     if (result < 0) {
+        if (tryNativeFallback())
+            return info;
         info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
                    : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
                    : tr("Can't open %1: %2").arg(info.name, ff::errorString(result));
@@ -783,6 +817,8 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         ff::tuneFastProbe(format);
         const bool fastProbed = format->probesize != defaultProbeSize || format->max_analyze_duration != defaultAnalyze;
         if ((result = avformat_find_stream_info(format, nullptr)) < 0) {
+            if (tryNativeFallback())
+                return info;
             info.error = guard.abortedByCancel.load() ? tr("Cancelled.")
                        : guard.abortedByTimeout.load() ? tr("Timed out reading %1.").arg(info.name)
                        : tr("Can't read %1: %2").arg(info.name, ff::errorString(result));
@@ -824,6 +860,8 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         video = -1;
     const int audio = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
     if (video < 0 && audio < 0) {
+        if (tryNativeFallback())
+            return info;
         info.error = tr("%1 has no video or audio.").arg(info.name);
         return info;
     }
@@ -956,6 +994,8 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         info.durationUs = -1;
         info.hasAudio = false;
     } else if (info.durationUs <= 0) {
+        if (tryNativeFallback())
+            return info;
         info.error = tr("%1 has no readable duration.").arg(info.name);
         return info;
     }
