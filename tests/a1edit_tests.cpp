@@ -27741,7 +27741,7 @@ private slots:
         QCOMPARE(openverse.searchCacheSize(), Openverse::kMaxSearchCache);
 
         // TTL expiry re-fetches from network.
-        openverse.setSearchCacheTtlMs(100);
+        openverse.setSearchCacheTtlMs(500);
         const int beforeTtl = requestCount;
         const int spyBeforeTtl = resultsSpy.count();
         openverse.search("images", "ttl-probe", 1, "commercial", "");
@@ -27750,7 +27750,7 @@ private slots:
         openverse.search("images", "ttl-probe", 1, "commercial", "");
         QCOMPARE(resultsSpy.count(), spyBeforeTtl + 2);
         QCOMPARE(requestCount, beforeTtl + 1);
-        QTest::qWait(130);
+        QTest::qWait(560);
         openverse.search("images", "ttl-probe", 1, "commercial", "");
         QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 3);
         QCOMPARE(requestCount, beforeTtl + 2);
@@ -27825,7 +27825,7 @@ private slots:
         QCOMPARE(klipy.searchCacheSize(), Klipy::kMaxSearchCache);
 
         // TTL expiry re-fetches from network.
-        klipy.setSearchCacheTtlMs(100);
+        klipy.setSearchCacheTtlMs(500);
         const int beforeTtl = requestCount;
         const int spyBeforeTtl = resultsSpy.count();
         klipy.search("ttl-gif", 1, "medium");
@@ -27834,7 +27834,7 @@ private slots:
         klipy.search("ttl-gif", 1, "medium");
         QCOMPARE(resultsSpy.count(), spyBeforeTtl + 2);
         QCOMPARE(requestCount, beforeTtl + 1);
-        QTest::qWait(130);
+        QTest::qWait(560);
         klipy.search("ttl-gif", 1, "medium");
         QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 3);
         QCOMPARE(requestCount, beforeTtl + 2);
