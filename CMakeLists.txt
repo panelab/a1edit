@@ -98,7 +98,7 @@ endif()
 add_library(a1edit_core STATIC ${A1EDIT_SOURCES})
 target_include_directories(a1edit_core PUBLIC "${SRC}")
 if(A1EDIT_UPDATES)
-    target_compile_definitions(a1edit_core PRIVATE A1EDIT_UPDATES)
+    set_source_files_properties("${SRC}/updater.cpp" PROPERTIES COMPILE_DEFINITIONS A1EDIT_UPDATES)
 endif()
 # Vulkan's headers where the system has none (the Windows build): with them
 # the interface can try Vulkan before drawing on the CPU (main.cpp).
@@ -342,5 +342,6 @@ if(A1EDIT_TESTS)
     a1edit_add_resources(a1edit_tests)
     add_test(NAME a1edit_tests COMMAND a1edit_tests)
     # No display on CI machines; the tests render on the CPU anyway.
-    set_tests_properties(a1edit_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Never check for updates during test runs even when A1EDIT_UPDATES=ON.
+    set_tests_properties(a1edit_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;A1EDIT_NO_UPDATES=1")
 endif()

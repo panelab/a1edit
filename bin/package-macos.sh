@@ -16,6 +16,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 VERSION="$(head -n1 "$ROOT/VERSION")"
 BUILD="${1:-$ROOT/build-macos}"
 mkdir -p "$BUILD"
+BUILD="$(CDPATH= cd -- "$BUILD" && pwd)"
 if [ -n "${QT_ROOT:-}" ]; then
     PATH="$QT_ROOT/bin:$PATH"
 fi

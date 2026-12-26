@@ -9,7 +9,6 @@ name: flatpak
 on:
   push:
     branches: [master]
-    tags: ["v*"]
     paths:
       - flatpak/**
       - src/**
@@ -73,4 +72,12 @@ jobs:
           manifest-path: flatpak/io.github.panelab.a1edit.yml
           arch: ${{ matrix.arch }}
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('flatpak/io.github.panelab.a1edit.yml') }}
-          upload-artifact: true
+          upload-artifact: false
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: A1Edit-${{ matrix.arch }}.flatpak
+          path: A1Edit-${{ matrix.arch }}.flatpak
+          if-no-files-found: error
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || (github.ref == 'refs/heads/master' && 14 || 7) }}

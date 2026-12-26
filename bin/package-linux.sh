@@ -21,6 +21,7 @@ if [ -n "${QT_ROOT:-}" ]; then
     PATH="$QT_ROOT/bin:$PATH"
 fi
 mkdir -p "$BUILD" "$ROOT/dist"
+BUILD="$(CDPATH= cd -- "$BUILD" && pwd)"
 
 cmake -S "$ROOT" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DA1EDIT_TESTS=OFF -DA1EDIT_UPDATES=ON -DCMAKE_INSTALL_PREFIX=/usr \
     ${FFMPEG_ROOT:+-DFFMPEG_ROOT="$FFMPEG_ROOT"}
