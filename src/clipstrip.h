@@ -74,6 +74,10 @@ private:
         int id = 0;
         bool operator==(const Bar &) const = default;
     };
+    struct RowSpan {
+        double y = 0;
+        double h = 0;
+    };
     // The clips short enough to show as bars, by start, made again only when
     // the clip list, the zoom or the kind changes (every scroll step walked
     // every clip), and the hidden ids as a set.
@@ -82,12 +86,19 @@ private:
     double m_shortPpf = -1, m_shortMin = -1;
     QSet<int> m_hiddenSet;
     QVariantList m_hiddenFor;
-    // Every clip by start, and the longest, for the clips in view that have
-    // no item drawn yet (Timeline::isDrawn): one being made, or a zoom that
-    // ran ahead of the items. Made again only when the clip list changes.
+    // Every clip of this strip's kind by start, and the longest, for the clips
+    // in view that have no item drawn yet (Timeline::isDrawn): one being made,
+    // or a zoom that ran ahead of the items. Made again only when the clip list
+    // or kind changes.
     QVector<Clip> m_allFor;
     QVector<int> m_all;
     qint64 m_longest = 0;
+    // Cached track -> display row map (keyed on state.tracks) and unpacked
+    // row [y, height] spans so appendBar() never allocates per clip.
+    QVector<Track> m_trackToRowFor;
+    QVector<int> m_trackToRow;
+    QVector<RowSpan> m_rowSpans;
+    bool m_refreshPending = false;
     void invalidateShortCache();
     void appendBar(QVector<Bar> &bars, const Clip &clip, double left, double right) const;
     void scheduleRefresh();

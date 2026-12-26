@@ -37,11 +37,16 @@ Item {
     readonly property bool stretched: layoutPpf !== ppf
     property real layoutViewLeft: 0
     property real layoutViewRight: 0
-    // What waveforms and spectrograms draw while stretched (dear to draw
-    // again): the view as the zoom began, half a view more each side when
-    // it runs out of that.
+    // Coarse layout-pixel span that waveforms and spectrograms cover (dear to
+    // rebuild): quantized to 512 px steps with at least a 512 px (or half-view)
+    // margin on each side so continuous horizontal scrolling and Smooth Scroll
+    // keep each clip's Waveform/Spectrogram x, width, startUs and endUs stable
+    // across 512+ px instead of invalidating WaveformItem's geometry cache on
+    // every scroll pixel. Also held while stretched during zoom until the view
+    // leaves the covered span or layoutPpf commits.
     property real coverLeft: 0
     property real coverRight: 0
+    property real coverPpf: 0
     // Set by hand, once the zoom and the scroll of a step are both in: in
     // between, the old scroll at the new zoom is somewhere else entirely.
     property bool zoomStep: false
@@ -49,13 +54,13 @@ Item {
         if (zoomStep || layoutPpf <= 0)
             return
         const stretch = ppf / layoutPpf, left = viewLeft / stretch, right = viewRight / stretch
-        if (layoutPpf === ppf) {
-            coverLeft = left
-            coverRight = right
-        } else if (left < coverLeft - 0.5 || right > coverRight + 0.5) {
-            const more = (right - left) / 2
-            coverLeft = left - more
-            coverRight = right + more
+        const span = Math.max(0, right - left)
+        if (coverPpf !== layoutPpf || left < coverLeft - 0.5 || right > coverRight + 0.5
+                || (layoutPpf === ppf && coverRight - coverLeft > span * 3 + 1024)) {
+            const pad = Math.max(512, span / 2)
+            coverLeft = Math.max(0, Math.floor((left - pad) / 512) * 512)
+            coverRight = Math.ceil((right + pad) / 512) * 512
+            coverPpf = layoutPpf
         }
         layoutViewLeft = left
         layoutViewRight = right

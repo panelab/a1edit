@@ -11598,6 +11598,47 @@ private slots:
         }
         QCOMPARE(item.clippedColumns(), 0);
     }
+
+    void waveformScrollCacheAndOverscan()
+    {
+        QTemporaryDir dir;
+        const std::vector<float> sound = sine(440, 0.7, 96000);
+        const QString path = dir.filePath("tone.wav");
+        QVERIFY(audioprocess::writeWav(path, sound, 48000));
+        QSignalSpy ready(WaveformStore::instance(), &WaveformStore::ready);
+
+        QQuickWindow window;
+        window.resize(400, 80);
+        window.setColor(Qt::black);
+        WaveformItem item;
+        item.setParentItem(window.contentItem());
+        item.setPath(path);
+        if (!item.peakCount() && !ready.count())
+            QVERIFY(ready.wait(10000));
+        item.setX(0);
+        item.setY(0);
+        item.setSize(QSizeF(1200, 80));
+        item.setStartUs(0);
+        item.setEndUs(2e6);
+        item.setColor(QColor("#9fe2b0"));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(item.rebuildCount() >= 1);
+        const int before = item.rebuildCount();
+
+        // Scrolling the item past the initial 400 px viewport without changing
+        // width/startUs/endUs must reuse its cached geometry with 0 rebuilds.
+        for (int step = 1; step <= 6; ++step) {
+            item.setX(-step * 100.0);
+            QCoreApplication::processEvents();
+        }
+        QTest::qWait(50);
+        QCOMPARE(item.rebuildCount(), before);
+
+        // Changing startUs/endUs (e.g. zoom commit or trim) rebuilds promptly.
+        item.setStartUs(5e5);
+        QTRY_VERIFY(item.rebuildCount() > before);
+    }
     void stftWindowsReconstruct()
     {
         // Every window at the overlaps it suits passes sound through
@@ -36060,6 +36101,77 @@ private slots:
         timeline.trimClip(id, false, -100, false, false);
         for (const Clip &c : timeline.state().clips)
             QVERIFY(c.duration > 0);
+    }
+
+    void clipStripMapsDisplayRowsAndCoalescesPolish()
+    {
+        MediaPool pool;
+        Timeline timeline(&pool);
+        TimelineState state = TimelineState::makeDefault(4, 4);
+        const MediaInfo media = fakeMedia(QStringLiteral("/media/clip.mp4"), 2, true, true);
+        // Video tracks are indices 0..3 (display rows 3, 2, 1, 0); audio tracks are 4..7 (display rows 4..7).
+        const int v0 = state.place(media, 0, 200000, 10, 0, -1, false).value(0);
+        const int v3 = state.place(media, 0, 200000, 10, 3, -1, false).value(0);
+        const int a0 = state.place(media, 0, 200000, 10, -1, 4, false).value(0);
+        const int a3 = state.place(media, 0, 200000, 10, -1, 7, false).value(0);
+        timeline.reset(state);
+
+        QVariantList rows;
+        for (int r = 0; r < 8; ++r)
+            rows.append(QVariant::fromValue(QVariantList{r * 30.0, 28.0}));
+
+        // Headless strip (no window): updates synchronously and maps tracks via cached display rows.
+        ClipStrip strip;
+        strip.setWidth(800);
+        strip.setHeight(240);
+        strip.setVisible(true);
+        strip.setVideo(true);
+        strip.setPpf(0.5); // 6 frames * 0.5 = 3 px < 4 px
+        strip.setMinWidth(4.0);
+        strip.setRows(rows);
+        strip.setTimeline(&timeline);
+        QCOMPARE(strip.count(), 2);
+        // track 3 -> display row 0 (y=0..28), track 0 -> display row 3 (y=90..118).
+        QCOMPARE(strip.clipAt(6, 14), v3);
+        QCOMPARE(strip.clipAt(6, 104), v0);
+        QCOMPARE(strip.clipAt(6, 134), 0);
+
+        // Switching to audio invalidates the kind-filtered cache and shows audio rows 4 and 7.
+        strip.setVideo(false);
+        QCOMPARE(strip.count(), 2);
+        QCOMPARE(strip.clipAt(6, 134), a0);
+        QCOMPARE(strip.clipAt(6, 224), a3);
+
+        // Hiding a clip drops it immediately; scrolling past it empties the strip.
+        strip.setHidden(QVariantList{a0});
+        QCOMPARE(strip.count(), 1);
+        QCOMPARE(strip.clipAt(6, 134), 0);
+        strip.setHidden(QVariantList{});
+        strip.setX(200);
+        QCOMPARE(strip.count(), 0);
+        strip.setX(0);
+        QCOMPARE(strip.count(), 2);
+
+        // Attached to a QQuickWindow: geometry/property changes coalesce via polish()
+        // instead of running refresh() synchronously on every mutation.
+        QQuickWindow window;
+        window.resize(800, 240);
+        auto *d = QQuickWindowPrivate::get(&window);
+        strip.setParentItem(window.contentItem());
+        strip.setX(200);
+        QVERIFY(d->itemsToPolish.contains(&strip));
+        // Before polish runs, count() still reflects the pre-scroll bars; clipAt() flushes on demand.
+        QCOMPARE(strip.count(), 2);
+        QCOMPARE(strip.clipAt(6, 134), 0);
+        QCOMPARE(strip.count(), 0);
+
+        // Scrolling back to 0 schedules polish and updates cleanly when the window polishes.
+        strip.setX(0);
+        QVERIFY(d->itemsToPolish.contains(&strip));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_COMPARE(strip.count(), 2);
+        QCOMPARE(strip.clipAt(6, 134), a0);
     }
 
     // Ripple delete, delete, trim and Add Marker all work while playing (#63, #72).

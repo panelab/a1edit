@@ -275,10 +275,11 @@ Item {
     readonly property real visRight: !visible ? 0 : x + width <= panel.layoutEdgeRight ? width : x >= panel.layoutEdgeRight + 256 ? visLeft
                                      : Math.max(visLeft, Math.min(width, panel.layoutViewRight - x))
 
-    // The part its waveform and spectrogram draw: what's in view, or while
-    // a zoom stretches them the wider span the panel holds (coverView).
-    readonly property real drawLeft: !visible || isVideo || !panel.stretched ? visLeft : Math.min(width, Math.max(0, panel.coverLeft - x))
-    readonly property real drawRight: !visible || isVideo || !panel.stretched ? visRight : Math.max(drawLeft, Math.min(width, panel.coverRight - x))
+    // The part its waveform and spectrogram draw: bounded by the panel's
+    // coarse 512 px-quantized cover span so scrolling doesn't mutate x, width,
+    // startUs or endUs on every pixel while keeping peaks pixel-aligned.
+    readonly property real drawLeft: !visible || isVideo ? 0 : Math.min(width, Math.max(0, panel.coverLeft - x))
+    readonly property real drawRight: !visible || isVideo ? 0 : Math.max(drawLeft, Math.min(width, panel.coverRight - x))
 
     Rectangle {
         id: body
