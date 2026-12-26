@@ -138,7 +138,14 @@ bool VideoDecoder::openPending()
     if (!m_hardwarePending)
         return m_open;
     m_hardwarePending = false;
-    if (!openCodec(true) && !openCodec(false))
+    if (openCodec(true))
+        return m_open;
+    // Hardware didn't open: this decoder will itself decode in software, so
+    // drop the twin before openCodec(false) splits the software thread budget.
+    m_soft.reset();
+    m_softPlaying = false;
+    m_softCostUs = 0;
+    if (!openCodec(false))
         m_open = false;
     return m_open;
 }
@@ -186,12 +193,17 @@ void VideoDecoder::forgetHardwareFailures()
 
 void VideoDecoder::setFastDecode(bool on) { g_fastDecode.store(on, std::memory_order_relaxed); }
 bool VideoDecoder::fastDecode() { return g_fastDecode.load(std::memory_order_relaxed); }
+int VideoDecoder::openSoftwareDecoders() { return g_softwareDecoders.load(std::memory_order_relaxed); }
 
-int VideoDecoder::hardwareDecoderLimit(qint64 vramMb, bool integrated)
+int VideoDecoder::hardwareDecoderLimit(qint64 vramMb, bool integrated, quint32 vendorId)
 {
     if (vramMb <= 0)
         return 8; // unknown: what a 4 GB card takes
-    const int byMemory = int(vramMb / 300);
+    const int byMemory = int(qMin<qint64>(vramMb / 300, 16));
+    // Apple Silicon uses unified memory with dedicated Media Engine decoders:
+    // scale with available memory instead of clamping to the 3-decoder PC iGPU cap.
+    if (integrated && vendorId == gpuinfo::kApple)
+        return qBound(4, byMemory, 12);
     // Shared memory is the machine's RAM, wanted for frames too.
     return qBound(2, integrated || vramMb <= 2048 ? qMin(byMemory, 3) : byMemory, 16);
 }
@@ -204,7 +216,7 @@ static int hardwareLimitNow()
     if (!gpuinfo::drawingKnown())
         return 8; // before the first frame
     const gpuinfo::Adapter adapter = gpuinfo::drawing();
-    const int limit = VideoDecoder::hardwareDecoderLimit(adapter.usableMb(), adapter.integrated);
+    const int limit = VideoDecoder::hardwareDecoderLimit(adapter.usableMb(), adapter.integrated, adapter.vendorId);
     known.store(limit, std::memory_order_relaxed);
     return limit;
 }
@@ -406,6 +418,9 @@ void VideoDecoder::fallBackToSoftware()
     if (m_hwErrored)
         ff::hardwareDecodeResult(AVHWDeviceType(m_hwType), false);
     m_hwErrored = false;
+    m_soft.reset();
+    m_softPlaying = false;
+    m_softCostUs = 0;
     if (!openCodec(false)) {
         m_open = false;
         return;
@@ -745,9 +760,12 @@ void VideoDecoder::setPreferSoftware(bool on)
     if (on == m_preferSoftware)
         return;
     m_preferSoftware = on;
+    m_softCostUs = 0;
     // Playing again: the twin plays on from where it stands (if it's there).
     if (!on)
         m_softPlaying = m_soft && m_soft->isOpen();
+    else
+        m_softPlaying = false;
 }
 
 VideoFramePtr VideoDecoder::frame(qint64 us)
@@ -767,6 +785,10 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
                 if (m_framePeriodUs > 0 && m_softCostUs > m_framePeriodUs * 0.6) {
                     m_softPlaying = false; // too heavy for software: hardware from here
                     m_soft->setScrubCache(false);
+                    if (m_hardware && m_codec) {
+                        m_soft.reset();
+                        m_softCostUs = 0;
+                    }
                 }
             }
             if (picture)
@@ -777,6 +799,14 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
     // a paused opening put off opens now.
     if (m_hardwarePending && !openPending())
         return m_frame;
+    if (m_soft && !m_preferSoftware && !m_softPlaying && m_open && m_codec) {
+        // Hardware (or our own codec after openPending) took over playback:
+        // release the twin so its contexts, thread pool and g_softwareDecoders
+        // slot aren't kept alongside the active decoder. Pausing later
+        // recreates m_soft lazily on demand.
+        m_soft.reset();
+        m_softCostUs = 0;
+    }
     if (m_sequence) {
         VideoDecoder *still = m_open ? sequenceStill(us) : nullptr;
         if (still)

@@ -3679,6 +3679,74 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(VideoDecoder(h264, true, true).isHardwarePending(), gpuWorthIt);
     }
 
+    void softwareTwinReleasedAfterHandoff()
+    {
+        // Once playback outgrows the software twin and hands off to the real
+        // decoder, the twin must be destroyed so its FFmpeg contexts, decode
+        // threads and g_softwareDecoders slot aren't leaked alongside playback.
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString clip = dir.filePath("heavy.mp4");
+        // High frame rate (1000 fps -> 1 ms frame period, 0.6 ms threshold) on
+        // 1080p HEVC ensures playback reliably outgrows software decode on any
+        // CPU within a few frames while taking <0.2 s to generate.
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=1000:duration=0.04",
+                        "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+                        "-pix_fmt", "yuv420p", clip}));
+
+        const int baseSoftware = VideoDecoder::openSoftwareDecoders();
+        {
+            VideoDecoder decoder(clip, true, true);
+            QVERIFY(decoder.isOpen());
+            QVERIFY(decoder.isHardwarePending());
+            QVERIFY(!decoder.hasSoftwareTwin());
+            QCOMPARE(VideoDecoder::openSoftwareDecoders(), baseSoftware);
+
+            // Paused scrubbing creates and retains the software twin.
+            decoder.setPreferSoftware(true);
+            QVERIFY(decoder.frame(0) != nullptr);
+            QVERIFY(decoder.isHardwarePending());
+            QVERIFY(decoder.hasSoftwareTwin());
+            QCOMPARE(VideoDecoder::openSoftwareDecoders(), baseSoftware + 1);
+
+            // Pause/resume keeps the twin alive for instant Play start.
+            decoder.setPreferSoftware(false);
+            QVERIFY(decoder.hasSoftwareTwin());
+
+            // Advance frames until playback exceeds the 60% software budget and
+            // hands off to the active decoder (hardware if available, else own
+            // software codec).
+            bool handedOff = false;
+            for (int i = 1; i < 40; ++i) {
+                VideoFramePtr pic = decoder.frame(qint64(i) * 1000);
+                QVERIFY(pic != nullptr);
+                if (!decoder.isHardwarePending() && !decoder.hasSoftwareTwin()) {
+                    handedOff = true;
+                    break;
+                }
+            }
+            QVERIFY2(handedOff, "decoder never handed off from software twin during playback");
+            QVERIFY(!decoder.isHardwarePending());
+            QVERIFY(!decoder.hasSoftwareTwin());
+
+            // If hardware opened, zero software decoders remain; if headless CI
+            // fell back to software on the main decoder, only that single codec
+            // is counted (not 2 with a leaked twin).
+            const int expectedSoftware = decoder.isHardware() ? baseSoftware : baseSoftware + 1;
+            QCOMPARE(VideoDecoder::openSoftwareDecoders(), expectedSoftware);
+
+            // Pausing again after a hardware handoff lazily recreates the twin.
+            if (decoder.isHardware()) {
+                decoder.setPreferSoftware(true);
+                QVERIFY(decoder.frame(0) != nullptr);
+                QVERIFY(decoder.hasSoftwareTwin());
+                QCOMPARE(VideoDecoder::openSoftwareDecoders(), baseSoftware + 1);
+            }
+        }
+        QCOMPARE(VideoDecoder::openSoftwareDecoders(), baseSoftware);
+    }
+
     void machineClassAndBudgets()
     {
         // Low: four threads or fewer, under 7 GB, or a small graphics card.
@@ -3735,6 +3803,17 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QCOMPARE(VideoDecoder::hardwareDecoderLimit(16000, true), 3);
         QCOMPARE(VideoDecoder::hardwareDecoderLimit(4096, false), 13);
         QCOMPARE(VideoDecoder::hardwareDecoderLimit(24000, false), 16);
+        // Apple Silicon unified memory scales with dedicated Media Engine
+        // headroom (4..12), while Intel/AMD integrated GPUs stay capped at 3.
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(-1, true, gpuinfo::kApple), 8);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(900, true, gpuinfo::kApple), 4);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(1500, true, gpuinfo::kApple), 5);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(3000, true, gpuinfo::kApple), 10);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(8192, true, gpuinfo::kApple), 12);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(16000, true, gpuinfo::kApple), 12);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(32000, true, gpuinfo::kApple), 12);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(16000, true, gpuinfo::kIntel), 3);
+        QCOMPARE(VideoDecoder::hardwareDecoderLimit(16000, true, gpuinfo::kAmd), 3);
 
         // The disk under a path: the override, as a test or a disk that
         // lies needs it.

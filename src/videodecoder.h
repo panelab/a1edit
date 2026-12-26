@@ -134,6 +134,7 @@ public:
     bool isOpen() const { return m_open; }
     bool isHardware() const { return m_hardware; }
     bool isHardwarePending() const { return m_hardwarePending; } // deferHardware, not opened yet
+    bool hasSoftwareTwin() const { return bool(m_soft); }
     bool isStill() const { return m_still; }
     QString error() const { return m_error; }
     QSize displaySize() const { return m_display; }
@@ -176,8 +177,10 @@ public:
     // 1080p on four cores or more, software is quicker. `cores` 0 asks the
     // machine.
     // How many hardware decoders may be open at once on a GPU with this
-    // much memory: one per 300 MB, three at most on 2 GB or shared memory.
-    static int hardwareDecoderLimit(qint64 vramMb, bool integrated);
+    // much memory: one per 300 MB, three at most on 2 GB or PC shared memory,
+    // and 4..12 on Apple Silicon unified memory (dedicated Media Engine).
+    static int hardwareDecoderLimit(qint64 vramMb, bool integrated, quint32 vendorId = 0);
+    static int openSoftwareDecoders();
     // Playback that can't keep up (Player's Auto resolution gave up):
     // software decoders skip the in-loop deblocking filter while it's on.
     static void setFastDecode(bool on);
