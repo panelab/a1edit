@@ -900,7 +900,9 @@ ApplicationWindow {
             removeProjectItem()
             return
         }
-        timeline.deleteSelection(ripple)
+        const hadSelection = timeline.selection.length > 0
+        if (timeline.deleteSelection(ripple) && hadSelection && Ui.isClipMaskTool(Ui.tool) && timeline.selection.length === 0)
+            Ui.tool = "select"
     }
     function removeProjectItem() {
         const keys = Ui.projectSelection.length > 0 ? Ui.projectSelection : (Ui.selectedMedia !== "" ? [Ui.selectedMedia] : [])
@@ -1001,7 +1003,14 @@ ApplicationWindow {
             { id: "edit.redo", label: qsTr("Redo"), category: qsTr("Edit"), keys: ["Ctrl+Shift+Z", "Ctrl+Y"], enabled: () => timeline.canRedo || Ui.drawnUndone > 0,
               run: () => { if (Ui.drawnUndone > 0) Ui.drawRedo(); else timeline.redo() } },
             { id: "edit.cut", label: qsTr("Cut"), category: qsTr("Edit"), keys: ["Ctrl+X"], enabled: () => !win.activeBin() && (timeline.selection.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked)),
-              run: () => { if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard()) return; ops.copyMarkers(); timeline.cutSelection(false) } },
+              run: () => {
+                  if (Ui.activePanel === "text" && textPanel.cutTranscriptToClipboard())
+                      return
+                  ops.copyMarkers()
+                  const hadSelection = timeline.selection.length > 0
+                  if (timeline.cutSelection(false) && hadSelection && Ui.isClipMaskTool(Ui.tool) && timeline.selection.length === 0)
+                      Ui.tool = "select"
+              } },
             { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => !win.activeBin() && (timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked)), run: () => win.copy() },
             { id: "edit.copyFrame", label: qsTr("Copy Frame"), category: qsTr("Edit"), keys: [],
               run: () => { if (program.copyFrameToClipboard()) toast.show(qsTr("Copied current frame to clipboard.")) } },
@@ -1754,7 +1763,10 @@ ApplicationWindow {
             { id: "effectControls.effectEnabled", label: qsTr("Effect Enabled"), category: qsTr("Effect Controls"), keys: [], enabled: () => effectControlsPanel.selectedFx !== null,
               run: () => effectControlsPanel.toggleSelectedEffect() },
             { id: "effectControls.removeEffects", label: qsTr("Remove Effects"), category: qsTr("Effect Controls"), keys: [], enabled: () => timeline.selection.length > 0,
-              run: () => timeline.removeAllEffects(timeline.selection) },
+              run: () => {
+                  if (timeline.removeAllEffects(timeline.selection) && (Ui.tool === "matteInclude" || Ui.tool === "matteExclude"))
+                      Ui.tool = "select"
+              } },
             { id: "effectControls.pinToClip", label: qsTr("Pin to Clip"), category: qsTr("Effect Controls"), keys: [], checked: () => effectControlsPanel.pinned,
               run: () => effectControlsPanel.pinned = !effectControlsPanel.pinned },
             { id: "effectControls.snap", label: qsTr("Snap"), category: qsTr("Effect Controls"), keys: [], checked: () => effectControlsPanel.snapKeys,
@@ -2654,10 +2666,48 @@ ApplicationWindow {
         }
         timeline.selectAll()
     }
+    property var maskToolSelection: []
+    function noteMaskToolSelection() {
+        maskToolSelection = Ui.isClipMaskTool(Ui.tool) ? timeline.selection.slice() : []
+    }
+    function cleanupMaskState() {
+        let maskClipGone = false
+        if (Ui.maskClip > 0) {
+            const info = timeline.clipColorInfo(Ui.maskClip)
+            if (!info || !info.clipId) {
+                Ui.pickMask(0, -1)
+                maskClipGone = true
+            } else if (Ui.maskEffect >= 0) {
+                const clip = timeline.clip(Ui.maskClip)
+                if (!clip || !(clip.effects || []).some(e => e.index === Ui.maskEffect))
+                    Ui.pickMask(0, -1)
+            }
+        }
+        if (Ui.maskDrawClip > 0) {
+            const info = timeline.clipColorInfo(Ui.maskDrawClip)
+            if (!info || !info.clipId)
+                Ui.maskDrawClip = 0
+        }
+        if (Ui.isClipMaskTool(Ui.tool) && (maskClipGone || (maskToolSelection.length > 0 && timeline.selection.length === 0
+                                                            && maskToolSelection.some(id => !timeline.clipColorInfo(id).clipId))))
+            Ui.tool = "select"
+        noteMaskToolSelection()
+    }
     Connections {
         target: timeline
-        function onSelectionChanged() { if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []; if (timeline.selection.length > 0 && Ui.openMenus === 0) Ui.selectedGap = null }
-        function onStateChanged() { if (Ui.openMenus === 0) Ui.selectedGap = null }
+        function onSelectionChanged() {
+            if (Ui.selectedKeys.length > 0) Ui.selectedKeys = []
+            if (timeline.selection.length > 0 && Ui.openMenus === 0) Ui.selectedGap = null
+            if (Ui.isClipMaskTool(Ui.tool) && win.maskToolSelection.length > 0 && timeline.selection.length === 0
+                    && win.maskToolSelection.some(id => !timeline.clipColorInfo(id).clipId))
+                Ui.tool = "select"
+            win.noteMaskToolSelection()
+        }
+        function onStateChanged() {
+            if (Ui.openMenus === 0) Ui.selectedGap = null
+            win.cleanupMaskState()
+        }
+        function onModelReset() { win.cleanupMaskState() }
     }
     Connections { target: program; function onAudioErrorChanged() { if (program.audioError) toast.show(program.audioError) } }
     Connections {
@@ -2669,6 +2719,7 @@ ApplicationWindow {
     }
     Connections {
         target: Ui
+        function onToolChanged() { win.noteMaskToolSelection() }
         function onToast(text) { toast.show(text) }
         function onSourceTabRequested() { Ui.showPanel("source") }
         function onEffectControlsRequested() { Ui.showPanel("effectControls") }

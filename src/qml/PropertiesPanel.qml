@@ -1409,7 +1409,12 @@ Item {
                     IconButton {
                         objectName: card.parked ? "" : "propertiesEffectRemove_" + card.fx.type
                         icon: "trash"; iconSize: 13; tip: qsTr("Remove")
-                        onClicked: timeline.removeEffect(card.clipId, card.fx.index)
+                        onClicked: {
+                            const isBgRemove = card.fx.type === "bgRemove"
+                            timeline.removeEffect(card.clipId, card.fx.index)
+                            if (isBgRemove && (Ui.tool === "matteInclude" || Ui.tool === "matteExclude"))
+                                Ui.tool = "select"
+                        }
                     }
                 }
             }
