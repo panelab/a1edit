@@ -481,8 +481,9 @@ ApplicationWindow {
         const list = []
         for (const p of ["mp4", "mov", "mkv", "webm", "avi", "m4v", "mts", "m2ts", "mxf", "mpg", "mpeg", "wmv", "flv", "3gp",
                          "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "aif", "aiff", "wma", "caf", "bwf",
-                         "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
-                         "avif", "jxl", "tga", "ico", "a1edit", "braw", "r3d", "dng", "cine"])
+                         "dv", "m2t", "vob", "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg",
+                         "heic", "heif", "avif", "jxl", "tga", "ico", "icns", "psd", "exr", "dpx", "jp2",
+                         "a1edit", "braw", "r3d", "dng", "cine"])
             // macOS and Windows match patterns case-insensitively, so the
             // UPPERCASE twins only double the per-file filter cost there; the
             // GTK/portal dialogs on Linux are case-sensitive and need them.
@@ -737,6 +738,7 @@ ApplicationWindow {
                 const first = Math.min(...list.map(k => k.frame))
                 Ui.keyClipboard = list.map(k => ({ type: k.type, index: k.index, key: k.key, offset: k.frame - first, value: k.value, interpolation: k.interpolation }))
                 Ui.keyClipboardBand = true
+                project.noteInternalCopy()
                 toast.show(qsTr("Copied %n keyframe(s)", "", list.length))
                 return
             }
@@ -746,6 +748,7 @@ ApplicationWindow {
             Ui.keyClipboardBand = false
             Ui.keyClipboard = Ui.selectedKeys.map(k => ({ type: k.type, index: k.index, key: k.key, offset: k.frame - first,
                                                            value: k.value, interpolation: k.interpolation }))
+            project.noteInternalCopy()
             toast.show(qsTr("Copied %n keyframe(s)", "", Ui.keyClipboard.length))
             return
         }
@@ -754,10 +757,12 @@ ApplicationWindow {
         const picked = effectControlsPanel.selectedEffect
         const indexes = picked ? effectControlsPanel.pickedIndexes() : []
         if (Ui.activePanel === "effectControls" && picked && timeline.copyEffects(picked.clipId, indexes.length > 0 ? indexes : [picked.index])) {
+            project.noteInternalCopy()
             toast.show(indexes.length > 1 ? qsTr("Copied %n effect(s)", "", indexes.length) : qsTr("Copied the effect"))
             return
         }
-        timeline.copySelection()
+        if (timeline.copySelection())
+            project.noteInternalCopy()
         ops.copyMarkers()
     }
     function interpolateKeys(kind) {
@@ -772,6 +777,12 @@ ApplicationWindow {
         if (win.activeBin()) {
             win.pasteIntoProject()
             return
+        }
+        // Newer image or local file URLs copied outside A1Edit take precedence
+        // on Timeline / Program Monitor without clearing Timeline's clipboard.
+        if ((Ui.activePanel === "timeline" || Ui.activePanel === "program") && project.hasNewerClipboardMedia()) {
+            if (win.pasteIntoProject())
+                return
         }
         // Band keys copied on the Timeline go back on the picked clip under
         // the playhead (else the first picked): of a linked pair, the one
@@ -806,14 +817,43 @@ ApplicationWindow {
             win.pasteIntoProject()
     }
     function pasteIntoProject() {
-        const pasted = project.pasteClipboard(Ui.projectBin)
+        const onTimeline = Ui.activePanel === "timeline" || Ui.activePanel === "program"
+        const pasted = project.pasteClipboard(Ui.projectBin, onTimeline)
         if (pasted.kind === "image" && pasted.path) {
-            if (Ui.activePanel === "timeline" || Ui.activePanel === "program")
+            if (onTimeline)
                 timeline.placeMedia(pasted.path, program.position, -1, false, -1, -1, 0, 1)
             toast.show(qsTr("Pasted image from clipboard."))
-        } else if (pasted.kind === "files" && pasted.paths && pasted.paths.length > 0) {
-            toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(pasted.paths.length))
+            return true
         }
+        if (pasted.kind === "files") {
+            const paths = pasted.paths || []
+            const importedCount = pasted.importedCount || 0
+            if (onTimeline && paths.length > 0) {
+                const startFrame = program.position
+                mediaPool.addBatchLater(paths, Ui.projectBin, (joined) => {
+                    const ready = typeof joined === "string" && joined.length > 0 ? joined.split("\n") : []
+                    if (ready.length === 0)
+                        return
+                    timeline.beginGesture()
+                    let at = startFrame
+                    for (const path of ready) {
+                        const ids = timeline.placeMedia(path, at, -1, false, -1, -1, 0, 1)
+                        const first = ids && ids.length > 0 ? timeline.clip(ids[0]) : null
+                        if (first)
+                            at = first.start + first.length
+                    }
+                    timeline.endGesture()
+                    toast.show(qsTr("Pasted %1 file(s) from clipboard.").arg(ready.length))
+                })
+                return true
+            }
+            const total = paths.length + importedCount
+            if (total > 0) {
+                toast.show(qsTr("Imported %1 file(s) from clipboard.").arg(total))
+                return true
+            }
+        }
+        return false
     }
     // The Project panel or a bin panel while it's the active panel, else null:
     // edit commands work on its items there, never on the sequence's clips.
@@ -1008,8 +1048,11 @@ ApplicationWindow {
                       return
                   ops.copyMarkers()
                   const hadSelection = timeline.selection.length > 0
-                  if (timeline.cutSelection(false) && hadSelection && Ui.isClipMaskTool(Ui.tool) && timeline.selection.length === 0)
-                      Ui.tool = "select"
+                  if (timeline.cutSelection(false)) {
+                      project.noteInternalCopy()
+                      if (hadSelection && Ui.isClipMaskTool(Ui.tool) && timeline.selection.length === 0)
+                          Ui.tool = "select"
+                  }
               } },
             { id: "edit.copy", label: qsTr("Copy"), category: qsTr("Edit"), keys: ["Ctrl+C"], enabled: () => !win.activeBin() && (timeline.selection.length > 0 || Ui.selectedKeys.length > 0 || (Ui.activePanel === "text" && textPanel.transcriptPicked)), run: () => win.copy() },
             { id: "edit.copyFrame", label: qsTr("Copy Frame"), category: qsTr("Edit"), keys: [],
@@ -1709,7 +1752,7 @@ ApplicationWindow {
             { id: "graphics.newEllipse", label: qsTr("New Layer > Ellipse"), category: qsTr("Graphics and Titles"), keys: ["Ctrl+Alt+E"],
               run: () => graphicsPanel.newLayer("shape", { shape: "Ellipse" }) },
             { id: "graphics.newLayerFromFile", label: qsTr("New Layer > From File…"), category: qsTr("Graphics and Titles"), keys: [],
-              run: () => win.openFiles("layerFile", qsTr("New Layer from File"), false, qsTr("Images and Videos"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.gif", "*.tif", "*.tiff", "*.svg", "*.mp4", "*.mov", "*.mkv", "*.webm", "*.m4v", "*.avi", "*.mxf"]) },
+              run: () => win.openFiles("layerFile", qsTr("New Layer from File"), false, qsTr("Images and Videos"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2", "*.mp4", "*.mov", "*.mkv", "*.webm", "*.m4v", "*.avi", "*.mxf"]) },
             { id: "graphics.newPolygon", label: qsTr("New Layer > Polygon"), category: qsTr("Graphics and Titles"), keys: [],
               run: () => graphicsPanel.newLayer("shape", { shape: "Polygon" }) },
             { id: "graphics.newStar", label: qsTr("New Layer > Star"), category: qsTr("Graphics and Titles"), keys: [],

@@ -41,7 +41,8 @@ bool writeJson(const QString &path, const QJsonObject &json)
 
 bool isImage(const QString &path)
 {
-    static const QStringList kinds{"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp", "svg", "exr", "tga", "psd", "heic"};
+    static const QStringList kinds{"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg",
+                                   "heic", "heif", "avif", "jxl", "tga", "ico", "icns", "psd", "exr", "dpx", "jp2"};
     return kinds.contains(QFileInfo(path).suffix().toLower());
 }
 

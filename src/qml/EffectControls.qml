@@ -124,7 +124,7 @@ Item {
     // every Sprite row, its list read when it opens.
     property var spriteTarget: null
     function openSpriteMenu(target, item) {
-        const pictures = /\.(png|jpe?g|tiff?|bmp|webp|gif|psd)$/i
+        const pictures = /\.(png|jpe?g|webp|gif|bmp|tiff?|svg|heic|heif|avif|jxl|tga|ico|icns|psd|exr|dpx|jp2)$/i
         spriteMenu.stills = mediaPool.paths().filter(p => pictures.test(p))
         spriteTarget = target
         spriteMenu.popup(item, 0, item.height)
@@ -157,9 +157,9 @@ Item {
         PMenuItem {
             text: qsTr("Cut")
             enabled: !!effectMenu.fx && controls.menuHeader.removable
-            onTriggered: { timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index]); controls.menuHeader.removed() }
+            onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index])) project.noteInternalCopy(); controls.menuHeader.removed() }
         }
-        PMenuItem { text: qsTr("Copy"); enabled: !!effectMenu.fx; onTriggered: timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index]) }
+        PMenuItem { text: qsTr("Copy"); enabled: !!effectMenu.fx; onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index])) project.noteInternalCopy() } }
         PMenuItem { text: qsTr("Paste"); enabled: timeline.hasEffectClipboard() && effectMenu.targetClip > 0; onTriggered: timeline.pasteEffects([effectMenu.targetClip]) }
         PMenuItem {
             text: qsTr("Clear")
@@ -4762,7 +4762,7 @@ Item {
                                       qsTr("Audio files"), ["*.wav", "*.aif", "*.aiff", "*.flac", "*.mp3", "*.ogg"])
                     } else {
                         win.openFiles("effectFile:" + fileRoot.clipId + ":" + fileRoot.effectIndex + ":" + fileRoot.key, fileRoot.entry.label, false,
-                                      qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp", "*.webp"])
+                                      qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2"])
                     }
                 }
             }

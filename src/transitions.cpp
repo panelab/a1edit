@@ -5,6 +5,7 @@
 #include <QRandomGenerator>
 
 #include "compositor.h"
+#include "imageload.h"
 #include "timelinestate.h"
 
 #include <QCoreApplication>
@@ -693,7 +694,7 @@ QImage gradientImage(const QString &path)
     QMutexLocker lock(&mutex);
     auto it = cache.find(key);
     if (it == cache.end()) {
-        QImage image(path);
+        QImage image = imageload::loadAny(path);
         if (!image.isNull())
             image = image.convertToFormat(QImage::Format_Grayscale8).convertToFormat(QImage::Format_RGBA8888);
         if (cache.size() > 16)

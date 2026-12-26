@@ -6,6 +6,10 @@ qtHaveModule(quick-private) {
     QT += quick-private
     DEFINES += A1EDIT_QUICK_PRIVATE
 }
+qtHaveModule(svg) {
+    QT += svg
+    DEFINES += A1EDIT_SVG
+}
 
 CONFIG += c++20 release link_pkgconfig
 PKGCONFIG += libavformat libavcodec libavutil libswscale libswresample
