@@ -270,7 +270,7 @@ Item {
     // Each track can be its own height; rows stack from these offsets, with
     // the divider between the video and audio tracks.
     // The caption track sits above the video tracks once there are captions.
-    readonly property int captionHeight: timeline.captions.length > 0 || timeline.captionTracks.length > 0 || Ui.captionTrack ? 26 : 0
+    readonly property int captionHeight: captionList.length > 0 || timeline.captionTracks.length > 0 || Ui.captionTrack ? 26 : 0
     // Premiere's split timeline: the video tracks above a draggable divider,
     // the audio tracks below it, each half scrolling on its own. Rows are
     // placed where they show on screen: video rows rise from the divider
@@ -1668,6 +1668,7 @@ Item {
                         }
                     }
                     Rectangle {
+                        id: mixTrackHeader
                         objectName: "mixTrackHeader"
                         parent: audioHeads.inner
                         visible: tl.mixHeight > 0
@@ -1675,6 +1676,18 @@ Item {
                         width: tl.headerWidth - 1
                         height: tl.mixHeight
                         color: Style.panelAlt
+                        readonly property string automationMode: {
+                            if (tl.mixHeight <= 0)
+                                return "off"
+                            timeline.historyIndex
+                            return timeline.masterAutomation()
+                        }
+                        readonly property bool automated: {
+                            if (tl.mixHeight <= 0 || automationMode === "off")
+                                return false
+                            timeline.historyIndex
+                            return timeline.masterAutomationKeys().length > 0
+                        }
                         Rectangle { width: parent.width; height: 1; color: Style.border }
                         Text {
                             x: 10
@@ -1686,7 +1699,15 @@ Item {
                         }
                         Text {
                             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                            text: { timeline.masterVolume; timeline.historyIndex; return timeline.masterVolumeAt(program.position).toFixed(1) + " dB" + (timeline.masterAutomation() === "off" ? "" : "  ·  " + timeline.masterAutomation()) }
+                            text: {
+                                if (tl.mixHeight <= 0)
+                                    return ""
+                                timeline.masterVolume
+                                timeline.historyIndex
+                                const mode = mixTrackHeader.automationMode
+                                const db = mixTrackHeader.automated ? timeline.masterVolumeAt(program.position) : timeline.masterVolume
+                                return db.toFixed(1) + " dB" + (mode === "off" ? "" : "  ·  " + mode)
+                            }
                             color: Style.textDim
                             font.pixelSize: Style.small
                         }
