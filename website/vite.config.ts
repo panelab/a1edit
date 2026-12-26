@@ -5,6 +5,7 @@ import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
+  define: { __BUILD_ID__: JSON.stringify(Date.now().toString(36)) },
   server: { port: 3000 },
   preview: { allowedHosts: ["a1edit.app", "www.a1edit.app"] },
   resolve: { tsconfigPaths: true },

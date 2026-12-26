@@ -3,8 +3,18 @@
 
 export const REPO = "panelab/a1edit";
 export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
-const TTL = 180;
+const TTL = 600;
+const STALE_TTL = 86_400;
+const NEGATIVE_TTL = 60;
 const CACHE_KEY = "https://a1edit.app/api/release";
+const STALE_CACHE_KEY = "https://a1edit.app/api/release?stale=1";
+const ERROR_CACHE_KEY = "https://a1edit.app/api/release?error=1";
+
+let lastGoodRelease: Release | null = null;
+let staleRetryAfter = 0;
+let negativeUntil = 0;
+let lastError = "";
+let inFlight: Promise<Release> | null = null;
 
 export type ReleaseAsset = { name: string; url: string; size: number };
 export type Release = {
@@ -47,8 +57,13 @@ export function parseHighlights(body: string | undefined): string[] {
 }
 
 async function fromGitHub(): Promise<Release> {
+  const signal =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(5000)
+      : undefined;
   const gh = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
     headers: { "User-Agent": "a1edit-site", Accept: "application/vnd.github+json" },
+    signal,
   });
   if (!gh.ok) throw new Error(`GitHub answered ${gh.status}`);
   const r = (await gh.json()) as GitHubRelease;
@@ -62,35 +77,136 @@ async function fromGitHub(): Promise<Release> {
   };
 }
 
+function fetchReleaseDeduplicated(): Promise<Release> {
+  if (!inFlight) {
+    inFlight = fromGitHub().finally(() => {
+      inFlight = null;
+    });
+  }
+  return inFlight;
+}
+
 function edgeCache(): Cache | null {
   const c = (globalThis as { caches?: CacheStorage & { default?: Cache } }).caches;
   return c?.default ?? null;
+}
+
+async function safeCacheMatch(cache: Cache | null, key: Request): Promise<Response | undefined> {
+  if (!cache) return undefined;
+  try {
+    return await cache.match(key);
+  } catch {
+    return undefined;
+  }
+}
+
+async function safeCachePut(cache: Cache | null, key: Request, res: Response): Promise<void> {
+  if (!cache) return;
+  try {
+    await cache.put(key, res);
+  } catch {
+    // Ignore transient edge cache write errors.
+  }
+}
+
+async function safeCacheDelete(cache: Cache | null, key: Request): Promise<void> {
+  if (!cache) return;
+  try {
+    await cache.delete(key);
+  } catch {
+    // Ignore transient edge cache delete errors.
+  }
+}
+
+function jsonResponse(body: Release | { error: string }, status: number, cacheControl: string): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cacheControl,
+    },
+  });
+}
+
+async function readStaleFallback(cache: Cache | null, staleKey: Request): Promise<Release | null> {
+  if (lastGoodRelease) return lastGoodRelease;
+  const staleHit = await safeCacheMatch(cache, staleKey);
+  if (!staleHit?.ok) return null;
+  try {
+    const parsed = (await staleHit.json()) as Release;
+    if (parsed && typeof parsed.tag === "string") {
+      lastGoodRelease = parsed;
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupted stale cache entry.
+  }
+  return null;
 }
 
 /** The release as an HTTP response, served from the edge cache when it can be. */
 export async function releaseResponse(): Promise<Response> {
   const cache = edgeCache();
   const key = new Request(CACHE_KEY, { method: "GET" });
-  const hit = await cache?.match(key);
+  const hit = await safeCacheMatch(cache, key);
   if (hit) return hit;
 
-  let body: Release | { error: string };
-  let status = 200;
-  try {
-    body = await fromGitHub();
-  } catch (e) {
-    status = 502;
-    body = { error: String((e as Error).message ?? e) };
+  const now = Date.now();
+  if (lastGoodRelease && now < staleRetryAfter) {
+    return jsonResponse(lastGoodRelease, 200, `public, max-age=${NEGATIVE_TTL}`);
   }
-  const response = new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": status === 200 ? `public, max-age=${TTL}, stale-while-revalidate=60` : "no-store",
-    },
-  });
-  if (status === 200 && cache) await cache.put(key, response.clone());
-  return response;
+
+  const staleKey = new Request(STALE_CACHE_KEY, { method: "GET" });
+  const errorKey = new Request(ERROR_CACHE_KEY, { method: "GET" });
+
+  // Short negative cache prevents hammering GitHub on rate limits or outages
+  // when neither the primary cache nor a stale release is available.
+  if (now < negativeUntil) {
+    return jsonResponse({ error: lastError || "GitHub unavailable" }, 502, "no-store");
+  }
+  const negHit = await safeCacheMatch(cache, errorKey);
+  if (negHit?.ok) {
+    let err = "GitHub unavailable";
+    try {
+      const parsed = (await negHit.json()) as { error?: string };
+      if (parsed?.error) err = parsed.error;
+    } catch {
+      // Ignore malformed sentinel body.
+    }
+    return jsonResponse({ error: err }, 502, "no-store");
+  }
+
+  try {
+    const release = await fetchReleaseDeduplicated();
+    lastGoodRelease = release;
+    staleRetryAfter = 0;
+    negativeUntil = 0;
+    lastError = "";
+
+    const response = jsonResponse(release, 200, `public, max-age=${TTL}, stale-while-revalidate=60`);
+    const staleResponse = jsonResponse(release, 200, `public, max-age=${STALE_TTL}`);
+    await Promise.all([
+      safeCachePut(cache, key, response.clone()),
+      safeCachePut(cache, staleKey, staleResponse),
+      safeCacheDelete(cache, errorKey),
+    ]);
+    return response;
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e);
+    const stale = await readStaleFallback(cache, staleKey);
+    if (stale) {
+      staleRetryAfter = Date.now() + NEGATIVE_TTL * 1000;
+      const response = jsonResponse(stale, 200, `public, max-age=${NEGATIVE_TTL}`);
+      await safeCachePut(cache, key, response.clone());
+      return response;
+    }
+
+    negativeUntil = Date.now() + NEGATIVE_TTL * 1000;
+    lastError = msg;
+    const sentinel = jsonResponse({ error: msg }, 200, `public, max-age=${NEGATIVE_TTL}`);
+    await safeCachePut(cache, errorKey, sentinel);
+    return jsonResponse({ error: msg }, 502, "no-store");
+  }
 }
 
 /** The release for server rendering, or null when GitHub is unreachable. */
