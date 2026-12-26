@@ -1,0 +1,17 @@
+[
+ { "wait": 400 },
+ { "eval": "timeline.addTracks(5, 99, 0, 99, 0); true" },
+ { "check": "timeline.tracks.filter(t => t.video).length === 8", "note": "sequence has 8 video tracks (V1-V8)" },
+ { "check": "timeline.clipAt(0, 500) === 0", "note": "frame 500 is empty on V1" },
+ { "eval": "const C = Ui.transitionClipboard = {}; C.overV1 = timeline.addTitle(0, 'Over V1', 30); C.empty = timeline.addTitle(500, 'Empty', 30); C.graphic = timeline.addGraphic([{ type: 'text', enabled: true, params: {}, strings: { text: 'G1' } }], 60, 30, 'G1'); const cap = timeline.addCaption(120, 30, 'Cap1'); C.upgraded = timeline.upgradeCaptionsToGraphics([cap])[0]; true" },
+ { "check": "timeline.clip(Ui.transitionClipboard.overV1).track === 1", "note": "addTitle over V1 lands on V2 (track 1), not V8" },
+ { "check": "timeline.clip(Ui.transitionClipboard.empty).track === 1", "note": "addTitle at empty playhead lands on V2 (track 1), not V1 or V8" },
+ { "check": "timeline.clip(Ui.transitionClipboard.graphic).track === 1", "note": "addGraphic over V1 lands on V2 (track 1), not V8" },
+ { "check": "timeline.clip(Ui.transitionClipboard.upgraded).track === 1", "note": "upgradeCaptionsToGraphics over V1 lands on V2 (track 1), not V8" },
+ { "eval": "const C = Ui.transitionClipboard; C.overV1V2 = timeline.addTitle(0, 'Over V1+V2', 30); C.graphicV1V2 = timeline.addGraphic([{ type: 'text', enabled: true, params: {}, strings: { text: 'G2' } }], 60, 30, 'G2'); true" },
+ { "check": "timeline.clip(Ui.transitionClipboard.overV1V2).track === 2 && timeline.clip(Ui.transitionClipboard.graphicV1V2).track === 2", "note": "overlapping V1+V2 places titles and graphics on V3 (track 2), not V8" },
+ { "eval": "prefs.set('libraryFolder', project.path.replace(/[^/]*$/, '') + 'track-lib'); const C = Ui.transitionClipboard; C.libId = assetLibrary.addClip(C.graphic); C.libExplicit = assetLibrary.insert(C.libId, 540, 4); C.libAuto = assetLibrary.insert(C.libId, 600, -1); true" },
+ { "check": "timeline.clip(Ui.transitionClipboard.libExplicit).track === 4", "note": "AssetLibrary::insert honors an explicit video track (V5)" },
+ { "check": "timeline.clip(Ui.transitionClipboard.libAuto).track === 1", "note": "AssetLibrary::insert auto-places on V2 (track 1) when track is -1" },
+ { "quit": 0 }
+]

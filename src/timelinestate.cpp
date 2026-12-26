@@ -1069,6 +1069,29 @@ int TimelineState::trackOfKind(bool video, int number) const
     return last;
 }
 
+int TimelineState::overlayVideoTrack(qint64 frame, qint64 length, int preferredTrack) const
+{
+    const qint64 start = qMax<qint64>(0, frame);
+    const qint64 end = start + qMax<qint64>(1, length);
+    int highestOccupied = -1;
+    for (const Clip &clip : clips) {
+        if (validTrack(clip.track) && tracks[clip.track].video && clip.start < end && clip.end() > start)
+            highestOccupied = std::max(highestOccupied, clip.track);
+    }
+    int minTrack = 0;
+    if (highestOccupied >= 0) {
+        minTrack = highestOccupied + 1;
+    } else {
+        const int preferred = validTrack(preferredTrack) && tracks[preferredTrack].video ? preferredTrack : -1;
+        minTrack = std::max(0, std::max(preferred, trackOfKind(true, 2)));
+    }
+    for (int t = minTrack; t < tracks.size(); ++t) {
+        if (tracks[t].video && editable(t))
+            return t;
+    }
+    return -1;
+}
+
 // ---- Edits ----------------------------------------------------------------------
 
 void TimelineState::adoptFormat(const MediaInfo &info)

@@ -381,7 +381,7 @@ int AssetLibrary::insert(const QString &id, qint64 frame, int track)
             return 0;
         const qint64 frames = std::llround(json.value("seconds").toDouble(5) * m_timeline->fps());
         return m_timeline->addGraphic(json.value("layers").toArray(), frame, std::max<qint64>(1, frames),
-                                      json.value("name").toString());
+                                      json.value("name").toString(), {}, track);
     }
     if (type == "textStyle") {
         importTextStyle(id);

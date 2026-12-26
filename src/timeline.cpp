@@ -4394,22 +4394,14 @@ int Timeline::addTitle(qint64 frame, const QString &text, qint64 frames)
 {
     int id = 0;
     const qint64 length = frames > 0 ? frames : std::llround(5 * m_state.fps());
-    // The highest empty video track at the playhead, so titles land on top.
-    int track = -1;
-    for (int t = m_state.tracks.size() - 1; t >= 0; --t)
-        if (m_state.tracks[t].video && m_state.editable(t)) {
-            bool free = true;
-            for (const Clip &clip : std::as_const(m_state.clips))
-                if (clip.track == t && clip.start < frame + length && clip.end() > frame)
-                    free = false;
-            if (free) {
-                track = t;
-                break;
-            }
-        }
-    if (track < 0)
-        track = m_videoTarget;
-    edit(tr("New Title"), [&](TimelineState &state) { id = state.placeTitle(frame, track, length, text); });
+    edit(tr("New Title"), [&](TimelineState &state) {
+        int track = state.overlayVideoTrack(frame, length, m_videoTarget);
+        if (track < 0 && state.addTrack(true))
+            track = state.overlayVideoTrack(frame, length, m_videoTarget);
+        if (track < 0)
+            track = m_videoTarget;
+        id = state.placeTitle(frame, track, length, text);
+    });
     if (id)
         setSelection({id});
     return id;
@@ -11879,26 +11871,22 @@ bool Timeline::applyEffects(const QVariantList &ids, const QJsonArray &list, con
     });
 }
 
-int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item)
+int Timeline::addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item, int track)
 {
     int id = 0;
     const qint64 length = frames > 0 ? frames : std::llround(5 * m_state.fps());
     edit(tr("Insert Graphic"), [&](TimelineState &state) {
-        int track = -1;
-        for (int t = state.tracks.size() - 1; t >= 0; --t)
-            if (state.tracks[t].video && state.editable(t)) {
-                bool free = true;
-                for (const Clip &clip : state.clips)
-                    if (clip.track == t && clip.start < frame + length && clip.end() > frame)
-                        free = false;
-                if (free) {
-                    track = t;
-                    break;
-                }
-            }
-        if (track < 0)
-            track = m_videoTarget;
-        id = state.placeTitle(frame, track, length, QString());
+        int target = -1;
+        if (track >= 0 && state.validTrack(track) && state.tracks[track].video && state.editable(track)) {
+            target = track;
+        } else {
+            target = state.overlayVideoTrack(frame, length, m_videoTarget);
+            if (target < 0 && state.addTrack(true))
+                target = state.overlayVideoTrack(frame, length, m_videoTarget);
+            if (target < 0)
+                target = m_videoTarget;
+        }
+        id = state.placeTitle(frame, target, length, QString());
         Clip *clip = state.find(id);
         if (!clip)
             return;

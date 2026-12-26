@@ -1203,7 +1203,9 @@ public:
     Q_INVOKABLE bool applyEffects(const QVariantList &ids, const QJsonArray &effects, const QString &label,
                                   const QString &anchor = {}, double span = 0);
     // `item`: values for the clip's item map (a template's name, "template").
-    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name, const QVariantMap &item = {});
+    // `track`: explicit editable video track, or -1 to auto-place above overlapping video.
+    Q_INVOKABLE int addGraphic(const QJsonArray &layers, qint64 frame, qint64 frames, const QString &name,
+                               const QVariantMap &item = {}, int track = -1);
     Q_INVOKABLE bool addLayer(int id, const QString &type);
     Q_INVOKABLE qint64 nextKey(int id, qint64 frame, bool forward) const;
     // Lumetri's Look preview: the image://lookpreview id for the source
