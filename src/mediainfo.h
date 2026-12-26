@@ -58,6 +58,9 @@ struct MediaInfo {
     static QSize knownDisplaySize(const QString &path);
     // The field order of a probed file (upper, lower, none), or empty.
     static QString knownFieldOrder(const QString &path);
+    // True only when `path` has been probed as video with a known non-alpha
+    // format (never PNG/ProRes4444/WebM-alpha/stills-with-alpha/unprobed).
+    static bool knownOpaque(const QString &path);
     // Interpret Footage: play a file as if shot at another frame rate.
     // num 0 clears it. Probes after this report the assumed rate and the
     // longer or shorter duration it gives.

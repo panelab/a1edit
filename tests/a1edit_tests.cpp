@@ -22017,8 +22017,10 @@ private slots:
         QVERIFY(state.addEffect(TimelineState::kStyleClip, "colorMode"));
         QVERIFY(state.setParam(TimelineState::kStyleClip, 0, "saturation", 0, 0));
         const FrameLayers styledFrame = compositor.layers(state, 5, 1.0);
-        QVERIFY(styledFrame.layers.size() >= 2);
+        // Full-frame opaque Sequence Style encapsulates below without duplicating it.
+        QCOMPARE(styledFrame.layers.size(), 1);
         QCOMPARE(styledFrame.layers.last().kind, Layer::Nested);
+        QVERIFY(styledFrame.layers.last().nested && !styledFrame.layers.last().nested->layers.isEmpty());
         const QImage gray = Compositor::flatten(styledFrame, QSize(64, 36));
         const QColor middle(gray.pixel(32, 18));
         QVERIFY2(std::abs(middle.red() - middle.blue()) < 6 && std::abs(middle.red() - middle.green()) < 6, qPrintable(middle.name()));
@@ -37632,6 +37634,448 @@ private slots:
         QVERIFY(stacked > 0);
         QCOMPARE(timeline.state().tracks.size(), tracksBeforeFull + 1);
         QCOMPARE(timeline.state().trackName(timeline.state().find(stacked)->track), QStringLiteral("V2"));
+    }
+
+    void adjustmentLayerReplacesBelowAndMemoizes()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        QVERIFY(info.valid);
+
+        auto makeStateWithTracks = [](int videoCount) {
+            TimelineState s = TimelineState::makeDefault();
+            s.width = 64;
+            s.height = 48;
+            while (true) {
+                int v = 0;
+                for (const Track &t : s.tracks)
+                    v += t.video;
+                if (v >= videoCount)
+                    break;
+                Track t;
+                t.video = true;
+                s.tracks.append(t);
+            }
+            return s;
+        };
+        auto videoTracks = [](const TimelineState &s) {
+            QVector<int> out;
+            for (int i = 0; i < s.tracks.size(); ++i)
+                if (s.tracks[i].video)
+                    out.append(i);
+            return out;
+        };
+        auto countNodes = [](const auto &self, const FrameLayers &f) -> int {
+            int n = int(f.layers.size());
+            for (const Layer &l : f.layers)
+                if (l.kind == Layer::Nested && l.nested)
+                    n += self(self, *l.nested);
+            return n;
+        };
+        auto addTransformIdentity = [](TimelineState &s, int clipId) {
+            QVERIFY(s.addEffect(clipId, "transform"));
+        };
+
+        // 1. Single full-frame opaque adjustment layer: layers.size() drops from N+1 to 1
+        // and renders pixel-identically to an un-replaced reference (with identity transform).
+        {
+            TimelineState state = makeStateWithTracks(3);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false); // red on V1
+            const int adj = state.placeSynthetic("adjustment", 0, vt[1], -1, 20).first();
+            QVERIFY(state.addEffect(adj, "bw"));
+            QVERIFY(state.setParam(adj, state.find(adj)->effects.size() - 1, "amount", 100, 0));
+
+            TimelineState ref = state;
+            addTransformIdentity(ref, adj); // disables replacesBelow without changing geometry
+
+            Compositor comp(RenderOptions{false});
+            const FrameLayers opt = comp.layers(state, 5, 1.0);
+            const FrameLayers unopt = comp.layers(ref, 5, 1.0);
+            QCOMPARE(opt.layers.size(), 1);
+            QCOMPARE(opt.layers.first().kind, Layer::Nested);
+            QVERIFY(unopt.layers.size() >= 2);
+            QCOMPARE(Compositor::flatten(opt, QSize(64, 48)), Compositor::flatten(unopt, QSize(64, 48)));
+        }
+
+        // 2. Two stacked full-frame adjustment layers + Sequence Style (K = 3):
+        // total nodes stays 1 + K = 4 instead of 2^(K+1) - 1 = 15, pixel-identical!
+        {
+            TimelineState state = makeStateWithTracks(4);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false);
+            const int adj1 = state.placeSynthetic("adjustment", 0, vt[1], -1, 20).first();
+            QVERIFY(state.addEffect(adj1, "brightness"));
+            QVERIFY(state.setParam(adj1, state.find(adj1)->effects.size() - 1, "brightness", 15, 0));
+            const int adj2 = state.placeSynthetic("adjustment", 0, vt[2], -1, 20).first();
+            QVERIFY(state.addEffect(adj2, "bw"));
+            QVERIFY(state.setParam(adj2, state.find(adj2)->effects.size() - 1, "amount", 60, 0));
+            QVERIFY(state.addEffect(TimelineState::kStyleClip, "colorMode"));
+            QVERIFY(state.setParam(TimelineState::kStyleClip, 0, "saturation", 50, 0));
+
+            TimelineState ref = state;
+            addTransformIdentity(ref, adj1);
+            addTransformIdentity(ref, adj2);
+            QVERIFY(ref.addEffect(TimelineState::kStyleClip, "transform"));
+
+            Compositor comp(RenderOptions{false});
+            const FrameLayers opt = comp.layers(state, 5, 1.0);
+            const FrameLayers unopt = comp.layers(ref, 5, 1.0);
+            QCOMPARE(opt.layers.size(), 1);
+            QCOMPARE(countNodes(countNodes, opt), 4);   // SeqStyle -> Adj2 -> Adj1 -> V1
+            QCOMPARE(countNodes(countNodes, unopt), 15); // old 2^(3+1)-1 blowup
+            QCOMPARE(Compositor::flatten(opt, QSize(64, 48)), Compositor::flatten(unopt, QSize(64, 48)));
+        }
+
+        // 3. Partial-opacity (50%) and masked adjustment layers MUST NOT clear out->layers,
+        // and must blend identically over the layers below.
+        {
+            TimelineState state = makeStateWithTracks(3);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false); // red on V1
+            const int adj = state.placeSynthetic("adjustment", 0, vt[1], -1, 20).first();
+            QVERIFY(state.addEffect(adj, "invert"));
+            QVERIFY(state.setParam(adj, state.find(adj)->effects.size() - 1, "amount", 100, 0));
+            state.find(adj)->effect("opacity")->params["opacity"] = Param{50, {}};
+
+            Compositor comp(RenderOptions{false});
+            const FrameLayers halfFrame = comp.layers(state, 5, 1.0);
+            QCOMPARE(halfFrame.layers.size(), 2); // V1 kept under 50% adjustment layer
+            const QImage halfImg = Compositor::flatten(halfFrame, QSize(64, 48));
+            const QColor mid = halfImg.pixelColor(32, 24);
+            // 50% red + 50% inverted red (cyan) ~= mid gray
+            QVERIFY2(mid.red() > 80 && mid.red() < 180 && mid.green() > 80 && mid.blue() > 80, qPrintable(mid.name()));
+
+            // Full opacity but with an opacity mask covering only the right half: NOT culled.
+            state.find(adj)->effect("opacity")->params["opacity"] = Param{100, {}};
+            Effect *op = state.find(adj)->effect("opacity");
+            op->params["maskShape"] = Param{2, {}}; // rectangle
+            op->params["maskX"] = Param{75, {}};
+            op->params["maskY"] = Param{50, {}};
+            op->params["maskWidth"] = Param{50, {}};
+            op->params["maskHeight"] = Param{100, {}};
+            op->params["maskFeather"] = Param{0, {}};
+            const FrameLayers maskedFrame = comp.layers(state, 5, 1.0);
+            QCOMPARE(maskedFrame.layers.size(), 2);
+            const QImage maskedImg = Compositor::flatten(maskedFrame, QSize(64, 48));
+            const QColor leftPx = maskedImg.pixelColor(8, 24);   // outside mask: stays red
+            const QColor rightPx = maskedImg.pixelColor(56, 24); // inside mask: inverted to cyan
+            QVERIFY2(leftPx.red() > 180 && leftPx.green() < 80 && leftPx.blue() < 80, qPrintable(leftPx.name()));
+            QVERIFY2(rightPx.red() < 80 && rightPx.green() > 180 && rightPx.blue() > 180, qPrintable(rightPx.name()));
+        }
+
+        // 4. Safety guards: blend != Normal, crop, key, mirror, lensDistortion, dropShadow,
+        // non-identity scale, and active track transition MUST NOT clear out->layers.
+        {
+            auto checkNotReplaced = [&](const auto &configure) {
+                TimelineState state = makeStateWithTracks(3);
+                const QVector<int> vt = videoTracks(state);
+                state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false);
+                const int adj = state.placeSynthetic("adjustment", 0, vt[1], -1, 20).first();
+                configure(state, adj);
+                Compositor comp(RenderOptions{false});
+                const FrameLayers built = comp.layers(state, 5, 1.0);
+                QVERIFY2(built.layers.size() >= 2, qPrintable(QString("expected >= 2 layers, got %1").arg(built.layers.size())));
+            };
+            checkNotReplaced([](TimelineState &s, int id) { s.find(id)->effect("opacity")->params["blend"] = Param{effects::Multiply, {}}; });
+            checkNotReplaced([](TimelineState &s, int id) {
+                QVERIFY(s.addEffect(id, "crop"));
+                s.find(id)->effect("crop")->params["left"] = Param{10, {}};
+            });
+            checkNotReplaced([](TimelineState &s, int id) { setScale(s.find(id), 80); });
+            checkNotReplaced([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "ultraKey")); });
+            checkNotReplaced([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "mirror")); });
+            checkNotReplaced([](TimelineState &s, int id) {
+                QVERIFY(s.addEffect(id, "lensDistortion"));
+                s.find(id)->effect("lensDistortion")->params["curvature"] = Param{25, {}};
+            });
+            checkNotReplaced([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "dropShadow")); });
+            checkNotReplaced([](TimelineState &s, int id) { s.find(id)->transIn = 10; });
+        }
+
+        // 5. Stacked 50%-opacity adjustment layers: GPU renderNested memoization reuses shared below.
+        {
+            TimelineState state = makeStateWithTracks(4);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false);
+            for (int k = 1; k <= 3; ++k) {
+                const int adj = state.placeSynthetic("adjustment", 0, vt[k], -1, 20).first();
+                state.find(adj)->effect("opacity")->params["opacity"] = Param{50, {}};
+                QVERIFY(state.addEffect(adj, "brightness"));
+                QVERIFY(state.setParam(adj, state.find(adj)->effects.size() - 1, "brightness", 10 * k, 0));
+            }
+            Compositor comp(RenderOptions{false});
+            const FrameLayers built = comp.layers(state, 5, 1.0);
+            QCOMPARE(built.layers.size(), 4);
+            const QImage cpu = Compositor::flatten(built, QSize(64, 48));
+            QVERIFY(!cpu.isNull());
+            const QImage gpuImg = gpuPicture(built, QSize(64, 48));
+            if (!gpuImg.isNull() && m_gpu) {
+                QVERIFY2(m_gpu->nestedReuses() > 0, "expected renderNested cache hits for shared below pointers");
+                QCOMPARE(m_gpu->nestedRenders(), 3);
+            }
+        }
+    }
+
+    void opaqueOcclusionCulling()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const MediaInfo info = MediaInfo::probe(m_colors); // 64x48 (4:3) YUV420P opaque
+        QVERIFY(info.valid);
+        QVERIFY(MediaInfo::knownOpaque(m_colors));
+
+        auto makeStateWithTracks = [](int w, int h, int videoCount) {
+            TimelineState s = TimelineState::makeDefault();
+            s.width = w;
+            s.height = h;
+            while (true) {
+                int v = 0;
+                for (const Track &t : s.tracks)
+                    v += t.video;
+                if (v >= videoCount)
+                    break;
+                Track t;
+                t.video = true;
+                s.tracks.append(t);
+            }
+            return s;
+        };
+        auto videoTracks = [](const TimelineState &s) {
+            QVector<int> out;
+            for (int i = 0; i < s.tracks.size(); ++i)
+                if (s.tracks[i].video)
+                    out.append(i);
+            return out;
+        };
+
+        // 1. 8-track stacked timeline (4:3 matching m_colors) with opaque full-frame V8:
+        // skips decoding V1..V7 (1 decoder, 1 layer) and renders pixel-identically to un-culled!
+        {
+            TimelineState state = makeStateWithTracks(64, 48, 8);
+            const QVector<int> vt = videoTracks(state);
+            QVector<int> clipIds;
+            for (int i = 0; i < 8; ++i) {
+                const qint64 inUs = (i % 3) * 1'000'000; // V1..V7 red/green/blue, V8 green
+                clipIds.append(state.place(info, inUs, inUs + 1'000'000, 0, vt[i], -1, false, true, false).first());
+            }
+            TimelineState unculled = state;
+            for (const int cid : clipIds)
+                QVERIFY(unculled.addEffect(cid, "transform")); // identity transform disables culling on all tracks
+
+            Compositor culledComp(RenderOptions{false});
+            Compositor unculledComp(RenderOptions{false});
+            const FrameLayers culledLayers = culledComp.layers(state, 5, 1.0);
+            const FrameLayers unculledLayers = unculledComp.layers(unculled, 5, 1.0);
+            QCOMPARE(culledLayers.layers.size(), 1);
+            QCOMPARE(culledComp.openVideoDecoders(), 1);
+            QCOMPARE(unculledLayers.layers.size(), 8);
+            QCOMPARE(unculledComp.openVideoDecoders(), 8);
+            QCOMPARE(Compositor::flatten(culledLayers, QSize(64, 48)),
+                     Compositor::flatten(unculledLayers, QSize(64, 48)));
+
+            // Layout-only queries (Program Monitor selection bounds) MUST NOT cull tracks.
+            RenderOptions layoutOpts{false};
+            layoutOpts.layoutOnly = true;
+            Compositor layoutComp(layoutOpts);
+            QCOMPARE(layoutComp.layers(state, 5, 1.0).layers.size(), 8);
+
+            // With Sequence Style on top of 8 stacked tracks: still 1 top layer, 1 nested layer, 1 decoder.
+            TimelineState styled = state;
+            QVERIFY(styled.addEffect(TimelineState::kStyleClip, "colorMode"));
+            QVERIFY(styled.setParam(TimelineState::kStyleClip, 0, "saturation", 40, 0));
+            TimelineState styledRef = unculled;
+            QVERIFY(styledRef.addEffect(TimelineState::kStyleClip, "colorMode"));
+            QVERIFY(styledRef.setParam(TimelineState::kStyleClip, 0, "saturation", 40, 0));
+            QVERIFY(styledRef.addEffect(TimelineState::kStyleClip, "transform"));
+
+            Compositor styledComp(RenderOptions{false});
+            Compositor styledRefComp(RenderOptions{false});
+            const FrameLayers styledBuilt = styledComp.layers(styled, 5, 1.0);
+            const FrameLayers styledRefBuilt = styledRefComp.layers(styledRef, 5, 1.0);
+            QCOMPARE(styledBuilt.layers.size(), 1);
+            QCOMPARE(styledBuilt.layers.first().kind, Layer::Nested);
+            QCOMPARE(styledBuilt.layers.first().nested->layers.size(), 1);
+            QCOMPARE(styledComp.openVideoDecoders(), 1);
+            QCOMPARE(Compositor::flatten(styledBuilt, QSize(64, 48)),
+                     Compositor::flatten(styledRefBuilt, QSize(64, 48)));
+        }
+
+        // 2. Opaque "black" and opaque "matte" (alpha == 255) cull lower tracks;
+        // translucent matte (alpha < 255) MUST NOT cull!
+        {
+            TimelineState state = makeStateWithTracks(64, 48, 3);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false); // red V1
+            const int matteId = state.placeSynthetic("matte", 0, vt[1], -1, 20).first();
+            state.find(matteId)->effect("matte")->strings["color"] = QStringLiteral("#ff0000ff"); // opaque blue
+            Compositor comp(RenderOptions{false});
+            QCOMPARE(comp.layers(state, 5, 1.0).layers.size(), 1);
+            QCOMPARE(comp.openVideoDecoders(), 0);
+
+            state.find(matteId)->effect("matte")->strings["color"] = QStringLiteral("#800000ff"); // 50% alpha blue
+            Compositor compAlpha(RenderOptions{false});
+            const FrameLayers alphaBuilt = compAlpha.layers(state, 5, 1.0);
+            QCOMPARE(alphaBuilt.layers.size(), 2);
+            QCOMPARE(compAlpha.openVideoDecoders(), 1);
+        }
+
+        // 3. PNG with alpha MUST NOT cull lower tracks (lower red shows through transparent alpha).
+        {
+            const QString pngPath = m_media.filePath("half_alpha.png");
+            QImage rgba(64, 48, QImage::Format_ARGB32);
+            rgba.fill(Qt::transparent);
+            for (int y = 0; y < 48; ++y)
+                for (int x = 32; x < 64; ++x)
+                    rgba.setPixelColor(x, y, QColor(0, 0, 255, 255));
+            QVERIFY(rgba.save(pngPath));
+            const MediaInfo pngInfo = MediaInfo::probe(pngPath);
+            QVERIFY(pngInfo.valid);
+            QVERIFY(!MediaInfo::knownOpaque(pngPath));
+
+            TimelineState state = makeStateWithTracks(64, 48, 3);
+            const QVector<int> vt = videoTracks(state);
+            state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false); // red V1
+            state.place(pngInfo, -1, -1, 0, vt[1], -1, false, true, false);    // alpha PNG V2
+            Compositor comp(RenderOptions{false});
+            const FrameLayers built = comp.layers(state, 5, 1.0);
+            QCOMPARE(built.layers.size(), 2);
+            const QImage flat = Compositor::flatten(built, QSize(64, 48));
+            QVERIFY(flat.pixelColor(8, 24).red() > 180);  // V1 shows on transparent left half
+            QVERIFY(flat.pixelColor(56, 24).blue() > 180); // PNG shows on opaque right half
+        }
+
+        // 4. Letterboxed / pillarboxed aspect ratio (4:3 media in 16:9 sequence) MUST NOT cull!
+        {
+            TimelineState wide = makeStateWithTracks(160, 90, 3);
+            const QVector<int> vt = videoTracks(wide);
+            wide.placeSynthetic("matte", 0, vt[0], -1, 20);
+            wide.place(info, 0, 1'000'000, 0, vt[1], -1, false, true, false); // 64x48 pillarboxed in 160x90
+            Compositor comp(RenderOptions{false});
+            QCOMPARE(comp.layers(wide, 5, 1.0).layers.size(), 2);
+        }
+
+        // 5. Crop, scale < 100%, offset, rotation, opacity < 100%, mask, blend != Normal,
+        // blur, key, dropShadow, and active transition MUST NOT cull lower tracks!
+        {
+            auto checkNotCulled = [&](const auto &configure) {
+                TimelineState state = makeStateWithTracks(64, 48, 3);
+                const QVector<int> vt = videoTracks(state);
+                state.place(info, 0, 1'000'000, 0, vt[0], -1, false, true, false);
+                const int top = state.place(info, 1'000'000, 2'000'000, 0, vt[1], -1, false, true, false).first();
+                configure(state, top);
+                Compositor comp(RenderOptions{false});
+                const FrameLayers built = comp.layers(state, 5, 1.0);
+                QVERIFY2(built.layers.size() >= 2, qPrintable(QString("expected >= 2 layers, got %1").arg(built.layers.size())));
+                QCOMPARE(comp.openVideoDecoders(), 2);
+            };
+            checkNotCulled([](TimelineState &s, int id) {
+                QVERIFY(s.addEffect(id, "crop"));
+                s.find(id)->effect("crop")->params["left"] = Param{10, {}};
+            });
+            checkNotCulled([](TimelineState &s, int id) { setScale(s.find(id), 90); });
+            checkNotCulled([](TimelineState &s, int id) { s.find(id)->effect("motion")->params["x"] = Param{5, {}}; });
+            checkNotCulled([](TimelineState &s, int id) { s.find(id)->effect("motion")->params["rotation"] = Param{5, {}}; });
+            checkNotCulled([](TimelineState &s, int id) { s.find(id)->effect("opacity")->params["opacity"] = Param{90, {}}; });
+            checkNotCulled([](TimelineState &s, int id) { s.find(id)->effect("opacity")->params["blend"] = Param{effects::Screen, {}}; });
+            checkNotCulled([](TimelineState &s, int id) {
+                Effect *op = s.find(id)->effect("opacity");
+                op->params["maskShape"] = Param{1, {}};
+                op->params["maskX"] = Param{50, {}};
+                op->params["maskY"] = Param{50, {}};
+                op->params["maskWidth"] = Param{50, {}};
+                op->params["maskHeight"] = Param{50, {}};
+            });
+            checkNotCulled([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "blur")); });
+            checkNotCulled([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "ultraKey")); });
+            checkNotCulled([](TimelineState &s, int id) { QVERIFY(s.addEffect(id, "dropShadow")); });
+            checkNotCulled([](TimelineState &s, int id) { s.find(id)->transIn = 10; });
+        }
+
+        // 6. Track Matte referencing a lower track MUST NOT be culled or broken!
+        {
+            // Case A: V4 uses V1 as Track Matte, V3 is opaque blue, V2 is red.
+            // V4's Track Matte depends on V1, and V3 must not break V1 or V4.
+            TimelineState state = makeStateWithTracks(64, 48, 4);
+            const QVector<int> vt = videoTracks(state);
+            const int matte = state.placeSynthetic("matte", 0, vt[0], -1, 20).first(); // V1 matte (center 50%)
+            setScale(state.find(matte), 50);
+            state.place(info, 0, 1'000'000, 0, vt[1], -1, false, true, false);                // V2 red
+            state.place(info, 2'000'000, 3'000'000, 0, vt[2], -1, false, true, false);        // V3 opaque blue
+            const int topGreen = state.place(info, 1'000'000, 2'000'000, 0, vt[3], -1, false, true, false).first(); // V4 green
+            QVERIFY(state.addEffect(topGreen, "trackMatte"));
+            state.find(topGreen)->effect("trackMatte")->params["matte"] = Param{1, {}}; // Video 1 (V1)
+
+            Compositor comp(RenderOptions{false});
+            const QImage flat = Compositor::flatten(comp.layers(state, 5, 1.0), QSize(64, 48));
+            const QColor center = flat.pixelColor(32, 24);
+            const QColor corner = flat.pixelColor(4, 4);
+            QVERIFY2(center.green() > 180 && center.blue() < 80, qPrintable(center.name())); // V4 green inside V1 matte
+            QVERIFY2(corner.blue() > 180 && corner.green() < 80, qPrintable(corner.name())); // V3 blue outside V1 matte
+
+            // Case B: V2 is opaque full-frame, V3 uses V2 as Track Matte over V1 red.
+            // V2 is hidden (in matteTracks) and MUST NOT occlude V1!
+            TimelineState stateB = makeStateWithTracks(64, 48, 3);
+            const QVector<int> vtB = videoTracks(stateB);
+            stateB.place(info, 0, 1'000'000, 0, vtB[0], -1, false, true, false);             // V1 red
+            const int matteB = stateB.placeSynthetic("matte", 0, vtB[1], -1, 20).first();    // V2 matte
+            setScale(stateB.find(matteB), 50);
+            const int greenB = stateB.place(info, 1'000'000, 2'000'000, 0, vtB[2], -1, false, true, false).first(); // V3 green
+            QVERIFY(stateB.addEffect(greenB, "trackMatte"));
+            stateB.find(greenB)->effect("trackMatte")->params["matte"] = Param{2, {}}; // Video 2 (V2)
+
+            Compositor compB(RenderOptions{false});
+            const QImage flatB = Compositor::flatten(compB.layers(stateB, 5, 1.0), QSize(64, 48));
+            QVERIFY2(flatB.pixelColor(32, 24).green() > 180, qPrintable(flatB.pixelColor(32, 24).name()));
+            QVERIFY2(flatB.pixelColor(4, 4).red() > 180, qPrintable(flatB.pixelColor(4, 4).name()));
+        }
+    }
+
+    void benchmarkCompositorOcclusionAndAdjustment()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        QVERIFY(info.valid);
+
+        TimelineState state = TimelineState::makeDefault();
+        state.width = 64;
+        state.height = 48;
+        while (true) {
+            int v = 0;
+            for (const Track &t : state.tracks)
+                v += t.video;
+            if (v >= 8)
+                break;
+            Track t;
+            t.video = true;
+            state.tracks.append(t);
+        }
+        QVector<int> vt;
+        for (int i = 0; i < state.tracks.size(); ++i)
+            if (state.tracks[i].video)
+                vt.append(i);
+        for (int i = 0; i < 8; ++i)
+            state.place(info, 0, info.durationUs, 0, vt[i], -1, false, true, false);
+        QVERIFY(state.addEffect(TimelineState::kStyleClip, "colorMode"));
+        QVERIFY(state.setParam(TimelineState::kStyleClip, 0, "saturation", 60, 0));
+
+        Compositor comp(RenderOptions{false});
+        const QSize outSize(320, 240);
+        for (int f = 0; f < 2; ++f)
+            (void)Compositor::flatten(comp.layers(state, f, 1.0), outSize);
+        QElapsedTimer timer;
+        timer.start();
+        const int frames = 10;
+        for (int f = 2; f < 2 + frames; ++f) {
+            const FrameLayers built = comp.layers(state, f, 1.0);
+            QCOMPARE(built.layers.size(), 1);
+            const QImage flat = Compositor::flatten(built, outSize);
+            QVERIFY(!flat.isNull());
+        }
+        qInfo("BENCH 8-track stacked + Sequence Style: %.2f ms/frame (decoders=%d)",
+              timer.nsecsElapsed() / 1e6 / frames, comp.openVideoDecoders());
     }
 
 private:
