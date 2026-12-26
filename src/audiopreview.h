@@ -28,9 +28,16 @@ public:
     bool enabled() const { return m_enabled; }
     // The current scene, from the main thread on every edit.
     void setScene(const SequenceSet &scene);
+    // Re-signs `scene` only if no newer invalidate() or setScene() has
+    // advanced the scene token since `expectedToken` (used by PreviewCache's
+    // background revalidation worker).
+    void setSceneForToken(const SequenceSet &scene, quint64 expectedToken);
     // An edit is in but setScene (re-signing) waits for the edits to pause:
-    // until then no stretch plays, so a stale mix is never heard.
-    void invalidate();
+    // until then no stretch plays, so a stale mix is never heard. Bumps the
+    // generation so an in-flight revalidate() cannot commit stale stretches,
+    // and returns the scene token for a matching setSceneForToken() call.
+    quint64 invalidate();
+    quint64 generation() const;
     // Renders frames [from, to) of the root into `folder`; false when it
     // stopped (`progress` returned false) or couldn't write.
     bool render(const SequenceSet &scene, qint64 from, qint64 to, const QString &folder,
@@ -81,7 +88,8 @@ private:
     QString m_base;
     QVector<Segment> m_all;   // under m_mutex
     SequenceSet m_scene;      // under m_mutex
-    quint64 m_generation = 0; // bumps whenever m_all or m_scene change
+    quint64 m_generation = 0; // bumps whenever m_all, m_scene, or invalidate() change
+    quint64 m_sceneToken = 0; // bumps on setScene() and invalidate() to reject stale async calls
     mutable QMutex m_mutex;
     mutable QVector<Segment> m_valid; // for the current scene, any thread
     int m_validRoot = -1;

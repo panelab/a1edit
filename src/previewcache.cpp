@@ -8,6 +8,7 @@
 #include "compositor.h"
 #include "exporter.h"
 
+#include <QByteArrayView>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -69,6 +70,8 @@ static QString intraPreviewPreset(const SequenceSettings &look)
 PreviewCache::PreviewCache(QObject *parent)
     : QObject(parent)
 {
+    m_revalidatePool = new QThreadPool(this);
+    m_revalidatePool->setMaxThreadCount(1);
     m_smartPool = new QThreadPool(this);
     m_smartPool->setMaxThreadCount(1);
     m_barTimer = new QTimer(this);
@@ -78,7 +81,7 @@ PreviewCache::PreviewCache(QObject *parent)
     m_revalidateTimer = new QTimer(this);
     m_revalidateTimer->setSingleShot(true);
     m_revalidateTimer->setInterval(150);
-    connect(m_revalidateTimer, &QTimer::timeout, this, &PreviewCache::revalidate);
+    connect(m_revalidateTimer, &QTimer::timeout, this, &PreviewCache::revalidateAsync);
 }
 
 PreviewCache::~PreviewCache()
@@ -93,6 +96,15 @@ static QString g_worked;
 void PreviewCache::shutdown()
 {
     m_cancel = true;
+    m_revalidateGen.fetch_add(1, std::memory_order_acq_rel);
+    if (m_revalidateTimer)
+        m_revalidateTimer->stop();
+    m_revalidatePending = false;
+    if (m_revalidatePool) {
+        m_revalidatePool->clear();
+        m_revalidatePool->waitForDone();
+    }
+    m_revalidateRunning = false;
     if (m_smartPool) {
         m_smartPool->clear();
         m_smartPool->waitForDone();
@@ -130,6 +142,17 @@ void PreviewCache::setFolders(const QString &video, const QString &audio)
 
 namespace {
 
+struct NestedJsonEntry {
+    TimelineState state;
+    QByteArray compactJson;
+    quint64 lastUsed = 0;
+};
+
+constexpr int kMaxNestedJsonCache = 64;
+QMutex g_nestedJsonMutex;
+QHash<int, NestedJsonEntry> g_nestedJsonCache;
+quint64 g_nestedJsonClock = 0;
+
 bool visibleVideo(const TimelineState &state, const Clip &clip)
 {
     return clip.video && clip.enabled && clip.track >= 0 && clip.track < state.tracks.size()
@@ -164,6 +187,38 @@ QVector<qint64> boundaries(const TimelineState &state, qint64 from, qint64 to)
     return points;
 }
 
+}
+
+QByteArray PreviewCache::nestedSequenceJson(int id, const TimelineState &state)
+{
+    {
+        QMutexLocker lock(&g_nestedJsonMutex);
+        auto it = g_nestedJsonCache.find(id);
+        if (it != g_nestedJsonCache.end() && it->state == state) {
+            it->lastUsed = ++g_nestedJsonClock;
+            return it->compactJson;
+        }
+    }
+    const QByteArray compact = QJsonDocument(state.toJson()).toJson(QJsonDocument::Compact);
+    {
+        QMutexLocker lock(&g_nestedJsonMutex);
+        auto it = g_nestedJsonCache.find(id);
+        if (it != g_nestedJsonCache.end()) {
+            it->state = state;
+            it->compactJson = compact;
+            it->lastUsed = ++g_nestedJsonClock;
+            return compact;
+        }
+        if (g_nestedJsonCache.size() >= kMaxNestedJsonCache) {
+            auto oldest = g_nestedJsonCache.begin();
+            for (auto cur = g_nestedJsonCache.begin(); cur != g_nestedJsonCache.end(); ++cur)
+                if (cur->lastUsed < oldest->lastUsed)
+                    oldest = cur;
+            g_nestedJsonCache.erase(oldest);
+        }
+        g_nestedJsonCache.insert(id, {state, compact, ++g_nestedJsonClock});
+    }
+    return compact;
 }
 
 QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64 to, QHash<QString, qint64> *mtimes)
@@ -246,10 +301,18 @@ QByteArray PreviewCache::signature(const SequenceSet &scene, qint64 from, qint64
     // A nested sequence counts whole: any change inside it shows through.
     QList<int> ids(nested.begin(), nested.end());
     std::sort(ids.begin(), ids.end());
+    const QByteArray baseJson = QJsonDocument(parts).toJson(QJsonDocument::Compact);
+    if (ids.isEmpty())
+        return QCryptographicHash::hash(baseJson, QCryptographicHash::Sha1).toHex();
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData(QByteArrayView(baseJson).first(baseJson.size() - 1));
     for (const int id : ids)
-        if (const TimelineState *inner = scene.find(id))
-            parts.append(inner->toJson());
-    return QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex();
+        if (const TimelineState *inner = scene.find(id)) {
+            hash.addData(",");
+            hash.addData(nestedSequenceJson(id, *inner));
+        }
+    hash.addData("]");
+    return hash.result().toHex();
 }
 
 QVector<QByteArray> PreviewCache::signatures(const SequenceSet &scene, const QVector<QPair<qint64, qint64>> &ranges, QHash<QString, qint64> *mtimes)
@@ -466,7 +529,7 @@ QVector<QByteArray> PreviewCache::signatures(const SequenceSet &scene, const QVe
             auto it = nestedJsonCache.constFind(id);
             if (it == nestedJsonCache.constEnd()) {
                 if (const TimelineState *inner = scene.find(id))
-                    it = nestedJsonCache.insert(id, QJsonDocument(inner->toJson()).toJson(QJsonDocument::Compact));
+                    it = nestedJsonCache.insert(id, nestedSequenceJson(id, *inner));
                 else
                     continue;
             }
@@ -608,28 +671,35 @@ void PreviewCache::setScene(const SequenceSet &scene)
         m_scene = scene;
         m_validFresh = false;
     }
+    m_revalidateGen.fetch_add(1, std::memory_order_acq_rel);
     // The audio previews are re-signed with the rest below; until then the
     // live mix plays (cheap: no signing here).
-    AudioPreviews::instance()->invalidate();
+    m_audioToken = AudioPreviews::instance()->invalidate();
     // Re-signed once the edits pause, or every half second through a long
-    // stream of them (automation written while playing).
+    // stream of them (automation written while playing), off the GUI thread.
     if (!m_revalidateTimer->isActive())
         m_pendingSince.start();
     if (m_pendingSince.elapsed() >= 500) {
-        revalidate();
+        m_pendingSince.restart();
+        revalidateAsync();
     } else {
         m_revalidateTimer->start();
-        // The bar's red and yellow follow the edit now; its green follows
-        // once the previews are re-signed.
-        m_barDirty = true;
-        if (!m_barTimer->isActive())
-            m_barTimer->start();
     }
+    // The bar's red and yellow follow the edit now; its green follows
+    // once the previews are re-signed.
+    m_barDirty = true;
+    if (!m_barTimer->isActive())
+        m_barTimer->start();
 }
 
 void PreviewCache::flushPending()
 {
-    if (m_revalidateTimer->isActive())
+    bool fresh = true;
+    {
+        QMutexLocker lock(&m_mutex);
+        fresh = m_validFresh;
+    }
+    if (m_revalidateTimer->isActive() || m_revalidateRunning || m_revalidatePending || !fresh)
         revalidate();
 }
 
@@ -686,6 +756,8 @@ void PreviewCache::rebuildValidIndexLocked()
 void PreviewCache::revalidate()
 {
     m_revalidateTimer->stop();
+    m_revalidatePending = false;
+    m_revalidateGen.fetch_add(1, std::memory_order_acq_rel);
     // The audio previews re-sign on the same schedule (that was a hash of
     // the whole mix per preview on every drag step too).
     AudioPreviews::instance()->setScene(m_scene);
@@ -696,6 +768,7 @@ void PreviewCache::revalidate()
     if (!m_mtimesClock.isValid() || m_mtimesClock.elapsed() > 2000) {
         m_mtimes.clear();
         m_mtimesClock.restart();
+        ++m_mtimesEpoch;
     }
     sweepMissing();
     if (!m_all.isEmpty()) {
@@ -721,6 +794,77 @@ void PreviewCache::revalidate()
     // a long drag's bar still follows it, a few times a second.
     if (!m_barTimer->isActive())
         m_barTimer->start();
+}
+
+void PreviewCache::revalidateAsync()
+{
+    m_revalidateTimer->stop();
+    if (m_revalidateRunning) {
+        m_revalidatePending = true;
+        return;
+    }
+    m_revalidatePending = false;
+    if (!m_mtimesClock.isValid() || m_mtimesClock.elapsed() > 2000) {
+        m_mtimes.clear();
+        m_mtimesClock.restart();
+        ++m_mtimesEpoch;
+    }
+    sweepMissing();
+    const quint64 gen = m_revalidateGen.load(std::memory_order_acquire);
+    const quint64 audioToken = m_audioToken;
+    const quint64 mtimesEpoch = m_mtimesEpoch;
+    const SequenceSet scene = m_scene;
+    const QVector<Segment> all = m_all;
+    const QHash<QString, qint64> mtimesSnapshot = m_mtimes;
+    m_revalidateRunning = true;
+    QPointer<PreviewCache> self(this);
+    m_revalidatePool->start([self, gen, audioToken, mtimesEpoch, scene, all, mtimesSnapshot] {
+        // Re-sign audio previews off the GUI thread (guarded by scene token and generation).
+        AudioPreviews::instance()->setSceneForToken(scene, audioToken);
+
+        QVector<Segment> valid;
+        QHash<QString, qint64> mtimes = mtimesSnapshot;
+        bool computed = false;
+        if (self && gen == self->m_revalidateGen.load(std::memory_order_acquire)) {
+            if (!all.isEmpty()) {
+                QVector<QPair<qint64, qint64>> ranges;
+                ranges.reserve(all.size());
+                for (const Segment &segment : all)
+                    ranges.append({segment.from, segment.to});
+                const QVector<QByteArray> sigs = signatures(scene, ranges, &mtimes);
+                valid.reserve(all.size());
+                for (int i = 0; i < all.size(); ++i)
+                    if (sigs[i] == all[i].signature)
+                        valid.append(all[i]);
+            }
+            computed = true;
+        }
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, gen, mtimesEpoch, root = scene.root, valid = std::move(valid), mtimes = std::move(mtimes), computed] {
+            if (!self)
+                return;
+            self->m_revalidateRunning = false;
+            if (computed && mtimesEpoch == self->m_mtimesEpoch)
+                self->m_mtimes = mtimes;
+            if (computed && gen == self->m_revalidateGen.load(std::memory_order_acquire)) {
+                {
+                    QMutexLocker lock(&self->m_mutex);
+                    self->m_valid = valid;
+                    self->m_validRoot = root;
+                    self->m_validFresh = true;
+                    self->rebuildValidIndexLocked();
+                }
+                self->m_barDirty = true;
+                if (!self->m_barTimer->isActive())
+                    self->m_barTimer->start();
+            }
+            if (self->m_revalidatePending) {
+                self->m_revalidatePending = false;
+                self->revalidateAsync();
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void PreviewCache::sweepMissing()
@@ -753,11 +897,14 @@ void PreviewCache::sweepMissing()
             if (self->m_all.size() == before)
                 return;
             self->saveIndex();
+            self->m_revalidateGen.fetch_add(1, std::memory_order_acq_rel);
             {
                 QMutexLocker lock(&self->m_mutex);
                 self->m_valid.removeIf([&](const Segment &segment) { return gone.contains(segment.path); });
                 self->rebuildValidIndexLocked();
             }
+            if (self->m_revalidateRunning)
+                self->m_revalidatePending = true;
             self->m_barDirty = true;
             if (!self->m_barTimer->isActive())
                 self->m_barTimer->start();
@@ -1125,12 +1272,19 @@ void PreviewCache::render(qint64 from, qint64 to, int minCost)
                     return;
                 self->m_all.append({run.from, run.to, key, path});
                 self->saveIndex();
+                bool fresh = true;
+                {
+                    QMutexLocker lock(&self->m_mutex);
+                    fresh = self->m_validFresh;
+                }
                 // Only the new preview is signed against the scene (each run
                 // re-signed every preview before); an edit pending re-signs
                 // everything anyway.
-                if (self->m_revalidateTimer->isActive() || PreviewCache::signature(self->m_scene, run.from, run.to) != key) {
+                if (self->m_revalidateTimer->isActive() || self->m_revalidateRunning || self->m_revalidatePending
+                    || !fresh || PreviewCache::signature(self->m_scene, run.from, run.to) != key) {
                     self->flushPending();
                 } else {
+                    self->m_revalidateGen.fetch_add(1, std::memory_order_acq_rel);
                     {
                         QMutexLocker lock(&self->m_mutex);
                         self->m_valid.append({run.from, run.to, key, path});
