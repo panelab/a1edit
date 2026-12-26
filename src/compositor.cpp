@@ -2386,7 +2386,7 @@ Compositor::MediaSource Compositor::mediaSource(const TimelineState &state, cons
     // Pixel Motion Blur reads the stabilized file when there is one, and
     // Optical Flow then retimes the blurred one.
     if (MediaJob blur; pixelBlurJob(state, clip, source.path, &blur)) {
-        if (!QFileInfo::exists(blur.output)) {
+        if (!outputReady(blur.output)) {
             source.blurring = blur.output;
             if (missing)
                 missing->append(blur);

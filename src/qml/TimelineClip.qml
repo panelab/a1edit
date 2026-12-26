@@ -2646,7 +2646,7 @@ Item {
     Loader { active: clipItem.transOut > 0 && clipItem.contentActive; z: 30; x: clipItem.width - width; sourceComponent: Component { TransitionBox { head: false } } }
     // Smart Zoom's zoom blocks (ZoomLane.qml), along the bottom of the clip.
     Loader {
-        active: clipItem.isVideo && typeof screenTools !== "undefined" && (screenTools.revision, screenTools.hasZoom(clipItem.clipId))
+        active: clipItem.contentActive && clipItem.clipId > 0 && clipItem.isVideo && typeof screenTools !== "undefined" && (screenTools.revision, screenTools.hasZoom(clipItem.clipId))
         z: 25
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 1 }
         sourceComponent: Component { ZoomLane { host: clipItem; panel: clipItem.panel } }
