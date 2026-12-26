@@ -28,7 +28,8 @@ namespace puppet { struct Warp; }
 // here on the CPU, with the same math.
 namespace layerfx {
 
-// Puppet's pass (fx_puppet.h): the layer drawn through a deformed mesh.
+// Color Mode Adjustment (addColorAdjust) and Puppet (fx_puppet.h) pass kinds.
+constexpr int kColorAdjustKind = 36;
 constexpr int kPuppetKind = 37;
 
 struct Pass {
