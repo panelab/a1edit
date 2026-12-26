@@ -7,6 +7,12 @@ import QtQuick
 QtObject {
     id: ui
     property string tool: "select"
+    // Clip-targeting matte and mask tools that should disarm when their clip is deleted.
+    function isClipMaskTool(t) {
+        return t === "matteInclude" || t === "matteExclude" || t === "objectMask"
+               || t === "opacityEllipse" || t === "opacityRect" || t === "opacityPen"
+               || String(t).startsWith("mask")
+    }
     readonly property var colorSetups: [qsTr("Direct Rec. 709 (SDR)"), qsTr("Direct Rec. 2100 PQ (HDR)"),
                                         qsTr("Direct Rec. 2100 HLG (HDR)"), qsTr("Wide Gamut (Tone Mapped)")]
     readonly property var directSpaces: ["rec709", "rec2100pq", "rec2100hlg"]

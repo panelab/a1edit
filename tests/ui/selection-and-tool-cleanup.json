@@ -1,0 +1,62 @@
+[
+ { "wait": 800 },
+ { "eval": "Ui.activePanel = 'timeline'; Ui.tool = 'select'; const findClip = (id) => { let hit = null; (function f(o) { if (!o || hit) return; if (o.clipId === id && o.splitChannels !== undefined) { hit = o; return } for (const c of Array.from(o.children || [])) f(c) })(win.contentItem); return hit }; const centerOf = (id) => { const item = findClip(id); const p = item.mapToItem(null, item.width * 0.5, item.height * 0.6); return [Math.round(p.x), Math.round(p.y)] }; const v1 = timeline.clipAt(0, 30); const v2 = timeline.clipAt(0, 210); const titleId = timeline.addTitle(30, 'Stacked', 60); Ui.transitionClipboard = { v1: v1, v2: v2, titleId: titleId, centerOf: centerOf }; true" },
+ { "wait": 200 },
+
+ { "eval": "timeline.selectSingle(Ui.transitionClipboard.titleId, false); timeline.selectSingle(Ui.transitionClipboard.v1, true); true" },
+ { "check": "timeline.selection.length === 2", "note": "precondition: 2 stacked clips selected" },
+ { "click": "Ui.transitionClipboard.centerOf(Ui.transitionClipboard.titleId)" },
+ { "wait": 150 },
+ { "check": "timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.titleId", "note": "plain-clicking one clip in a 2-clip multi-selection collapses selection from 2 to 1" },
+
+ { "eval": "timeline.select(Ui.transitionClipboard.v1, false); true" },
+ { "check": "timeline.selection.length === 2 && timeline.selection.includes(Ui.transitionClipboard.v1)", "note": "linked clip selects both video and audio" },
+ { "click": "Ui.transitionClipboard.centerOf(Ui.transitionClipboard.v1).concat(['left', 'alt'])" },
+ { "wait": 150 },
+ { "check": "timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.v1", "note": "Alt-click picks only the single video clip without re-expanding on release" },
+
+ { "eval": "timeline.select(Ui.transitionClipboard.v1, false); true" },
+ { "click": "Ui.transitionClipboard.centerOf(Ui.transitionClipboard.titleId).concat(['left', 'shift'])" },
+ { "wait": 150 },
+ { "check": "timeline.selection.length === 3 && timeline.selection.includes(Ui.transitionClipboard.v1) && timeline.selection.includes(Ui.transitionClipboard.titleId)", "note": "Shift-click adds the stacked title to selection" },
+ { "click": "Ui.transitionClipboard.centerOf(Ui.transitionClipboard.titleId).concat(['left', 'shift'])" },
+ { "wait": 150 },
+ { "check": "timeline.selection.length === 2 && timeline.selection.includes(Ui.transitionClipboard.v1) && !timeline.selection.includes(Ui.transitionClipboard.titleId)", "note": "Shift-click again toggles the stacked title back off" },
+
+ { "eval": "timeline.selectSingle(Ui.transitionClipboard.titleId, false); timeline.selectSingle(Ui.transitionClipboard.v2, true); Ui.transitionClipboard.tStart = timeline.clip(Ui.transitionClipboard.titleId).start; Ui.transitionClipboard.v2Start = timeline.clip(Ui.transitionClipboard.v2).start; const p = Ui.transitionClipboard.centerOf(Ui.transitionClipboard.titleId); Ui.transitionClipboard.dragPts = [p[0], p[1], p[0] + 40, p[1]]; true" },
+ { "drag": "Ui.transitionClipboard.dragPts" },
+ { "wait": 200 },
+ { "check": "timeline.clip(Ui.transitionClipboard.titleId).start > Ui.transitionClipboard.tStart && timeline.clip(Ui.transitionClipboard.v2).start > Ui.transitionClipboard.v2Start", "note": "dragging one clip in a multi-selection still moves all selected clips" },
+ { "eval": "timeline.undo(); true" },
+ { "wait": 150 },
+
+ { "eval": "Ui.showPanel('effectControls'); timeline.selectIds([Ui.transitionClipboard.v1]); timeline.addEffect([Ui.transitionClipboard.v1], 'bgRemove'); const fxIdx = timeline.clip(Ui.transitionClipboard.v1).effects.findIndex(e => e.type === 'bgRemove'); effectControlsPanel.selectedEffect = { clipId: Ui.transitionClipboard.v1, index: fxIdx }; Ui.tool = 'matteInclude'; true" },
+ { "wait": 200 },
+ { "eval": "effectControlsPanel.removeSelectedEffect(); true" },
+ { "wait": 150 },
+ { "check": "Ui.tool === 'select' && effectControlsPanel.selectedEffect === null", "note": "removing bgRemove via removeSelectedEffect disarms matteInclude back to select" },
+
+ { "eval": "timeline.selectIds([Ui.transitionClipboard.v1]); Ui.tool = 'matteInclude'; timeline.selectIds([Ui.transitionClipboard.v2]); true" },
+ { "wait": 100 },
+ { "check": "Ui.tool === 'matteInclude'", "note": "ordinary clip selection switch does not disarm matteInclude" },
+
+ { "eval": "Ui.activePanel = 'timeline'; timeline.selectIds([Ui.transitionClipboard.titleId]); effectControlsPanel.selectedEffect = { clipId: Ui.transitionClipboard.titleId, index: 0 }; Ui.pickMask(Ui.transitionClipboard.titleId, 0, 1); Ui.tool = 'matteInclude'; win.deleteSelection(false); true" },
+ { "wait": 150 },
+ { "check": "Ui.tool === 'select' && Ui.maskClip === 0 && Ui.maskEffect === -1 && effectControlsPanel.selectedEffect === null", "note": "deleting a clip while matteInclude is active disarms tool and clears stale maskClip and selectedEffect" },
+
+ { "eval": "timeline.undo(); Ui.activePanel = 'timeline'; timeline.selectIds([Ui.transitionClipboard.titleId]); Ui.tool = 'objectMask'; win.deleteSelection(false); true" },
+ { "wait": 150 },
+ { "check": "Ui.tool === 'select'", "note": "deleting a clip while objectMask is active disarms tool back to select" },
+
+ { "eval": "timeline.undo(); Ui.activePanel = 'timeline'; timeline.selectIds([Ui.transitionClipboard.titleId]); Ui.tool = 'opacityRect'; win.deleteSelection(false); true" },
+ { "wait": 150 },
+ { "check": "Ui.tool === 'select'", "note": "deleting a clip while opacityRect is active disarms tool back to select" },
+
+ { "eval": "Ui.showPanel('project'); projectPanel.activate(); const bPath = mediaPool.paths().find(p => p.endsWith('/b.mp4')); Ui.transitionClipboard.bPath = bPath; projectPanel.setSelection([bPath]); true" },
+ { "wait": 150 },
+ { "check": "projectPanel.selected.length === 1 && projectPanel.selected[0] === Ui.transitionClipboard.bPath && Ui.projectSelection.length === 1", "note": "precondition: ProjectPanel.selected holds b.mp4" },
+ { "run": "project.removeItem" },
+ { "wait": 150 },
+ { "check": "Ui.projectSelection.length === 0 && projectPanel.selected.length === 0", "note": "removing a project media item clears ProjectPanel.selected as well as Ui.projectSelection" },
+ { "quit": 0 }
+]

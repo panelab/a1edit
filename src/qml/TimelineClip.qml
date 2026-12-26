@@ -842,6 +842,7 @@ Item {
         Component.onCompleted: applyCursor()
         property point pressAt
         property bool dragging: false
+        property bool narrowOnRelease: false
         property point penFrom
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
@@ -860,6 +861,7 @@ Item {
         }
         onPressed: (event) => {
             panel.dragCancelled = false
+            narrowOnRelease = false
             Ui.selectedTransition = null
             // A left click on the fx badge: Show Clip Keyframes for this clip.
             const badge = clipItem.badgeItem
@@ -941,10 +943,13 @@ Item {
                 Ui.selectedKeys = []
             Ui.selectedEdits = []
             // Alt-click picks one side of a linked or grouped clip, as in Premiere.
-            if (event.modifiers & Qt.AltModifier)
+            const alt = (event.modifiers & Qt.AltModifier) !== 0
+            if (alt)
                 timeline.selectSingle(clipItem.clipId, shift)
             else if (!clipItem.selected || shift)
                 timeline.select(clipItem.clipId, shift)
+            else if (Ui.tool === "select")
+                narrowOnRelease = true
             panel.dragIds = timeline.dragGroup(clipItem.clipId)
             panel.dragVideo = clipItem.isVideo
             // Ctrl+Alt held as the drag starts: a rearrange edit.
@@ -1084,6 +1089,7 @@ Item {
                 panel.dragCancelled = false
                 penMarquee.visible = false
                 dragging = false
+                narrowOnRelease = false
                 return
             }
             if (markerDrag >= 0) {
@@ -1154,13 +1160,15 @@ Item {
                     timeline.slideClip(clipItem.clipId, frames)
             } else {
                 panel.resetDrag()
-                if (Ui.tool === "select" && !(event.modifiers & Qt.ShiftModifier) && timeline.selection.length > timeline.dragGroup(clipItem.clipId).length)
+                if (narrowOnRelease && Ui.tool === "select" && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier)))
                     timeline.select(clipItem.clipId, false)
             }
+            narrowOnRelease = false
             dragging = false
         }
         onCanceled: {
             panel.resetDrag()
+            narrowOnRelease = false
             dragging = false
             // A clip-marker drag that loses its grab still closes its
             // gesture, or every later edit would merge into it.

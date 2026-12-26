@@ -237,15 +237,25 @@ Item {
         const fx = selectedFx
         if (!fx)
             return false
-        const clip = timeline.clip(selectedEffect.clipId)
+        const clipId = selectedEffect.clipId
+        const clip = timeline.clip(clipId)
         // The last ones first, so the indexes still point at theirs.
         const doomed = pickedIndexes().filter(i => { const e = clip.effects.find(x => x.index === i); return e && !e.intrinsic }).sort((a, b) => b - a)
         if (doomed.length === 0)
             return false
+        const removedBgRemove = doomed.some(i => { const e = clip.effects.find(x => x.index === i); return e && e.type === "bgRemove" })
+        const removedMask = Ui.maskClip === clipId && doomed.includes(Ui.maskEffect)
         timeline.beginGesture()
         for (const i of doomed)
-            timeline.removeEffect(selectedEffect.clipId, i)
+            timeline.removeEffect(clipId, i)
         timeline.endGesture()
+        if (removedBgRemove && (Ui.tool === "matteInclude" || Ui.tool === "matteExclude"))
+            Ui.tool = "select"
+        if (removedMask) {
+            Ui.pickMask(0, -1)
+            if (Ui.maskDrawClip === clipId)
+                Ui.maskDrawClip = 0
+        }
         selectedEffect = null
         return true
     }
@@ -691,7 +701,43 @@ Item {
     }
     onVideoIdChanged: selectionChanged()
     onAudioIdChanged: selectionChanged()
-    Connections { target: timeline; function onChanged() { controls.refresh() } }
+    function pruneSelection() {
+        const pick = selectedEffect
+        if (!pick)
+            return
+        const info = timeline.clipColorInfo(pick.clipId)
+        if (!info || !info.clipId) {
+            selectedEffect = null
+            return
+        }
+        const c = !stale && pick.clipId === videoId ? videoClip
+                : !stale && pick.clipId === audioId ? audioClip
+                : timeline.clip(pick.clipId)
+        const effects = c && c.effects ? c.effects : []
+        if (!effects.some(e => e.index === pick.index)) {
+            selectedEffect = null
+            return
+        }
+        if (selectedEffects.length > 0) {
+            const kept = selectedEffects.filter(e => {
+                if (e.clipId === pick.clipId)
+                    return effects.some(x => x.index === e.index)
+                const ei = timeline.clipColorInfo(e.clipId)
+                if (!ei || !ei.clipId)
+                    return false
+                const ec = timeline.clip(e.clipId)
+                return ec && (ec.effects || []).some(x => x.index === e.index)
+            })
+            if (kept.length !== selectedEffects.length)
+                selectedEffects = kept
+        }
+    }
+    Connections {
+        target: timeline
+        function onChanged() { controls.refresh() }
+        function onStateChanged() { controls.pruneSelection() }
+        function onModelReset() { controls.pruneSelection() }
+    }
     // A property's expression, loop and wiggle (ExpressionDialog.qml).
     ExpressionDialog { id: expressionDialog }
     // Values follow the playhead (for keyframes), no faster than needed.
@@ -2648,7 +2694,24 @@ Item {
             onToggled: timeline.setEffectEnabled(block.clipId, block.fx.index, !block.fx.enabled)
             onReset: timeline.resetEffect(block.clipId, block.fx.index)
             // An Adjustment's masks go with it.
-            onRemoved: block.fx.type === "colorMode" ? timeline.removeColorAdjustment(block.clipId, block.fx.index) : timeline.removeEffect(block.clipId, block.fx.index)
+            onRemoved: {
+                const removedBgRemove = block.fx.type === "bgRemove"
+                const removedClipId = block.clipId
+                const removedIndex = block.fx.index
+                if (block.fx.type === "colorMode")
+                    timeline.removeColorAdjustment(removedClipId, removedIndex)
+                else
+                    timeline.removeEffect(removedClipId, removedIndex)
+                if (removedBgRemove && (Ui.tool === "matteInclude" || Ui.tool === "matteExclude"))
+                    Ui.tool = "select"
+                if (controls.selectedEffect && controls.selectedEffect.clipId === removedClipId && controls.selectedEffect.index === removedIndex)
+                    controls.selectedEffect = null
+                if (Ui.maskClip === removedClipId && Ui.maskEffect === removedIndex) {
+                    Ui.pickMask(0, -1)
+                    if (Ui.maskDrawClip === removedClipId)
+                        Ui.maskDrawClip = 0
+                }
+            }
         }
         Column {
             visible: block.open

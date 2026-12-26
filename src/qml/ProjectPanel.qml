@@ -881,7 +881,7 @@ Item {
             }
             currentBin = item.binId
             searchBin = 0
-            selected = []
+            setSelection([])
             return
         }
         if (item.isTextStyle) {
@@ -897,7 +897,7 @@ Item {
         }
         if (item.isSearchBin) {
             searchBin = item.searchId
-            selected = []
+            setSelection([])
             return
         }
         if (item.isSubclip) {
@@ -929,13 +929,45 @@ Item {
         const menu = item ? (item.isBin ? binMenu : item.isSearchBin ? searchMenu : item.isSequence ? sequenceMenu : mediaMenu) : emptyMenu
         menu.popup()
     }
+    function sameSelection(a, b) {
+        if (!a || !b || a.length !== b.length)
+            return false
+        for (let i = 0; i < a.length; ++i)
+            if (a[i] !== b[i])
+                return false
+        return true
+    }
+    property bool syncingSelection: false
+    Connections {
+        target: Ui
+        function onProjectSelectionChanged() {
+            if (bin.syncingSelection)
+                return
+            const next = Array.isArray(Ui.projectSelection) ? Ui.projectSelection.slice() : []
+            if (bin.sameSelection(bin.selected, next))
+                return
+            bin.selected = next
+            if (next.length === 0) {
+                bin.anchorKey = ""
+                bin.cursorKey = ""
+            } else {
+                const last = next[next.length - 1]
+                if (!next.includes(bin.anchorKey))
+                    bin.anchorKey = last
+                if (!next.includes(bin.cursorKey))
+                    bin.cursorKey = last
+            }
+        }
+    }
     function setSelection(keys) {
-        selected = keys
-        Ui.projectSelection = keys
-        const last = keys.length > 0 ? keys[keys.length - 1] : ""
+        const next = keys ? keys.slice() : []
+        selected = next
+        syncingSelection = true
+        Ui.projectSelection = next
+        syncingSelection = false
+        const last = next.length > 0 ? next[next.length - 1] : ""
         Ui.selectedMedia = last.startsWith("bin:") || last.startsWith("search:") || last.startsWith("shortcut:") || last.startsWith("textstyle:") ? "" : last
-        if (last !== "")
-            cursorKey = last
+        cursorKey = last
     }
     // modifiers: 0 plain, 1 toggle (Ctrl), 2 range (Shift)
     function select(item, modifiers) {
@@ -1117,6 +1149,18 @@ Item {
     // five times a second while an import is still probing files (each file
     // probed bumped the revision, and every list was rebuilt for each one).
     property int poolRevision: 0 // set at load (Component.onCompleted)
+    function pruneSelection() {
+        if (selected.length === 0 || mediaPool.pending > 0)
+            return
+        const live = {}
+        for (const i of allItems) live[i.path] = true
+        for (const b of allBins) live[b.path] = true
+        for (const s of allSearchBins) live[s.path] = true
+        const kept = selected.filter(k => live[k] === true)
+        if (kept.length !== selected.length)
+            setSelection(kept)
+    }
+    onPoolRevisionChanged: pruneSelection()
     Connections {
         target: mediaPool
         function onRevisionChanged() {
