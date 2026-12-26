@@ -134,6 +134,10 @@
 #include "agentjobs.h"
 #include "formattemplates.h"
 #include "watchfolders.h"
+#include "imageload.h"
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
 #include "captionanim.h"
 #include "commandregistry.h"
 #include "mcpserver.h"

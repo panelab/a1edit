@@ -718,8 +718,8 @@ bool Project::hasNewerClipboardMedia() const
     if (!m_hasInternalCopy)
         return true;
     const qint64 osCount = imageload::osClipboardChangeCount();
-    if (osCount >= 0 && m_internalCopyOsCount >= 0)
-        return osCount != m_internalCopyOsCount;
+    if (osCount >= 0 && m_internalCopyOsCount >= 0 && osCount != m_internalCopyOsCount)
+        return true;
     return m_clipboardDataChanges != m_internalCopyDataChanges
            || clipboardMimeSignature(mime) != m_internalCopyMimeSig;
 }
