@@ -24,6 +24,7 @@ Rectangle {
     property int page: 0
     property bool hasNext: false
     property string message: ""
+    property bool loadFailed: false
     property var ready: ({})
     property var pending: ({})
     property string playingId: ""
@@ -35,10 +36,15 @@ Rectangle {
     // A new search goes out even while another is loading (search() cancels
     // it), as in Stock Images: waiting for it dropped the typed words.
     function reload() {
-        page = 0; hasNext = false; items = []; message = ""
+        page = 0; hasNext = false; items = []; message = ""; loadFailed = false
         openverse.search("audio", query, 1, licenseMode, category)
     }
-    function more() { if (!openverse.audioBusy) openverse.search("audio", query, page + 1, licenseMode, category) }
+    function more() {
+        if (!openverse.audioBusy) {
+            loadFailed = false
+            openverse.search("audio", query, page + 1, licenseMode, category)
+        }
+    }
     // Searches the first time the panel shows.
     // Hidden, a preview stops (it played on over the edit with no control).
     onVisibleChanged: {
@@ -109,9 +115,15 @@ Rectangle {
             panel.items = pageNumber <= 1 ? list : panel.items.concat(list)
             panel.page = pageNumber
             panel.hasNext = more
+            panel.loadFailed = false
             panel.message = panel.items.length === 0 ? qsTr("No sounds found.") : ""
         }
-        function onFailed(kind, text) { if (kind === "audio") panel.message = text }
+        function onFailed(kind, text) {
+            if (kind === "audio") {
+                panel.loadFailed = true
+                panel.message = text
+            }
+        }
         function onWaveformReady(id, points) {
             const w = Object.assign({}, panel.waveforms)
             w[id] = points
@@ -187,16 +199,22 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
-            onContentYChanged: if (panel.hasNext && !openverse.audioBusy && contentY + height > contentHeight - 120) panel.more()
+            onContentYChanged: if (panel.hasNext && !panel.loadFailed && !openverse.audioBusy && contentY + height > contentHeight - 120) panel.more()
             footer: Item {
                 width: list.width
-                height: openverse.audioBusy && panel.items.length > 0 ? 40 : 0
+                height: (openverse.audioBusy || panel.loadFailed) && panel.items.length > 0 ? 40 : 0
                 Row {
                     anchors.centerIn: parent
                     spacing: 8
-                    visible: parent.height > 0
+                    visible: openverse.audioBusy && panel.items.length > 0
                     Spinner { size: 16; visible: parent.visible }
                     Text { text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                }
+                PButton {
+                    anchors.centerIn: parent
+                    visible: !openverse.audioBusy && panel.loadFailed && panel.items.length > 0
+                    text: qsTr("Retry")
+                    onClicked: panel.more()
                 }
             }
             Column {
@@ -214,6 +232,12 @@ Rectangle {
                     text: openverse.audioBusy ? (panel.query !== "" ? qsTr("Searching Openverse for “%1”…").arg(panel.query) : qsTr("Loading sounds…")) : panel.message
                     color: Style.textDim
                     font.pixelSize: Style.body
+                }
+                PButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !openverse.audioBusy && panel.loadFailed && panel.items.length === 0
+                    text: qsTr("Retry")
+                    onClicked: panel.reload()
                 }
             }
             delegate: Rectangle {
