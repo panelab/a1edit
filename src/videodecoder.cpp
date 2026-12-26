@@ -570,7 +570,7 @@ bool VideoDecoder::position(qint64 us)
     // that may be kept there (about what fits in its budget), so a cached
     // frame never stands in for one that was skipped.
     if (m_refill && m_codec->width > 0 && m_codec->height > 0)
-        margin = qMax(margin, m_framePeriodUs * qMin<qint64>(240, (scrubBudget() * 3 / 8) / (qint64(m_codec->width) * m_codec->height * 3 / 2)));
+        margin = qMax(margin, m_framePeriodUs * qMin<qint64>(240, perDecoderScrubBudget() / (qint64(m_codec->width) * m_codec->height * 3 / 2)));
     const bool skipAhead = m_skippable && !m_hardware && m_framePeriodUs > 0;
     for (int i = 0; i < kMaxFramesPerRequest && m_open; ++i) {
         if (!m_hasNext) {
@@ -875,20 +875,30 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
 }
 
 namespace {
-// Every decoder's scrub cache together: one decoder may keep up to 384 MB,
-// all of them up to 1 GB (N clips each filling 384 MB grew without bound).
+// Every decoder's scrub cache together: bounded so multi-track scrubbing stays
+// responsive without pinning gigabytes of decoded YUV frames in RAM.
 std::atomic<qint64> g_scrubBytes{0};
-std::atomic<qint64> g_scrubBudgetAll{1024ll << 20};
+std::atomic<qint64> g_scrubBudgetAll{512ll << 20};
 }
 
 void VideoDecoder::setScrubBudget(qint64 allBytes)
 {
-    g_scrubBudgetAll = qBound<qint64>(64ll << 20, allBytes, 4096ll << 20);
+    g_scrubBudgetAll = qBound<qint64>(64ll << 20, allBytes, 768ll << 20);
 }
 
 qint64 VideoDecoder::scrubBudget()
 {
     return g_scrubBudgetAll;
+}
+
+qint64 VideoDecoder::perDecoderScrubBudget()
+{
+    return qMin<qint64>(g_scrubBudgetAll.load() * 3 / 8, 256ll << 20);
+}
+
+qint64 VideoDecoder::scrubCachedBytes()
+{
+    return g_scrubBytes.load();
 }
 
 void VideoDecoder::dropBehind()
@@ -900,7 +910,7 @@ void VideoDecoder::dropBehind()
 
 void VideoDecoder::keepBehind(qint64 from, qint64 until)
 {
-    const qint64 kScrubBudgetAll = g_scrubBudgetAll, kBudget = kScrubBudgetAll * 3 / 8;
+    const qint64 kScrubBudgetAll = g_scrubBudgetAll, kBudget = perDecoderScrubBudget();
     if (m_back.count(from))
         return;
     VideoFramePtr frame = normalize();

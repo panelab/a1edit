@@ -156,6 +156,22 @@ void AudioFeed::stop()
     m_read = 0;
 }
 
+void AudioFeed::releaseMedia()
+{
+    {
+        std::lock_guard lock(m_mutex);
+        m_limit = -1;
+        m_active = false;
+        ++m_generation;
+        m_scene = {};
+        m_buffer.clear();
+        m_buffer.shrink_to_fit();
+        m_read = 0;
+        m_releaseDecoders = true;
+    }
+    m_wake.notify_all();
+}
+
 float AudioFeed::takePeak(int channel)
 {
     std::lock_guard lock(m_mutex);
@@ -427,6 +443,16 @@ void AudioFeed::produce()
     qint64 cacheStart = 0, cacheFrames = 0;
     std::unique_lock lock(m_mutex);
     while (!m_quit) {
+        if (m_releaseDecoders) {
+            m_releaseDecoders = false;
+            cache.clear();
+            cache.shrink_to_fit();
+            cacheFrames = 0;
+            lock.unlock();
+            compositor.clearDecoders();
+            lock.lock();
+            continue;
+        }
         if (!m_active || m_limit == 0) {
             // Nothing to play: sleep until start/burst/quit wakes it (it
             // polled 50 times a second for the app's whole life).

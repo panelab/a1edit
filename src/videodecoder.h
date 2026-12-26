@@ -168,10 +168,12 @@ public:
     static AVPixelFormat pickFormat(AVCodecContext *context, const AVPixelFormat *formats);
 
     // How much the scrub caches may hold: all decoders together, and one of
-    // them (three eighths of that). Set from the RAM allowed and halved
-    // under memory pressure (main.cpp); 1 GB and 384 MB until then.
+    // them (three eighths of that, capped at 256 MB). Set from the RAM
+    // allowed and halved under memory pressure (main.cpp); 512 MB until then.
     static void setScrubBudget(qint64 allBytes);
     static qint64 scrubBudget();
+    static qint64 perDecoderScrubBudget();
+    static qint64 scrubCachedBytes();
     // Whether hardware decoding is worth it for a stream: every frame is
     // copied back from the GPU and uploaded again, so for H.264 up to
     // 1080p on four cores or more, software is quicker. `cores` 0 asks the

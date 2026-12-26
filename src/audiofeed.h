@@ -79,6 +79,8 @@ public:
     // wrapping at the loop. Public for tests.
     static void loopFades(float *stereo, int count, qint64 at, qint64 from, qint64 to, int stride = 2);
     void stop();
+    // Stops playback and drops the producer's open audio decoders and scene.
+    void releaseMedia();
     float takePeak(int channel);
     // Mean square of each channel since the last call (0 when nothing played).
     void takeMeanSquares(double out[2]);
@@ -147,6 +149,7 @@ private:
     std::thread m_thread;
     bool m_quit = false;
     bool m_active = false;
+    bool m_releaseDecoders = false;
     qint64 m_limit = -1; // samples left in a scrub burst; -1 plays on
     quint64 m_generation = 0;
     SequenceSet m_scene;

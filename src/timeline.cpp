@@ -1638,6 +1638,7 @@ void Timeline::reset(const QVector<SequenceEntry> &sequences, int active, const 
     m_clipboard.removeIf(notNest);
     m_rangeClipboard.removeIf(notNest);
     m_effectSource.id = 0;
+    m_previewCompositor.reset();
     loadActive(m_sequences[entryIndex(m_active)].state);
     emit historyChanged();
 }

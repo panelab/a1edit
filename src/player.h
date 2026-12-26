@@ -120,6 +120,11 @@ public:
 
     void setState(const TimelineState &state);
     void setScene(const SequenceSet &scene);
+    // Drops cached frames (read-ahead and behind) and tells the render and
+    // audio threads to close open decoders: called on project close/switch.
+    void releaseMedia();
+    int behindCacheSize() const;
+    int openVideoDecoders() const { return m_openVideoDecoders.load(std::memory_order_relaxed); }
     const TimelineState &state() const { return m_state; }
     const SequenceSet &scene() const { return m_scene; }
     void setRenderOptions(const RenderOptions &options);
@@ -394,6 +399,8 @@ private:
     qint64 m_renderCompareFrame = -1; // the before picture's frame, -1 the same
     RenderOptions m_renderOptions;
     bool m_optionsDirty = false;
+    bool m_releaseDecoders = false;
+    std::atomic<int> m_openVideoDecoders{0};
     quint64 m_generation = 1;
     qint64 m_wantFrame = 0;
     double m_wantScale = 0.5;
