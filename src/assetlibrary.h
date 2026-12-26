@@ -75,12 +75,13 @@ private:
         bool unchanged = false;
     };
     static Scan scan(const QString &itemsDir, const QString &assetsDir, const QHash<QString, qint64> &known,
-                     const QHash<QString, QVariantMap> &cached);
+                     const QHash<QString, QVariantMap> &cached, bool haveBaseline);
     void applyScan(const Scan &found);
-    void refreshLater();
+    Q_SLOT void refreshLater();
     QHash<QString, QVariantMap> m_byId;
     QHash<QString, int> m_index;
     bool m_scanning = false;
+    bool m_scanned = false;
     QString saveItem(QVariantMap item);
     QString itemsDir() const;
     QString assetsDir() const;

@@ -82,6 +82,11 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
             emit dirtyChanged();
         }
     });
+    // Merged undo steps (drags, repeated parameter tweaks) don't advance
+    // QUndoStack::index(), so track Timeline::stateChanged for autosave.
+    connect(m_timeline, &Timeline::stateChanged, this, [this] {
+        ++m_timelineRevision;
+    });
 
     // Each running A1Edit holds a lock beside its autosave. An autosave
     // whose lock is free (its process is gone) is a crash to recover from;
@@ -140,6 +145,13 @@ Project::~Project()
 void Project::rotateAutosave()
 {
     m_autosaveFile = m_autosavePrefix + QUuid::createUuid().toString(QUuid::Id128) + ".a1edit";
+    m_hasSavedRecovery = false;
+}
+
+Project::AutosaveRevision Project::currentAutosaveRevision() const
+{
+    return {m_autosaveFile, m_mediaEdits, m_timeline->undoStack()->index(),
+            m_cleanGeneration, m_settingsRevision, m_timelineRevision};
 }
 
 void Project::nextRecovery()
@@ -604,6 +616,7 @@ void Project::applySettings(const QJsonObject &saved)
     if (next == m_settings)
         return;
     m_settings = next;
+    ++m_settingsRevision;
     emit settingsChanged();
 }
 
@@ -616,6 +629,7 @@ void Project::setSettings(const QVariantMap &values)
     if (next == m_settings)
         return;
     m_settings = next;
+    ++m_settingsRevision;
     emit settingsChanged();
     emit settingsEdited();
     const bool was = dirty();
@@ -634,6 +648,7 @@ void Project::adoptSettings(const QVariantMap &values)
     if (next == m_settings)
         return;
     m_settings = next;
+    ++m_settingsRevision;
     emit settingsChanged();
 }
 
@@ -1121,7 +1136,12 @@ void Project::snapshotActiveTab(qint64 currentPlayhead)
     cur.playhead = qMax<qint64>(0, currentPlayhead);
     cur.selection = m_timeline->selection();
     cur.mediaDirty = m_mediaDirty;
+    const bool activeSaved = cur.dirty && m_hasSavedRecovery
+                             && m_savedRecovery == currentAutosaveRevision()
+                             && QFileInfo::exists(m_autosaveFile);
     cur.recovery = m_autosaveFile;
+    cur.recoverySaved = activeSaved;
+    cur.snapshotGen = ++m_tabSnapshotGen;
     rotateAutosave();
     cur.history = m_timeline->swapHistory();
 }
@@ -1129,6 +1149,8 @@ void Project::snapshotActiveTab(qint64 currentPlayhead)
 void Project::resumeTab()
 {
     auto &tab = m_tabs[m_activeTab];
+    const bool hadSavedRecovery = tab.recoverySaved;
+    tab.recoverySaved = false;
     if (!tab.recovery.isEmpty()) {
         m_autosaveFile = tab.recovery;
         tab.recovery.clear();
@@ -1136,6 +1158,12 @@ void Project::resumeTab()
     m_mediaDirty = m_mediaDirty || tab.mediaDirty;
     if (tab.history)
         m_timeline->swapHistory(std::move(tab.history));
+    if (hadSavedRecovery && dirty() && QFileInfo::exists(m_autosaveFile)) {
+        m_hasSavedRecovery = true;
+        m_savedRecovery = currentAutosaveRevision();
+    } else {
+        m_hasSavedRecovery = false;
+    }
     emit dirtyChanged();
 }
 
@@ -1785,17 +1813,29 @@ void Project::autosave()
     // Writing a big project takes long enough to hitch playback or a drag:
     // the document is copied here (its parts are shared, so that's cheap)
     // and serialized and written on a pool thread.
-    if (m_background.isRunning()) {
+    if (m_background.isRunning() || m_autosaveInFlight) {
         m_autosavePending = true;
         return;
     }
     m_autosavePending = false;
     QHash<QString, Document> snapshots;
-    if (dirty())
-        snapshots.insert(m_autosaveFile, document());
-    for (const auto &tab : std::as_const(m_tabs))
-        if (tab.dirty && !tab.recovery.isEmpty())
-            snapshots.insert(tab.recovery, tab.doc);
+    std::optional<AutosaveRevision> activeRevision;
+    if (dirty()) {
+        const AutosaveRevision rev = currentAutosaveRevision();
+        if (!m_hasSavedRecovery || m_savedRecovery != rev || !QFileInfo::exists(m_autosaveFile)) {
+            snapshots.insert(m_autosaveFile, document());
+            activeRevision = rev;
+        }
+    }
+    QHash<QString, quint64> parkedSnapshots;
+    for (const auto &tab : std::as_const(m_tabs)) {
+        if (!tab.dirty || tab.recovery.isEmpty())
+            continue;
+        if (tab.recoverySaved && QFileInfo::exists(tab.recovery))
+            continue;
+        snapshots.insert(tab.recovery, tab.doc);
+        parkedSnapshots.insert(tab.recovery, tab.snapshotGen);
+    }
     if (snapshots.isEmpty())
         return;
     if (!m_lock->isLocked()) {
@@ -1804,27 +1844,41 @@ void Project::autosave()
         m_recoveryWriteFailed = true;
         return;
     }
+    m_autosaveInFlight = true;
     QPointer<Project> self(this);
-    runInBackground([snapshots, self] {
+    runInBackground([snapshots, activeRevision, parkedSnapshots, self] {
         QHash<QString, QString> results;
         for (auto it = snapshots.cbegin(); it != snapshots.cend(); ++it) {
             QString error;
             const bool ok = writeFile(it.key(), it.value(), &error, true);
             results.insert(it.key(), ok ? QString() : error);
         }
-        QMetaObject::invokeMethod(qApp, [self, results] {
+        QMetaObject::invokeMethod(qApp, [self, results, activeRevision, parkedSnapshots] {
             if (!self)
                 return;
+            self->m_autosaveInFlight = false;
             QString failure;
             for (auto it = results.cbegin(); it != results.cend(); ++it) {
                 // A save or discard retires this unique filename. Switching
                 // tabs only parks it, so a late write is still useful.
-                const bool parked = std::any_of(self->m_tabs.cbegin(), self->m_tabs.cend(),
+                auto tabIt = std::find_if(self->m_tabs.begin(), self->m_tabs.end(),
                     [&](const ProjectTab &tab) { return tab.recovery == it.key(); });
-                if (!parked && self->m_autosaveFile != it.key())
+                const bool parked = tabIt != self->m_tabs.end();
+                if (!parked && self->m_autosaveFile != it.key()) {
                     QFile::remove(it.key());
-                else if (!it.value().isEmpty())
+                } else if (!it.value().isEmpty()) {
                     failure = it.value();
+                } else {
+                    if (activeRevision && it.key() == activeRevision->file
+                        && self->m_autosaveFile == activeRevision->file
+                        && self->currentAutosaveRevision() == *activeRevision) {
+                        self->m_hasSavedRecovery = true;
+                        self->m_savedRecovery = *activeRevision;
+                    } else if (parked && parkedSnapshots.contains(it.key())
+                               && tabIt->snapshotGen == parkedSnapshots.value(it.key())) {
+                        tabIt->recoverySaved = true;
+                    }
+                }
             }
             if (!failure.isEmpty() && !self->m_recoveryWriteFailed)
                 emit self->message(tr("Crash recovery could not be saved. Save your work manually. %1").arg(failure));
