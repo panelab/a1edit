@@ -38961,6 +38961,207 @@ private slots:
         }
     }
 
+
+    void playerPreservesPictureCacheOnUnchangedEdits()
+    {
+        TimelineState state = TimelineState::makeDefault(2, 2);
+        state.setFormat(320, 180, 30, 1);
+        const int v1 = state.placeSynthetic("bars", 0, 0, -1, 60).first();
+        // Far off-playhead clip: beyond frame 0 + 5s (150-frame) effect margin.
+        const int vFar = state.placeSynthetic("bars", 400, 0, -1, 60).first();
+        Clip audioClip;
+        audioClip.id = state.nextId++;
+        audioClip.track = 2;
+        audioClip.video = false;
+        audioClip.kind = QStringLiteral("media");
+        audioClip.path = QStringLiteral("/fake/audio.wav");
+        audioClip.start = 0;
+        audioClip.duration = 60;
+        state.clips.append(audioClip);
+
+        Player player;
+        player.setScrubAudio(false);
+        player.setRenderOptions(RenderOptions{false});
+        player.setViewSize(QSizeF(320, 180));
+        QSignalSpy ready(&player, &Player::frameReady);
+        player.setState(state);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.shownFrame(), 0);
+        QVERIFY(player.perfStats().value("renderCount").toInt() >= 1);
+
+        // Reset perf counters after the initial frame renders.
+        player.resetPerf();
+        ready.clear();
+
+        // 50 edits that cannot affect frame 0: 20 audio-only, 15 marker, 15 off-playhead.
+        QElapsedTimer wall;
+        wall.start();
+        for (int i = 0; i < 50; ++i) {
+            if (i < 20) {
+                state.find(audioClip.id)->duration = 60 + (i % 5) + 1;
+            } else if (i < 35) {
+                Marker marker;
+                marker.frame = i * 3;
+                marker.name = QStringLiteral("M%1").arg(i);
+                state.markers.append(marker);
+            } else {
+                state.find(vFar)->start = 400 + (i - 35);
+            }
+            const int beforeReady = ready.size();
+            player.setState(state);
+            if (ready.size() == beforeReady)
+                QVERIFY(ready.wait(5000));
+            QVERIFY(ready.size() > beforeReady);
+        }
+        const double wallMs = wall.nsecsElapsed() / 1e6;
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 0);
+        QCOMPARE(ready.size(), 50);
+        qInfo("playerPreservesPictureCache: 50 audio/marker/off-playhead edits -> 0 renders in %.2f ms", wallMs);
+
+        // 1. An edit AT the playhead still re-renders immediately.
+        player.resetPerf();
+        ready.clear();
+        QVERIFY(state.addEffect(v1, "invert"));
+        player.setState(state);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+
+        // 2. A paused-resolution / scale change still re-renders immediately.
+        player.resetPerf();
+        ready.clear();
+        player.setPausedResolution(2);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+
+        player.resetPerf();
+        ready.clear();
+        player.setViewSize(QSizeF(160, 90));
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+
+        // 3. A render-options change still re-renders immediately.
+        player.resetPerf();
+        ready.clear();
+        RenderOptions opts = player.renderOptions();
+        opts.useProxies = !opts.useProxies;
+        player.setRenderOptions(opts);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+
+        // 4. An explicit identical-scene refresh (touch() / syncSequence() after
+        //    Compositor::flushFrames / fileChanged) still re-renders immediately.
+        player.resetPerf();
+        ready.clear();
+        player.setState(state);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+
+        // 5. Compare mode toggle still re-renders immediately.
+        player.resetPerf();
+        ready.clear();
+        player.setCompare(true);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+        player.resetPerf();
+        ready.clear();
+        player.setCompare(false);
+        QVERIFY(ready.wait(5000));
+        QCOMPARE(player.perfStats().value("renderCount").toInt(), 1);
+    }
+
+    void lutStatCachePreservesLiveReloadAndAvoidsPerFrameStats()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString error;
+
+        // 1. Missing files are NEVER negatively cached: a LUT created right after
+        //    a failed loadCube() is picked up immediately without waiting for TTL.
+        const QString createdLater = dir.filePath("created_later.cube");
+        QVERIFY(!lumetri::loadCube(createdLater, &error));
+        write(createdLater, "LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n");
+        const auto swapLut = lumetri::loadCube(createdLater, &error);
+        QVERIFY2(swapLut && swapLut->size == 2, qPrintable(error));
+        float r = 1, g = 0, b = 0;
+        swapLut->apply(r, g, b);
+        QVERIFY(r < 0.05f && b > 0.95f);
+
+        // 2. writeCube() overwrite-and-reload picks up the new LUT immediately in
+        //    both loadCube() and lumetri::bake() (even within the same millisecond).
+        Effect redUp = effects::make("lumetri");
+        redUp.strings["curveRed"] = "0,0;0.5,0.85;1,1";
+        Effect redDown = effects::make("lumetri");
+        redDown.strings["curveRed"] = "0,0;0.5,0.15;1,1";
+
+        const QString cubePath = dir.filePath("live.cube");
+        QVERIFY2(lumetri::writeCube(cubePath, {&redUp}, 0, {}, 17, "up", &error), qPrintable(error));
+        const auto cubeA = lumetri::loadCube(cubePath, &error);
+        QVERIFY2(cubeA != nullptr, qPrintable(error));
+        Effect clipGrade = effects::make("lumetri");
+        clipGrade.strings["look"] = cubePath;
+        clipGrade.params["lookIntensity"] = Param{100, {}};
+        const auto bakedA = lumetri::bake(clipGrade, 0);
+        QVERIFY(bakedA != nullptr);
+        float rA = 0.5f, gA = 0.5f, bA = 0.5f;
+        bakedA->apply(rA, gA, bA);
+        QVERIFY2(rA > 0.7f, qPrintable(QString::number(rA)));
+
+        QVERIFY2(lumetri::writeCube(cubePath, {&redDown}, 0, {}, 17, "down", &error), qPrintable(error));
+        const auto cubeB = lumetri::loadCube(cubePath, &error);
+        QVERIFY2(cubeB != nullptr, qPrintable(error));
+        QVERIFY(cubeB->serial != cubeA->serial);
+        const auto bakedB = lumetri::bake(clipGrade, 0);
+        QVERIFY(bakedB != nullptr);
+        QVERIFY(bakedB->serial != bakedA->serial);
+        float rB = 0.5f, gB = 0.5f, bB = 0.5f;
+        bakedB->apply(rB, gB, bB);
+        QVERIFY2(rB < 0.3f, qPrintable(QString::number(rB)));
+
+        // 3. writeLook() overwrite-and-reload picks up the new .look immediately too.
+        const QString lookPath = dir.filePath("live.look");
+        QVERIFY2(lumetri::writeLook(lookPath, {&redUp}, 0, {}, 17, "up", &error), qPrintable(error));
+        clipGrade.strings["look"] = lookPath;
+        const auto lookBakedA = lumetri::bake(clipGrade, 0);
+        QVERIFY(lookBakedA != nullptr);
+        rA = 0.5f, gA = 0.5f, bA = 0.5f;
+        lookBakedA->apply(rA, gA, bA);
+        QVERIFY2(rA > 0.7f, qPrintable(QString::number(rA)));
+
+        QVERIFY2(lumetri::writeLook(lookPath, {&redDown}, 0, {}, 17, "down", &error), qPrintable(error));
+        const auto lookBakedB = lumetri::bake(clipGrade, 0);
+        QVERIFY(lookBakedB != nullptr);
+        QVERIFY(lookBakedB->serial != lookBakedA->serial);
+        rB = 0.5f, gB = 0.5f, bB = 0.5f;
+        lookBakedB->apply(rB, gB, bB);
+        QVERIFY2(rB < 0.3f, qPrintable(QString::number(rB)));
+
+        // 4. Explicit invalidateLutCache() picks up external file overwrites immediately.
+        write(createdLater, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
+        lumetri::invalidateLutCache();
+        const auto identityLut = lumetri::loadCube(createdLater, &error);
+        QVERIFY2(identityLut && identityLut->serial != swapLut->serial, qPrintable(error));
+        r = 1, g = 0, b = 0;
+        identityLut->apply(r, g, b);
+        QVERIFY(r > 0.95f && b < 0.05f);
+
+        // 5. Repeated loadCube() and bake() across 1,000 frames perform 0 filesystem
+        //    stat checks once cached within the TTL window.
+        clipGrade.strings["look"] = cubePath;
+        QVERIFY(lumetri::bake(clipGrade, 0) != nullptr);
+        const quint64 statsBefore = lumetri::lutStatCount();
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < 1000; ++i) {
+            QVERIFY(lumetri::loadCube(cubePath) != nullptr);
+            QVERIFY(lumetri::bake(clipGrade, 0) != nullptr);
+        }
+        const double totalUs = timer.nsecsElapsed() / 1e3;
+        const quint64 statsDelta = lumetri::lutStatCount() - statsBefore;
+        QCOMPARE(statsDelta, quint64(0));
+        qInfo("lutStatCache: 1000 loadCube + 1000 bake -> %llu stats in %.1f us (%.2f us/frame)",
+              static_cast<unsigned long long>(statsDelta), totalUs, totalUs / 1000.0);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

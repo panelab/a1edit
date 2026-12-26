@@ -165,6 +165,11 @@ std::shared_ptr<const ColorLut> bakeWithInput(const QString &inputPath, const st
 // Reads an Adobe/Resolve .cube 3D LUT; empty on failure. Cached by path and
 // modification time.
 std::shared_ptr<const ColorLut> loadCube(const QString &path, QString *error = nullptr);
+// Drops cached LUT file stat entries and bumps the LUT cache epoch so
+// overwritten .cube / .look files reload immediately on next use.
+void invalidateLutCache();
+// Number of filesystem stat checks performed by loadCube() (for tests and benchmarks).
+quint64 lutStatCount();
 
 // The color a wheel at (x, y), radius 1, pushes toward: zero luma, so the
 // wheel shifts hue without brightening.

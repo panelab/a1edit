@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -481,7 +482,104 @@ Cache<std::shared_ptr<const ColorLut>> &cubeCache()
     return cache;
 }
 
+struct LutFileStat {
+    bool exists = false;
+    QString absPath;
+    QString cacheKey;
+    qint64 mtimeMs = 0;
+    qint64 size = 0;
+    quint64 epoch = 0;
+};
+
+struct LutStatCache {
+    static constexpr qint64 kTtlMs = 1000;
+    static constexpr int kMaxEntries = 256;
+
+    struct Entry {
+        QString absPath;
+        QString cacheKey;
+        qint64 mtimeMs = 0;
+        qint64 size = 0;
+        qint64 checkedMs = 0;
+        quint64 epoch = 0;
+    };
+
+    QMutex mutex;
+    QElapsedTimer clock;
+    QHash<QString, Entry> entries;
+    std::atomic<quint64> epoch{1};
+    std::atomic<quint64> statCount{0};
+
+    void invalidate()
+    {
+        epoch.fetch_add(1, std::memory_order_acq_rel);
+        QMutexLocker lock(&mutex);
+        entries.clear();
+    }
+
+    LutFileStat lookup(const QString &path)
+    {
+        const quint64 currentEpoch = epoch.load(std::memory_order_acquire);
+        qint64 nowMs = 0;
+        {
+            QMutexLocker lock(&mutex);
+            if (!clock.isValid())
+                clock.start();
+            nowMs = clock.elapsed();
+            if (const auto it = entries.constFind(path);
+                it != entries.constEnd() && it->epoch == currentEpoch && nowMs - it->checkedMs < kTtlMs) {
+                return {true, it->absPath, it->cacheKey, it->mtimeMs, it->size, it->epoch};
+            }
+        }
+
+        statCount.fetch_add(1, std::memory_order_relaxed);
+        const QFileInfo info(path);
+        if (!info.isFile()) {
+            // Never cache missing/negative results so newly created LUT files
+            // are discovered immediately without waiting for TTL expiry.
+            QMutexLocker lock(&mutex);
+            entries.remove(path);
+            return {};
+        }
+
+        const QString absPath = info.absoluteFilePath();
+        const qint64 mtimeMs = info.lastModified().toMSecsSinceEpoch();
+        const qint64 fileSize = info.size();
+        const QString cacheKey = absPath + QLatin1Char('@') + QString::number(mtimeMs)
+                                 + QLatin1Char('@') + QString::number(fileSize)
+                                 + QLatin1Char('@') + QString::number(currentEpoch);
+        {
+            QMutexLocker lock(&mutex);
+            if (!clock.isValid())
+                clock.start();
+            nowMs = clock.elapsed();
+            if (epoch.load(std::memory_order_acquire) == currentEpoch) {
+                if (entries.size() >= kMaxEntries)
+                    entries.clear();
+                entries.insert(path, Entry{absPath, cacheKey, mtimeMs, fileSize, nowMs, currentEpoch});
+            }
+        }
+        return {true, absPath, cacheKey, mtimeMs, fileSize, currentEpoch};
+    }
+};
+
+LutStatCache &lutStatCache()
+{
+    static LutStatCache cache;
+    return cache;
+}
+
 } // namespace
+
+void lumetri::invalidateLutCache()
+{
+    lutStatCache().invalidate();
+}
+
+quint64 lumetri::lutStatCount()
+{
+    return lutStatCache().statCount.load(std::memory_order_relaxed);
+}
 
 void lumetri::wheelColor(double x, double y, float rgb[3])
 {
@@ -503,16 +601,16 @@ void lumetri::wheelColor(double x, double y, float rgb[3])
 
 std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *error)
 {
-    const QFileInfo info(path);
-    if (!info.isFile()) {
+    const LutFileStat st = lutStatCache().lookup(path);
+    if (!st.exists) {
         if (error)
             *error = QCoreApplication::translate("Lumetri", "The look file is missing: %1").arg(path);
         return {};
     }
-    const QString key = info.absoluteFilePath() + "@" + QString::number(info.lastModified().toMSecsSinceEpoch());
-    if (auto cached = cubeCache().get(key))
+    if (auto cached = cubeCache().get(st.cacheKey))
         return cached;
-    QFile file(path);
+    const QFileInfo info(st.absPath);
+    QFile file(st.absPath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         if (error)
             *error = file.errorString();
@@ -624,7 +722,7 @@ std::shared_ptr<const ColorLut> lumetri::loadCube(const QString &path, QString *
                 }
                 ColorLut::put(px, v[0], v[1], v[2]);
             }
-    cubeCache().put(key, lut);
+    cubeCache().put(st.cacheKey, lut);
     return lut;
 }
 
@@ -746,7 +844,9 @@ static bool lookOf(const Effect &e, double time, Look &look, QString &key)
     };
     bytes.append(lookPath.toUtf8());
     bytes.append('\0');
-    put(lookPath.isEmpty() ? qint64(0) : QFileInfo(lookPath).lastModified().toMSecsSinceEpoch());
+    // Key by the loaded LUT's unique serial (loadCube hands out the same table
+    // while unchanged and a new serial on reload), avoiding a second stat.
+    put(look.cube ? look.cube->serial : quint64(0));
     for (const float v : {look.intensity, look.faded, look.vibrance, look.saturation, look.balance, look.wheelRange, look.hslHue,
                           look.hslRange, look.hslSoftness, look.hslSatMin, look.hslLumMin, look.hslLumMax, look.hslShift,
                           look.hslSaturation, look.hslLuminance, look.hslTemperature, look.hslTint, look.hslContrast})
@@ -1981,7 +2081,8 @@ static QVector<ColorOp> opsOf(const QVector<const Effect *> &effects, double tim
             continue;
         }
         if (e->type == "colorStyle")
-            part += e->strings.value("lookPath").toString() + "|";
+            part += e->strings.value("lookPath").toString() + QLatin1Char('|')
+                    + QString::number(op.look.cube ? op.look.cube->serial : quint64(0)) + QLatin1Char('|');
         if (part.isEmpty() || e->type == "colorStyle") {
             // The values as raw bytes into a hash (two numbers per value
             // formatted per op per frame before; 6 digits also merged
@@ -2116,6 +2217,7 @@ bool lumetri::writeLook(const QString &path, const QVector<const Effect *> &effe
             *error = file.errorString();
         return false;
     }
+    invalidateLutCache();
     return true;
 }
 
@@ -2159,6 +2261,7 @@ bool lumetri::writeCube(const QString &path, const QVector<const Effect *> &effe
             *error = file.errorString();
         return false;
     }
+    invalidateLutCache();
     return true;
 }
 

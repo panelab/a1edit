@@ -197,7 +197,26 @@ bool samePictureSetup(const TimelineState &a, const TimelineState &b)
     return a.width == b.width && a.height == b.height && a.fpsNum == b.fpsNum && a.fpsDen == b.fpsDen && a.settings == b.settings
            && a.tracks == b.tracks && a.style == b.style && a.colorGroups == b.colorGroups && a.masterEffects == b.masterEffects
            && a.showCaptions == b.showCaptions && (a.captions.isSharedWith(b.captions) || a.captions == b.captions)
-           && a.captionStyles == b.captionStyles && a.captionTracks == b.captionTracks;
+           && a.captionStyles == b.captionStyles && a.captionTracks == b.captionTracks
+           && a.activeCaptionTrack == b.activeCaptionTrack && a.startTimecode == b.startTimecode
+           && a.dropFrame == b.dropFrame && a.multicam == b.multicam;
+}
+
+// Non-picture fields on a sequence (markers, in/out, work area, audio mix):
+// when clips are shared and one of these changed, the edit didn't touch the
+// picture. When nothing in the state changed at all (an explicit touch() or
+// syncSequence() refresh after flushFrames / fileChanged / edit mode), we
+// treat the picture as potentially changed so the monitor redraws.
+bool nonPictureChanged(const TimelineState &a, const TimelineState &b)
+{
+    return !(a.markers.isSharedWith(b.markers) || a.markers == b.markers)
+           || a.inPoint != b.inPoint || a.outPoint != b.outPoint
+           || a.workIn != b.workIn || a.workOut != b.workOut
+           || a.masterVolume != b.masterVolume || a.masterAuto != b.masterAuto
+           || a.masterAutomation != b.masterAutomation || a.masterSafe != b.masterSafe
+           || !(a.submixes.isSharedWith(b.submixes) || a.submixes == b.submixes)
+           || !(a.textStyles.isSharedWith(b.textStyles) || a.textStyles == b.textStyles)
+           || a.nextId != b.nextId || a.nextLink != b.nextLink || a.formatSet != b.formatSet;
 }
 
 // The frames of the root sequence whose picture an edit can have changed,
@@ -222,8 +241,12 @@ bool changedPicture(const SequenceSet &before, const SequenceSet &after, qint64 
         return false;
     *from = std::numeric_limits<qint64>::max();
     *to = std::numeric_limits<qint64>::min();
-    if (a.clips.isSharedWith(b.clips))
+    if (a.clips.isSharedWith(b.clips)) {
+        if (!nonPictureChanged(a, b))
+            return false;
+        *from = *to = 0;
         return true;
+    }
     auto span = [&](const Clip &c) {
         *from = std::min(*from, c.start - c.transIn);
         *to = std::max(*to, c.end() + c.transOut);
@@ -928,6 +951,17 @@ void Player::renderLoop()
                 && kept->second.scale == m_wantScale) {
                 m_frame = kept->second;
                 m_behind.erase(kept);
+                seekDone();
+                QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
+                continue;
+            }
+            // setScene() already preserved m_frame (and stamped its generation)
+            // when an edit couldn't affect this frame (audio-only, markers,
+            // off-playhead). Reuse it instead of re-rendering from scratch,
+            // provided scale, options, draft state and compare mode all match.
+            if (m_frame.frame == frame && m_frame.frame >= 0 && m_frame.generation == generation
+                && m_frame.scale > 0 && m_frame.scale == m_wantScale && m_frame.width > 0 && m_frame.height > 0
+                && !m_optionsDirty && m_draft == m_drawnDraft && !m_renderCompare && !m_frame.before) {
                 seekDone();
                 QMetaObject::invokeMethod(this, &Player::frameReady, Qt::QueuedConnection);
                 continue;
