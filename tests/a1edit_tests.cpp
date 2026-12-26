@@ -37332,6 +37332,102 @@ private slots:
         QCOMPARE(finished.size(), 1);
     }
 
+    void textAndGraphicOverlayTrackPlacement()
+    {
+        QTemporaryDir dir;
+        MediaPool pool;
+        Timeline timeline(&pool);
+        const int seq = timeline.newSequence("EightTrack", 1920, 1080, 30, 1, 8, 3);
+        timeline.openSequence(seq);
+        QCOMPARE(timeline.state().tracks.size(), 11); // V1..V8 (0..7), A1..A3 (8..10)
+        QCOMPARE(timeline.videoTarget(), 0);
+
+        // Place a base video clip on V1 at [0, 180).
+        const QVariantList v1Ids = timeline.addSynthetic("matte", 0, 180);
+        QCOMPARE(v1Ids.size(), 1);
+        QCOMPARE(timeline.state().find(v1Ids.first().toInt())->track, 0);
+
+        // 1. Over V1 video on an 8-track sequence: addTitle, addGraphic, and
+        // upgradeCaptionsToGraphics all land on V2 (track 1), not V8 (track 7).
+        const int titleOverV1 = timeline.addTitle(0, "Over V1", 30);
+        QVERIFY(titleOverV1 > 0);
+        QCOMPARE(timeline.state().find(titleOverV1)->track, 1);
+
+        const QJsonObject textLayer{{"type", "text"}, {"enabled", true}, {"strings", QJsonObject{{"text", "G"}}}};
+        const int graphicOverV1 = timeline.addGraphic(QJsonArray{textLayer}, 60, 30, "Graphic");
+        QVERIFY(graphicOverV1 > 0);
+        QCOMPARE(timeline.state().find(graphicOverV1)->track, 1);
+
+        const int captionOverV1 = timeline.addCaption(120, 30, "Sub");
+        const QVariantList upgradedOverV1 = timeline.upgradeCaptionsToGraphics({captionOverV1});
+        QCOMPARE(upgradedOverV1.size(), 1);
+        QCOMPARE(timeline.state().find(upgradedOverV1.first().toInt())->track, 1);
+
+        // 2. Empty playhead after V1 clip ends: still lands on V2 (track 1), not V1 or V8.
+        const int titleEmpty = timeline.addTitle(200, "After Clip", 30);
+        QVERIFY(titleEmpty > 0);
+        QCOMPARE(timeline.state().find(titleEmpty)->track, 1);
+
+        // 3. Overlapping clips on V1 and V2: lands on V3 (track 2), not V8 (track 7).
+        const int titleOverV1V2 = timeline.addTitle(0, "Over V1+V2", 30);
+        QVERIFY(titleOverV1V2 > 0);
+        QCOMPARE(timeline.state().find(titleOverV1V2)->track, 2);
+
+        const int graphicOverV1V2 = timeline.addGraphic(QJsonArray{textLayer}, 60, 30, "Graphic 2");
+        QVERIFY(graphicOverV1V2 > 0);
+        QCOMPARE(timeline.state().find(graphicOverV1V2)->track, 2);
+
+        const int captionOverV1V2 = timeline.addCaption(120, 30, "Sub 2");
+        const QVariantList upgradedOverV1V2 = timeline.upgradeCaptionsToGraphics({captionOverV1V2});
+        QCOMPARE(upgradedOverV1V2.size(), 1);
+        QCOMPARE(timeline.state().find(upgradedOverV1V2.first().toInt())->track, 2);
+
+        // 4. Non-adjacent overlap (V1 + V3 occupied, V2 empty at [300, 330)):
+        // sits strictly above the highest overlapping clip (V4 = track 3), never hidden under V3.
+        const int v1Later = timeline.addSynthetic("matte", 300, 30).first().toInt();
+        QCOMPARE(timeline.state().find(v1Later)->track, 0);
+        const int v3Clip = timeline.addGraphic(QJsonArray{textLayer}, 300, 30, "On V3", {}, 2);
+        QCOMPARE(timeline.state().find(v3Clip)->track, 2);
+        const int aboveV3 = timeline.addTitle(300, "Above V3", 30);
+        QCOMPARE(timeline.state().find(aboveV3)->track, 3);
+
+        // 5. Targeted track above V2 with an empty playhead respects videoTarget.
+        timeline.setTarget(3); // V4
+        const int onTarget = timeline.addTitle(400, "On Target", 30);
+        QCOMPARE(timeline.state().find(onTarget)->track, 3);
+        timeline.setTarget(0); // back to V1
+
+        // 6. AssetLibrary::insert honors an explicit editable video track and falls back cleanly.
+        AssetLibrary library(&timeline, &pool);
+        library.setFolder(dir.filePath("lib"));
+        const QString graphicId = library.addClip(graphicOverV1);
+        QVERIFY(!graphicId.isEmpty());
+
+        const int libExplicit = library.insert(graphicId, 500, 4); // V5
+        QVERIFY(libExplicit > 0);
+        QCOMPARE(timeline.state().find(libExplicit)->track, 4);
+
+        const int libAuto = library.insert(graphicId, 600, -1); // auto -> V2
+        QVERIFY(libAuto > 0);
+        QCOMPARE(timeline.state().find(libAuto)->track, 1);
+
+        // Dropping onto an audio track falls back to auto video placement (V2).
+        const int libOnAudio = library.insert(graphicId, 700, 8); // A1 -> fallback V2
+        QVERIFY(libOnAudio > 0);
+        QCOMPARE(timeline.state().find(libOnAudio)->track, 1);
+
+        // 7. Single-video-track sequence: empty playhead uses V1; occupied V1 adds V2.
+        const int oneVideoSeq = timeline.newSequence("OneVideo", 1920, 1080, 30, 1, 1, 1);
+        timeline.openSequence(oneVideoSeq);
+        const int onV1Empty = timeline.addTitle(0, "Only V1", 30);
+        QCOMPARE(timeline.state().find(onV1Empty)->track, 0);
+        const int tracksBeforeFull = timeline.state().tracks.size();
+        const int stacked = timeline.addTitle(0, "Needs V2", 30);
+        QVERIFY(stacked > 0);
+        QCOMPARE(timeline.state().tracks.size(), tracksBeforeFull + 1);
+        QCOMPARE(timeline.state().trackName(timeline.state().find(stacked)->track), QStringLiteral("V2"));
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

@@ -443,19 +443,10 @@ QVariantList Timeline::upgradeCaptionsToGraphics(const QVariantList &ids)
             return list;
         }();
         for (const Caption &c : picked) {
-            // The highest free video track over the caption, or a new one.
-            auto freeTrack = [&]() {
-                for (int t = state.tracks.size() - 1; t >= 0; --t)
-                    if (state.tracks[t].video && state.editable(t)
-                        && std::none_of(state.clips.begin(), state.clips.end(), [&](const Clip &clip) {
-                               return clip.track == t && clip.start < c.end() && clip.end() > c.start;
-                           }))
-                        return t;
-                return -1;
-            };
-            int track = freeTrack();
+            // The lowest free video track above overlapping clips (at least V2), or a new one.
+            int track = state.overlayVideoTrack(c.start, c.duration, m_videoTarget);
             if (track < 0 && state.addTrack(true))
-                track = freeTrack();
+                track = state.overlayVideoTrack(c.start, c.duration, m_videoTarget);
             if (track < 0)
                 continue;
             const int id = state.placeTitle(c.start, track, c.duration, c.text);

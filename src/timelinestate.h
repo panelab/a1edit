@@ -528,6 +528,10 @@ struct TimelineState {
     QString trackLabel(int track) const;
     int trackNumber(int track) const;
     int trackOfKind(bool video, int number) const;
+    // Lowest free editable video track for a title/graphic over [frame, frame + length):
+    // strictly above the highest overlapping video clip, or at/above max(preferredTrack, V2)
+    // when nothing overlaps (V1 when only one video track exists). Returns -1 if none.
+    int overlayVideoTrack(qint64 frame, qint64 length, int preferredTrack = -1) const;
     bool validTrack(int track) const { return track >= 0 && track < tracks.size(); }
     bool editable(int track) const { return track == kStyleTrack || (validTrack(track) && !tracks[track].locked && tracks[track].frozen.isEmpty()); }
 
