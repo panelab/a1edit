@@ -7526,6 +7526,412 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         Compositor::setCacheDirectory(previous);
     }
 
+    void audioPreviewSignatureDirectMatchesLegacy()
+    {
+        // Legacy reference: exact pre-fix AudioPreviews::signature() logic via state->toJson().
+        auto legacySignature = [](const SequenceSet &scene, qint64 from, qint64 to) -> QByteArray {
+            const TimelineState *state = scene.find(scene.root);
+            if (!state)
+                return {};
+            const QJsonObject whole = state->toJson();
+            const QJsonValue masterAuto = whole.value("masterAuto");
+            QJsonArray tracks;
+            for (const QJsonValue value : whole.value("tracks").toArray()) {
+                QJsonObject track = value.toObject();
+                if (track.value("video").toBool())
+                    continue;
+                track.remove("height");
+                track.remove("name");
+                track.remove("locked");
+                tracks.append(track);
+            }
+            const QJsonValue submixes = whole.value("submixes");
+            QJsonArray parts;
+            parts.append(QJsonArray{state->fpsNum, state->fpsDen, state->sampleRate(), double(from), double(to),
+                                    state->masterVolume, masterAuto, state->masterAutomation});
+            parts.append(tracks);
+            parts.append(submixes);
+            QSet<int> nested;
+            std::function<void(int)> collect = [&](int id) {
+                if (nested.contains(id))
+                    return;
+                nested.insert(id);
+                if (const TimelineState *inner = scene.find(id))
+                    for (const Clip &c : inner->clips)
+                        if (c.kind == "sequence")
+                            collect(c.sequenceId);
+            };
+            QHash<QString, qint64> modified;
+            for (const Clip &clip : state->clips) {
+                if (clip.video)
+                    continue;
+                const ClipSpan span = clipSpan(*state, clip);
+                if (span.to <= from || span.from >= to)
+                    continue;
+                QJsonArray effects;
+                for (const Effect &effect : clip.effects) {
+                    QJsonObject params;
+                    for (auto it = effect.params.begin(); it != effect.params.end(); ++it) {
+                        QJsonArray keys;
+                        for (const Keyframe &key : it.value().keys)
+                            keys.append(QJsonArray{key.time, key.value, key.interpolation});
+                        params.insert(it.key(), QJsonArray{it.value().value, keys});
+                    }
+                    effects.append(QJsonObject{{"type", effect.type}, {"enabled", effect.enabled}, {"params", params}});
+                }
+                auto mtime = modified.find(clip.path);
+                if (mtime == modified.end())
+                    mtime = modified.insert(clip.path, QFileInfo(clip.path).lastModified().toMSecsSinceEpoch());
+                parts.append(QJsonObject{{"kind", clip.kind}, {"path", clip.path}, {"sequence", clip.sequenceId},
+                                         {"track", clip.track}, {"start", double(clip.start)}, {"duration", double(clip.duration)},
+                                         {"in", double(clip.in)}, {"speed", clip.speed}, {"reverse", clip.reverse},
+                                         {"maintainPitch", clip.maintainPitch}, {"stretchQuality", clip.stretchQuality},
+                                         {"stretchMode", clip.stretchMode}, {"channels", clip.channels}, {"enabled", clip.enabled},
+                                         {"effects", effects}, {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
+                                         {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
+                                         {"modified", mtime.value()}});
+                if (clip.kind == "sequence")
+                    collect(clip.sequenceId);
+            }
+            QList<int> ids(nested.begin(), nested.end());
+            std::sort(ids.begin(), ids.end());
+            for (const int id : ids)
+                if (const TimelineState *inner = scene.find(id))
+                    parts.append(inner->toJson());
+            return QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex();
+        };
+
+        // 1. Rich sequence with video/audio clips, keyframes, masks, captions, markers,
+        //    masterAuto, track FX, sends, routes, submixes, transitions, and nested sequence.
+        SequenceSet richScene;
+        richScene.root = 1;
+        TimelineState rich = TimelineState::makeDefault(3, 3);
+        rich.assignTrackIds();
+        rich.masterVolume = -2.5;
+        rich.masterAutomation = "latch";
+        rich.masterAuto.value = -1.25;
+        rich.masterAuto.setKey(0, -6.0, 2);
+        rich.masterAuto.setHandles(0, 0.0, 0.0, 0.5, 0.35);
+        rich.masterAuto.setKey(120, 0.0, 0);
+
+        // Configure audio tracks (indices 3, 4, 5) with rich non-default mix fields + UI fields.
+        Track &a1 = rich.tracks[3];
+        a1.name = "Dialogue";
+        a1.height = 84;
+        a1.locked = true;
+        a1.muted = false;
+        a1.solo = true;
+        a1.volume = -3.0;
+        a1.pan = -15.0;
+        a1.automation = "read";
+        a1.kind = "adaptive";
+        a1.output = 0;
+        a1.surroundY = 50.0;
+        a1.center = 25.0;
+        a1.lfe = -12.0;
+        a1.routes = {0, 1, -1, 2};
+        a1.sends = {Send{0, -6.0, true}, Send{1, -12.0, false}};
+        a1.volumeAuto.value = -3.0;
+        a1.volumeAuto.setKey(10, -8.0, 2);
+        a1.volumeAuto.setKey(90, -1.0, 0);
+        a1.panAuto.value = -10.0;
+        a1.panAuto.setKey(20, -40.0, 0);
+        a1.safe = {"volume", "fx:0:gain"};
+        a1.frozen = "/tmp/frozen-a1.wav";
+        a1.description = true;
+        Effect trackFx = effects::make("gain");
+        trackFx.params["gain"].value = 4.5;
+        trackFx.params["gain"].setKey(0, 0.0, 0);
+        trackFx.params["gain"].setKey(60, 4.5, 2);
+        trackFx.strings.insert("preset", "warm");
+        a1.effects.append(trackFx);
+
+        // Add submixes with UI fields, sends, automation, and effects.
+        Track sub0;
+        sub0.uid = 901;
+        sub0.video = false;
+        sub0.name = "Music Bus";
+        sub0.height = 60;
+        sub0.locked = false;
+        sub0.volume = -1.5;
+        sub0.pan = 5.0;
+        sub0.sends = {Send{1, -9.0, false}};
+        sub0.volumeAuto.value = -1.5;
+        sub0.volumeAuto.setKey(0, -4.0, 0);
+        sub0.volumeAuto.setKey(100, 0.0, 0);
+        sub0.effects.append(trackFx);
+        rich.submixes.append(sub0);
+
+        Track sub1;
+        sub1.uid = 902;
+        sub1.video = false;
+        sub1.name = "Reverb Return";
+        sub1.height = 48;
+        sub1.locked = true;
+        sub1.volume = -6.0;
+        rich.submixes.append(sub1);
+
+        // Video clip with motion, opacity keyframes, mask effect, and clip markers.
+        Clip v1;
+        v1.id = 1;
+        v1.kind = "media";
+        v1.path = "/tmp/a1edit_sig_video.mp4";
+        v1.track = 0;
+        v1.video = true;
+        v1.start = 0;
+        v1.duration = 120;
+        Effect motion = effects::make("motion");
+        Effect opacity = effects::make("opacity");
+        opacity.params["opacity"].setKey(0, 0.0, 0);
+        opacity.params["opacity"].setKey(30, 100.0, 0);
+        Effect mask = effects::make("opacity");
+        mask.strings.insert("maskPath", "M0,0 L1,0 L1,1 Z");
+        v1.effects = {motion, opacity, mask};
+        v1.markers.append(Marker{15, 0, "v-mark", "note", 1, "", "", "", 0});
+        rich.clips.append(v1);
+
+        // Adjacent audio clips with transitions, keyframes, and pitch/channel settings.
+        Clip ac1;
+        ac1.id = 2;
+        ac1.kind = "media";
+        ac1.path = "/tmp/a1edit_sig_audio1.wav";
+        ac1.track = 3;
+        ac1.video = false;
+        ac1.start = 0;
+        ac1.duration = 90;
+        ac1.in = 10;
+        ac1.speed = 1.25;
+        ac1.maintainPitch = true;
+        ac1.stretchQuality = 2;
+        ac1.stretchMode = 3;
+        ac1.channels = 3;
+        ac1.transOut = 15;
+        ac1.transOutType = "crossfade";
+        Effect vol = effects::make("volume");
+        vol.params["level"].setKey(10, -18.0, 0);
+        vol.params["level"].setKey(45, 0.0, 0);
+        ac1.effects = {vol, trackFx};
+        rich.clips.append(ac1);
+
+        Clip ac2;
+        ac2.id = 3;
+        ac2.kind = "media";
+        ac2.path = "/tmp/a1edit_sig_audio2.wav";
+        ac2.track = 3;
+        ac2.video = false;
+        ac2.start = 90;
+        ac2.duration = 90;
+        ac2.transIn = 15;
+        ac2.transInType = "crossfade";
+        ac2.effects = {vol};
+        rich.clips.append(ac2);
+
+        // Nested sequence audio clip.
+        TimelineState nestedState = TimelineState::makeDefault(1, 1);
+        Clip nestedClip;
+        nestedClip.id = 10;
+        nestedClip.kind = "media";
+        nestedClip.path = "/tmp/a1edit_sig_nested.wav";
+        nestedClip.track = 1;
+        nestedClip.video = false;
+        nestedClip.start = 0;
+        nestedClip.duration = 60;
+        nestedState.clips.append(nestedClip);
+        richScene.sequences.insert(2, nestedState);
+
+        Clip seqClip;
+        seqClip.id = 4;
+        seqClip.kind = "sequence";
+        seqClip.sequenceId = 2;
+        seqClip.track = 4;
+        seqClip.video = false;
+        seqClip.start = 150;
+        seqClip.duration = 60;
+        rich.clips.append(seqClip);
+
+        // Captions, caption styles, sequence markers, master effects, and sequence style.
+        rich.showCaptions = true;
+        rich.captions.append(Caption{1, 10, 40, "Hello world", 0, 0, {}, ""});
+        rich.markers.append(Marker{30, 5, "M1", "chapter", 2, "Chapter", "", "", 0});
+        rich.masterEffects.insert(v1.path, {effects::make("blur")});
+        rich.style.effects.append(effects::make("blur"));
+        richScene.sequences.insert(1, rich);
+
+        // Byte-for-byte identical hash across ranges (clips, transitions, nested sequence, empty gap).
+        for (const auto &range : QVector<QPair<qint64, qint64>>{{0, 60}, {75, 105}, {140, 220}, {500, 600}, {0, 240}}) {
+            const QByteArray directSig = AudioPreviews::signature(richScene, range.first, range.second);
+            const QByteArray legacySig = legacySignature(richScene, range.first, range.second);
+            QVERIFY(!directSig.isEmpty());
+            QCOMPARE(directSig, legacySig);
+        }
+
+        // UI-only fields on audio tracks (height, name, locked) and video-only edits must not alter signature.
+        const QByteArray baselineSig = AudioPreviews::signature(richScene, 0, 240);
+        {
+            SequenceSet uiChanged = richScene;
+            TimelineState &st = uiChanged.sequences[1];
+            st.tracks[3].height = 120;
+            st.tracks[3].name = "Renamed Dialogue";
+            st.tracks[3].locked = false;
+            st.tracks[0].hidden = true;
+            st.clips[0].duration = 200;
+            st.captions.clear();
+            st.markers.clear();
+            QCOMPARE(AudioPreviews::signature(uiChanged, 0, 240), baselineSig);
+            QCOMPARE(AudioPreviews::signature(uiChanged, 0, 240), legacySignature(uiChanged, 0, 240));
+        }
+
+        // Audible mix changes (track volume, masterAuto, submix) must alter signature and still match legacy.
+        {
+            SequenceSet mixChanged = richScene;
+            mixChanged.sequences[1].tracks[3].volume = -9.0;
+            const QByteArray changed = AudioPreviews::signature(mixChanged, 0, 240);
+            QVERIFY(changed != baselineSig);
+            QCOMPARE(changed, legacySignature(mixChanged, 0, 240));
+        }
+        {
+            SequenceSet masterChanged = richScene;
+            masterChanged.sequences[1].masterAuto.setKey(60, -3.5, 0);
+            const QByteArray changed = AudioPreviews::signature(masterChanged, 0, 240);
+            QVERIFY(changed != baselineSig);
+            QCOMPARE(changed, legacySignature(masterChanged, 0, 240));
+        }
+        {
+            SequenceSet submixChanged = richScene;
+            submixChanged.sequences[1].submixes[0].volume = -4.0;
+            const QByteArray changed = AudioPreviews::signature(submixChanged, 0, 240);
+            QVERIFY(changed != baselineSig);
+            QCOMPARE(changed, legacySignature(submixChanged, 0, 240));
+        }
+
+        // 2. Benchmark: 720-clip sequence matching bin/timeline-bench (10V + 10A tracks,
+        //    36 linked clip pairs per track, keyframes on every clip, blur on every 3rd
+        //    video clip, clip markers on every 5th clip, 150 sequence markers).
+        SequenceSet benchScene;
+        benchScene.root = 1;
+        constexpr int kTracksPerKind = 10;
+        constexpr int kPairsPerTrack = 36;
+        TimelineState big = TimelineState::makeDefault(kTracksPerKind, kTracksPerKind);
+        big.assignTrackIds();
+        big.masterAuto.setKey(0, 0.0, 0);
+        big.masterAuto.setKey(1000, -1.5, 0);
+        big.submixes.append(sub0);
+        int nextId = 1, nextLink = 1;
+        qint64 maxEnd = 0;
+        const Effect baseMotion = effects::make("motion");
+        Effect baseOpacity = effects::make("opacity");
+        baseOpacity.params["opacity"].setKey(10, 0.0, 0);
+        baseOpacity.params["opacity"].setKey(25, 100.0, 0);
+        baseOpacity.params["opacity"].setKey(80, 100.0, 0);
+        baseOpacity.params["opacity"].setKey(95, 40.0, 0);
+        const Effect baseBlur = effects::make("blur");
+        Effect baseVolume = effects::make("volume");
+        baseVolume.params["level"].setKey(10, -20.0, 0);
+        baseVolume.params["level"].setKey(30, 0.0, 0);
+        baseVolume.params["level"].setKey(70, 0.0, 0);
+        baseVolume.params["level"].setKey(95, -12.0, 0);
+        for (int tr = 0; tr < kTracksPerKind; ++tr) {
+            qint64 frame = (tr * 37) % 60;
+            for (int k = 0; k < kPairsPerTrack; ++k) {
+                const bool first = (k + tr) % 2 == 0;
+                const qint64 dur = first ? 90 : 75;
+                const QString path = first ? QStringLiteral("/tmp/a1edit_bench_a.mp4") : QStringLiteral("/tmp/a1edit_bench_b.mp4");
+                Clip vc;
+                vc.id = nextId++;
+                vc.kind = "media";
+                vc.path = path;
+                vc.track = tr;
+                vc.video = true;
+                vc.start = frame;
+                vc.duration = dur;
+                vc.in = 10;
+                vc.link = nextLink;
+                vc.effects = {baseMotion, baseOpacity};
+                if (k % 3 == 0)
+                    vc.effects.append(baseBlur);
+                if (k % 5 == 0)
+                    vc.markers.append(Marker{20, 0, "m", "", 2, "", "", "", 0});
+                Clip ac;
+                ac.id = nextId++;
+                ac.kind = "media";
+                ac.path = path;
+                ac.track = kTracksPerKind + tr;
+                ac.video = false;
+                ac.start = frame;
+                ac.duration = dur;
+                ac.in = 10;
+                ac.link = nextLink++;
+                ac.effects = {baseVolume};
+                big.clips.append(vc);
+                big.clips.append(ac);
+                frame += dur + (k % 4 == 0 ? 15 : 0);
+                maxEnd = std::max(maxEnd, frame);
+            }
+        }
+        big.nextId = nextId;
+        big.nextLink = nextLink;
+        for (int i = 0; i < 150; ++i)
+            big.markers.append(Marker{i * maxEnd / 150, 0, QString("M%1").arg(i), "", i % 8, "", "", "", 0});
+        QCOMPARE(big.clips.size(), 720);
+        benchScene.sequences.insert(1, big);
+
+        // Verify byte-for-byte parity on the 720-clip sequence too.
+        const QByteArray bigDirect = AudioPreviews::signature(benchScene, 0, 300);
+        const QByteArray bigLegacy = legacySignature(benchScene, 0, 300);
+        QCOMPARE(bigDirect, bigLegacy);
+
+        constexpr int kCalls = 100;
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < kCalls; ++i)
+            QCOMPARE(AudioPreviews::signature(benchScene, 0, 300), bigDirect);
+        const qint64 directNs = timer.nsecsElapsed();
+
+        timer.restart();
+        for (int i = 0; i < kCalls; ++i)
+            QCOMPARE(legacySignature(benchScene, 0, 300), bigLegacy);
+        const qint64 legacyNs = timer.nsecsElapsed();
+
+        const double directMs = double(directNs) / 1e6;
+        const double legacyMs = double(legacyNs) / 1e6;
+        qInfo("BENCH AudioPreviews::signature (720 clips, %d calls): direct=%.2f ms (%.3f ms/call), legacy=%.2f ms (%.3f ms/call), %.1fx faster",
+              kCalls, directMs, directMs / kCalls, legacyMs, legacyMs / kCalls,
+              legacyMs / std::max(0.001, directMs));
+        QVERIFY2(directNs < legacyNs, qPrintable(QString("direct %1 ms, legacy %2 ms").arg(directMs).arg(legacyMs)));
+
+        // 3. Multi-segment revalidate() reuses SignatureBase across overlapping stretches,
+        //    including cached clip JSON and nested-sequence invalidation on every segment.
+        const QString prevCache = Compositor::cacheDirectoryPath();
+        Compositor::setCacheDirectory(m_media.filePath("audiopreviews_multiseg"));
+        const QString folder = Compositor::cacheDirectoryPath() + "/previews";
+        QDir().mkpath(folder);
+        AudioPreviews *previews = AudioPreviews::instance();
+        previews->removeAll();
+        previews->setScene(richScene);
+        QVERIFY(previews->render(richScene, 150, 180, folder, [](double) { return true; }));
+        QVERIFY(previews->render(richScene, 170, 200, folder, [](double) { return true; }));
+        QCOMPARE(previews->validCount(), 2);
+
+        // Video edit leaves both overlapping audio segments valid.
+        SequenceSet videoOnlyEdit = richScene;
+        videoOnlyEdit.sequences[1].clips[0].duration = 180;
+        previews->setScene(videoOnlyEdit);
+        QCOMPARE(previews->validCount(), 2);
+
+        // Nested sequence edit invalidates BOTH overlapping segments (even when segment 2 reuses cached clip JSON).
+        SequenceSet nestedEdit = richScene;
+        nestedEdit.sequences[2].masterVolume = -12.0;
+        previews->setScene(nestedEdit);
+        QCOMPARE(previews->validCount(), 0);
+
+        // Restoring the scene brings both back.
+        previews->setScene(richScene);
+        QCOMPARE(previews->validCount(), 2);
+        previews->removeAll();
+        QCOMPARE(previews->validCount(), 0);
+        Compositor::setCacheDirectory(prevCache);
+    }
+
     // ---- The rack's audio effects (audiofx_*.cpp) ----------------------------------------
 
     // Runs `chain` over a stereo sine and gives the output level in dB over

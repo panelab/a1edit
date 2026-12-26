@@ -3355,37 +3355,58 @@ static Marker markerFromJson(const QJsonObject &object)
     return marker;
 }
 
-QJsonObject TimelineState::toJson() const
+static QJsonObject trackToJson(const Track &track, bool includeUi = true)
 {
-    auto trackJson = [](const Track &track) {
-        return QJsonObject{{"uid", track.uid}, {"video", track.video}, {"hidden", track.hidden}, {"muted", track.muted},
-                                      {"solo", track.solo}, {"locked", track.locked}, {"syncLock", track.syncLock}, {"styleOmit", track.styleOmit},
-                                      {"keyframes", track.keyframes}, {"volume", track.volume},
-                                      {"pan", track.pan}, {"name", track.name}, {"height", track.height},
-                                      {"automation", track.automation}, {"kind", track.kind}, {"output", track.output},
-                                      {"surroundY", track.surroundY}, {"center", track.center}, {"lfe", track.lfe},
-                                      {"routes", [&track] { QJsonArray a; for (int r : track.routes) a.append(r); return a; }()},
-                                      {"sends", [&track] {
-                                           QJsonArray list;
-                                           for (const Send &send : track.sends)
-                                               list.append(QJsonObject{{"target", send.target}, {"level", send.level}, {"pre", send.preFader}});
-                                           return list;
-                                       }()},
-                                      {"volumeAuto", paramToJson(track.volumeAuto)}, {"panAuto", paramToJson(track.panAuto)},
-                                      {"safe", QJsonArray::fromStringList(track.safe)}, {"frozen", track.frozen},
-                                      {"description", track.description},
-                                      {"effects", [&track] {
-                                           QJsonArray list;
-                                           for (const Effect &e : track.effects)
-                                               list.append(effectToJson(e));
-                                           return list;
-                                       }()}};
-    };
+    QJsonObject object{{"uid", track.uid}, {"video", track.video}, {"hidden", track.hidden}, {"muted", track.muted},
+                       {"solo", track.solo}, {"syncLock", track.syncLock}, {"styleOmit", track.styleOmit},
+                       {"keyframes", track.keyframes}, {"volume", track.volume},
+                       {"pan", track.pan},
+                       {"automation", track.automation}, {"kind", track.kind}, {"output", track.output},
+                       {"surroundY", track.surroundY}, {"center", track.center}, {"lfe", track.lfe},
+                       {"routes", [&track] { QJsonArray a; for (int r : track.routes) a.append(r); return a; }()},
+                       {"sends", [&track] {
+                            QJsonArray list;
+                            for (const Send &send : track.sends)
+                                list.append(QJsonObject{{"target", send.target}, {"level", send.level}, {"pre", send.preFader}});
+                            return list;
+                        }()},
+                       {"volumeAuto", paramToJson(track.volumeAuto)}, {"panAuto", paramToJson(track.panAuto)},
+                       {"safe", QJsonArray::fromStringList(track.safe)}, {"frozen", track.frozen},
+                       {"description", track.description},
+                       {"effects", [&track] {
+                            QJsonArray list;
+                            for (const Effect &e : track.effects)
+                                list.append(effectToJson(e));
+                            return list;
+                        }()}};
+    if (includeUi) {
+        object.insert("locked", track.locked);
+        object.insert("name", track.name);
+        object.insert("height", track.height);
+    }
+    return object;
+}
+
+QJsonObject TimelineState::audioMixJson() const
+{
     QJsonArray trackArray, submixArray;
     for (const Track &track : tracks)
-        trackArray.append(trackJson(track));
+        if (!track.video)
+            trackArray.append(trackToJson(track, false));
     for (const Track &track : submixes)
-        submixArray.append(trackJson(track));
+        submixArray.append(trackToJson(track, true));
+    return QJsonObject{{"masterAuto", paramToJson(masterAuto)},
+                       {"tracks", trackArray},
+                       {"submixes", submixArray}};
+}
+
+QJsonObject TimelineState::toJson() const
+{
+    QJsonArray trackArray, submixArray;
+    for (const Track &track : tracks)
+        trackArray.append(trackToJson(track));
+    for (const Track &track : submixes)
+        submixArray.append(trackToJson(track));
     QJsonArray clipArray;
     // Linked video and audio usually alternate. Reuse the serialized stack
     // only for identical shared data, without comparing arbitrary variants.
