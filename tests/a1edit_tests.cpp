@@ -23323,6 +23323,59 @@ private slots:
         Compositor::setCacheDirectory(previous);
     }
 
+    void pixelMotionBlurMediaSourceCachesOutputStat()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString previous = Compositor::cacheDirectoryPath();
+        const auto restoreCache = qScopeGuard([&] { Compositor::setCacheDirectory(previous); });
+        Compositor::setCacheDirectory(m_media.filePath("pmbstatcache"));
+        const MediaInfo info = MediaInfo::probe(m_colors);
+        QVERIFY(info.valid);
+        TimelineState state = TimelineState::makeDefault();
+        state.setFormat(320, 240, 30, 1);
+        const int id = state.place(info, -1, -1, 0, 0, 3, false, true, false).first();
+        QVERIFY(state.addEffect(id, "pixelMotionBlur"));
+        const Clip *clip = state.find(id);
+        QVERIFY(clip != nullptr);
+
+        // Before the render lands, mediaSource reports it missing without caching false.
+        QVector<MediaJob> missing;
+        Compositor::MediaSource initial = Compositor::mediaSource(state, *clip, &missing);
+        QVERIFY(!initial.blurred);
+        QCOMPARE(missing.size(), 1);
+        const QString outputPath = missing[0].output;
+        QCOMPARE(initial.blurring, outputPath);
+
+        // Once the file appears on disk, mediaSource sees it immediately and caches ready=true.
+        QVERIFY(QDir().mkpath(QFileInfo(outputPath).absolutePath()));
+        {
+            QFile out(outputPath);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write("rendered");
+        }
+        const Compositor::MediaSource ready = Compositor::mediaSource(state, *clip);
+        QVERIFY(ready.blurred);
+        QCOMPARE(ready.path, outputPath);
+
+        // Removing the file without bumping the epoch still serves the cached positive hit
+        // within the TTL, while missingJobs (t_exactOutputs) and fileChanged() bypass/invalidate it.
+        QVERIFY(QFile::remove(outputPath));
+        const Compositor::MediaSource cached = Compositor::mediaSource(state, *clip);
+        QVERIFY(cached.blurred);
+        QCOMPARE(cached.path, outputPath);
+
+        const QVector<MediaJob> exactMissing = Compositor::missingJobs(single(state), 0, state.duration());
+        QCOMPARE(exactMissing.size(), 1);
+        QCOMPARE(exactMissing[0].kind, MediaJob::PixelBlur);
+        QCOMPARE(exactMissing[0].output, outputPath);
+
+        Compositor::fileChanged(outputPath);
+        const Compositor::MediaSource invalidated = Compositor::mediaSource(state, *clip);
+        QVERIFY(!invalidated.blurred);
+        QCOMPARE(invalidated.blurring, outputPath);
+    }
+
     void gpuSharedBudget()
     {
         // #94: every live renderer shares a third of the card's memory.
