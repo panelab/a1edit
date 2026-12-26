@@ -38,9 +38,16 @@ void collectNested(const SequenceSet &scene, int id, QSet<int> *into)
 }
 
 struct AudioPreviews::SignatureBase {
+    struct AudioClip {
+        const Clip *clip = nullptr;
+        qint64 from = 0, to = 0;
+        bool hasJson = false;
+        QJsonObject json;
+    };
     bool ready = false;
     QJsonValue masterAuto, submixes;
     QJsonArray tracks;
+    QVector<AudioClip> audioClips;      // non-video clips with precomputed spans, in clip order
     QHash<int, QJsonObject> nested;     // sequence id -> its JSON
     QHash<QString, qint64> modified;    // media path -> mtime
 };
@@ -58,19 +65,19 @@ QByteArray AudioPreviews::signature(SignatureBase &base, const SequenceSet &scen
         return {};
     if (!base.ready) {
         base.ready = true;
-        const QJsonObject whole = state->toJson();
-        base.masterAuto = whole.value("masterAuto");
-        // Tracks as they sound: their heights, names and locks don't matter.
-        for (const QJsonValue value : whole.value("tracks").toArray()) {
-            QJsonObject track = value.toObject();
-            if (track.value("video").toBool())
+        // Serialize only the audio mix state (masterAuto, non-video tracks
+        // without UI-only fields, and submixes) instead of state->toJson().
+        const QJsonObject mix = state->audioMixJson();
+        base.masterAuto = mix.value("masterAuto");
+        base.tracks = mix.value("tracks").toArray();
+        base.submixes = mix.value("submixes");
+        base.audioClips.reserve(state->clips.size());
+        for (const Clip &clip : state->clips) {
+            if (clip.video)
                 continue;
-            track.remove("height");
-            track.remove("name");
-            track.remove("locked");
-            base.tracks.append(track);
+            const ClipSpan span = clipSpan(*state, clip);
+            base.audioClips.append({&clip, span.from, span.to, false, {}});
         }
-        base.submixes = whole.value("submixes");
     }
     QJsonArray parts;
     parts.append(QJsonArray{state->fpsNum, state->fpsDen, state->sampleRate(), double(from), double(to), state->masterVolume,
@@ -79,33 +86,35 @@ QByteArray AudioPreviews::signature(SignatureBase &base, const SequenceSet &scen
     parts.append(base.submixes);
     // The audio clips heard in the stretch, transitions included.
     QSet<int> nested;
-    for (const Clip &clip : state->clips) {
-        if (clip.video)
+    for (SignatureBase::AudioClip &entry : base.audioClips) {
+        if (entry.to <= from || entry.from >= to)
             continue;
-        const ClipSpan span = clipSpan(*state, clip);
-        if (span.to <= from || span.from >= to)
-            continue;
-        QJsonArray effects;
-        for (const Effect &effect : clip.effects) {
-            QJsonObject params;
-            for (auto it = effect.params.begin(); it != effect.params.end(); ++it) {
-                QJsonArray keys;
-                for (const Keyframe &key : it.value().keys)
-                    keys.append(QJsonArray{key.time, key.value, key.interpolation});
-                params.insert(it.key(), QJsonArray{it.value().value, keys});
+        const Clip &clip = *entry.clip;
+        if (!entry.hasJson) {
+            QJsonArray effects;
+            for (const Effect &effect : clip.effects) {
+                QJsonObject params;
+                for (auto it = effect.params.begin(); it != effect.params.end(); ++it) {
+                    QJsonArray keys;
+                    for (const Keyframe &key : it.value().keys)
+                        keys.append(QJsonArray{key.time, key.value, key.interpolation});
+                    params.insert(it.key(), QJsonArray{it.value().value, keys});
+                }
+                effects.append(QJsonObject{{"type", effect.type}, {"enabled", effect.enabled}, {"params", params}});
             }
-            effects.append(QJsonObject{{"type", effect.type}, {"enabled", effect.enabled}, {"params", params}});
+            auto mtime = base.modified.find(clip.path);
+            if (mtime == base.modified.end())
+                mtime = base.modified.insert(clip.path, QFileInfo(clip.path).lastModified().toMSecsSinceEpoch());
+            entry.json = QJsonObject{{"kind", clip.kind}, {"path", clip.path}, {"sequence", clip.sequenceId},
+                                     {"track", clip.track}, {"start", double(clip.start)}, {"duration", double(clip.duration)},
+                                     {"in", double(clip.in)}, {"speed", clip.speed}, {"reverse", clip.reverse},
+                                     {"maintainPitch", clip.maintainPitch}, {"stretchQuality", clip.stretchQuality}, {"stretchMode", clip.stretchMode}, {"channels", clip.channels}, {"enabled", clip.enabled},
+                                     {"effects", effects}, {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
+                                     {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
+                                     {"modified", mtime.value()}};
+            entry.hasJson = true;
         }
-        auto mtime = base.modified.find(clip.path);
-        if (mtime == base.modified.end())
-            mtime = base.modified.insert(clip.path, QFileInfo(clip.path).lastModified().toMSecsSinceEpoch());
-        parts.append(QJsonObject{{"kind", clip.kind}, {"path", clip.path}, {"sequence", clip.sequenceId},
-                                 {"track", clip.track}, {"start", double(clip.start)}, {"duration", double(clip.duration)},
-                                 {"in", double(clip.in)}, {"speed", clip.speed}, {"reverse", clip.reverse},
-                                 {"maintainPitch", clip.maintainPitch}, {"stretchQuality", clip.stretchQuality}, {"stretchMode", clip.stretchMode}, {"channels", clip.channels}, {"enabled", clip.enabled},
-                                 {"effects", effects}, {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
-                                 {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
-                                 {"modified", mtime.value()}});
+        parts.append(entry.json);
         if (clip.kind == "sequence")
             collectNested(scene, clip.sequenceId, &nested);
     }
