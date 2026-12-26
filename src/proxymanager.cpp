@@ -24,6 +24,10 @@ ProxyManager::ProxyManager(QObject *parent)
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             emit message(tr("Couldn't start ffmpeg to build proxies."));
+            for (const QString &path : std::as_const(m_queue))
+                m_proxyFiles.remove(path);
+            if (!m_current.isEmpty())
+                m_proxyFiles.remove(m_current);
             m_queue.clear();
             m_current.clear();
             ++m_revision;
@@ -74,11 +78,12 @@ QString ProxyManager::proxyFile(const QString &path) const
 
 QString ProxyManager::cachedProxyFile(const QString &path) const
 {
-    // Looked up once per change of the proxies (revision): a proxy finishing,
-    // attached or removed bumps it.
-    if (m_proxyFilesRevision != m_revision) {
+    // Clear the whole cache only when the media cache directory itself moves;
+    // single-clip proxy state changes invalidate only their affected key.
+    const QString cacheDir = Compositor::cacheDirectoryPath();
+    if (m_cachedCacheDir != cacheDir) {
         m_proxyFiles.clear();
-        m_proxyFilesRevision = m_revision;
+        m_cachedCacheDir = cacheDir;
     }
     if (const auto it = m_proxyFiles.constFind(path); it != m_proxyFiles.constEnd())
         return *it;
@@ -95,6 +100,7 @@ void ProxyManager::create(const QStringList &paths)
         if (!info.valid || !info.hasVideo || info.isStill || status(path) != "none")
             continue;
         m_queue.append(path);
+        m_proxyFiles.remove(path);
     }
     ++m_revision;
     emit changed();
@@ -104,6 +110,8 @@ void ProxyManager::create(const QStringList &paths)
 
 void ProxyManager::cancelAll()
 {
+    for (const QString &path : std::as_const(m_queue))
+        m_proxyFiles.remove(path);
     m_queue.clear();
     // Killed without waiting (as Ingest::cancelAll): finished() sees the
     // crash exit, removes the partial file once ffmpeg has let go of it and,
@@ -115,6 +123,8 @@ void ProxyManager::cancelAll()
     }
     if (!m_partial.isEmpty())
         QFile::remove(m_partial);
+    if (!m_current.isEmpty())
+        m_proxyFiles.remove(m_current);
     m_current.clear();
     m_partial.clear();
     ++m_revision;
@@ -124,6 +134,7 @@ void ProxyManager::cancelAll()
 bool ProxyManager::remove(const QString &path)
 {
     const bool removed = QFile::remove(Compositor::proxyPathFor(path));
+    m_proxyFiles.remove(path);
     ++m_revision;
     emit changed();
     return removed;
@@ -132,12 +143,17 @@ bool ProxyManager::remove(const QString &path)
 void ProxyManager::next()
 {
     if (m_queue.isEmpty()) {
+        if (!m_current.isEmpty())
+            m_proxyFiles.remove(m_current);
         m_current.clear();
         ++m_revision;
         emit changed();
         return;
     }
+    if (!m_current.isEmpty())
+        m_proxyFiles.remove(m_current);
     m_current = m_queue.takeFirst();
+    m_proxyFiles.remove(m_current);
     m_progress = 0;
     m_durationUs = MediaInfo::probe(m_current).durationUs;
     const QString target = Compositor::proxyPathFor(m_current);
@@ -201,9 +217,11 @@ bool ProxyManager::attach(const QString &path, const QString &proxyFile)
     const bool linked = QFile::link(proxyFile, target);
 #endif
     if (!linked && !QFile::copy(proxyFile, target)) {
+        m_proxyFiles.remove(path);
         emit message(tr("Couldn't attach %1.").arg(QFileInfo(proxyFile).fileName()));
         return false;
     }
+    m_proxyFiles.remove(path);
     ++m_revision;
     emit changed();
     emit message(tr("Attached %1 as the proxy for %2.").arg(QFileInfo(proxyFile).fileName(), QFileInfo(path).fileName()));
@@ -212,8 +230,9 @@ bool ProxyManager::attach(const QString &path, const QString &proxyFile)
 
 void ProxyManager::finished(int code, QProcess::ExitStatus status)
 {
-    const QString target = Compositor::proxyPathFor(m_current);
-    if (code == 0 && status == QProcess::NormalExit && !m_current.isEmpty()) {
+    const QString finishedPath = m_current;
+    const QString target = Compositor::proxyPathFor(finishedPath);
+    if (code == 0 && status == QProcess::NormalExit && !finishedPath.isEmpty()) {
         // A monitor may still have the old proxy open (Windows won't remove
         // an open file): decoders are told it changed, so they let go on
         // their next frame, and the swap is tried again for a while rather
@@ -237,15 +256,17 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
         };
         if (swap(m_partial, target)) {
             Compositor::fileChanged(target);
+            m_proxyFiles.remove(finishedPath);
         } else {
             QPointer<ProxyManager> self(this);
             auto retry = std::make_shared<std::function<void(int)>>();
             // The timers hold it; the function itself only a weak reference.
-            *retry = [self, weak = std::weak_ptr<std::function<void(int)>>(retry), swap, partial = m_partial, target, name = QFileInfo(m_current).fileName()](int left) {
+            *retry = [self, weak = std::weak_ptr<std::function<void(int)>>(retry), swap, partial = m_partial, target, path = finishedPath, name = QFileInfo(finishedPath).fileName()](int left) {
                 if (!self)
                     return;
                 if (swap(partial, target)) {
                     Compositor::fileChanged(target);
+                    self->m_proxyFiles.remove(path);
                     ++self->m_revision;
                     emit self->changed();
                 } else if (left <= 0) {
@@ -258,17 +279,17 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
             };
             QTimer::singleShot(1000, this, [retry] { (*retry)(30); });
         }
-    } else if (!m_current.isEmpty() && m_usedHardware && !m_cancelling) {
+    } else if (!finishedPath.isEmpty() && m_usedHardware && !m_cancelling) {
         // The GPU refused (a codec it doesn't decode, no encoder session
         // left, a driver fault) or ffmpeg crashed in its driver: the same
         // file again, all in software. A crash used to end the job
         // silently, without a proxy or a word.
-        qInfo().noquote() << "Proxy for" << QFileInfo(m_current).fileName() << "failed on the GPU; making it in software:"
+        qInfo().noquote() << "Proxy for" << QFileInfo(finishedPath).fileName() << "failed on the GPU; making it in software:"
                           << QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200);
         QFile::remove(m_partial);
-        m_queue.prepend(m_current);
+        m_queue.prepend(finishedPath);
         m_softwareNext = true;
-    } else if (!m_current.isEmpty()) {
+    } else if (!finishedPath.isEmpty()) {
         QFile::remove(m_partial);
         if (!m_cancelling) {
             // A crash (status CrashExit, e.g. 0xC0000005 on Windows) used to
@@ -276,9 +297,11 @@ void ProxyManager::finished(int code, QProcess::ExitStatus status)
             QString why = QString::fromUtf8(m_process.readAllStandardError()).trimmed().right(200);
             if (status == QProcess::CrashExit || why.isEmpty())
                 why = (why + QStringLiteral(" (ffmpeg exit 0x%1%2)").arg(uint(code), 0, 16).arg(status == QProcess::CrashExit ? ", crashed" : "")).trimmed();
-            emit message(tr("Proxy for %1 failed: %2").arg(QFileInfo(m_current).fileName(), why));
+            emit message(tr("Proxy for %1 failed: %2").arg(QFileInfo(finishedPath).fileName(), why));
         }
     }
+    if (!finishedPath.isEmpty())
+        m_proxyFiles.remove(finishedPath);
     m_partial.clear();
     m_cancelling = false;
     next();

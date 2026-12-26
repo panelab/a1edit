@@ -69,9 +69,11 @@ private:
     QString m_codec = "h264";
     bool m_watermark = false;
     int m_revision = 0;
-    // Whether each file's proxy is on disk, per revision: QML asks for every
-    // project row and timeline clip (a hash and three stats each time).
+    // Whether each file's proxy is on disk: QML asks for every project row
+    // and timeline clip on each revision tick. Entries are invalidated per
+    // affected path rather than wiping the whole cache, and cleared wholesale
+    // whenever Compositor::cacheDirectoryPath() changes.
     mutable QHash<QString, QString> m_proxyFiles;
-    mutable int m_proxyFilesRevision = -1;
+    mutable QString m_cachedCacheDir;
     QString cachedProxyFile(const QString &path) const;
 };

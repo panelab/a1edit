@@ -5463,6 +5463,73 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         QVERIFY2(bright > 20 && dark > 100, qPrintable(QString("%1 %2").arg(bright).arg(dark)));
     }
 
+    void proxyManagerIncrementalCacheAndCacheDirReset()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        const QString savedCacheDir = Compositor::cacheDirectoryPath();
+        auto restoreCacheDir = qScopeGuard([&] { Compositor::setCacheDirectory(savedCacheDir); });
+
+        QTemporaryDir cache1;
+        QTemporaryDir cache2;
+        QTemporaryDir mediaDir;
+        QVERIFY(cache1.isValid() && cache2.isValid() && mediaDir.isValid());
+        Compositor::setCacheDirectory(cache1.path());
+
+        constexpr int kClipCount = 200;
+        constexpr int kBatchCount = 20;
+        QStringList clips;
+        clips.reserve(kClipCount);
+        for (int i = 0; i < kClipCount; ++i) {
+            const QString dst = mediaDir.filePath(QStringLiteral("clip-%1.mp4").arg(i, 3, 10, QChar('0')));
+            QVERIFY(QFile::copy(m_colors, dst));
+            clips.append(dst);
+        }
+
+        ProxyManager proxies;
+        // Cold warm-up across all 200 clips (simulates initial Media Pool load).
+        for (const QString &p : clips)
+            QCOMPARE(proxies.proxyFile(p), QString());
+
+        // Simulate a 20-clip proxy batch where each revision tick causes QML
+        // to re-read proxyFile() across all 200 Media Pool clips.
+        qint64 totalScanNs = 0;
+        for (int i = 0; i < kBatchCount; ++i) {
+            QVERIFY(proxies.attach(clips[i], m_colors));
+            QElapsedTimer scanTimer;
+            scanTimer.start();
+            for (int j = 0; j < kClipCount; ++j) {
+                const QString found = proxies.proxyFile(clips[j]);
+                if (j <= i)
+                    QVERIFY(!found.isEmpty());
+                else
+                    QVERIFY(found.isEmpty());
+            }
+            totalScanNs += scanTimer.nsecsElapsed();
+        }
+        qInfo("BENCH ProxyManager::proxyFile (%d clips x %d batch ticks = %d lookups): %.3f ms (%.2f us/tick)",
+              kClipCount, kBatchCount, kClipCount * kBatchCount,
+              totalScanNs / 1e6, (totalScanNs / 1e3) / double(kBatchCount));
+
+        // Removing a single proxy invalidates only that clip.
+        QVERIFY(proxies.remove(clips[0]));
+        QCOMPARE(proxies.proxyFile(clips[0]), QString());
+        QCOMPARE(proxies.status(clips[0]), QStringLiteral("none"));
+        QVERIFY(!proxies.proxyFile(clips[1]).isEmpty());
+        QCOMPARE(proxies.status(clips[1]), QStringLiteral("ready"));
+
+        // Changing Compositor::cacheDirectoryPath() without bumping ProxyManager's
+        // revision must still invalidate m_proxyFiles immediately.
+        Compositor::setCacheDirectory(cache2.path());
+        QCOMPARE(proxies.proxyFile(clips[1]), QString());
+        QCOMPARE(proxies.status(clips[1]), QStringLiteral("none"));
+
+        // Switching back to cache1 finds the existing proxy again.
+        Compositor::setCacheDirectory(cache1.path());
+        QVERIFY(!proxies.proxyFile(clips[1]).isEmpty());
+        QCOMPARE(proxies.status(clips[1]), QStringLiteral("ready"));
+    }
+
     void frameBlending()
     {
         if (m_colors.isEmpty())
@@ -36625,6 +36692,170 @@ private slots:
             if (v.toMap().value("reason").toString().contains("Blur", Qt::CaseInsensitive))
                 sawEffectReason = true;
         QVERIFY(sawEffectReason);
+    }
+
+    void smartRenderForecastProbesInProcess()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString proresHq = dir.filePath("prores-hq-base.mov");
+        if (!ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=1",
+                     "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", proresHq}))
+            QSKIP("this ffmpeg can't write ProRes");
+
+        // Benchmark: 10 unique video files cold-probed via smartRenderForecastFor().
+        constexpr int kFileCount = 10;
+        TimelineState benchState = TimelineState::makeDefault();
+        benchState.width = 320;
+        benchState.height = 240;
+        benchState.fpsNum = 10;
+        benchState.fpsDen = 1;
+        for (int i = 0; i < kFileCount; ++i) {
+            const QString clipPath = dir.filePath(QStringLiteral("forecast-bench-%1.mov").arg(i));
+            QVERIFY(QFile::copy(proresHq, clipPath));
+            const MediaInfo info = MediaInfo::probe(clipPath);
+            QVERIFY(info.valid);
+            benchState.place(info, -1, -1, qint64(i) * 10, 0, -1, false, true, false);
+        }
+        const SequenceSet benchScene = single(benchState);
+        Exporter::Settings benchSettings;
+        benchSettings.smartRender = true;
+
+        QElapsedTimer coldTimer;
+        coldTimer.start();
+        const QVariantList coldSpans = Exporter::smartRenderForecastFor(benchScene, "prores", 0, kFileCount * 10, benchSettings);
+        const double coldMs = coldTimer.nsecsElapsed() / 1e6;
+
+        QElapsedTimer warmTimer;
+        warmTimer.start();
+        const QVariantList warmSpans = Exporter::smartRenderForecastFor(benchScene, "prores", 0, kFileCount * 10, benchSettings);
+        const double warmMs = warmTimer.nsecsElapsed() / 1e6;
+
+        qInfo("BENCH smartRenderForecast (%d unique ProRes clips): cold=%.3f ms, warm-cache=%.3f ms",
+              kFileCount, coldMs, warmMs);
+
+        QCOMPARE(coldSpans.size(), 1);
+        QCOMPARE(coldSpans.first().toMap().value("status").toString(), QStringLiteral("eligible"));
+        QCOMPARE(warmSpans, coldSpans);
+
+        auto forecastSingle = [](const QString &file, const QString &presetId, const Exporter::Settings &settings, int w, int h, int fps) {
+            const MediaInfo info = MediaInfo::probe(file);
+            TimelineState st = TimelineState::makeDefault();
+            st.width = w;
+            st.height = h;
+            st.fpsNum = fps;
+            st.fpsDen = 1;
+            st.place(info, -1, -1, 0, 0, -1, false, true, false);
+            return Exporter::smartRenderForecastFor(single(st), presetId, 0, fps, settings);
+        };
+
+        // ProRes Proxy: matches proxy profile, rejected for HQ.
+        const QString proresProxy = dir.filePath("prores-proxy.mov");
+        QVERIFY(ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=1",
+                        "-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le", proresProxy}));
+        Exporter::Settings proxySettings;
+        proxySettings.smartRender = true;
+        proxySettings.profile = "proxy";
+        const QVariantList proxyMatch = forecastSingle(proresProxy, "prores", proxySettings, 320, 240, 10);
+        QCOMPARE(proxyMatch.size(), 1);
+        QCOMPARE(proxyMatch.first().toMap().value("status").toString(), QStringLiteral("eligible"));
+        const QVariantList proxyMismatch = forecastSingle(proresProxy, "prores", benchSettings, 320, 240, 10);
+        QCOMPARE(proxyMismatch.size(), 1);
+        QCOMPARE(proxyMismatch.first().toMap().value("status").toString(), QStringLiteral("encode"));
+        QVERIFY(proxyMismatch.first().toMap().value("reason").toString().contains("Proxy"));
+
+        // DNxHR HQ in MOV and DNxHR HQX in MXF: avformat_open_input() leaves
+        // profile/pix_fmt unknown until avformat_find_stream_info() runs.
+        const QString dnxHqMov = dir.filePath("dnxhr-hq.mov");
+        if (ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=1",
+                    "-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p", dnxHqMov})) {
+            const QVariantList dnxMatch = forecastSingle(dnxHqMov, "dnxhr", benchSettings, 320, 240, 10);
+            QCOMPARE(dnxMatch.size(), 1);
+            QCOMPARE(dnxMatch.first().toMap().value("status").toString(), QStringLiteral("eligible"));
+            Exporter::Settings sqSettings;
+            sqSettings.smartRender = true;
+            sqSettings.profile = "sq";
+            const QVariantList dnxMismatch = forecastSingle(dnxHqMov, "dnxhr", sqSettings, 320, 240, 10);
+            QCOMPARE(dnxMismatch.size(), 1);
+            QCOMPARE(dnxMismatch.first().toMap().value("status").toString(), QStringLiteral("encode"));
+            QVERIFY(dnxMismatch.first().toMap().value("reason").toString().contains("DNXHR HQ"));
+        }
+
+        const QString dnxHqxMxf = dir.filePath("dnxhr-hqx.mxf");
+        if (ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=25:d=1",
+                    "-c:v", "dnxhd", "-profile:v", "dnxhr_hqx", "-pix_fmt", "yuv422p10le", "-f", "mxf", dnxHqxMxf})) {
+            Exporter::Settings hqxSettings;
+            hqxSettings.smartRender = true;
+            hqxSettings.profile = "hqx";
+            const QVariantList mxfMatch = forecastSingle(dnxHqxMxf, "mxf_dnxhr", hqxSettings, 1920, 1080, 25);
+            QCOMPARE(mxfMatch.size(), 1);
+            QCOMPARE(mxfMatch.first().toMap().value("status").toString(), QStringLiteral("eligible"));
+            const QVariantList mxfMismatch = forecastSingle(dnxHqxMxf, "mxf_dnxhr", benchSettings, 1920, 1080, 25);
+            QCOMPARE(mxfMismatch.size(), 1);
+            QCOMPARE(mxfMismatch.first().toMap().value("status").toString(), QStringLiteral("encode"));
+            QVERIFY(mxfMismatch.first().toMap().value("reason").toString().contains("DNXHR HQX"));
+        }
+
+        // AVC-Intra 100 in MXF: requires avformat_find_stream_info() for
+        // "High 4:2:2 Intra" / "yuv422p10le".
+        const QString avciMxf = dir.filePath("avci100.mxf");
+        if (ffmpeg({"-y", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=25:d=1",
+                    "-pix_fmt", "yuv422p10le", "-c:v", "libx264", "-avcintra-class", "100", "-f", "mxf", avciMxf})) {
+            const QVariantList avciMatch = forecastSingle(avciMxf, "mxf_avcintra", benchSettings, 1920, 1080, 25);
+            QCOMPARE(avciMatch.size(), 1);
+            QCOMPARE(avciMatch.first().toMap().value("status").toString(), QStringLiteral("eligible"));
+        }
+
+        // H.264 clip against ProRes preset: reports codec mismatch.
+        const QVariantList h264Mismatch = forecastSingle(m_colors, "prores", benchSettings, 64, 48, 10);
+        QCOMPARE(h264Mismatch.size(), 1);
+        QCOMPARE(h264Mismatch.first().toMap().value("status").toString(), QStringLiteral("encode"));
+        QVERIFY(h264Mismatch.first().toMap().value("reason").toString().contains("h264"));
+
+        // Attached-picture cover art must be ignored in favor of the real video stream.
+        const QString coverPng = dir.filePath("cover.png");
+        QImage coverImg(64, 48, QImage::Format_RGB32);
+        coverImg.fill(Qt::red);
+        QVERIFY(coverImg.save(coverPng));
+        const QString videoWithArt = dir.filePath("video-with-art.mp4");
+        if (ffmpeg({"-y", "-i", coverPng, "-f", "lavfi", "-i", "testsrc2=s=320x240:r=10:d=1",
+                    "-map", "0:v", "-map", "1:v",
+                    "-c:v:0", "mjpeg", "-disposition:v:0", "attached_pic",
+                    "-c:v:1", "libx264", "-pix_fmt:v:1", "yuv420p", videoWithArt})) {
+            const QVariantList artSpans = forecastSingle(videoWithArt, "prores", benchSettings, 320, 240, 10);
+            QCOMPARE(artSpans.size(), 1);
+            QCOMPARE(artSpans.first().toMap().value("status").toString(), QStringLiteral("encode"));
+            const QString reason = artSpans.first().toMap().value("reason").toString();
+            QVERIFY2(reason.contains("h264") && !reason.contains("mjpeg"), qPrintable(reason));
+        }
+
+        // Audio-only file with attached-picture cover art is never smart-render eligible.
+        const QString audioWithArt = dir.filePath("song-with-art.mp4");
+        if (ffmpeg({"-y", "-f", "lavfi", "-i", "sine=d=1:sample_rate=48000", "-i", coverPng,
+                    "-map", "0:a", "-map", "1:v", "-c:a", "aac", "-c:v", "mjpeg",
+                    "-disposition:v:0", "attached_pic", audioWithArt})) {
+            TimelineState artState = TimelineState::makeDefault(1, 1);
+            artState.width = 64;
+            artState.height = 48;
+            artState.fpsNum = 10;
+            artState.fpsDen = 1;
+            Clip c;
+            c.id = 1;
+            c.kind = "media";
+            c.path = audioWithArt;
+            c.video = true;
+            c.track = 0;
+            c.start = 0;
+            c.duration = 10;
+            c.effects = {effects::make("motion"), effects::make("opacity")};
+            artState.clips = {c};
+            const QVariantList artSpans = Exporter::smartRenderForecastFor(single(artState), "prores", 0, 10, benchSettings);
+            QCOMPARE(artSpans.size(), 1);
+            QCOMPARE(artSpans.first().toMap().value("status").toString(), QStringLiteral("encode"));
+        }
     }
 
     // Perspective tracking follows four corners through a skew, and marks a

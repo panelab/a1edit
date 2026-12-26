@@ -72,6 +72,7 @@ class QOffscreenSurface;
 #include <QPainter>
 #include <QPainterPath>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QThread>
 #include <QThreadPool>
 #include <QUrl>
@@ -3146,10 +3147,10 @@ namespace {
 
 QStringList probeVideoStream(const QString &path);
 
-// What ffprobe says of a file's first video stream: codec, profile, pixel
-// format. Kept per file (path, size, modified time): the render bar and the
-// Export dialog's forecast ask again after every edit, and each probe is a
-// process start.
+// First video stream's codec, profile, and pixel format, read in-process via
+// libavformat (matching ffprobe's codec_name / profile / pix_fmt). Kept per
+// file (path, size, modified time) so repeated Export dialog forecast and
+// render-bar queries hit RAM in microseconds.
 QStringList videoStreamOf(const QString &path)
 {
     static QMutex lock;
@@ -3171,21 +3172,69 @@ QStringList videoStreamOf(const QString &path)
 
 QStringList probeVideoStream(const QString &path)
 {
-    QProcess probe;
-    probe.start("ffprobe", {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,pix_fmt", "-of",
-                            "default=noprint_wrappers=1", path});
-    if (!probe.waitForFinished(15000))
+    if (path.isEmpty())
         return {};
-    QString codec, profile, format;
-    for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split('\n')) {
-        if (line.startsWith("codec_name="))
-            codec = line.mid(11).trimmed();
-        else if (line.startsWith("profile="))
-            profile = line.mid(8).trimmed();
-        else if (line.startsWith("pix_fmt="))
-            format = line.mid(8).trimmed();
+    AVFormatContext *format = nullptr;
+    if (avformat_open_input(&format, path.toUtf8().constData(), nullptr, nullptr) < 0)
+        return {};
+    auto close = qScopeGuard([&] { avformat_close_input(&format); });
+
+#ifdef AV_PROFILE_UNKNOWN
+    constexpr int kProfileUnknown = AV_PROFILE_UNKNOWN;
+#else
+    constexpr int kProfileUnknown = FF_PROFILE_UNKNOWN;
+#endif
+
+    auto findVideoStream = [](AVFormatContext *ctx) -> int {
+        const int idx = av_find_best_stream(ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (idx >= 0 && (ctx->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+            return -1;
+        return idx;
+    };
+
+    int videoIdx = findVideoStream(format);
+    bool needStreamInfo = false;
+    if (videoIdx < 0) {
+        // Headerless containers may not populate streams until find_stream_info().
+        needStreamInfo = format->nb_streams == 0;
+        for (unsigned i = 0; !needStreamInfo && i < format->nb_streams; ++i)
+            if (!format->streams[i]->codecpar || format->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_UNKNOWN)
+                needStreamInfo = true;
+    } else {
+        const AVCodecParameters *par = format->streams[videoIdx]->codecpar;
+        // MOV/MXF DNxHR and AVC-Intra can leave profile or pix_fmt unknown
+        // until avformat_find_stream_info() inspects the first video packet.
+        needStreamInfo = !par || par->codec_id == AV_CODEC_ID_NONE
+                         || par->profile == kProfileUnknown
+                         || par->format == AV_PIX_FMT_NONE;
+        if (needStreamInfo) {
+            // Skip audio/data/subtitle streams so find_stream_info only reads
+            // what is needed for the selected video stream.
+            for (unsigned i = 0; i < format->nb_streams; ++i)
+                if (int(i) != videoIdx)
+                    format->streams[i]->discard = AVDISCARD_ALL;
+        }
     }
-    return {codec, profile, format};
+
+    if (needStreamInfo) {
+        if (avformat_find_stream_info(format, nullptr) < 0)
+            return {};
+        videoIdx = findVideoStream(format);
+    }
+    if (videoIdx < 0)
+        return {};
+
+    const AVCodecParameters *par = format->streams[videoIdx]->codecpar;
+    if (!par || par->codec_id == AV_CODEC_ID_NONE)
+        return {};
+    const char *codecName = avcodec_get_name(par->codec_id);
+    const char *profileName = avcodec_profile_name(par->codec_id, par->profile);
+    const char *pixFmtName = av_get_pix_fmt_name(static_cast<AVPixelFormat>(par->format));
+    const QString codec = codecName ? QString::fromLatin1(codecName) : QString();
+    const QString profile = profileName ? QString::fromLatin1(profileName)
+                          : (par->profile != kProfileUnknown ? QString::number(par->profile) : QStringLiteral("unknown"));
+    const QString pixFmt = pixFmtName ? QString::fromLatin1(pixFmtName) : QString();
+    return {codec, profile, pixFmt};
 }
 
 // ffprobe's name for what the preset writes.
