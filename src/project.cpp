@@ -1,6 +1,7 @@
 #include "project.h"
 #include "gpuguard.h"
 #include "apppaths.h"
+#include "imageload.h"
 #include "imageseq.h"
 #include "parallel.h"
 #include "mediainfo.h"
@@ -38,6 +39,7 @@
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentMap>
 #include <QtConcurrent/QtConcurrentRun>
+#include <cstring>
 #include <optional>
 
 namespace {
@@ -119,6 +121,10 @@ Project::Project(MediaPool *pool, Timeline *timeline, const QString &stateDirect
     m_autosaveTimer.setInterval(30'000);
     connect(&m_autosaveTimer, &QTimer::timeout, this, &Project::autosave);
     m_autosaveTimer.start();
+
+    if (QClipboard *clip = QGuiApplication::clipboard()) {
+        connect(clip, &QClipboard::dataChanged, this, [this] { ++m_clipboardDataChanges; });
+    }
 }
 
 Project::~Project()
@@ -631,7 +637,94 @@ void Project::adoptSettings(const QVariantMap &values)
     emit settingsChanged();
 }
 
-QVariantMap Project::pasteClipboard(int binId)
+namespace {
+
+QString clipboardMimeSignature(const QMimeData *mime)
+{
+    if (!mime)
+        return {};
+    QStringList parts = mime->formats();
+    parts.sort();
+    if (mime->hasUrls()) {
+        for (const QUrl &url : mime->urls())
+            parts.append(url.toString());
+    }
+    return parts.join(QLatin1Char('\n'));
+}
+
+bool clipboardHasMedia(const QMimeData *mime)
+{
+    if (!mime)
+        return false;
+    if (mime->hasUrls()) {
+        for (const QUrl &url : mime->urls())
+            if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile()))
+                return true;
+    }
+    static const QStringList kImageMimes{
+        QStringLiteral("image/png"),
+        QStringLiteral("application/x-qt-windows-mime;value=\"PNG\""),
+        QStringLiteral("image/webp"),
+        QStringLiteral("image/svg+xml"),
+        QStringLiteral("image/gif"),
+        QStringLiteral("image/avif"),
+        QStringLiteral("image/heic"),
+        QStringLiteral("image/heif"),
+        QStringLiteral("image/jpeg"),
+        QStringLiteral("image/jpg"),
+        QStringLiteral("image/tiff"),
+        QStringLiteral("image/bmp"),
+        QStringLiteral("image/x-bmp"),
+    };
+    for (const QString &fmt : kImageMimes)
+        if (mime->hasFormat(fmt))
+            return true;
+    return mime->hasImage();
+}
+
+bool hasMagic(const QByteArray &data, const char *magic, qsizetype len, qsizetype offset = 0)
+{
+    return data.size() >= offset + len && std::memcmp(data.constData() + offset, magic, size_t(len)) == 0;
+}
+
+QString uniquePastedPath(const QString &dir, const QString &ext)
+{
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm.ss"));
+    QString outPath = dir + QLatin1Char('/') + stamp + QLatin1Char('.') + ext;
+    for (int n = 2; QFileInfo::exists(outPath); ++n)
+        outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(" (%1).%2").arg(n).arg(ext);
+    return outPath;
+}
+
+} // namespace
+
+void Project::noteInternalCopy()
+{
+    m_hasInternalCopy = true;
+    m_internalCopyOsCount = imageload::osClipboardChangeCount();
+    m_internalCopyDataChanges = m_clipboardDataChanges;
+    QClipboard *clip = QGuiApplication::clipboard();
+    m_internalCopyMimeSig = clip ? clipboardMimeSignature(clip->mimeData()) : QString();
+}
+
+bool Project::hasNewerClipboardMedia() const
+{
+    QClipboard *clip = QGuiApplication::clipboard();
+    if (!clip)
+        return false;
+    const QMimeData *mime = clip->mimeData();
+    if (!clipboardHasMedia(mime))
+        return false;
+    if (!m_hasInternalCopy)
+        return true;
+    const qint64 osCount = imageload::osClipboardChangeCount();
+    if (osCount >= 0 && m_internalCopyOsCount >= 0)
+        return osCount != m_internalCopyOsCount;
+    return m_clipboardDataChanges != m_internalCopyDataChanges
+           || clipboardMimeSignature(mime) != m_internalCopyMimeSig;
+}
+
+QVariantMap Project::pasteClipboard(int binId, bool forTimeline)
 {
     QClipboard *clip = QGuiApplication::clipboard();
     if (!clip)
@@ -639,42 +732,192 @@ QVariantMap Project::pasteClipboard(int binId)
     const QMimeData *mime = clip->mimeData();
     if (!mime)
         return {{"kind", QStringLiteral("none")}};
-    // 1) Local file URLs copied in Finder / Explorer / file manager (#82).
+
+    // 1) Local file URLs FIRST (Finder puts both file URLs and a low-res icon TIFF on clipboard).
     if (mime->hasUrls()) {
-        QVariantList vpaths;
-        QStringList paths;
+        QVariantList allVpaths;
+        QStringList allPaths;
+        QVariantList importOnlyVpaths;
+        QStringList placeablePaths;
+        QSet<QString> seen;
         for (const QUrl &url : mime->urls()) {
             if (!url.isLocalFile())
                 continue;
             const QString local = url.toLocalFile();
-            if (QFileInfo::exists(local)) {
-                paths.append(local);
-                vpaths.append(local);
+            const QFileInfo fi(local);
+            if (!fi.exists())
+                continue;
+            const QString abs = fi.absoluteFilePath();
+            if (seen.contains(abs))
+                continue;
+            seen.insert(abs);
+            allPaths.append(abs);
+            allVpaths.append(abs);
+            if (forTimeline) {
+                if (fi.isDir() || isProjectFile(abs))
+                    importOnlyVpaths.append(abs);
+                else
+                    placeablePaths.append(abs);
             }
         }
-        if (!vpaths.isEmpty()) {
-            m_pool->importFiles(vpaths, binId);
-            return {{"kind", QStringLiteral("files")}, {"paths", paths}, {"path", paths.first()}};
+        if (!allVpaths.isEmpty()) {
+            if (!forTimeline) {
+                m_pool->importFiles(allVpaths, binId);
+                return {{"kind", QStringLiteral("files")}, {"paths", allPaths}, {"path", allPaths.first()}};
+            }
+            if (!importOnlyVpaths.isEmpty())
+                m_pool->importFiles(importOnlyVpaths, binId);
+            QVariantMap result{
+                {"kind", QStringLiteral("files")},
+                {"paths", placeablePaths},
+                {"importedCount", int(importOnlyVpaths.size())},
+            };
+            if (!placeablePaths.isEmpty())
+                result.insert(QStringLiteral("path"), placeablePaths.first());
+            return result;
         }
     }
-    // 2) Image on the clipboard -> save as PNG in <project>/Pasted/ and import (#82).
+
+    const QString baseDir = m_path.isEmpty() ? scratchFolder(QStringLiteral("capturedVideo"))
+                                             : QFileInfo(m_path).absolutePath();
+    const QString dir = baseDir + QStringLiteral("/Pasted");
+
+    auto writeAndImportBytes = [&](const QByteArray &bytes, const QString &ext) -> QString {
+        if (bytes.isEmpty())
+            return {};
+        QDir().mkpath(dir);
+        const QString outPath = uniquePastedPath(dir, ext);
+        QSaveFile file(outPath);
+        if (!file.open(QIODevice::WriteOnly))
+            return {};
+        if (file.write(bytes) != bytes.size() || !file.commit())
+            return {};
+        if (m_pool->addNow(outPath, binId))
+            return outPath;
+        QFile::remove(outPath);
+        return {};
+    };
+
+    auto writeAndImportImage = [&](const QImage &img) -> QString {
+        if (img.isNull())
+            return {};
+        QDir().mkpath(dir);
+        const QString outPath = uniquePastedPath(dir, QStringLiteral("png"));
+        QSaveFile file(outPath);
+        if (!file.open(QIODevice::WriteOnly))
+            return {};
+        if (!img.save(&file, "PNG") || !file.commit())
+            return {};
+        if (m_pool->addNow(outPath, binId))
+            return outPath;
+        QFile::remove(outPath);
+        return {};
+    };
+
+    auto finishImage = [](const QString &outPath) -> QVariantMap {
+        return {{"kind", QStringLiteral("image")}, {"path", outPath}};
+    };
+
+    // 2) Raw image MIME formats checked BEFORE mime->hasImage() (Qt 6.9 lacks
+    // libqwebp/libqtiff, so hasImage() is false for image/webp or image/svg+xml,
+    // and writing raw PNG directly preserves exact straight RGBA alpha).
+
+    // 2.1 PNG (and Windows CF_PNG / PNG clipboard format)
+    for (const QString &pngMime : {QStringLiteral("image/png"), QStringLiteral("application/x-qt-windows-mime;value=\"PNG\"")}) {
+        if (mime->hasFormat(pngMime)) {
+            const QByteArray bytes = mime->data(pngMime);
+            if (hasMagic(bytes, "\x89PNG\r\n\x1a\n", 8)) {
+                if (const QString path = writeAndImportBytes(bytes, QStringLiteral("png")); !path.isEmpty())
+                    return finishImage(path);
+            }
+        }
+    }
+
+    // 2.2 WebP (native .webp, falling back to lossless RGBA .png if addNow fails)
+    if (mime->hasFormat(QStringLiteral("image/webp"))) {
+        const QByteArray bytes = mime->data(QStringLiteral("image/webp"));
+        if (hasMagic(bytes, "RIFF", 4, 0) && hasMagic(bytes, "WEBP", 4, 8)) {
+            if (const QString path = writeAndImportBytes(bytes, QStringLiteral("webp")); !path.isEmpty())
+                return finishImage(path);
+            if (const QString path = writeAndImportImage(imageload::loadNativeFromData(bytes, QStringLiteral("webp"))); !path.isEmpty())
+                return finishImage(path);
+        }
+    }
+
+    // 2.3 SVG (native .svg, falling back to rasterized lossless RGBA .png)
+    if (mime->hasFormat(QStringLiteral("image/svg+xml"))) {
+        const QByteArray bytes = mime->data(QStringLiteral("image/svg+xml"));
+        if (!bytes.isEmpty() && bytes.toLower().contains("<svg")) {
+            if (const QString path = writeAndImportBytes(bytes, QStringLiteral("svg")); !path.isEmpty())
+                return finishImage(path);
+            if (const QString path = writeAndImportImage(imageload::loadNativeFromData(bytes, QStringLiteral("svg"))); !path.isEmpty())
+                return finishImage(path);
+        }
+    }
+
+    // 2.4 GIF
+    if (mime->hasFormat(QStringLiteral("image/gif"))) {
+        const QByteArray bytes = mime->data(QStringLiteral("image/gif"));
+        if (hasMagic(bytes, "GIF8", 4)) {
+            if (const QString path = writeAndImportBytes(bytes, QStringLiteral("gif")); !path.isEmpty())
+                return finishImage(path);
+        }
+    }
+
+    // 2.5 AVIF / HEIC / HEIF (native extension if addNow succeeds, else lossless RGBA .png)
+    for (const QPair<QString, QString> &entry : {
+             qMakePair(QStringLiteral("image/avif"), QStringLiteral("avif")),
+             qMakePair(QStringLiteral("image/heic"), QStringLiteral("heic")),
+             qMakePair(QStringLiteral("image/heif"), QStringLiteral("heif")),
+         }) {
+        if (mime->hasFormat(entry.first)) {
+            const QByteArray bytes = mime->data(entry.first);
+            if (hasMagic(bytes, "ftyp", 4, 4)) {
+                if (const QString path = writeAndImportBytes(bytes, entry.second); !path.isEmpty())
+                    return finishImage(path);
+                if (const QString path = writeAndImportImage(imageload::loadNativeFromData(bytes, entry.second)); !path.isEmpty())
+                    return finishImage(path);
+            }
+        }
+    }
+
+    // 2.6 JPEG
+    for (const QString &jpgMime : {QStringLiteral("image/jpeg"), QStringLiteral("image/jpg")}) {
+        if (mime->hasFormat(jpgMime)) {
+            const QByteArray bytes = mime->data(jpgMime);
+            if (hasMagic(bytes, "\xff\xd8\xff", 3)) {
+                if (const QString path = writeAndImportBytes(bytes, QStringLiteral("jpg")); !path.isEmpty())
+                    return finishImage(path);
+            }
+        }
+    }
+
+    // 2.7 TIFF / BMP -> decode to RGBA QImage and save as compressed lossless .png
+    // (avoids 30MB uncompressed macOS Retina TIFFs!).
+    if (mime->hasFormat(QStringLiteral("image/tiff"))) {
+        const QByteArray bytes = mime->data(QStringLiteral("image/tiff"));
+        if (hasMagic(bytes, "II*\0", 4) || hasMagic(bytes, "MM\0*", 4)) {
+            if (const QString path = writeAndImportImage(imageload::loadNativeFromData(bytes, QStringLiteral("tiff"))); !path.isEmpty())
+                return finishImage(path);
+        }
+    }
+    for (const QString &bmpMime : {QStringLiteral("image/bmp"), QStringLiteral("image/x-bmp")}) {
+        if (mime->hasFormat(bmpMime)) {
+            const QByteArray bytes = mime->data(bmpMime);
+            if (hasMagic(bytes, "BM", 2)) {
+                if (const QString path = writeAndImportImage(imageload::loadNativeFromData(bytes, QStringLiteral("bmp"))); !path.isEmpty())
+                    return finishImage(path);
+            }
+        }
+    }
+
+    // 2.8 Fallback: QMimeData::hasImage()
     if (mime->hasImage()) {
         const QImage img = qvariant_cast<QImage>(mime->imageData());
-        if (!img.isNull()) {
-            const QString baseDir = m_path.isEmpty() ? scratchFolder(QStringLiteral("capturedVideo"))
-                                                     : QFileInfo(m_path).absolutePath();
-            const QString dir = baseDir + QStringLiteral("/Pasted");
-            QDir().mkpath(dir);
-            const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH.mm.ss"));
-            QString outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(".png");
-            for (int n = 2; QFileInfo::exists(outPath); ++n)
-                outPath = dir + QLatin1Char('/') + stamp + QStringLiteral(" (%1).png").arg(n);
-            if (img.save(outPath, "PNG")) {
-                m_pool->importFiles(QVariantList{outPath}, binId);
-                return {{"kind", QStringLiteral("image")}, {"path", outPath}};
-            }
-        }
+        if (const QString path = writeAndImportImage(img); !path.isEmpty())
+            return finishImage(path);
     }
+
     return {{"kind", QStringLiteral("none")}};
 }
 

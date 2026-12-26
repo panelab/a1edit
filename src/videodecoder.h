@@ -195,6 +195,7 @@ public:
 
 private:
     bool openCodec(bool hardware);
+    bool openStillNative();
     void closeCodec();
     void seek(qint64 us);
     bool decodeInto(AVFrame *frame, qint64 *us);
@@ -278,6 +279,7 @@ private:
     bool m_countedHardware = false; // counted among the open hardware decoders
     bool m_countedThreads = false; // this decoder's share of the thread budget is taken
 
+    QImage m_stillImage; // upright straight RGBA8888 decoded natively (SVG / macOS ImageIO / fallback)
     QImage m_image;
     qint64 m_imageUs = -1;
     QSize m_imageSize;

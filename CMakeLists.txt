@@ -41,7 +41,7 @@ endif()
 set(QT_NO_PRIVATE_MODULE_WARNING ON) # rhi headers are Qt private; I pin Qt in CI
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Concurrent ShaderTools Network)
 # Qt 6.10 and later want private modules asked for by name.
-find_package(Qt6 QUIET COMPONENTS GuiPrivate MultimediaPrivate QuickPrivate)
+find_package(Qt6 QUIET COMPONENTS GuiPrivate MultimediaPrivate QuickPrivate Svg)
 if(A1EDIT_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
 endif()
@@ -119,6 +119,10 @@ endif()
 if(TARGET Qt6::MultimediaPrivate)
     target_link_libraries(a1edit_core PUBLIC Qt6::MultimediaPrivate)
 endif()
+if(TARGET Qt6::Svg)
+    target_link_libraries(a1edit_core PUBLIC Qt6::Svg)
+    target_compile_definitions(a1edit_core PUBLIC A1EDIT_SVG)
+endif()
 # The desktop portal file chooser is a Linux thing; macOS and Windows use
 # Qt Quick's native dialogs.
 if(UNIX AND NOT APPLE)
@@ -148,6 +152,7 @@ if(APPLE)
     # ScreenCaptureKit is weak: it exists from macOS 12.3, its audio from 13.
     target_link_libraries(a1edit_core PUBLIC "-framework Carbon" "-framework CoreGraphics" "-framework ApplicationServices"
                           "-framework CoreMedia" "-framework Foundation" "-framework AppKit" "-framework Metal" "-framework IOKit"
+                          "-framework ImageIO" "-framework CoreFoundation"
                           "-framework UniformTypeIdentifiers" "-weak_framework ScreenCaptureKit")
     set_source_files_properties(${A1EDIT_MM_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()

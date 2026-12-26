@@ -9,6 +9,7 @@
 
 #include "colorlut.h"
 #include "hdrsoft.h"
+#include "imageload.h"
 #include "imageseq.h"
 #include "parallel.h"
 #include "wideloop.h"
@@ -60,19 +61,27 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware, bool deferHardwar
         m_open = true;
         return;
     }
+    if (imageload::preferNative(path) && openStillNative())
+        return;
     int result = avformat_open_input(&m_format, path.toUtf8().constData(), nullptr, nullptr);
     if (result < 0) {
-        m_error = ff::errorString(result);
         m_format = nullptr;
+        if (openStillNative())
+            return;
+        m_error = ff::errorString(result);
         return;
     }
     ff::tuneFastProbe(m_format);
     if ((result = avformat_find_stream_info(m_format, nullptr)) < 0) {
+        if (openStillNative())
+            return;
         m_error = ff::errorString(result);
         return;
     }
     m_stream = av_find_best_stream(m_format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     if (m_stream < 0) {
+        if (openStillNative())
+            return;
         m_error = "no video stream";
         return;
     }
@@ -128,9 +137,60 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware, bool deferHardwar
         m_open = true;
         return;
     }
-    if (!openCodec(hardware && !m_still) && !(hardware && openCodec(false)))
+    if (!openCodec(hardware && !m_still) && !(hardware && openCodec(false))) {
+        if (openStillNative())
+            return;
         return;
+    }
     m_open = true;
+}
+
+bool VideoDecoder::openStillNative()
+{
+    QImage img = imageload::loadNative(m_path);
+    if (img.isNull())
+        return false;
+    closeCodec();
+    if (m_format)
+        avformat_close_input(&m_format);
+    m_stream = -1;
+    if (img.format() != QImage::Format_RGBA8888)
+        img = std::move(img).convertToFormat(QImage::Format_RGBA8888);
+    m_alphaMode = MediaInfo::interpretedAlpha(m_path);
+    if (!m_alphaMode.isEmpty()) {
+        const int mode = m_alphaMode == QLatin1String("ignore") ? 0
+                       : m_alphaMode == QLatin1String("invert") ? 1 : 2;
+        uchar *const base = img.bits();
+        const qsizetype stride = img.bytesPerLine();
+        const int w = img.width();
+        const int h = img.height();
+        for (int y = 0; y < h; ++y) {
+            uchar *px = base + y * stride;
+            if (mode == 0) {
+                for (int x = 0; x < w; ++x, px += 4)
+                    px[3] = 255;
+            } else if (mode == 1) {
+                for (int x = 0; x < w; ++x, px += 4)
+                    px[3] = uchar(255 - px[3]);
+            } else {
+                for (int x = 0; x < w; ++x, px += 4) {
+                    const unsigned a = px[3];
+                    if (a > 0 && a < 255) {
+                        px[0] = uchar(std::min(255u, (px[0] * 255u + a / 2) / a));
+                        px[1] = uchar(std::min(255u, (px[1] * 255u + a / 2) / a));
+                        px[2] = uchar(std::min(255u, (px[2] * 255u + a / 2) / a));
+                    }
+                }
+            }
+        }
+    }
+    m_stillImage = std::move(img);
+    m_still = true;
+    m_rotation = 0; // already upright; never double-rotate EXIF
+    m_display = m_stillImage.size();
+    m_error.clear();
+    m_open = true;
+    return true;
 }
 
 bool VideoDecoder::openPending()
@@ -710,6 +770,22 @@ QImage VideoDecoder::frameAt(qint64 us, QSize maxSize)
         m_imageSize = maxSize;
         return m_image;
     }
+    if (!m_stillImage.isNull()) {
+        QSize target = m_display;
+        if (maxSize.isValid() && (target.width() > maxSize.width() || target.height() > maxSize.height()))
+            target = target.scaled(maxSize, Qt::KeepAspectRatio);
+        target = target.expandedTo(QSize(2, 2));
+        if (m_imageUs == 0 && m_imageSize == target && !m_image.isNull())
+            return m_image;
+        QImage out = m_stillImage;
+        if (out.size() != target)
+            out = out.convertToFormat(QImage::Format_ARGB32_Premultiplied)
+                     .scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        m_image = out.convertToFormat(QImage::Format_ARGB32);
+        m_imageUs = 0;
+        m_imageSize = target;
+        return m_image;
+    }
     if (!position(us) || !download(m_cur))
         return m_image;
     return convert(m_cur, m_still ? 0 : m_curUs, maxSize);
@@ -841,6 +917,33 @@ VideoFramePtr VideoDecoder::frame(qint64 us)
         result->frame = av;
         m_frame = result;
         m_frameUs = index;
+        return m_frame;
+    }
+    if (!m_stillImage.isNull()) {
+        if (m_frame)
+            return m_frame;
+        std::shared_ptr<AVFrame> av(av_frame_alloc(), [](AVFrame *f) { av_frame_free(&f); });
+        if (!av)
+            return m_frame;
+        av->format = AV_PIX_FMT_RGBA;
+        av->width = m_stillImage.width();
+        av->height = m_stillImage.height();
+        if (av_frame_get_buffer(av.get(), 32) < 0)
+            return m_frame;
+        for (int y = 0; y < m_stillImage.height(); ++y)
+            std::memcpy(av->data[0] + size_t(y) * av->linesize[0],
+                        m_stillImage.constScanLine(y),
+                        size_t(m_stillImage.width()) * 4);
+        auto result = std::make_shared<VideoFrame>();
+        result->format = VideoFrame::RGBA;
+        result->width = m_stillImage.width();
+        result->height = m_stillImage.height();
+        result->fullRange = true;
+        result->rotation = 0;
+        result->display = m_display;
+        result->frame = av;
+        m_frame = result;
+        m_frameUs = 0;
         return m_frame;
     }
     if (!m_still && m_hasCur && us < m_curUs) {

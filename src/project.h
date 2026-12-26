@@ -185,8 +185,15 @@ public:
     // A stored custom choice as a folder (a Production-relative one made
     // absolute again), for showing and measuring it.
     Q_INVOKABLE QString resolveScratchChoice(const QString &choice) const;
-    // #82: Paste clipboard image (saved to Pasted/ PNG and imported) or local file URLs.
-    Q_INVOKABLE QVariantMap pasteClipboard(int binId = 0);
+    // #82: Paste clipboard image (saved to Pasted/ and synchronously imported) or local file URLs.
+    // When forTimeline is true, regular media file URLs are returned without calling importFiles()
+    // so the timeline can probe & place them once via addBatchLater().
+    Q_INVOKABLE QVariantMap pasteClipboard(int binId = 0, bool forTimeline = false);
+    // Records the current OS clipboard token whenever an internal copy
+    // (timeline clips, effects, or keyframes) runs, so Ctrl+V prefers OS
+    // clipboard images/files only when copied more recently.
+    Q_INVOKABLE void noteInternalCopy();
+    Q_INVOKABLE bool hasNewerClipboardMedia() const;
     // Free space on the disk holding `folder`, in bytes (-1 unknown).
     Q_INVOKABLE static double freeSpace(const QString &folder);
     // Where Auto Save puts versions (Scratch Disks > Project Auto Save).
@@ -367,4 +374,10 @@ private:
     mutable QString m_productionFor, m_productionFolder; // productionFolder(), per project path
     int m_activeTab = 0;
     QVariantMap m_settings = defaultSettings();
+    // OS clipboard precedence tracking (keeps Timeline::m_clipboard intact).
+    quint64 m_clipboardDataChanges = 0;
+    bool m_hasInternalCopy = false;
+    qint64 m_internalCopyOsCount = -1;
+    quint64 m_internalCopyDataChanges = 0;
+    QString m_internalCopyMimeSig;
 };

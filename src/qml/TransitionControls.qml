@@ -957,7 +957,7 @@ Rectangle {
                                 font.pixelSize: Style.small
                                 elide: Text.ElideMiddle
                             }
-                            PButton { compact: true; height: 22; text: qsTr("Select Image…"); onClicked: win.openFiles("transitionGradient", qsTr("Select Gradient Image"), false, qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tif", "*.tiff"]) }
+                            PButton { compact: true; height: 22; text: qsTr("Select Image…"); onClicked: win.openFiles("transitionGradient", qsTr("Select Gradient Image"), false, qsTr("Images"), ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp", "*.tif", "*.tiff", "*.svg", "*.heic", "*.heif", "*.avif", "*.jxl", "*.tga", "*.ico", "*.icns", "*.psd", "*.exr", "*.dpx", "*.jp2"]) }
                         }
                     }
                 }
