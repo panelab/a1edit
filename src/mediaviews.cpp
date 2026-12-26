@@ -49,6 +49,17 @@ QCache<QString, QImage> &scrubCache()
     return cache;
 }
 
+// Bounded mapping from (path|stamp|us) -> keyframeUs so repeat keyframe
+// thumbnail requests resolve `k` in O(1) and hit thumbnailCache() directly
+// without touching thumbnailDecoder() or re-statting/reopening the media.
+QCache<QString, qint64> &keyframeMap()
+{
+    static QCache<QString, qint64> cache(4096);
+    return cache;
+}
+
+std::atomic<quint64> g_thumbnailDecoderLookups{0};
+
 // .pek: "PCPK", version, the media's size and modification time (so a
 // changed file is analyzed again), then the peaks.
 QVector<float> readPeaks(const QString &file, const QFileInfo &media)
@@ -176,21 +187,37 @@ QImage ThumbnailProvider::render(const QString &path, qint64 us, QSize size, boo
     auto keyFor = [&](const QString &time) { return QString("%1|%2|%3x%4|%5").arg(path, time).arg(size.width()).arg(size.height()).arg(stamp); };
     QString key = keyFor(QString::number(us));
     QCache<QString, QImage> &cache = keyframe ? thumbnailCache() : scrubCache();
+    const QString kfMapKey = keyframe ? QString("%1|%2|%3").arg(path, stamp).arg(us) : QString();
+    qint64 knownKeyframe = -1;
     {
         QMutexLocker lock(&thumbnailMutex);
+        if (keyframe) {
+            if (const qint64 *mapped = keyframeMap().object(kfMapKey)) {
+                knownKeyframe = *mapped;
+                if (knownKeyframe >= 0) {
+                    key = keyFor("k" + QString::number(knownKeyframe));
+                    if (const QImage *cached = cache.object(key))
+                        return *cached;
+                }
+            }
+        }
         if (const QImage *cached = cache.object(key))
             return *cached;
     }
     // Thumbnails decode in software: many small decodes in parallel would
     // only queue behind each other on the GPU.
+    g_thumbnailDecoderLookups.fetch_add(1, std::memory_order_relaxed);
     VideoDecoder *decoder = thumbnailDecoder(path);
     QImage image;
     if (decoder && keyframe) {
         // Every time between two keyframes shares one picture (and one
         // cache entry), so a zoom or scroll mostly finds them ready.
-        if (const qint64 k = decoder->keyframeBefore(us); k >= 0) {
+        const qint64 k = knownKeyframe >= 0 ? knownKeyframe : decoder->keyframeBefore(us);
+        if (k >= 0) {
             key = keyFor("k" + QString::number(k));
             QMutexLocker lock(&thumbnailMutex);
+            if (knownKeyframe < 0)
+                keyframeMap().insert(kfMapKey, new qint64(k));
             if (const QImage *cached = thumbnailCache().object(key))
                 return *cached;
         }
@@ -265,6 +292,40 @@ SequenceSet &sequenceScene()
     static SequenceSet scene;
     return scene;
 }
+QHash<int, quint64> &sequenceSceneGenerations()
+{
+    static QHash<int, quint64> gens;
+    return gens;
+}
+quint64 sequenceSceneNextGen = 0;
+
+quint64 effectiveSequenceGeneration(const SequenceSet &scene, const QHash<int, quint64> &gens, int sequenceId)
+{
+    quint64 sum = 0;
+    QSet<int> seen;
+    QVector<int> todo{sequenceId};
+    while (!todo.isEmpty()) {
+        const int at = todo.takeLast();
+        if (seen.contains(at))
+            continue;
+        seen.insert(at);
+        sum = sum * 1315423911ULL + gens.value(at) + 1;
+        if (const TimelineState *state = scene.find(at)) {
+            for (const Clip &clip : state->clips)
+                if (clip.kind == QLatin1String("sequence") && clip.sequenceId > 0)
+                    todo.append(clip.sequenceId);
+        }
+    }
+    return sum;
+}
+
+QMutex sequenceThumbCacheMutex;
+QCache<QString, QImage> &sequenceThumbCache()
+{
+    static QCache<QString, QImage> cache(128);
+    return cache;
+}
+std::atomic<quint64> g_sequenceThumbRenders{0};
 
 class SequenceThumbResponse : public AsyncImageResponse {
 public:
@@ -273,11 +334,13 @@ public:
         const int sequenceId = id.section('/', 0, 0).toInt();
         const qint64 us = id.section('/', 1, 1).toLongLong();
         const QString mode = id.section('/', 2, 2);
+        const QString revision = id.section('/', 3, 3);
         if (size.width() <= 0)
             size = QSize(id.section('/', 4, 4).toInt(), 0);
-        start(backgroundPool(), [sequenceId, us, mode, size] {
+        start(backgroundPool(), [sequenceId, us, mode, size, revision] {
             becomeBackgroundThread();
-            const QImage image = SequenceThumbProvider::render(sequenceId, us, mode, size);
+            yieldToPlayback();
+            const QImage image = SequenceThumbProvider::render(sequenceId, us, mode, size, revision);
             return image;
         });
     }
@@ -410,15 +473,41 @@ QQuickImageResponse *SequenceThumbProvider::requestImageResponse(const QString &
 void SequenceThumbProvider::setScene(const SequenceSet &scene)
 {
     QMutexLocker lock(&sequenceSceneMutex);
-    sequenceScene() = scene;
+    SequenceSet &current = sequenceScene();
+    QHash<int, quint64> &gens = sequenceSceneGenerations();
+    for (auto it = gens.begin(); it != gens.end(); ) {
+        if (!scene.sequences.contains(it.key()))
+            it = gens.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = scene.sequences.cbegin(); it != scene.sequences.cend(); ++it) {
+        const TimelineState *prev = current.find(it.key());
+        if (!prev || !(*prev == it.value()))
+            gens[it.key()] = ++sequenceSceneNextGen;
+    }
+    current = scene;
 }
 
-QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &mode, QSize size)
+void SequenceThumbProvider::clearCache()
+{
+    QMutexLocker lock(&sequenceThumbCacheMutex);
+    sequenceThumbCache().clear();
+}
+
+quint64 SequenceThumbProvider::renderCount()
+{
+    return g_sequenceThumbRenders.load(std::memory_order_relaxed);
+}
+
+QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &mode, QSize size, const QString &revision)
 {
     SequenceSet scene;
+    quint64 sceneGen = 0;
     {
         QMutexLocker lock(&sequenceSceneMutex);
         scene = sequenceScene();
+        sceneGen = effectiveSequenceGeneration(scene, sequenceSceneGenerations(), sequenceId);
     }
     const TimelineState *state = scene.find(sequenceId);
     if (size.width() <= 0)
@@ -436,6 +525,14 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
         blank.fill(QColor("#2a2a2a"));
         return blank;
     }
+    const QString cacheKey = QString("%1|%2|%3|%4x%5|%6|%7")
+                                 .arg(sequenceId).arg(us).arg(mode).arg(size.width()).arg(size.height()).arg(revision).arg(sceneGen);
+    {
+        QMutexLocker lock(&sequenceThumbCacheMutex);
+        if (const QImage *hit = sequenceThumbCache().object(cacheKey))
+            return *hit;
+    }
+    g_sequenceThumbRenders.fetch_add(1, std::memory_order_relaxed);
     qint64 frame = std::clamp<qint64>(state->usToFrames(us), 0, std::max<qint64>(0, state->duration() - 1));
     // If the default poster timestamp lands on an empty gap (no video clip at `frame`),
     // render the first visible video clip's start frame instead of solid black (#117).
@@ -500,6 +597,10 @@ QImage SequenceThumbProvider::render(int sequenceId, qint64 us, const QString &m
     } else {
         painter.drawImage(QPoint(0, 0), Compositor::flatten(compositor.layers(scene, frame, scale), size));
     }
+    {
+        QMutexLocker lock(&sequenceThumbCacheMutex);
+        sequenceThumbCache().insert(cacheKey, new QImage(image));
+    }
     return image;
 }
 
@@ -513,6 +614,19 @@ void ThumbnailProvider::setCacheLimit(int count)
 {
     QMutexLocker lock(&thumbnailMutex);
     thumbnailCache().setMaxCost(qBound(20, count, 20000));
+}
+
+void ThumbnailProvider::clearCache()
+{
+    QMutexLocker lock(&thumbnailMutex);
+    thumbnailCache().clear();
+    scrubCache().clear();
+    keyframeMap().clear();
+}
+
+quint64 ThumbnailProvider::decoderLookups()
+{
+    return g_thumbnailDecoderLookups.load(std::memory_order_relaxed);
 }
 
 void WaveformStore::setOptions(bool multithreaded, bool nextToMedia, const QString &cacheFolder)

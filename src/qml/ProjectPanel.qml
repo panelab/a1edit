@@ -170,7 +170,20 @@ Item {
             bin.usage = clipOps.usageCounts()
         }
     }
-    onVisibleChanged: if (visible && usageStale) usageTimer.restart()
+    onVisibleChanged: {
+        if (!visible)
+            return
+        if (usageStale)
+            usageTimer.restart()
+        if (sequenceThumbStale) {
+            sequenceThumbStale = false
+            sequenceRevision++
+        }
+        if (mediaThumbStale) {
+            mediaThumbStale = false
+            mediaThumbRevision++
+        }
+    }
     Connections {
         target: timeline
         function onStateChanged() { usageTimer.restart() }
@@ -789,21 +802,66 @@ Item {
     // Sequences render their own frame (a Multi-Camera Source Sequence as
     // the panel menu's Multi-Camera Thumbnails says); media decode theirs.
     property int sequenceRevision: 0
-    Timer { id: sequenceThumbTimer; interval: 350; onTriggered: bin.sequenceRevision++ }
+    property int mediaThumbRevision: 0
+    property bool sequenceThumbStale: false
+    property bool mediaThumbStale: false
+    Timer {
+        id: sequenceThumbTimer
+        interval: 350
+        onTriggered: {
+            if (!bin.visible) {
+                bin.sequenceThumbStale = true
+                return
+            }
+            bin.sequenceThumbStale = false
+            bin.sequenceRevision++
+        }
+    }
+    Timer {
+        id: mediaThumbTimer
+        interval: 350
+        onTriggered: {
+            if (!bin.visible) {
+                bin.mediaThumbStale = true
+                return
+            }
+            bin.mediaThumbStale = false
+            bin.mediaThumbRevision++
+        }
+    }
+    function scheduleSequenceThumbRefresh() {
+        if (!bin.visible) {
+            bin.sequenceThumbStale = true
+            return
+        }
+        sequenceThumbTimer.restart()
+    }
+    function scheduleMediaThumbRefresh() {
+        if (!bin.visible) {
+            bin.mediaThumbStale = true
+            return
+        }
+        mediaThumbTimer.restart()
+    }
     Connections {
         target: timeline
-        function onStateChanged() { sequenceThumbTimer.restart() }
-        function onModelReset() { sequenceThumbTimer.restart() }
-        function onSequencesChanged() { sequenceThumbTimer.restart() }
+        function onStateChanged() { bin.scheduleSequenceThumbRefresh() }
+        function onModelReset() { bin.scheduleSequenceThumbRefresh() }
+        function onSequencesChanged() { bin.scheduleSequenceThumbRefresh() }
     }
     Connections {
         target: mediaPool
-        function onDataChanged() { sequenceThumbTimer.restart() }
-        function onOfflineChanged() { sequenceThumbTimer.restart() }
+        function onDataChanged() { bin.scheduleMediaThumbRefresh() }
+        function onOfflineChanged() { bin.scheduleMediaThumbRefresh() }
     }
     function thumbSource(item, scrubbed) {
+        // timeline.sequenceRevision() is a Q_INVOKABLE, not a NOTIFY property:
+        // read sequenceRevision purely as a reactive trigger so bindings re-run
+        // after timeline edits, without embedding it in the URL (which would
+        // invalidate every unchanged sequence's cached thumbnail).
+        void sequenceRevision
         if (item.isSequence)
-            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + timeline.sequenceRevision(item.sequenceId) + "-" + sequenceRevision
+            return "image://seqthumb/" + item.sequenceId + "/" + bin.thumbUs(item, scrubbed) + "/" + (prefs.projectMulticamThumbs || "grid") + "/" + timeline.sequenceRevision(item.sequenceId) + "-" + mediaThumbRevision
         // Source clip (master clip) effects on the tile, when the panel
         // menu's Show Source Clip Effects is on and the media has some.
         const path = item.mediaPath || item.path
@@ -2158,7 +2216,7 @@ Item {
                 retainWhileLoading: true
                 fillMode: Image.PreserveAspectFit
                 sourceSize.width: 256
-                source: visible ? bin.thumbSource(preview.item, true) : ""
+                source: visible && (bin.visible || status === Image.Ready) ? bin.thumbSource(preview.item, true) : ""
             }
             Icon {
                 visible: !previewImage.visible && preview.item !== null
@@ -2378,12 +2436,12 @@ Item {
                             // Decoded at the tile's size on this screen, in 64 px
                             // steps so tiles of near sizes share cache entries.
                             sourceSize.width: Math.ceil(cell.tileSize * Ui.devicePixelRatio / 64) * 64
-                            source: visible ? bin.thumbSource(cell.item, false) : ""
+                            source: visible && (bin.visible || status === Image.Ready) ? bin.thumbSource(cell.item, false) : ""
                             // Hover scrub: the frame under the pointer, made only on
                             // the scrubbed tile, over the resting thumbnail.
                             Loader {
                                 anchors.fill: parent
-                                active: thumbImage.visible && bin.scrubKey === cell.item.path
+                                active: thumbImage.visible && bin.visible && bin.scrubKey === cell.item.path
                                 sourceComponent: Image {
                                     asynchronous: true
                                     retainWhileLoading: true
