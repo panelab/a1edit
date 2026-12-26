@@ -22,6 +22,7 @@
 #include <mutex>
 #include <optional>
 #include <QSizeF>
+#include <QVarLengthArray>
 #include <QVector>
 #include <map>
 #include <memory>
@@ -394,6 +395,25 @@ public:
     static void fileChanged(const QString &path);
     // Every open decoder reopens: frames already decoded used old settings.
     static void flushFrames();
+    // Thread-safe cached check for whether a font family is installed (or
+    // bundled and loaded on demand); shared by graphics and captions.
+    static bool fontInstalled(const QString &family);
+    // File stamp for throttled graphic image layer freshness checks.
+    struct FileStamp {
+        bool exists = false;
+        qint64 modifiedMs = 0;
+        qint64 size = 0;
+        quint64 changeEpoch = 0;
+        bool operator==(const FileStamp &) const = default;
+    };
+    // Diagnostic counters for graphic/caption cache tests and benchmarks.
+    struct CacheStats {
+        quint64 imageStats = 0;     // QFileInfo stat() lookups for graphic image layers
+        quint64 graphicRenders = 0; // renderGraphic() calls from Compositor::build()
+        quint64 captionRenders = 0; // captionanim::render()/captionImage() calls from build()
+        quint64 fontDbQueries = 0;  // QFontDatabase::hasFamily() calls inside fontInstalled()
+    };
+    static CacheStats cacheStats();
     // The Effects panel's Accelerated, 32-bit and YUV badges for a video
     // effect: how this renderer runs it (compositor.cpp says what each means).
     enum Badge { BadgeAccelerated = 1, Badge32 = 2, BadgeYuv = 4 };
@@ -502,9 +522,23 @@ private:
     QHash<quint64, QVector<double>> m_stretchOnsets;
     // `box`: the layers' bounds (graphicBounds), worked out only when an
     // Auto Align asks (`boxed`).
-    // `effects` (shared data) and `timeKey` let a graphic whose layers are
-    // the same objects skip building `key` (JSON of every layer) per frame.
-    struct TitleCache { QString key; QImage image; QSizeF size; QRectF box; bool boxed = false; QVector<Effect> effects; double scale = 0; QString timeKey; quint64 used = 0; };
+    // Structured metadata plus the shared `effects` snapshot let a graphic
+    // validate or miss without per-frame JSON serialization.
+    struct TitleCache {
+        QImage image;
+        QSizeF size;
+        QRectF box;
+        bool boxed = false;
+        QVector<Effect> effects;
+        double scale = 0;
+        double time = 0;
+        double fps = 0;
+        QSize frameSize;
+        int graphicsGen = 0;
+        bool timed = false;
+        QVarLengthArray<FileStamp, 4> imageStamps;
+        quint64 used = 0;
+    };
     std::unordered_map<qint64, TitleCache> m_titles;
     // The Sequence Style's styled copy of a set, reused while the set is the
     // very same (it copied and detached the clip list on every frame).
@@ -515,12 +549,23 @@ private:
     StyledCache m_styled;
     // One per caption drawn (the active track's, then shown tracks'), with
     // its painted rows once worked out (top < 0 until then).
-    // The caption lists it was drawn from (shared data), so an unedited
-    // caption skips building `key` (JSON of its style) on every frame.
+    // The caption lists it was drawn from (shared data) plus the rendered
+    // caption/style snapshot avoid per-frame JSON serialization.
     struct CaptionCache {
-        QString key; QImage image; int top = -1, bottom = -1;
-        QVector<Caption> captions; QVector<CaptionStyle> styles; QVector<CaptionTrack> tracks;
-        int id = -1, width = -1, height = -1; bool moving = false; qint64 offset = 0;
+        QImage image;
+        int top = -1, bottom = -1;
+        QVector<Caption> captions;
+        QVector<CaptionStyle> styles;
+        QVector<CaptionTrack> tracks;
+        int id = -1, width = -1, height = -1;
+        double fps = 0;
+        int graphicsGen = 0;
+        QString standard;
+        QRectF safe;
+        CaptionStyle style;
+        Caption caption;
+        bool moving = false;
+        qint64 offset = 0;
     };
     QVector<CaptionCache> m_captions;
     QString m_bannerKey;

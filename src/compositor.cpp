@@ -40,7 +40,6 @@
 #include "pixelblur.h"
 
 #include <QCryptographicHash>
-#include <QJsonDocument>
 #include <QDateTime>
 #include <QImageReader>
 #include <QDir>
@@ -314,6 +313,109 @@ std::atomic<quint64> g_fileEpoch{1};
 QMutex g_changedMutex;
 QHash<QString, quint64> g_changedAt;
 quint64 g_allChangedAt = 0; // every file, e.g. a color pipeline change
+std::atomic<quint64> g_imageStatCount{0};
+std::atomic<quint64> g_graphicRenderCount{0};
+std::atomic<quint64> g_captionRenderCount{0};
+std::atomic<quint64> g_fontDbQueryCount{0};
+}
+
+Compositor::CacheStats Compositor::cacheStats()
+{
+    return {
+        g_imageStatCount.load(std::memory_order_relaxed),
+        g_graphicRenderCount.load(std::memory_order_relaxed),
+        g_captionRenderCount.load(std::memory_order_relaxed),
+        g_fontDbQueryCount.load(std::memory_order_relaxed),
+    };
+}
+
+// File freshness stamp for graphic image layers, throttled to once per
+// 1,000 ms per path and bypassed immediately on Compositor::fileChanged(path)
+// or Compositor::flushFrames(). Missing files are never cached so a newly
+// created or relinked image appears immediately.
+static Compositor::FileStamp cachedFileStamp(const QString &path)
+{
+    if (path.isEmpty())
+        return {};
+    struct Entry {
+        Compositor::FileStamp stamp;
+        qint64 checkedMs = 0;
+        quint64 epoch = 0;
+    };
+    static QMutex mutex;
+    static QHash<QString, Entry> known;
+    static QElapsedTimer clock;
+
+    const auto fileChangeEpoch = [&path]() {
+        QMutexLocker changedLock(&g_changedMutex);
+        return std::max(g_allChangedAt, g_changedAt.value(path, quint64(0)));
+    };
+
+    QMutexLocker lock(&mutex);
+    if (!clock.isValid())
+        clock.start();
+    const qint64 now = clock.elapsed();
+    const quint64 globalEpoch = g_fileEpoch.load(std::memory_order_relaxed);
+    if (const auto it = known.find(path); it != known.end() && now - it->checkedMs < 1000) {
+        if (it->epoch == globalEpoch)
+            return it->stamp;
+        const quint64 changeEp = fileChangeEpoch();
+        if (changeEp <= it->stamp.changeEpoch) {
+            it->epoch = globalEpoch;
+            return it->stamp;
+        }
+    }
+    const quint64 epochBefore = g_fileEpoch.load(std::memory_order_acquire);
+    const quint64 changeBefore = fileChangeEpoch();
+    lock.unlock();
+
+    g_imageStatCount.fetch_add(1, std::memory_order_relaxed);
+    const QFileInfo info(path);
+    const bool exists = info.exists();
+    Compositor::FileStamp stamp;
+    stamp.exists = exists;
+    stamp.changeEpoch = changeBefore;
+    if (exists) {
+        stamp.modifiedMs = info.lastModified().toMSecsSinceEpoch();
+        stamp.size = info.size();
+    }
+
+    lock.relock();
+    if (!exists) {
+        known.remove(path);
+        return stamp;
+    }
+    const qint64 checked = clock.elapsed();
+    if (g_fileEpoch.load(std::memory_order_acquire) == epochBefore || fileChangeEpoch() == changeBefore) {
+        if (known.size() > 4096)
+            known.clear();
+        known.insert(path, {stamp, checked, epochBefore});
+    }
+    return stamp;
+}
+
+static bool isGraphicLayerEffect(const Effect &e)
+{
+    return effects::isLayer(e.type) || e.type == QLatin1String("spacer");
+}
+
+static bool sameGraphicLayers(const QVector<Effect> &a, const QVector<Effect> &b)
+{
+    if (a.isSharedWith(b))
+        return true;
+    qsizetype ia = 0, ib = 0;
+    while (true) {
+        while (ia < a.size() && !isGraphicLayerEffect(a[ia]))
+            ++ia;
+        while (ib < b.size() && !isGraphicLayerEffect(b[ib]))
+            ++ib;
+        if (ia == a.size() || ib == b.size())
+            return ia == a.size() && ib == b.size();
+        if (!(a[ia] == b[ib]))
+            return false;
+        ++ia;
+        ++ib;
+    }
 }
 
 void Compositor::flushFrames()
@@ -405,7 +507,7 @@ static bool outputReady(const QString &path)
 // QFontDatabase::hasFamily per text layer and caption per render took the
 // font database's lock each time: the answer is kept per family (fonts
 // installed while running are found after a few seconds).
-static bool fontInstalled(const QString &family)
+bool Compositor::fontInstalled(const QString &family)
 {
     static QMutex mutex;
     static QHash<QString, QPair<bool, qint64>> known;
@@ -417,6 +519,7 @@ static bool fontInstalled(const QString &family)
     if (const auto it = known.constFind(family); it != known.constEnd() && (it->first || now - it->second < 5000))
         return it->first;
     lock.unlock();
+    g_fontDbQueryCount.fetch_add(1, std::memory_order_relaxed);
     const bool installed = QFontDatabase::hasFamily(family) || InterfaceFont::loadBundled(family);
     lock.relock();
     known.insert(family, {installed, now});
@@ -1047,10 +1150,10 @@ QFont graphicsFont(const QString &family)
 {
     const effects::GraphicsOptions o = effects::graphicsOptions();
     const QString wanted = family.isEmpty() ? o.defaultFont : family;
-    QFont font(fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
+    QFont font(Compositor::fontInstalled(wanted) || o.missingFont.isEmpty() ? wanted : o.missingFont);
     // #75: Prioritize vector COLRv1 emoji families before bitmap fallback so scaled emoji stay razor-sharp.
     QStringList families{font.family()};
-    if (!fontInstalled(font.family()))
+    if (!Compositor::fontInstalled(font.family()))
         if (const QString stand = QFontInfo(font).family(); stand != o.emojiFont)
             families.append(stand);
     // Letters the chosen font lacks come from the system's text font, not
@@ -1062,7 +1165,7 @@ QFont graphicsFont(const QString &family)
     const QStringList emojiChain = {o.emojiFont, QStringLiteral("Noto Color Emoji"), QStringLiteral("Twemoji Mozilla"),
                                     QStringLiteral("Segoe UI Emoji"), QStringLiteral("Apple Color Emoji")};
     for (const QString &ef : emojiChain)
-        if (!ef.isEmpty() && !families.contains(ef) && fontInstalled(ef))
+        if (!ef.isEmpty() && !families.contains(ef) && Compositor::fontInstalled(ef))
             families.append(ef);
     if (families.size() > 1)
         font.setFamilies(families);
@@ -1153,46 +1256,46 @@ static QSize layerVideoSize(const QString &path)
 // know it.
 QSize layerImageSize(const QString &file)
 {
+    if (file.isEmpty())
+        return {};
     static QMutex mutex;
-    static QHash<QString, QPair<qint64, QSize>> sizes;
-    const qint64 modified = QFileInfo(file).lastModified().toMSecsSinceEpoch();
+    static QHash<QString, QPair<Compositor::FileStamp, QSize>> sizes;
+    const Compositor::FileStamp stamp = cachedFileStamp(file);
+    if (!stamp.exists) {
+        QMutexLocker lock(&mutex);
+        sizes.remove(file);
+        return {};
+    }
     {
         QMutexLocker lock(&mutex);
-        if (const auto it = sizes.constFind(file); it != sizes.constEnd() && it->first == modified)
+        if (const auto it = sizes.constFind(file); it != sizes.constEnd() && it->first == stamp)
             return it->second;
     }
     const QSize size = imageload::probeSize(file);
     QMutexLocker lock(&mutex);
     if (sizes.size() > 512)
         sizes.clear();
-    sizes.insert(file, {modified, size});
+    sizes.insert(file, {stamp, size});
     return size;
 }
 
 QImage layerImage(const QString &path)
 {
-    struct Entry { QDateTime modified; QImage image; qint64 checked; };
-    static QMutex mutex;
-    static QHash<QString, Entry> cache;
-    static QElapsedTimer clock;
     if (path.isEmpty())
         return {};
-    {
-        // The file's time is looked at once a second, not on every render
-        // and hit test.
+    struct Entry { Compositor::FileStamp stamp; QImage image; };
+    static QMutex mutex;
+    static QHash<QString, Entry> cache;
+    const Compositor::FileStamp stamp = cachedFileStamp(path);
+    if (!stamp.exists) {
         QMutexLocker lock(&mutex);
-        if (!clock.isValid())
-            clock.start();
-        if (const auto it = cache.constFind(path); it != cache.constEnd() && clock.elapsed() - it->checked < 1000)
-            return it->image;
+        cache.remove(path);
+        return {};
     }
-    const QDateTime modified = QFileInfo(path).lastModified();
     {
         QMutexLocker lock(&mutex);
-        if (auto it = cache.find(path); it != cache.end() && it->modified == modified) {
-            it->checked = clock.elapsed();
+        if (const auto it = cache.constFind(path); it != cache.constEnd() && it->stamp == stamp)
             return it->image;
-        }
     }
     // Decoded outside the lock, so other threads' layers don't wait for it.
     QImage image = imageload::loadAny(path);
@@ -1201,7 +1304,7 @@ QImage layerImage(const QString &path)
     QMutexLocker lock(&mutex);
     if (cache.size() > 32)
         cache.clear();
-    cache.insert(path, {modified, image, clock.elapsed()});
+    cache.insert(path, {stamp, image});
     return image;
 }
 
@@ -2507,30 +2610,46 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
             m_captions.resize(shown.size());
         // Each caption below the last's top, so languages stack rather than overlap.
         double ceiling = -1; // in sequence pixels
+        const int graphicsGen = effects::graphicsGeneration();
+        const double fps = state->fps();
+        const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
         for (int slot = 0; slot < shown.size(); ++slot) {
             const Caption *caption = shown[slot];
             CaptionCache &cache = m_captions[slot];
-            const QSize pixels = (QSizeF(state->width, state->height) * qBound(0.05, scale, 1.0)).toSize();
-            const bool unchanged = cache.id == caption->id && cache.width == pixels.width() && cache.height == pixels.height() && cache.captions.isSharedWith(state->captions)
-                                   && cache.styles.isSharedWith(state->captionStyles) && cache.tracks.isSharedWith(state->captionTracks)
-                                   && (!cache.moving || cache.offset == frame - caption->start) && !cache.image.isNull();
+            const qint64 offset = frame - caption->start;
+            const bool unchanged = !cache.image.isNull()
+                                   && cache.id == caption->id
+                                   && cache.width == pixels.width() && cache.height == pixels.height()
+                                   && cache.graphicsGen == graphicsGen
+                                   && cache.captions.isSharedWith(state->captions)
+                                   && cache.styles.isSharedWith(state->captionStyles)
+                                   && cache.tracks.isSharedWith(state->captionTracks)
+                                   && (!cache.moving || (cache.offset == offset && cache.fps == fps));
             if (!unchanged) {
                 const CaptionStyle &style = state->captionStyleFor(*caption);
                 const QString standard = caption->track >= 0 && caption->track < state->captionTracks.size()
                                              ? state->captionTracks[caption->track].format : QString();
                 const QRectF safe = captionSafeArea(standard, QSizeF(state->width, state->height));
-                // Animated captions change every frame; the key carries the
-                // frame only for them, so plain ones are still drawn once.
+                // Animated captions change every frame: when `offset` advances,
+                // miss immediately without serializing caption/style JSON.
                 const bool moving = captionanim::animated(*caption, style);
-                const QString key = caption->text + QString::number(pixels.width()) + QLatin1Char('x') + QString::number(pixels.height()) + standard
-                                    + QJsonDocument(captionStyleToJson(style)).toJson(QJsonDocument::Compact)
-                                    + (moving ? QJsonDocument(captionToJson(*caption)).toJson(QJsonDocument::Compact)
-                                                    + QString::number(frame - caption->start) : QString());
-                if (cache.key != key) {
-                    cache.image = moving ? captionanim::render(*caption, style, frame - caption->start, state->fps(), pixels, safe)
+                const bool sameRendered = !cache.image.isNull()
+                                          && cache.moving == moving
+                                          && (!moving || (cache.offset == offset && cache.fps == fps))
+                                          && cache.width == pixels.width() && cache.height == pixels.height()
+                                          && cache.graphicsGen == graphicsGen
+                                          && cache.standard == standard && cache.safe == safe
+                                          && (moving ? cache.caption == *caption : cache.caption.text == caption->text)
+                                          && cache.style == style;
+                if (!sameRendered) {
+                    g_captionRenderCount.fetch_add(1, std::memory_order_relaxed);
+                    cache.image = moving ? captionanim::render(*caption, style, offset, fps, pixels, safe)
                                          : captionImage(caption->text, pixels, style, safe);
-                    cache.key = key;
                     cache.top = cache.bottom = -1;
+                    cache.style = style;
+                    cache.caption = *caption;
+                    cache.standard = standard;
+                    cache.safe = safe;
                 }
                 cache.captions = state->captions;
                 cache.styles = state->captionStyles;
@@ -2538,8 +2657,10 @@ FrameLayers Compositor::layers(const SequenceSet &set, qint64 frame, double scal
                 cache.id = caption->id;
                 cache.width = pixels.width();
                 cache.height = pixels.height();
+                cache.fps = fps;
+                cache.graphicsGen = graphicsGen;
                 cache.moving = moving;
-                cache.offset = frame - caption->start;
+                cache.offset = offset;
             }
             Layer layer;
             layer.kind = Layer::Image;
@@ -3144,60 +3265,78 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
                 // re-rendered only when a layer or its keyframed values change.
                 const qint64 key = decoderKey(sequenceId, clip.id);
                 // Keyframed layers and video clip layers depend on time; still ones don't.
+                // Collect throttled image file stamps in the same pass.
                 bool timed = false;
+                QVarLengthArray<FileStamp, 4> imageStamps;
                 for (const Effect &e : clip.effects) {
-                    if (!(effects::isLayer(e.type) || e.type == "spacer"))
+                    if (!isGraphicLayerEffect(e))
                         continue;
-                    if (e.type == "image" && isVideoLayerFile(e.strings.value("path").toString()))
-                        timed = true;
-                    for (const Param &p : e.params)
-                        timed = timed || p.animated();
-                    // Wiggle Paths drifts with no keys at all.
-                    timed = timed || shapelayer::movesOverTime(e);
-                    // Wiggle, loop and expressions live in the strings
-                    // ("@wiggle.<param>", "@expr.<param>"...) with no keys,
-                    // and change every frame.
-                    for (auto it = e.strings.cbegin(); !timed && it != e.strings.cend(); ++it)
-                        timed = it.key().startsWith(u'@') && !it.value().toString().isEmpty();
-                    if (timed)
-                        break;
-                }
-                // Image layers' files (edited on disk) and Preferences >
-                // Graphics count too.
-                QString timeKey = timed ? QString::number(time) : QString();
-                timeKey += QLatin1Char('|') + QString::number(effects::graphicsGeneration());
-                // Laid out for the sequence's frame (pinned layers): another
-                // frame size is another picture.
-                timeKey += QStringLiteral("|%1x%2").arg(state->width).arg(state->height);
-                for (const Effect &e : clip.effects)
-                    if (e.type == "image" && (effects::isLayer(e.type)))
-                        if (const QString file = e.strings.value("path").toString(); !file.isEmpty())
-                            timeKey += QLatin1Char('|') + QString::number(QFileInfo(file).lastModified().toMSecsSinceEpoch());
-                auto cached = m_titles.find(key);
-                // The very same layers (an unedited graphic keeps sharing
-                // them from one frame's scene to the next): no key to build.
-                const bool same = cached != m_titles.end() && cached->second.effects.isSharedWith(clip.effects)
-                                  && cached->second.scale == scale && cached->second.timeKey == timeKey;
-                if (same) {
-                    layer.image = cached->second.image;
-                } else {
-                    QString cacheKey = QString::number(scale);
-                    for (const Effect &e : clip.effects)
-                        if (effects::isLayer(e.type) || e.type == "spacer") {
-                            cacheKey += QString::fromUtf8(QJsonDocument(effectToJson(e)).toJson(QJsonDocument::Compact));
-                            cacheKey += timeKey;
+                    if (e.type == QLatin1String("image")) {
+                        if (const QString file = e.strings.value(QStringLiteral("path")).toString(); !file.isEmpty()) {
+                            imageStamps.append(cachedFileStamp(file));
+                            if (!timed && isVideoLayerFile(file))
+                                timed = true;
                         }
-                    if (cached != m_titles.end() && cached->second.key == cacheKey) {
-                        layer.image = cached->second.image;
-                        cached->second.effects = clip.effects;
-                        cached->second.scale = scale;
-                        cached->second.timeKey = timeKey;
-                    } else {
-                        layer.image = renderGraphic(clip.effects, time, scale, QSize(state->width, state->height), state->fps());
-                        m_titles[key] = {cacheKey, layer.image, QSizeF(W, H), {}, false, clip.effects, scale, timeKey};
+                    }
+                    if (!timed) {
+                        for (const Param &p : e.params)
+                            if (p.animated()) {
+                                timed = true;
+                                break;
+                            }
+                        // Wiggle Paths drifts with no keys at all.
+                        if (!timed && shapelayer::movesOverTime(e))
+                            timed = true;
+                        // Wiggle, loop and expressions live in the strings
+                        // ("@wiggle.<param>", "@expr.<param>"...) with no keys,
+                        // and change every frame.
+                        for (auto it = e.strings.cbegin(); !timed && it != e.strings.cend(); ++it)
+                            timed = it.key().startsWith(u'@') && !it.value().toString().isEmpty();
                     }
                 }
-                graphic = &m_titles[key];
+                // Image layers' files (edited on disk), Preferences > Graphics,
+                // frame size (pinned layers) and fps all affect the picture.
+                const int graphicsGen = effects::graphicsGeneration();
+                const QSize frameSize(state->width, state->height);
+                const double fps = state->fps();
+                auto cached = m_titles.find(key);
+                // Fast metadata check first: an animated graphic advancing to
+                // a new `time` misses immediately without comparing layers or
+                // serializing JSON. When paused on the same frame with detached
+                // `clip.effects` (e.g. Motion/Opacity drag), compare only layer
+                // effects directly so the graphic cache still hits.
+                const bool sameMeta = cached != m_titles.end()
+                                      && cached->second.timed == timed
+                                      && (!timed || cached->second.time == time)
+                                      && cached->second.scale == scale
+                                      && cached->second.fps == fps
+                                      && cached->second.frameSize == frameSize
+                                      && cached->second.graphicsGen == graphicsGen
+                                      && cached->second.imageStamps == imageStamps;
+                if (sameMeta && (cached->second.effects.isSharedWith(clip.effects)
+                                 || sameGraphicLayers(cached->second.effects, clip.effects))) {
+                    layer.image = cached->second.image;
+                    if (!cached->second.effects.isSharedWith(clip.effects))
+                        cached->second.effects = clip.effects;
+                    graphic = &cached->second;
+                } else {
+                    g_graphicRenderCount.fetch_add(1, std::memory_order_relaxed);
+                    layer.image = renderGraphic(clip.effects, time, scale, frameSize, fps);
+                    TitleCache &entry = m_titles[key];
+                    entry.image = layer.image;
+                    entry.size = QSizeF(W, H);
+                    entry.box = {};
+                    entry.boxed = false;
+                    entry.effects = clip.effects;
+                    entry.scale = scale;
+                    entry.time = timed ? time : 0.0;
+                    entry.fps = fps;
+                    entry.frameSize = frameSize;
+                    entry.graphicsGen = graphicsGen;
+                    entry.timed = timed;
+                    entry.imageStamps = imageStamps;
+                    graphic = &entry;
+                }
                 graphic->used = m_tick;
                 layer.kind = Layer::Image;
                 layer.size = QSizeF(W, H) * motionScale;
