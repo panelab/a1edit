@@ -23,6 +23,7 @@ Rectangle {
     property int page: 0
     property bool hasNext: false
     property string message: ""
+    property bool loadFailed: false
     property var ready: ({})
     property var pending: ({})
     readonly property string folder: project.path !== ""
@@ -33,10 +34,15 @@ Rectangle {
     // it): waiting for it dropped the typed words, and the panel stayed
     // empty when the older search's results came back for other words.
     function reload() {
-        page = 0; hasNext = false; items = []; message = ""
+        page = 0; hasNext = false; items = []; message = ""; loadFailed = false
         openverse.search("images", query, 1, licenseMode, category)
     }
-    function more() { if (!openverse.imagesBusy) openverse.search("images", query, page + 1, licenseMode, category) }
+    function more() {
+        if (!openverse.imagesBusy) {
+            loadFailed = false
+            openverse.search("images", query, page + 1, licenseMode, category)
+        }
+    }
     onVisibleChanged: if (visible && items.length === 0 && !openverse.imagesBusy) reload()
 
     function nameOf(item) { return item.title || item.id }
@@ -74,9 +80,15 @@ Rectangle {
             panel.items = pageNumber <= 1 ? list : panel.items.concat(list)
             panel.page = pageNumber
             panel.hasNext = more
+            panel.loadFailed = false
             panel.message = panel.items.length === 0 ? qsTr("No images found.") : ""
         }
-        function onFailed(kind, text) { if (kind === "images") panel.message = text }
+        function onFailed(kind, text) {
+            if (kind === "images") {
+                panel.loadFailed = true
+                panel.message = text
+            }
+        }
         function onFetched(id, path) {
             const r = Object.assign({}, panel.ready)
             r[id] = path
@@ -146,17 +158,23 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: PScrollBar {}
             WheelScroller {}
-            onContentYChanged: if (panel.hasNext && !openverse.imagesBusy && contentY + height > contentHeight - cellHeight * 2) panel.more()
+            onContentYChanged: if (panel.hasNext && !panel.loadFailed && !openverse.imagesBusy && contentY + height > contentHeight - cellHeight * 2) panel.more()
             // More results on their way: a row at the end of the grid.
             footer: Item {
                 width: grid.width
-                height: openverse.imagesBusy && panel.items.length > 0 ? 44 : 0
+                height: (openverse.imagesBusy || panel.loadFailed) && panel.items.length > 0 ? 44 : 0
                 Row {
                     anchors.centerIn: parent
                     spacing: 8
-                    visible: parent.height > 0
+                    visible: openverse.imagesBusy && panel.items.length > 0
                     Spinner { size: 16; visible: parent.visible }
                     Text { text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                }
+                PButton {
+                    anchors.centerIn: parent
+                    visible: !openverse.imagesBusy && panel.loadFailed && panel.items.length > 0
+                    text: qsTr("Retry")
+                    onClicked: panel.more()
                 }
             }
             // The first page loading, nothing found, or an error: in the middle.
@@ -180,7 +198,7 @@ Rectangle {
                 // without retyping it.
                 PButton {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    visible: !openverse.imagesBusy && panel.message !== "" && panel.items.length === 0
+                    visible: !openverse.imagesBusy && panel.loadFailed && panel.items.length === 0
                     text: qsTr("Retry")
                     onClicked: panel.reload()
                 }

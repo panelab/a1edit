@@ -22,6 +22,7 @@ Rectangle {
     property bool hasNext: false
     property var items: []
     property string message: ""
+    property bool loadFailed: false
     // MP4 imports as video; GIF keeps a sticker's transparency.
     property string importFormat: "mp4"
     property string contentFilter: "medium"
@@ -50,11 +51,13 @@ Rectangle {
         hasNext = false
         items = []
         message = ""
+        loadFailed = false
         more()
     }
     function more() {
         if (!keyed || klipy.busy)
             return
+        loadFailed = false
         klipy.search(query, page + 1, contentFilter)
     }
     function urlFor(item) { return importFormat === "gif" ? item.gif : item.mp4 }
@@ -94,9 +97,13 @@ Rectangle {
             gifs.items = pageNumber <= 1 ? list : gifs.items.concat(list)
             gifs.page = pageNumber
             gifs.hasNext = more
+            gifs.loadFailed = false
             gifs.message = gifs.items.length === 0 ? qsTr("No GIFs found.") : ""
         }
-        function onFailed(text) { gifs.message = text }
+        function onFailed(text) {
+            gifs.loadFailed = true
+            gifs.message = text
+        }
         function onFetched(slug, path) {
             const r = Object.assign({}, gifs.ready)
             r[slug] = path
@@ -255,23 +262,49 @@ Rectangle {
             }
             // Loading, empty and error states in the grid itself, as the
             // stock panels show them.
-            Text {
+            Column {
+                objectName: "gifState"
+                parent: grid // over the view, not scrolling with its content
                 anchors.centerIn: parent
-                width: parent.width - 40
+                width: Math.min(parent.width - 24, 280)
+                spacing: 10
                 visible: gifs.items.length === 0 && (klipy.busy || gifs.message !== "")
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: klipy.busy ? qsTr("Loading GIFs…") : gifs.message
-                color: Style.textDim
-                font.pixelSize: Style.body
+                Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 26; visible: klipy.busy }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: klipy.busy ? qsTr("Loading GIFs…") : gifs.message
+                    color: Style.textDim
+                    font.pixelSize: Style.body
+                }
+                PButton {
+                    objectName: "gifRetryButton"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !klipy.busy && gifs.loadFailed && gifs.items.length === 0
+                    text: qsTr("Retry")
+                    onClicked: gifs.reload()
+                }
             }
             footer: Item {
                 width: grid.width
-                height: klipy.busy && gifs.items.length > 0 ? 28 : 0
-                Text { anchors.centerIn: parent; visible: parent.height > 0; text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small }
+                height: (klipy.busy || gifs.loadFailed) && gifs.items.length > 0 ? 36 : 0
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    visible: klipy.busy && gifs.items.length > 0
+                    Spinner { size: 16; visible: parent.visible }
+                    Text { text: qsTr("Loading more…"); color: Style.textDim; font.pixelSize: Style.small; anchors.verticalCenter: parent.verticalCenter }
+                }
+                PButton {
+                    anchors.centerIn: parent
+                    visible: !klipy.busy && gifs.loadFailed && gifs.items.length > 0
+                    text: qsTr("Retry")
+                    onClicked: gifs.more()
+                }
             }
             // The next page as the end comes near.
-            onContentYChanged: if (gifs.hasNext && !klipy.busy && contentY + height > contentHeight - cellHeight * 2) gifs.more()
+            onContentYChanged: if (gifs.hasNext && !gifs.loadFailed && !klipy.busy && contentY + height > contentHeight - cellHeight * 2) gifs.more()
             delegate: Item {
                 id: cell
                 required property int index
@@ -287,7 +320,15 @@ Rectangle {
                     radius: 6
                     color: Style.field
                     clip: true
-                    // A still until the pointer is over it: thirty GIFs playing
+                    property bool previewArmed: false
+                    // Brief dwell before starting the animated GIF preview so
+                    // sweeping the pointer across tiles doesn't fire dozens of downloads.
+                    Timer {
+                        id: hoverDelay
+                        interval: 150
+                        onTriggered: tile.previewArmed = true
+                    }
+                    // A still until the pointer rests over it: thirty GIFs playing
                     // at once cost the CPU for nothing.
                     Image {
                         id: still
@@ -302,7 +343,7 @@ Rectangle {
                     AnimatedImage {
                         id: play
                         anchors.fill: parent
-                        visible: hover.hovered && cell.item.preview !== undefined
+                        visible: tile.previewArmed && hover.hovered && (cell.item.preview || "") !== ""
                         source: visible ? cell.item.preview : ""
                         fillMode: Image.PreserveAspectCrop
                         playing: visible
@@ -322,7 +363,17 @@ Rectangle {
                         color: Qt.rgba(0, 0, 0, 0.45)
                         Text { anchors.centerIn: parent; text: qsTr("Downloading…"); color: "white"; font.pixelSize: Style.small }
                     }
-                    HoverHandler { id: hover }
+                    HoverHandler {
+                        id: hover
+                        onHoveredChanged: {
+                            if (hovered) {
+                                hoverDelay.restart()
+                            } else {
+                                hoverDelay.stop()
+                                tile.previewArmed = false
+                            }
+                        }
+                    }
                     PTip { visible: hover.hovered && (cell.item.title || "") !== ""; text: cell.item.title || "" }
                     // A drag (past the threshold) starts the download, and carries
                     // the file once it's there (onto the timeline or the Project

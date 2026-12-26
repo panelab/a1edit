@@ -1,8 +1,11 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
+#include <QStringList>
 #include <QVariantList>
 
 #include <QNetworkAccessManager>
@@ -55,6 +58,17 @@ public:
     static bool needsCredit(const QString &code) { return code != QLatin1String("cc0") && code != QLatin1String("pdm"); }
     static bool addCredit(const QString &folder, const QString &line);
 
+    static constexpr int kMaxSearchCache = 32;
+    static constexpr qint64 kDefaultSearchCacheTtlMs = 5 * 60 * 1000;
+    static constexpr int kMaxWaveforms = 256;
+
+    void setApiBase(const QString &base) { m_apiBase = base; }
+    void setSearchCacheTtlMs(qint64 ms) { m_searchCacheTtlMs = ms; }
+    int searchCacheSize() const { return m_searchCache.size(); }
+    int waveformCacheSize() const { return m_waveforms.size(); }
+    qint64 lastFetchStreamedBytes() const { return m_lastFetchStreamedBytes; }
+    qint64 lastFetchPeakChunkBytes() const { return m_lastFetchPeakChunkBytes; }
+
 signals:
     void busyChanged();
     void results(const QString &kind, const QString &query, int page, const QVariantList &items, bool hasNext);
@@ -64,10 +78,27 @@ signals:
     void fetchFailed(const QString &id, const QString &message);
 
 private:
+    struct SearchCacheEntry {
+        QVariantList items;
+        bool hasNext = false;
+        qint64 storedMs = 0;
+    };
+
     QNetworkAccessManager *network();
     QNetworkReply *get(const QUrl &url, int timeoutMs);
+    void storeSearchCache(const QString &key, const QVariantList &items, bool hasNext);
+
+    QString m_apiBase;
+    QElapsedTimer m_clock;
+    qint64 m_searchCacheTtlMs = kDefaultSearchCacheTtlMs;
     QNetworkAccessManager *m_network = nullptr;
     QHash<QString, QPointer<QNetworkReply>> m_search;
     QHash<QString, QPointer<QNetworkReply>> m_fetches;
+    QHash<QString, SearchCacheEntry> m_searchCache;
+    QStringList m_searchCacheOrder;
     QHash<QString, QVariantList> m_waveforms;
+    QStringList m_waveformOrder;
+    QSet<QString> m_waveformInFlight;
+    qint64 m_lastFetchStreamedBytes = 0;
+    qint64 m_lastFetchPeakChunkBytes = 0;
 };

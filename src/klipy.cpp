@@ -20,8 +20,10 @@
 
 Klipy::Klipy(const QString &configFile, QObject *parent)
     : QObject(parent),
-      m_file(configFile.isEmpty() ? apppaths::writable(QStandardPaths::GenericConfigLocation) + "/a1edit/klipy.json" : configFile)
+      m_file(configFile.isEmpty() ? apppaths::writable(QStandardPaths::GenericConfigLocation) + "/a1edit/klipy.json" : configFile),
+      m_apiBase(base())
 {
+    m_clock.start();
     QFile file(m_file);
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject o = QJsonDocument::fromJson(file.readAll()).object();
@@ -51,6 +53,8 @@ void Klipy::setApiKey(const QString &key)
     if (trimmed == m_key)
         return;
     m_key = trimmed;
+    m_searchCache.clear();
+    m_searchCacheOrder.clear();
     save();
     emit apiKeyChanged();
 }
@@ -106,20 +110,53 @@ QVariantList Klipy::itemsFrom(const QByteArray &json, bool *hasNext, QString *er
     return out;
 }
 
+void Klipy::storeSearchCache(const QString &key, const QVariantList &items, bool hasNext)
+{
+    m_searchCacheOrder.removeOne(key);
+    while (m_searchCache.size() >= kMaxSearchCache && !m_searchCacheOrder.isEmpty())
+        m_searchCache.remove(m_searchCacheOrder.takeFirst());
+    m_searchCache.insert(key, SearchCacheEntry{items, hasNext, m_clock.elapsed()});
+    m_searchCacheOrder.append(key);
+}
+
 void Klipy::search(const QString &query, int page, const QString &contentFilter)
 {
-    if (m_search)
-        m_search->abort();
+    const bool wasBusy = m_search != nullptr;
+    if (QNetworkReply *old = m_search) {
+        m_search = nullptr;
+        old->abort();
+    }
     if (m_key.isEmpty()) {
+        if (wasBusy)
+            emit busyChanged();
         emit failed(tr("Add your free KLIPY API key to search."));
         return;
     }
     const QString q = query.trimmed();
-    QUrl url(base() + QUrl::toPercentEncoding(m_key) + (q.isEmpty() ? "/gifs/trending" : "/gifs/search"));
+    const int pageNum = qMax(1, page);
+    const QString normalizedFilter = contentFilter.trimmed().toLower();
+    const QString cacheKey = q.toLower() + QLatin1Char('\x1f') + normalizedFilter + QLatin1Char('\x1f') + QString::number(pageNum);
+
+    if (auto it = m_searchCache.find(cacheKey); it != m_searchCache.end()) {
+        if (m_clock.elapsed() - it->storedMs < m_searchCacheTtlMs) {
+            const QVariantList items = it->items;
+            const bool hasNext = it->hasNext;
+            m_searchCacheOrder.removeOne(cacheKey);
+            m_searchCacheOrder.append(cacheKey);
+            if (wasBusy)
+                emit busyChanged();
+            emit results(q, pageNum, items, hasNext);
+            return;
+        }
+        m_searchCache.erase(it);
+        m_searchCacheOrder.removeOne(cacheKey);
+    }
+
+    QUrl url(m_apiBase + QUrl::toPercentEncoding(m_key) + (q.isEmpty() ? "/gifs/trending" : "/gifs/search"));
     QUrlQuery params;
     if (!q.isEmpty())
         params.addQueryItem("q", q);
-    params.addQueryItem("page", QString::number(qMax(1, page)));
+    params.addQueryItem("page", QString::number(pageNum));
     params.addQueryItem("per_page", "30");
     params.addQueryItem("customer_id", m_customer);
     const QString country = QLocale::territoryToCode(QLocale::system().territory()).toLower();
@@ -131,8 +168,9 @@ void Klipy::search(const QString &query, int page, const QString &contentFilter)
     request.setTransferTimeout(15000);
     QNetworkReply *reply = network()->get(request);
     m_search = reply;
-    emit busyChanged();
-    connect(reply, &QNetworkReply::finished, this, [this, reply, q, page] {
+    if (!wasBusy)
+        emit busyChanged();
+    connect(reply, &QNetworkReply::finished, this, [this, reply, q, pageNum, cacheKey] {
         reply->deleteLater();
         const bool newest = m_search == reply;
         if (newest) {
@@ -144,12 +182,14 @@ void Klipy::search(const QString &query, int page, const QString &contentFilter)
         bool hasNext = false;
         QString error;
         const QVariantList items = itemsFrom(reply->readAll(), &hasNext, &error);
-        if (!error.isEmpty())
+        if (!error.isEmpty()) {
             emit failed(error);
-        else if (reply->error() != QNetworkReply::NoError)
+        } else if (reply->error() != QNetworkReply::NoError) {
             emit failed(tr("Couldn't reach KLIPY: %1").arg(reply->errorString()));
-        else
-            emit results(q, page, items, hasNext);
+        } else {
+            storeSearchCache(cacheKey, items, hasNext);
+            emit results(q, pageNum, items, hasNext);
+        }
     });
 }
 
@@ -157,7 +197,7 @@ void Klipy::share(const QString &slug, const QString &query)
 {
     if (m_key.isEmpty() || slug.isEmpty())
         return;
-    QNetworkRequest request(QUrl(base() + QUrl::toPercentEncoding(m_key) + "/gifs/share/" + QUrl::toPercentEncoding(slug)));
+    QNetworkRequest request(QUrl(m_apiBase + QUrl::toPercentEncoding(m_key) + "/gifs/share/" + QUrl::toPercentEncoding(slug)));
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setTransferTimeout(15000);
     QJsonObject body{{"customer_id", m_customer}};
@@ -180,7 +220,8 @@ QString Klipy::fetchedPath(const QString &slug, const QString &url, const QStrin
 void Klipy::fetch(const QString &slug, const QString &url, const QString &folder)
 {
     const QString path = fetchedPath(slug, url, folder);
-    if (QFileInfo(path).size() > 0) {
+    const QFileInfo existing(path);
+    if (existing.isFile() && existing.size() > 0) {
         emit fetched(slug, path);
         return;
     }
@@ -190,34 +231,58 @@ void Klipy::fetch(const QString &slug, const QString &url, const QString &folder
         emit fetchFailed(slug, tr("Couldn't create %1.").arg(folder));
         return;
     }
+    // Written as it arrives (the whole GIF or MP4 sat in memory and went to
+    // disk in one write at the end); committed only when it all came.
+    // Open before issuing the network request so unwritable paths never download.
+    auto file = std::make_shared<QSaveFile>(path);
+    if (!file->open(QIODevice::WriteOnly)) {
+        emit fetchFailed(slug, tr("Couldn't save %1.").arg(path));
+        return;
+    }
     QNetworkRequest request{QUrl(url)};
     request.setTransferTimeout(30000);
     QNetworkReply *reply = network()->get(request);
+    reply->setReadBufferSize(256 * 1024);
     m_fetches.insert(path, reply);
-    // Written as it arrives (the whole GIF or MP4 sat in memory and went to
-    // disk in one write at the end); committed only when it all came.
-    auto file = std::make_shared<QSaveFile>(path);
     auto written = std::make_shared<qint64>(0);
-    auto ok = std::make_shared<bool>(file->open(QIODevice::WriteOnly));
+    auto ok = std::make_shared<bool>(true);
     connect(reply, &QNetworkReply::readyRead, this, [reply, file, written, ok] {
         if (!*ok)
             return;
-        const QByteArray chunk = reply->readAll();
-        if (file->write(chunk) != chunk.size())
-            *ok = false;
-        *written += chunk.size();
+        while (reply->bytesAvailable() > 0) {
+            const QByteArray chunk = reply->read(64 * 1024);
+            if (chunk.isEmpty())
+                break;
+            if (file->write(chunk) != chunk.size()) {
+                *ok = false;
+                file->cancelWriting();
+                reply->abort();
+                return;
+            }
+            *written += chunk.size();
+        }
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, slug, path, file, written, ok] {
         reply->deleteLater();
         m_fetches.remove(path);
+        if (!*ok) {
+            file->cancelWriting();
+            emit fetchFailed(slug, tr("Couldn't save %1.").arg(path));
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             file->cancelWriting();
             emit fetchFailed(slug, tr("Download failed: %1").arg(reply->errorString()));
             return;
         }
-        if (*ok) {
-            const QByteArray rest = reply->readAll();
-            *ok = file->write(rest) == rest.size();
+        while (reply->bytesAvailable() > 0) {
+            const QByteArray rest = reply->read(64 * 1024);
+            if (rest.isEmpty())
+                break;
+            if (file->write(rest) != rest.size()) {
+                *ok = false;
+                break;
+            }
             *written += rest.size();
         }
         if (!*ok || *written <= 0 || !file->commit()) {

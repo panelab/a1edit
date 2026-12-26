@@ -26,6 +26,8 @@
 #include <QImageReader>
 #include <QtEndian>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QWindow>
@@ -27654,6 +27656,332 @@ private slots:
         klipy.setApiKey("  abc  ");
         Klipy again(dir.filePath("klipy.json"));
         QCOMPARE(again.apiKey(), QString("abc"));
+    }
+
+    void openverseSearchCacheDeduplicatesAndBounds()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        int requestCount = 0;
+        bool failNext = false;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &requestCount, &failNext] {
+                    const QByteArray req = sock->readAll();
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    ++requestCount;
+                    if (failNext) {
+                        failNext = false;
+                        const QByteArray body = "{\"detail\":\"rate limited\"}";
+                        sock->write("HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    } else {
+                        const QByteArray body = QString::fromLatin1(
+                            "{\"page\":1,\"page_count\":2,\"results\":[{\"id\":\"id-%1\",\"title\":\"Item %1\",\"url\":\"https://example.invalid/%1.jpg\",\"license\":\"cc0\",\"license_version\":\"1.0\",\"width\":640,\"height\":480,\"thumbnail\":\"https://example.invalid/t%1.jpg\"}]}")
+                            .arg(requestCount).toUtf8();
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    }
+                    sock->disconnectFromHost();
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+
+        Openverse openverse;
+        openverse.setApiBase(QStringLiteral("http://127.0.0.1:%1/v1/").arg(server.serverPort()));
+        QSignalSpy resultsSpy(&openverse, &Openverse::results);
+        QSignalSpy failedSpy(&openverse, &Openverse::failed);
+
+        // First search hits network.
+        openverse.search("images", "Sunset", 1, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), 1);
+        QCOMPARE(requestCount, 1);
+        QCOMPARE(resultsSpy.at(0).at(1).toString(), QString("Sunset"));
+
+        // Repeated normalized query hits cache synchronously with 0 network requests.
+        QElapsedTimer hitTimer;
+        hitTimer.start();
+        openverse.search("images", "  sunset  ", 1, "commercial", "");
+        const qint64 hitUs = hitTimer.nsecsElapsed() / 1000;
+        QCOMPARE(resultsSpy.count(), 2);
+        QCOMPARE(requestCount, 1);
+        QCOMPARE(resultsSpy.at(1).at(1).toString(), QString("sunset"));
+        QVERIFY(hitUs < 50000);
+
+        // Different license / page / kind miss cache.
+        openverse.search("images", "sunset", 1, "cc0", "");
+        QTRY_COMPARE(resultsSpy.count(), 3);
+        QCOMPARE(requestCount, 2);
+
+        openverse.search("images", "sunset", 2, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), 4);
+        QCOMPARE(requestCount, 3);
+
+        openverse.search("audio", "sunset", 1, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), 5);
+        QCOMPARE(requestCount, 4);
+
+        // Errors are never cached.
+        failNext = true;
+        openverse.search("images", "transient-err", 1, "commercial", "");
+        QTRY_COMPARE(failedSpy.count(), 1);
+        QCOMPARE(requestCount, 5);
+        openverse.search("images", "transient-err", 1, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), 6);
+        QCOMPARE(requestCount, 6);
+
+        // Cache stays bounded at kMaxSearchCache entries.
+        for (int i = 0; i < Openverse::kMaxSearchCache + 4; ++i) {
+            const int before = resultsSpy.count();
+            openverse.search("images", QStringLiteral("q-%1").arg(i), 1, "commercial", "");
+            QTRY_COMPARE(resultsSpy.count(), before + 1);
+        }
+        QCOMPARE(openverse.searchCacheSize(), Openverse::kMaxSearchCache);
+
+        // TTL expiry re-fetches from network.
+        openverse.setSearchCacheTtlMs(100);
+        const int beforeTtl = requestCount;
+        const int spyBeforeTtl = resultsSpy.count();
+        openverse.search("images", "ttl-probe", 1, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 1);
+        QCOMPARE(requestCount, beforeTtl + 1);
+        openverse.search("images", "ttl-probe", 1, "commercial", "");
+        QCOMPARE(resultsSpy.count(), spyBeforeTtl + 2);
+        QCOMPARE(requestCount, beforeTtl + 1);
+        QTest::qWait(130);
+        openverse.search("images", "ttl-probe", 1, "commercial", "");
+        QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 3);
+        QCOMPARE(requestCount, beforeTtl + 2);
+    }
+
+    void klipySearchCacheDeduplicatesAndBounds()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        int requestCount = 0;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &requestCount] {
+                    const QByteArray req = sock->readAll();
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    ++requestCount;
+                    const QByteArray body = QString::fromLatin1(
+                        "{\"result\":true,\"data\":{\"current_page\":1,\"per_page\":30,\"has_next\":true,\"data\":[{\"id\":%1,\"slug\":\"gif-%1\",\"title\":\"Gif %1\",\"type\":\"gif\",\"file\":{\"hd\":{\"gif\":{\"url\":\"https://example.invalid/%1.gif\",\"width\":320,\"height\":240},\"mp4\":{\"url\":\"https://example.invalid/%1.mp4\",\"width\":320,\"height\":240}},\"sm\":{\"jpg\":{\"url\":\"https://example.invalid/s%1.jpg\",\"width\":160,\"height\":120},\"gif\":{\"url\":\"https://example.invalid/s%1.gif\"}}}}]}}")
+                        .arg(requestCount).toUtf8();
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+
+        QTemporaryDir dir;
+        Klipy klipy(dir.filePath("klipy.json"));
+        klipy.setApiKey("TESTKEY");
+        klipy.setApiBase(QStringLiteral("http://127.0.0.1:%1/api/v1/").arg(server.serverPort()));
+        QSignalSpy resultsSpy(&klipy, &Klipy::results);
+
+        // Trending (empty query) -> search -> back to Trending hits cache.
+        klipy.search("", 1, "medium");
+        QTRY_COMPARE(resultsSpy.count(), 1);
+        QCOMPARE(requestCount, 1);
+
+        klipy.search("cats", 1, "medium");
+        QTRY_COMPARE(resultsSpy.count(), 2);
+        QCOMPARE(requestCount, 2);
+
+        klipy.search("", 1, "medium");
+        QCOMPARE(resultsSpy.count(), 3);
+        QCOMPARE(requestCount, 2); // 0 extra requests
+
+        // Case-insensitive query hit preserves caller's query string for QML match.
+        klipy.search("  CATS ", 1, "medium");
+        QCOMPARE(resultsSpy.count(), 4);
+        QCOMPARE(requestCount, 2);
+        QCOMPARE(resultsSpy.at(3).at(0).toString(), QString("CATS"));
+
+        // Different content filter misses cache.
+        klipy.search("cats", 1, "high");
+        QTRY_COMPARE(resultsSpy.count(), 5);
+        QCOMPARE(requestCount, 3);
+
+        // Changing API key invalidates cache.
+        klipy.setApiKey("OTHERKEY");
+        QCOMPARE(klipy.searchCacheSize(), 0);
+        klipy.search("cats", 1, "medium");
+        QTRY_COMPARE(resultsSpy.count(), 6);
+        QCOMPARE(requestCount, 4);
+
+        // Cache stays bounded at kMaxSearchCache entries.
+        for (int i = 0; i < Klipy::kMaxSearchCache + 4; ++i) {
+            const int before = resultsSpy.count();
+            klipy.search(QStringLiteral("k-%1").arg(i), 1, "medium");
+            QTRY_COMPARE(resultsSpy.count(), before + 1);
+        }
+        QCOMPARE(klipy.searchCacheSize(), Klipy::kMaxSearchCache);
+
+        // TTL expiry re-fetches from network.
+        klipy.setSearchCacheTtlMs(100);
+        const int beforeTtl = requestCount;
+        const int spyBeforeTtl = resultsSpy.count();
+        klipy.search("ttl-gif", 1, "medium");
+        QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 1);
+        QCOMPARE(requestCount, beforeTtl + 1);
+        klipy.search("ttl-gif", 1, "medium");
+        QCOMPARE(resultsSpy.count(), spyBeforeTtl + 2);
+        QCOMPARE(requestCount, beforeTtl + 1);
+        QTest::qWait(130);
+        klipy.search("ttl-gif", 1, "medium");
+        QTRY_COMPARE(resultsSpy.count(), spyBeforeTtl + 3);
+        QCOMPARE(requestCount, beforeTtl + 2);
+    }
+
+    void openverseWaveformDeduplicatesAndBounds()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        int requestCount = 0;
+        int delayMs = 60;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &requestCount, &delayMs] {
+                    const QByteArray req = sock->readAll();
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    ++requestCount;
+                    auto send = [sock] {
+                        if (!sock || sock->state() != QAbstractSocket::ConnectedState)
+                            return;
+                        const QByteArray body = "{\"points\":[0.1,0.5,0.9,0.4]}";
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                        sock->disconnectFromHost();
+                    };
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                    if (delayMs > 0)
+                        QTimer::singleShot(delayMs, sock, send);
+                    else
+                        send();
+                });
+            }
+        });
+
+        Openverse openverse;
+        openverse.setApiBase(QStringLiteral("http://127.0.0.1:%1/v1/").arg(server.serverPort()));
+        QSignalSpy readySpy(&openverse, &Openverse::waveformReady);
+
+        // Five rapid calls for the same id while in-flight send only 1 network request.
+        for (int i = 0; i < 5; ++i)
+            openverse.waveform("wf-dup");
+        QTRY_COMPARE(readySpy.count(), 1);
+        QCOMPARE(requestCount, 1);
+        QCOMPARE(readySpy.at(0).at(1).toList().size(), 4);
+
+        // Subsequent call hits the cache with 0 network requests.
+        openverse.waveform("wf-dup");
+        QCOMPARE(readySpy.count(), 2);
+        QCOMPARE(requestCount, 1);
+
+        // Cache stays bounded at kMaxWaveforms entries.
+        delayMs = 0;
+        const int batch = Openverse::kMaxWaveforms + 10;
+        for (int i = 0; i < batch; ++i) {
+            const int before = readySpy.count();
+            openverse.waveform(QStringLiteral("wf-%1").arg(i));
+            QTRY_COMPARE(readySpy.count(), before + 1);
+        }
+        QCOMPARE(openverse.waveformCacheSize(), Openverse::kMaxWaveforms);
+    }
+
+    void openverseAndKlipyFetchStreamAndAbortOnOpenFailure()
+    {
+        // Stream a 4 MiB payload in 512 KiB chunks, pausing after chunk 1 to verify
+        // bytes are already flushed to QSaveFile on disk before the download finishes.
+        constexpr int kChunkBytes = 512 * 1024;
+        constexpr int kChunks = 8;
+        constexpr int kTotalBytes = kChunkBytes * kChunks;
+        const QByteArray chunkData(kChunkBytes, 'A');
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        int requestCount = 0;
+        QPointer<QTcpSocket> pausedSocket;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, &requestCount, &pausedSocket, &chunkData] {
+                    const QByteArray req = sock->readAll();
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    ++requestCount;
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: "
+                                + QByteArray::number(kTotalBytes) + "\r\nConnection: close\r\n\r\n");
+                    sock->write(chunkData);
+                    sock->flush();
+                    pausedSocket = sock;
+                    connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+                });
+            }
+        });
+
+        QTemporaryDir dir;
+        Openverse openverse;
+        QSignalSpy fetchedSpy(&openverse, &Openverse::fetched);
+        QSignalSpy failedSpy(&openverse, &Openverse::fetchFailed);
+        const QString url = QStringLiteral("http://127.0.0.1:%1/large.wav").arg(server.serverPort());
+        openverse.fetch("stream1234", url, dir.path(), "Big Wave", "wav", "Big Wave by Artist (CC BY 4.0)");
+
+        // While the server holds chunks 2..8, chunk 1 must already be streamed via readyRead.
+        QTRY_VERIFY(pausedSocket != nullptr);
+        QTRY_VERIFY(openverse.lastFetchStreamedBytes() >= kChunkBytes);
+        QCOMPARE(fetchedSpy.count(), 0); // download is still mid-flight
+
+        // Send remaining chunks and verify bounded peak chunk size + atomic commit + attribution.
+        for (int i = 1; i < kChunks; ++i) {
+            pausedSocket->write(chunkData);
+            pausedSocket->flush();
+            QCoreApplication::processEvents();
+        }
+        pausedSocket->disconnectFromHost();
+
+        QTRY_COMPARE(fetchedSpy.count(), 1);
+        QCOMPARE(failedSpy.count(), 0);
+        QCOMPARE(openverse.lastFetchStreamedBytes(), qint64(kTotalBytes));
+        QVERIFY2(openverse.lastFetchPeakChunkBytes() <= 64 * 1024,
+                 qPrintable(QString::number(openverse.lastFetchPeakChunkBytes())));
+        qInfo("Openverse streaming: total=%d bytes, streamedViaReadyRead=%lld bytes, peakChunk=%lld bytes",
+              kTotalBytes, openverse.lastFetchStreamedBytes(), openverse.lastFetchPeakChunkBytes());
+        const QString savedPath = fetchedSpy.at(0).at(1).toString();
+        QCOMPARE(QFileInfo(savedPath).size(), qint64(kTotalBytes));
+        QFile credits(dir.filePath("CREDITS.txt"));
+        QVERIFY(credits.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(credits.readAll()).contains("Big Wave by Artist"));
+
+        // File-open failure (read-only destination dir) aborts before sending any HTTP request
+        // for both Openverse::fetch() and Klipy::fetch().
+        const QString roDir = dir.filePath("readonly");
+        QVERIFY(QDir().mkpath(roDir));
+        QVERIFY(QFile::setPermissions(roDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        // Only assert if the current user cannot write to a 0500 directory (non-root).
+        QFile probe(roDir + "/probe");
+        const bool enforced = !probe.open(QIODevice::WriteOnly);
+        probe.close();
+        if (enforced) {
+            const int reqsBefore = requestCount;
+            openverse.fetch("blocked1", url, roDir, "Blocked", "wav", "");
+            QCOMPARE(failedSpy.count(), 1);
+            QCOMPARE(requestCount, reqsBefore);
+
+            Klipy klipy(dir.filePath("klipy.json"));
+            QSignalSpy klipyFail(&klipy, &Klipy::fetchFailed);
+            klipy.fetch("blocked-gif", url, roDir);
+            QCOMPARE(klipyFail.count(), 1);
+            QCOMPARE(requestCount, reqsBefore);
+        }
+        QFile::setPermissions(roDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     }
 
     void mouseButtonShortcuts()

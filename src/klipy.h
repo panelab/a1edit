@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QStringList>
 #include <QVariantList>
 
 class QNetworkAccessManager;
@@ -43,6 +46,13 @@ public:
     static QVariantList itemsFrom(const QByteArray &json, bool *hasNext, QString *error);
     static QString base() { return QStringLiteral("https://api.klipy.com/api/v1/"); }
 
+    static constexpr int kMaxSearchCache = 32;
+    static constexpr qint64 kDefaultSearchCacheTtlMs = 5 * 60 * 1000;
+
+    void setApiBase(const QString &baseUrl) { m_apiBase = baseUrl; }
+    void setSearchCacheTtlMs(qint64 ms) { m_searchCacheTtlMs = ms; }
+    int searchCacheSize() const { return m_searchCache.size(); }
+
 signals:
     void apiKeyChanged();
     void busyChanged();
@@ -52,12 +62,25 @@ signals:
     void fetchFailed(const QString &slug, const QString &message);
 
 private:
+    struct SearchCacheEntry {
+        QVariantList items;
+        bool hasNext = false;
+        qint64 storedMs = 0;
+    };
+
     void save() const;
     QNetworkAccessManager *network();
+    void storeSearchCache(const QString &key, const QVariantList &items, bool hasNext);
+
     QString m_file;
     QString m_key;
     QString m_customer;
+    QString m_apiBase;
+    QElapsedTimer m_clock;
+    qint64 m_searchCacheTtlMs = kDefaultSearchCacheTtlMs;
     QNetworkAccessManager *m_network = nullptr;
     QPointer<QNetworkReply> m_search;
     QHash<QString, QPointer<QNetworkReply>> m_fetches;
+    QHash<QString, SearchCacheEntry> m_searchCache;
+    QStringList m_searchCacheOrder;
 };
