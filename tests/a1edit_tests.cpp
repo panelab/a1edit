@@ -99,6 +99,7 @@
 #include "behaviors.h"
 #include "trimcursors.h"
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -24285,6 +24286,315 @@ private slots:
         const QColor top(SequenceThumbProvider::render(7, 200'000, "grid", QSize(160, 0)).pixel(80, 45));
         QVERIFY2(top.blue() > 150 && top.red() < 80, qPrintable(top.name()));
         SequenceThumbProvider::setScene({});
+    }
+
+    void sequenceThumbProviderCachesAndInvalidatesPerSequence()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString hd = dir.filePath("hd0.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2",
+                        "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", hd}));
+
+        SequenceThumbProvider::clearCache();
+        const MediaInfo info = MediaInfo::probe(hd);
+        const MediaInfo colorInfo = MediaInfo::probe(m_colors);
+        TimelineState seqA = TimelineState::makeDefault();
+        seqA.place(info, 0, 1'000'000, 0, 0, -1, false);
+        seqA.place(info, 500'000, 1'500'000, 0, 1, -1, false);
+        TimelineState seqB = TimelineState::makeDefault();
+        seqB.place(colorInfo, 0, 1'000'000, 0, 0, -1, false);
+
+        SequenceSet scene;
+        scene.root = 11;
+        scene.sequences.insert(11, seqA);
+        scene.sequences.insert(12, seqB);
+        SequenceThumbProvider::setScene(scene);
+
+        // First render of seqA is cold (1 Compositor render).
+        const quint64 renders0 = SequenceThumbProvider::renderCount();
+        const QImage warmA = SequenceThumbProvider::render(11, 200'000, "grid", QSize(160, 0), "1-0");
+        QCOMPARE(warmA.width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount() - renders0, quint64(1));
+
+        // 50 repeat calls for seqA hit the bounded QCache with 0 cold Compositor renders.
+        const quint64 rendersBeforeRepeats = SequenceThumbProvider::renderCount();
+        QElapsedTimer seqTimer;
+        seqTimer.start();
+        for (int i = 0; i < 50; ++i) {
+            const QImage img = SequenceThumbProvider::render(11, 200'000, "grid", QSize(160, 0), "1-0");
+            QCOMPARE(img.width(), 160);
+        }
+        const double seqMs = seqTimer.nsecsElapsed() / 1e6;
+        QCOMPARE(SequenceThumbProvider::renderCount() - rendersBeforeRepeats, quint64(0));
+
+        // Warm seqB and verify repeat hits cache.
+        const QImage warmB = SequenceThumbProvider::render(12, 200'000, "grid", QSize(160, 0), "1-0");
+        QCOMPARE(warmB.width(), 160);
+        const quint64 rendersAfterB = SequenceThumbProvider::renderCount();
+        QCOMPARE(SequenceThumbProvider::render(12, 200'000, "grid", QSize(160, 0), "1-0").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), rendersAfterB);
+
+        // Editing seqA invalidates seqA, while unchanged seqB still hits cache.
+        scene.sequences[11].multicam = true;
+        SequenceThumbProvider::setScene(scene);
+        QCOMPARE(SequenceThumbProvider::render(12, 200'000, "grid", QSize(160, 0), "1-0").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), rendersAfterB);
+        QCOMPARE(SequenceThumbProvider::render(11, 200'000, "grid", QSize(160, 0), "2-0").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), rendersAfterB + 1);
+
+        // Editing a nested sequence (seqB inside seqA) invalidates seqA too.
+        Clip nest;
+        nest.id = 999;
+        nest.kind = "sequence";
+        nest.sequenceId = 12;
+        nest.video = true;
+        nest.track = 0;
+        nest.start = 0;
+        nest.duration = 30;
+        scene.sequences[11].clips.append(nest);
+        SequenceThumbProvider::setScene(scene);
+        const quint64 beforeNestRender = SequenceThumbProvider::renderCount();
+        QCOMPARE(SequenceThumbProvider::render(11, 200'000, "grid", QSize(160, 0), "3-0").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), beforeNestRender + 1);
+        scene.sequences[12].place(colorInfo, 1'000'000, 2'000'000, 30, 0, -1, false);
+        SequenceThumbProvider::setScene(scene);
+        QCOMPARE(SequenceThumbProvider::render(11, 200'000, "grid", QSize(160, 0), "3-0").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), beforeNestRender + 2);
+
+        // Bumping the URL revision (e.g. mediaThumbRevision on relink) invalidates cache.
+        const quint64 beforeRevBump = SequenceThumbProvider::renderCount();
+        QCOMPARE(SequenceThumbProvider::render(12, 200'000, "grid", QSize(160, 0), "1-1").width(), 160);
+        QCOMPARE(SequenceThumbProvider::renderCount(), beforeRevBump + 1);
+
+        qInfo("BENCH seqthumb_50_repeats=%.2fms (%.4fms/call) cold_renders=0", seqMs, seqMs / 50.0);
+        SequenceThumbProvider::setScene({});
+        SequenceThumbProvider::clearCache();
+    }
+
+    void thumbnailProviderKeyframeCacheSkipsDecoderOnHits()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString hd = dir.filePath("hd0.mp4");
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2",
+                        "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", hd}));
+        QStringList clips{hd};
+        for (int i = 1; i < 6; ++i) {
+            const QString copy = dir.filePath(QString("hd%1.mp4").arg(i));
+            QVERIFY(QFile::copy(hd, copy));
+            clips.append(copy);
+        }
+
+        ThumbnailProvider::clearCache();
+        const quint64 lookups0 = ThumbnailProvider::decoderLookups();
+        for (const QString &p : clips) {
+            const QImage img = ThumbnailProvider::render(p, 700'000, QSize(160, 90), true);
+            QVERIFY(!img.isNull());
+        }
+        QCOMPARE(ThumbnailProvider::decoderLookups() - lookups0, quint64(6));
+
+        // 120 repeat keyframe requests across 6 clips (>3-slot decoder LRU):
+        // must resolve us -> k via keyframeMap and hit thumbnailCache with 0 decoder lookups.
+        const quint64 lookupsBefore6 = ThumbnailProvider::decoderLookups();
+        QElapsedTimer kf6Timer;
+        kf6Timer.start();
+        for (int r = 0; r < 20; ++r) {
+            for (const QString &p : clips) {
+                const QImage img = ThumbnailProvider::render(p, 700'000, QSize(160, 90), true);
+                QVERIFY(!img.isNull());
+            }
+        }
+        const double kf6Ms = kf6Timer.nsecsElapsed() / 1e6;
+        QCOMPARE(ThumbnailProvider::decoderLookups() - lookupsBefore6, quint64(0));
+
+        // 500 repeat keyframe requests on 1 clip: 0 decoder lookups.
+        const quint64 lookupsBefore1 = ThumbnailProvider::decoderLookups();
+        QElapsedTimer kf1Timer;
+        kf1Timer.start();
+        for (int r = 0; r < 500; ++r) {
+            const QImage img = ThumbnailProvider::render(hd, 700'000, QSize(160, 90), true);
+            QVERIFY(!img.isNull());
+        }
+        const double kf1Ms = kf1Timer.nsecsElapsed() / 1e6;
+        QCOMPARE(ThumbnailProvider::decoderLookups() - lookupsBefore1, quint64(0));
+
+        // Another timestamp in the same GOP maps to the same cached keyframe after 1 lookup,
+        // and subsequent requests for it also hit with 0 decoder lookups.
+        const quint64 lookupsBeforeSibling = ThumbnailProvider::decoderLookups();
+        const QImage sibling1 = ThumbnailProvider::render(hd, 800'000, QSize(160, 90), true);
+        QVERIFY(!sibling1.isNull());
+        QCOMPARE(ThumbnailProvider::decoderLookups() - lookupsBeforeSibling, quint64(1));
+        const QImage sibling2 = ThumbnailProvider::render(hd, 800'000, QSize(160, 90), true);
+        QCOMPARE(sibling2, sibling1);
+        QCOMPARE(ThumbnailProvider::decoderLookups() - lookupsBeforeSibling, quint64(1));
+
+        qInfo("BENCH kf_6clips_120_repeats=%.2fms (%.4fms/call) kf_1clip_500_repeats=%.2fms (%.4fms/call) decoder_lookups=0",
+              kf6Ms, kf6Ms / 120.0, kf1Ms, kf1Ms / 500.0);
+        ThumbnailProvider::clearCache();
+    }
+
+    void projectPanelSequenceThumbUrlStability()
+    {
+        if (m_colors.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString mediaA = dir.filePath("clipA.mp4");
+        const QString mediaB = dir.filePath("clipB.mp4");
+        QVERIFY(QFile::copy(m_colors, mediaA));
+        QVERIFY(QFile::copy(m_colors, mediaB));
+
+        MediaPool pool;
+        QVERIFY(pool.addNow(mediaA));
+        Timeline timeline(&pool);
+        const int seqAId = timeline.activeSequence();
+        const int seqBId = timeline.newSequence("Seq B", 1920, 1080, 30, 1);
+        QVERIFY(seqBId != seqAId);
+        timeline.openSequence(seqAId);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("timeline", &timeline);
+        engine.rootContext()->setContextProperty("mediaPool", &pool);
+        QQmlComponent component(&engine);
+        component.setData(
+            "import QtQuick\n"
+            "Window {\n"
+            "    width: 200; height: 100; visible: true\n"
+            "    Item {\n"
+            "        id: bin\n"
+            "        objectName: \"bin\"\n"
+            "        visible: true\n"
+            "        property int seqAId: 0\n"
+            "        property int seqBId: 0\n"
+            "        property int sequenceRevision: 0\n"
+            "        property int mediaThumbRevision: 0\n"
+            "        property bool sequenceThumbStale: false\n"
+            "        property bool mediaThumbStale: false\n"
+            "        property int aChanges: 0\n"
+            "        property int bChanges: 0\n"
+            "        onVisibleChanged: {\n"
+            "            if (!visible)\n"
+            "                return\n"
+            "            if (sequenceThumbStale) {\n"
+            "                sequenceThumbStale = false\n"
+            "                sequenceRevision++\n"
+            "            }\n"
+            "            if (mediaThumbStale) {\n"
+            "                mediaThumbStale = false\n"
+            "                mediaThumbRevision++\n"
+            "            }\n"
+            "        }\n"
+            "        Timer {\n"
+            "            id: sequenceThumbTimer\n"
+            "            interval: 20\n"
+            "            onTriggered: {\n"
+            "                if (!bin.visible) {\n"
+            "                    bin.sequenceThumbStale = true\n"
+            "                    return\n"
+            "                }\n"
+            "                bin.sequenceThumbStale = false\n"
+            "                bin.sequenceRevision++\n"
+            "            }\n"
+            "        }\n"
+            "        Timer {\n"
+            "            id: mediaThumbTimer\n"
+            "            interval: 20\n"
+            "            onTriggered: {\n"
+            "                if (!bin.visible) {\n"
+            "                    bin.mediaThumbStale = true\n"
+            "                    return\n"
+            "                }\n"
+            "                bin.mediaThumbStale = false\n"
+            "                bin.mediaThumbRevision++\n"
+            "            }\n"
+            "        }\n"
+            "        function scheduleSequenceThumbRefresh() {\n"
+            "            if (!bin.visible) {\n"
+            "                bin.sequenceThumbStale = true\n"
+            "                return\n"
+            "            }\n"
+            "            sequenceThumbTimer.restart()\n"
+            "        }\n"
+            "        function scheduleMediaThumbRefresh() {\n"
+            "            if (!bin.visible) {\n"
+            "                bin.mediaThumbStale = true\n"
+            "                return\n"
+            "            }\n"
+            "            mediaThumbTimer.restart()\n"
+            "        }\n"
+            "        Connections {\n"
+            "            target: timeline\n"
+            "            function onStateChanged() { bin.scheduleSequenceThumbRefresh() }\n"
+            "            function onModelReset() { bin.scheduleSequenceThumbRefresh() }\n"
+            "            function onSequencesChanged() { bin.scheduleSequenceThumbRefresh() }\n"
+            "        }\n"
+            "        Connections {\n"
+            "            target: mediaPool\n"
+            "            function onDataChanged() { bin.scheduleMediaThumbRefresh() }\n"
+            "            function onOfflineChanged() { bin.scheduleMediaThumbRefresh() }\n"
+            "        }\n"
+            "        function thumbSource(seqId) {\n"
+            "            void sequenceRevision\n"
+            "            return \"image://seqthumb/\" + seqId + \"/0/grid/\" + timeline.sequenceRevision(seqId) + \"-\" + mediaThumbRevision\n"
+            "        }\n"
+            "        property string urlA: thumbSource(seqAId)\n"
+            "        property string urlB: thumbSource(seqBId)\n"
+            "        onUrlAChanged: aChanges++\n"
+            "        onUrlBChanged: bChanges++\n"
+            "    }\n"
+            "}\n", QUrl());
+        std::unique_ptr<QObject> windowObj(component.create());
+        QVERIFY2(windowObj, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(windowObj.get());
+        QVERIFY(window);
+        auto *root = window->findChild<QQuickItem *>("bin");
+        QVERIFY(root);
+        root->setProperty("seqAId", seqAId);
+        root->setProperty("seqBId", seqBId);
+        root->setProperty("aChanges", 0);
+        root->setProperty("bChanges", 0);
+
+        const QString initialA = root->property("urlA").toString();
+        const QString initialB = root->property("urlB").toString();
+
+        // Editing Seq A updates Seq A's URL via QML reactivity, leaving Seq B's URL untouched.
+        QVERIFY(!timeline.addSynthetic("matte", 0, 30).isEmpty());
+        QTRY_VERIFY(root->property("sequenceRevision").toInt() >= 1);
+        const QString afterEditA = root->property("urlA").toString();
+        const QString afterEditB = root->property("urlB").toString();
+        QVERIFY(afterEditA != initialA);
+        QCOMPARE(afterEditB, initialB);
+        QCOMPARE(root->property("aChanges").toInt(), 1);
+        QCOMPARE(root->property("bChanges").toInt(), 0);
+
+        // Relinking media bumps mediaThumbRevision and refreshes BOTH sequences.
+        QVERIFY(pool.relink(mediaA, mediaB));
+        QTRY_VERIFY(root->property("mediaThumbRevision").toInt() >= 1);
+        const QString afterRelinkA = root->property("urlA").toString();
+        const QString afterRelinkB = root->property("urlB").toString();
+        QVERIFY(afterRelinkA != afterEditA);
+        QVERIFY(afterRelinkB != afterEditB);
+        QCOMPARE(root->property("aChanges").toInt(), 2);
+        QCOMPARE(root->property("bChanges").toInt(), 1);
+
+        // While hidden (!visible), edits mark stale without bumping sequenceRevision.
+        const int revBeforeHide = root->property("sequenceRevision").toInt();
+        root->setProperty("visible", false);
+        QVERIFY(!timeline.addSynthetic("matte", 30, 30).isEmpty());
+        QTest::qWait(60);
+        QCOMPARE(root->property("sequenceRevision").toInt(), revBeforeHide);
+        QCOMPARE(root->property("sequenceThumbStale").toBool(), true);
+        QCOMPARE(root->property("urlA").toString(), afterRelinkA);
+        QCOMPARE(root->property("urlB").toString(), afterRelinkB);
+
+        // Showing the panel again flushes once: only Seq A's URL updates.
+        root->setProperty("visible", true);
+        QCOMPARE(root->property("sequenceThumbStale").toBool(), false);
+        QCOMPARE(root->property("sequenceRevision").toInt(), revBeforeHide + 1);
+        QVERIFY(root->property("urlA").toString() != afterRelinkA);
+        QCOMPARE(root->property("urlB").toString(), afterRelinkB);
     }
 
     void scopesMeasureFrames()

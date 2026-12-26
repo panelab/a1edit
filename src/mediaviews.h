@@ -21,6 +21,9 @@ public:
     static QImage render(const QString &path, qint64 us, QSize size, bool keyframe = false);
     // Thumbnails kept in memory (Preferences > Memory).
     static void setCacheLimit(int count);
+    // Cache reset and decoder-lookup counter, for tests.
+    static void clearCache();
+    static quint64 decoderLookups();
 };
 
 // image://lookpreview/<microseconds>/<media path>/<look path> (paths in
@@ -42,7 +45,10 @@ class SequenceThumbProvider : public QQuickAsyncImageProvider {
 public:
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requestedSize) override;
     static void setScene(const SequenceSet &scene);
-    static QImage render(int sequenceId, qint64 us, const QString &mode, QSize size);
+    static QImage render(int sequenceId, qint64 us, const QString &mode, QSize size, const QString &revision = {});
+    // Cache reset and cold Compositor render counter, for tests.
+    static void clearCache();
+    static quint64 renderCount();
 };
 
 // image://srcfx/<microseconds>/<key>/<percent-encoded path>: a media
