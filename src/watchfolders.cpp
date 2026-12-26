@@ -64,10 +64,11 @@ WatchFolders::WatchFolders(Exporter *exporter, QObject *parent)
         connect(m_exporter, &Exporter::finished, this, &WatchFolders::finished);
     load();
     watchAll();
-    // What arrived while the app was closed.
+    // What arrived while the app was closed, scanned off the GUI thread so
+    // large or network-mounted folders don't block startup.
     for (const Folder &f : std::as_const(m_folders))
         if (f.enabled)
-            scan(f, false);
+            startAsyncScan(f.folder);
 }
 
 WatchFolders::~WatchFolders()
@@ -270,13 +271,6 @@ void WatchFolders::saveLedger(const QString &folder) const
     writeJson(ledgerFile(folder), QJsonDocument(list));
 }
 
-bool WatchFolders::handled(const QString &file) const
-{
-    const QFileInfo info(file);
-    const QSet<QString> &set = m_ledger.value(QDir::cleanPath(info.absolutePath()));
-    return set.contains(keyOf(info)) || set.contains("skip:" + keyOf(info));
-}
-
 void WatchFolders::markHandled(const QString &file)
 {
     const QFileInfo info(file);
@@ -384,15 +378,20 @@ int WatchFolders::scan(const Folder &folder, bool queueOld)
     // Sources already queued, as a set (a search of the queue per file).
     const QList<QString> queuedList = m_queued.values();
     const QSet<QString> queuedSources(queuedList.begin(), queuedList.end());
+    const auto ledgerIt = m_ledger.constFind(folder.folder);
+    const QSet<QString> *ledger = ledgerIt == m_ledger.constEnd() ? nullptr : &ledgerIt.value();
     // The folder's top level only: Output (and anything else in it) is left alone.
     for (const QFileInfo &info : QDir(folder.folder).entryInfoList(QDir::Files)) {
         const QString path = info.absoluteFilePath();
         if (!isMedia(path) || m_waiting.contains(path) || queuedSources.contains(path))
             continue;
-        if (handled(path)) {
+        if (ledger) {
+            const QString key = keyOf(info);
             // Encode Existing: the files skipped when the folder was added,
             // not the ones already encoded.
-            if (!queueOld || !m_ledger.value(folder.folder).contains("skip:" + keyOf(info)))
+            if (ledger->contains(key))
+                continue;
+            if (!queueOld && ledger->contains("skip:" + key))
                 continue;
         }
         Seen seen;

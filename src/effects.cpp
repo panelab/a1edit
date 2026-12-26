@@ -15,7 +15,6 @@
 #include "layerfx.h"
 #include "colorlut.h"
 #include "transitions.h"
-#include "ladspahost.h"
 #include "ofxhost.h"
 
 #include <QCoreApplication>
@@ -714,9 +713,9 @@ QStringList blendModeNames()
             tr("Subtract"), tr("Divide"), tr("Hue"), tr("Saturation"), tr("Color"), tr("Luminosity")};
 }
 
-// The built-in effects, then the audio plug-ins found (ladspahost.h). The
-// list only ever grows, and has room set aside, so definitions found earlier
-// never move while the audio thread holds them.
+// The built-in effects, then third-party plug-ins joined later through
+// addPlugins(). The list only ever grows, and has room set aside, so
+// definitions found earlier never move while the audio thread holds them.
 static QVector<EffectDef> &mutableCatalog();
 // A Sidechain menu: None, then audio tracks A1 to A16.
 static QStringList sidechainChoices()
@@ -817,15 +816,10 @@ static QVector<EffectDef> &mutableCatalog()
     static QVector<EffectDef> list = [] {
         QVector<EffectDef> all = builtinCatalog();
         all.reserve(all.size() + 4096);
-        for (const EffectDef &def : ladspa::scan(ladspa::folders({})))
-            if (all.size() < all.capacity()) {
-                all.append(def);
-                addAudioRouting(all.last());
-            }
-        // OpenFX video plug-ins (ofxhost.h) join later, through addPlugins():
-        // the scan loads every binary (seconds with a large pack), on a
-        // worker in the app (Timeline::scanVideoPluginsLater) and up front
-        // on the command line (cli.cpp).
+        // Third-party plug-ins (LADSPA, VST3, OpenFX) join later, through
+        // addPlugins(): scanning loads every binary (seconds with a large
+        // pack), on a worker in the app (Timeline::scanAudioPluginsLater /
+        // scanVideoPluginsLater) and up front on the command line (cli.cpp).
         return all;
     }();
     return list;

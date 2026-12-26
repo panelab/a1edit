@@ -8,6 +8,7 @@
 
 #include "compositor.h"
 #include "effects.h"
+#include "ladspahost.h"
 #include "ofxhost.h"
 #include "vst3host.h"
 #include "exporter.h"
@@ -160,9 +161,10 @@ int run(int argc, char *argv[])
     Output out;
     out.json = args.removeAll("--json") > 0;
     const QString command = args.takeFirst();
-    // The OpenFX effects, before anything renders (the app scans them in
+    // Third-party plug-ins, before anything renders (the app scans them in
     // the background instead).
     effects::addPlugins(ofx::scan(ofx::folders()));
+    effects::addPlugins(ladspa::scan(ladspa::folders({})));
     effects::addPlugins(vst3::scan(vst3::folders({})));
 
     // The agent commands: every registry command by name, and the MCP server.
