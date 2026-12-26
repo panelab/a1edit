@@ -2670,6 +2670,228 @@ Compositor::VideoPlan Compositor::videoPlan(const TimelineState &state, int sequ
     return plan;
 }
 
+namespace {
+
+bool fxPassPreservesOpaque(const layerfx::Pass &pass)
+{
+    return pass.kind == layerfx::kColorAdjustKind && !pass.input;
+}
+
+bool styleOpPreservesOpaque(const StyleOp &op)
+{
+    if (op.map)
+        return false;
+    switch (op.kind) {
+    case StyleOp::Grain:
+    case StyleOp::Sharpen:
+    case StyleOp::Unsharp:
+    case StyleOp::Noise:
+    case StyleOp::Vignette:
+    case StyleOp::DirectionalBlur:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Strict safety predicate for an adjustment layer (including Sequence Style):
+// true ONLY when the adjustment layer is guaranteed to replace 100% of the
+// full frame opaquely without alpha-punching, geometry warps, masks, crops,
+// partial opacity, non-Normal blend modes, shadows, or track transitions.
+bool adjustmentReplacesBelow(const Layer &layer, const Clip &clip, const EdgeState &edge, double W, double H,
+                             bool trackHasTransition, bool shadowOnly, int layersBeforeClip, int layersNow)
+{
+    auto near = [](double a, double b, double eps = 1e-3) { return std::abs(a - b) <= eps; };
+    if (trackHasTransition || shadowOnly || layersNow != layersBeforeClip)
+        return false;
+    if (layer.kind != Layer::Nested || !layer.nested)
+        return false;
+    if (layer.opacity < 0.999 || edge.opacity < 0.999 || !near(edge.zoom, 1.0, 1e-6) || edge.dip > 0.001)
+        return false;
+    if (layer.blend != effects::Normal || layer.maskShape != 0 || !layer.crop.isNull())
+        return false;
+    if (!near(layer.rotation, 0.0, 1e-6) || !near(layer.anchor.x(), 0.0, 1e-6) || !near(layer.anchor.y(), 0.0, 1e-6))
+        return false;
+    if (!near(layer.size.width(), W) || !near(layer.size.height(), H)
+        || !near(layer.center.x(), W / 2.0) || !near(layer.center.y(), H / 2.0))
+        return false;
+    if (layer.matte || !layer.motionSamples.isEmpty() || layer.pad > 0.0 || layer.silhouette)
+        return false;
+    if (layer.source.key || layer.source.lens != 0.0f || layer.source.mirror)
+        return false;
+    for (const layerfx::Pass &pass : layer.fx)
+        if (!fxPassPreservesOpaque(pass))
+            return false;
+    for (const StyleOp &op : layer.styles)
+        if (!styleOpPreservesOpaque(op))
+            return false;
+    for (const Effect &e : clip.effects) {
+        if (!e.enabled)
+            continue;
+        if (ofx::isPlugin(e.type) || screenfx::handles(e.type) || behaviors::handles(e.type) || typewriterfx::handles(e.type)
+            || e.type == QLatin1String("transform") || e.type == QLatin1String("crop")
+            || e.type == QLatin1String("autoReframe") || e.type == QLatin1String("autoAlign")
+            || e.type == QLatin1String("motionTile") || e.type == QLatin1String("dropShadow")
+            || e.type == QLatin1String("radialShadow") || e.type == QLatin1String("trackMatte")
+            || e.type == QLatin1String("mirror") || e.type == QLatin1String("lensDistortion")
+            || e.type == QLatin1String("ultraKey"))
+            return false;
+    }
+    return true;
+}
+
+// Conservative opaque full-frame occlusion whitelist for skipping lower-track
+// decodes and shading. Returns true ONLY when the clip is guaranteed to cover
+// [0, W] x [0, H] at 100% opacity with no alpha, mask, crop, rotation, blur,
+// transition, parenting, or alpha/geometry-modifying effects.
+bool clipFullyCoversOpaque(const TimelineState &state, const Clip &stored, qint64 frame, const RenderOptions &options,
+                           double (*posterizeFn)(const TimelineState &, const Clip &, double))
+{
+    if (!stored.enabled || stored.transIn > 0 || stored.transOut > 0)
+        return false;
+    if (stored.kind != QLatin1String("media") && stored.kind != QLatin1String("black") && stored.kind != QLatin1String("matte"))
+        return false;
+    if (stored.item.value("adjustmentLayer").toBool())
+        return false;
+    if (stored.item.value(parenting::parentKey()).toInt() > 0)
+        return false;
+    if (motionblur::switchedOn(stored))
+        return false;
+    if (stored.kind == QLatin1String("media")) {
+        if (stored.path.isEmpty() || Compositor::forcedOffline(stored.path))
+            return false;
+        if (stored.fieldMode > 0)
+            return false;
+        if (stored.interpolation == 3 || (stored.interpolation >= 1 && std::abs(stored.speed - 1.0) > 1e-6))
+            return false;
+        if (!MediaInfo::knownOpaque(stored.path))
+            return false;
+        const QSize native = MediaInfo::knownDisplaySize(stored.path);
+        if (!native.isValid() || native.width() <= 0 || native.height() <= 0)
+            return false;
+    }
+
+    Clip masterScratch, colorScratch;
+    const Clip &mastered = state.withMasterEffects(stored, masterScratch);
+    const Clip &clip = [&]() -> const Clip & {
+        if (!std::any_of(mastered.effects.cbegin(), mastered.effects.cend(), [](const Effect &e) { return e.hasColorKeys(); }))
+            return mastered;
+        colorScratch = mastered;
+        const double at = colorScratch.sourceAt(double(frame));
+        for (Effect &e : colorScratch.effects)
+            e.resolveColors(at);
+        return colorScratch;
+    }();
+
+    expressions::Scope expressionScope(&state, &clip);
+    const EdgeState edge = edgeState(state, clip, double(frame), false);
+    if (edge.opacity < 0.999 || edge.zoom < 0.999 || edge.dip > 0.001 || edge.morph >= 0 || edge.hold >= 0)
+        return false;
+
+    const double shownFrame = posterizeFn(state, clip, double(frame));
+    if (parenting::delta(state, clip, shownFrame).active)
+        return false;
+
+    double time = clip.sourceAt(shownFrame);
+    if (clip.sourceUs >= 0)
+        time = qBound(0.0, time, double(state.sourceFrames(clip) - 1));
+    if (clip.holdAt >= 0 && clip.holdFilters)
+        time = clip.sourceUs >= 0 ? qBound(0.0, clip.holdAt, double(state.sourceFrames(clip) - 1)) : clip.holdAt;
+
+    const double opacity = clip.param("opacity", "opacity", time, 100) / 100.0 * edge.opacity;
+    if (opacity < 0.999)
+        return false;
+    if (int(clip.param("opacity", "blend", time, 0)) != effects::Normal)
+        return false;
+    if (const Effect *op = clip.effect("opacity"); op && op->enabled && effects::hasMask(*op, time))
+        return false;
+    if (clip.param("motion", "antiFlicker", time, 0) > 0.0)
+        return false;
+
+    bool hasColorMask = false;
+    for (const Effect &e : clip.effects)
+        if (e.enabled && e.type == QLatin1String("colorMask")) {
+            hasColorMask = true;
+            break;
+        }
+    for (const Effect &e : clip.effects) {
+        if (!e.enabled)
+            continue;
+        const QString &t = e.type;
+        if (t == QLatin1String("motion") || t == QLatin1String("opacity") || t == QLatin1String("timeRemap")
+            || t == QLatin1String("posterizeTime"))
+            continue;
+        if (t == QLatin1String("matte") && clip.kind == QLatin1String("matte"))
+            continue;
+        if (t == QLatin1String("colorMode") || t == QLatin1String("colorStyle")) {
+            if (hasColorMask || effects::hasMask(e, time))
+                return false;
+            continue;
+        }
+        const bool pureColor =
+            lumetri::isColorEffect(t) || t == QLatin1String("brightness") || t == QLatin1String("gamma")
+            || t == QLatin1String("bw") || t == QLatin1String("invert") || t == QLatin1String("tint")
+            || t == QLatin1String("vignette");
+        if (pureColor && !effects::hasMask(e, time)) {
+            if (t == QLatin1String("lumetri") && e.param("hslOn", time) >= 0.5
+                && (e.param("hslDenoise", time) > 0 || e.param("hslBlur", time) > 0))
+                return false;
+            continue;
+        }
+        return false;
+    }
+
+    if (clip.kind == QLatin1String("media")) {
+        const Compositor::MediaSource resolved = Compositor::mediaSource(state, clip, nullptr);
+        if (resolved.path != clip.path || !resolved.stabilizing.isEmpty() || !resolved.blurring.isEmpty() || resolved.flowFactor > 0)
+            return false;
+    } else if (clip.kind == QLatin1String("matte")) {
+        const QColor color = clip.effect("matte")
+                                 ? QColor(clip.effect("matte")->strings.value("color").toString())
+                                 : QColor("#3a6ea5");
+        if (!color.isValid() || color.alpha() != 255)
+            return false;
+    }
+
+    const double W = state.width, H = state.height;
+    const double rotation = clip.param("motion", "rotation", time, 0);
+    if (std::abs(rotation) > 1e-6)
+        return false;
+    const double motionScale = clip.param("motion", "scale", time, 100) / 100.0;
+    if (motionScale <= 0.0)
+        return false;
+    const double widthScale = clip.param("motion", "uniform", time, 1) >= 0.5
+                                  ? 1.0
+                                  : clip.param("motion", "scaleWidth", time, 100) / 100.0 / qMax(1e-6, motionScale);
+    if (widthScale <= 0.0)
+        return false;
+
+    QSizeF baseSize;
+    if (clip.kind == QLatin1String("media")) {
+        const QSize native = MediaInfo::knownDisplaySize(clip.path);
+        const bool fitClip = clip.fit < 0 ? options.fitToFrame : clip.fit == 1;
+        const double fit = fitClip ? qMin(W / native.width(), H / native.height()) : 1.0;
+        baseSize = QSizeF(native) * fit;
+    } else {
+        baseSize = itemSize(clip, state);
+    }
+    QSizeF size = baseSize * motionScale;
+    size.setWidth(size.width() * widthScale);
+    size *= edge.zoom;
+    if (size.width() <= 0.0 || size.height() <= 0.0)
+        return false;
+
+    const QPointF center(W / 2.0 + clip.param("motion", "x", time, 0), H / 2.0 + clip.param("motion", "y", time, 0));
+    constexpr double kEps = 1e-3;
+    const double left = center.x() - size.width() / 2.0;
+    const double right = center.x() + size.width() / 2.0;
+    const double top = center.y() - size.height() / 2.0;
+    const double bottom = center.y() + size.height() / 2.0;
+    return left <= kEps && top <= kEps && right >= W - kEps && bottom >= H - kEps;
+}
+
+} // namespace
+
 void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, double scale, int depth, FrameLayers *out,
                        int onlyTrack, bool matteSource)
 {
@@ -2725,7 +2947,54 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
         }
     }
 
-    for (int track = 0; track < state->tracks.size(); ++track) {
+    // Top-down conservative opaque occlusion pre-scan: skip decoding and
+    // shading lower tracks that are completely covered by an upper opaque
+    // full-frame clip with no transition and no Track Matte dependency from
+    // tracks above.
+    int startTrack = 0;
+    if (onlyTrack < 0 && !matteSource && m_onlyClip < 0 && !m_options.layoutOnly) {
+        QSet<int> aboveMatteTargets;
+        for (int track = int(state->tracks.size()) - 1; track >= 0; --track) {
+            const Track &t = state->tracks[track];
+            if (!t.video || t.hidden)
+                continue;
+            const auto &row = plan.rows[track];
+            bool rowHasTransition = false;
+            for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+                const Clip &stored = state->clips[it->index];
+                if (stored.enabled && (stored.transIn > 0 || stored.transOut > 0)) {
+                    rowHasTransition = true;
+                    break;
+                }
+            }
+            const bool lowerMatteNeeded = std::any_of(aboveMatteTargets.cbegin(), aboveMatteTargets.cend(),
+                                                      [track](int m) { return m <= track; });
+            if (!matteTracks.contains(track) && !rowHasTransition && !lowerMatteNeeded) {
+                bool covers = false;
+                for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+                    const Clip &stored = state->clips[it->index];
+                    if (stored.enabled && it->from <= frame && frame < it->to
+                        && clipFullyCoversOpaque(*state, stored, frame, m_options, &Compositor::posterizeTime)) {
+                        covers = true;
+                        break;
+                    }
+                }
+                if (covers) {
+                    startTrack = track;
+                    break;
+                }
+            }
+            for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+                const Clip &stored = state->clips[it->index];
+                if (stored.enabled && it->from <= frame && frame < it->to) {
+                    if (const int matte = matteTrackOf(stored, stored.sourceAt(double(frame))); matte >= 0)
+                        aboveMatteTargets.insert(matte);
+                }
+            }
+        }
+    }
+
+    for (int track = startTrack; track < state->tracks.size(); ++track) {
         const Track &t = state->tracks[track];
         if (!t.video || (t.hidden && !(matteSource && track == onlyTrack)) || (onlyTrack >= 0 && track != onlyTrack)
             || matteTracks.contains(track))
@@ -2735,9 +3004,15 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
         const auto &row = plan.rows[track];
         bool hasTransition = false;
         for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
+            const Clip &stored = state->clips[it->index];
+            if (stored.enabled && (stored.transIn > 0 || stored.transOut > 0)) {
+                hasTransition = true;
+                break;
+            }
+        }
+        for (auto it = firstPossible(row); it != row.cend() && it->earliestStart <= frame; ++it) {
             const int index = it->index;
             const Clip &stored = state->clips[index];
-            hasTransition |= stored.enabled && (stored.transIn > 0 || stored.transOut > 0);
             // Off this frame: no copies of master or group effects (the
             // span doesn't depend on effects).
             if (!stored.enabled || frame < it->from || frame >= it->to
@@ -3626,6 +3901,11 @@ void Compositor::build(const SequenceSet &set, int sequenceId, qint64 frame, dou
             }
             shadowOnly = radialShadow(clip, time, motionScale, layer, QSizeF(W, H), &out->layers) || shadowOnly;
             if (layer.opacity > 0.001 && !shadowOnly) {
+                // Full-frame opaque adjustment layers (including Sequence Style)
+                // already encapsulate everything below in `layer.nested`; clear
+                // `out->layers` so lower layers are not rendered twice (2^K).
+                if (adjusts && adjustmentReplacesBelow(layer, clip, edge, W, H, hasTransition, shadowOnly, screenFirst, int(out->layers.size())))
+                    out->layers.clear();
                 out->layers.append(layer);
                 // Frame Blending: a speed change lands between source
                 // frames; lay the next one over at the fraction it's due.
@@ -4969,6 +5249,19 @@ void styleVignette(float u, float v, const ColorParams &c, float frameAspect, fl
     b += (target - b) * k;
 }
 
+struct FlattenNestedKey {
+    const FrameLayers *frame = nullptr;
+    int width = 0;
+    int height = 0;
+    bool operator==(const FlattenNestedKey &) const = default;
+};
+size_t qHash(const FlattenNestedKey &k, size_t seed = 0)
+{
+    return qHashMulti(seed, quintptr(k.frame), k.width, k.height);
+}
+using FlattenNestedCache = QHash<FlattenNestedKey, QImage>;
+thread_local FlattenNestedCache *t_flattenCache = nullptr;
+
 QImage sourceImage(const Layer &layer, QSize pixels)
 {
     switch (layer.kind) {
@@ -4977,7 +5270,17 @@ QImage sourceImage(const Layer &layer, QSize pixels)
     case Layer::Image:
         return layer.image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     case Layer::Nested:
-        return layer.nested ? Compositor::flatten(*layer.nested, pixels).convertToFormat(QImage::Format_RGBA8888_Premultiplied) : QImage();
+        if (!layer.nested)
+            return {};
+        if (t_flattenCache && !layer.nested->layers.isEmpty()) {
+            const FlattenNestedKey key{layer.nested.get(), pixels.width(), pixels.height()};
+            if (const auto it = t_flattenCache->constFind(key); it != t_flattenCache->constEnd())
+                return it.value();
+            QImage rendered = Compositor::flatten(*layer.nested, pixels).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+            t_flattenCache->insert(key, rendered);
+            return rendered;
+        }
+        return Compositor::flatten(*layer.nested, pixels).convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     case Layer::Solid:
     case Layer::Transition:
         break;
@@ -5603,6 +5906,19 @@ QImage Compositor::flattenHdr(const FrameLayers &frame, QSize size)
 
 QImage Compositor::flatten(const FrameLayers &frame, QSize size)
 {
+    // Memoize shared nested FrameLayers within one top-level flatten() call so
+    // stacked partial-opacity/masked adjustment layers avoid 2^K re-renders.
+    struct FlattenCacheGuard {
+        FlattenNestedCache local;
+        FlattenNestedCache *previous = nullptr;
+        FlattenCacheGuard()
+            : previous(t_flattenCache)
+        {
+            if (!t_flattenCache)
+                t_flattenCache = &local;
+        }
+        ~FlattenCacheGuard() { t_flattenCache = previous; }
+    } cacheGuard;
     // An HDR sequence composites in its working space and is tone-mapped
     // once, as the GPU renderer does.
     if (frame.working > 0) {

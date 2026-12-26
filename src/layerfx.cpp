@@ -41,6 +41,7 @@ enum Kind {
     ColorAdjust,
     Puppet // drawn through its mesh (fx_puppet.cpp), not by run()
 };
+static_assert(ColorAdjust == kColorAdjustKind, "layerfx.h names ColorAdjust's kind for the compositor");
 static_assert(Puppet == kPuppetKind, "layerfx.h names Puppet's kind for the renderers");
 
 // ---- A little GLSL in C++, so apply() reads like layerfx.frag ----------------

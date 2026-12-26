@@ -36,6 +36,7 @@ static void forgetProbe(const QString &path);
 static QHash<QString, QSize> sizes;
 static QHash<QString, QString> knownFields; // path -> field order as probed (after Interpret Footage)
 static QHash<QString, double> knownRates;   // path -> the file's own frame rate
+static QHash<QString, bool> knownOpaques;   // path -> probed video guaranteed opaque (no alpha)
 
 QSize MediaInfo::knownDisplaySize(const QString &path)
 {
@@ -47,6 +48,12 @@ QString MediaInfo::knownFieldOrder(const QString &path)
 {
     QReadLocker lock(&sizesMutex);
     return knownFields.value(path);
+}
+
+bool MediaInfo::knownOpaque(const QString &path)
+{
+    QReadLocker lock(&sizesMutex);
+    return knownOpaques.value(path, false);
 }
 
 static QHash<QString, QPair<int, int>> interpreted; // path -> assumed rate
@@ -117,6 +124,7 @@ void MediaInfo::setInterpretedAlpha(const QString &path, const QString &mode)
 {
     QWriteLocker lock(&sizesMutex);
     forgetProbe(path); // only this file probes differently
+    knownOpaques.remove(path);
     if (mode == "ignore" || mode == "invert" || mode == "premultiplied")
         alphaModes.insert(path, mode);
     else
@@ -175,6 +183,22 @@ static MediaInfo finishProbe(MediaInfo info)
     if (info.hasVideo)
         sizes.insert(path, QSize(info.width, info.height));
     knownFields.insert(path, info.fieldOrder);
+    bool opaque = false;
+    if (info.hasVideo && !info.hasAlpha && alphaModes.value(path) != QLatin1String("invert")) {
+        const QString suffix = QFileInfo(path).suffix().toLower();
+        const QString codec = info.videoCodec.toLower();
+        const bool alphaCapable =
+            suffix == QLatin1String("png") || suffix == QLatin1String("gif") || suffix == QLatin1String("webp")
+            || suffix == QLatin1String("tif") || suffix == QLatin1String("tiff") || suffix == QLatin1String("exr")
+            || suffix == QLatin1String("tga") || suffix == QLatin1String("svg") || suffix == QLatin1String("psd")
+            || suffix == QLatin1String("ico") || suffix == QLatin1String("apng") || suffix == QLatin1String("avif")
+            || suffix == QLatin1String("heif") || suffix == QLatin1String("heic")
+            || codec == QLatin1String("png") || codec == QLatin1String("qtrle") || codec == QLatin1String("gif")
+            || codec == QLatin1String("webp") || codec == QLatin1String("tiff") || codec == QLatin1String("exr")
+            || (path.contains(u'%') && imageseq::isPattern(path));
+        opaque = !alphaCapable;
+    }
+    knownOpaques.insert(path, opaque);
     if (info.hasVideo && !info.isStill && info.nativeFpsDen > 0)
         knownRates.insert(path, double(info.nativeFpsNum) / info.nativeFpsDen);
     if (const auto rate = interpreted.value(path, {0, 1}); rate.first > 0 && info.hasVideo && !info.isStill) {
@@ -312,6 +336,8 @@ QString MediaInfo::timecodeFromSamples(qint64 samples, int sampleRate, double fp
 void MediaInfo::forgetProbes()
 {
     ++probeGeneration;
+    QWriteLocker lock(&sizesMutex);
+    knownOpaques.clear();
 }
 
 // Probes are kept per file while its size and modification time and the
@@ -878,7 +904,14 @@ MediaInfo MediaInfo::probeFile(const QString &path, const std::atomic<bool> *can
         info.height = par->height;
         if (const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(AVPixelFormat(par->format))) {
             info.bitDepth = descriptor->comp[0].depth;
-            info.hasAlpha = (descriptor->flags & AV_PIX_FMT_FLAG_ALPHA) != 0;
+            info.hasAlpha = (descriptor->flags & (AV_PIX_FMT_FLAG_ALPHA | AV_PIX_FMT_FLAG_PAL)) != 0;
+        } else {
+            info.hasAlpha = true;
+        }
+        if (!info.hasAlpha) {
+            if (const AVDictionaryEntry *alphaTag = av_dict_get(stream->metadata, "alpha_mode", nullptr, 0);
+                alphaTag && alphaTag->value && QByteArrayView(alphaTag->value) == "1")
+                info.hasAlpha = true;
         }
         info.hdr = par->color_trc == AVCOL_TRC_SMPTE2084 ? QStringLiteral("PQ")
                  : par->color_trc == AVCOL_TRC_ARIB_STD_B67 ? QStringLiteral("HLG") : QString();

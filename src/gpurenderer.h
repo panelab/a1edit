@@ -131,6 +131,9 @@ public:
     // many source textures it found already there; for tests and perf runs.
     qint64 uploadedBytes() const { return m_uploadedBytes; }
     int reusedUploads() const { return m_reusedUploads; }
+    // Nested FrameLayers renders and within-frame cache hits in the last render().
+    int nestedRenders() const { return m_nestedRenders; }
+    int nestedReuses() const { return m_nestedReuses; }
     // Textures alive in the pool (render targets and kept uploads).
     int pooledTextures() const { return int(m_textures.size()); }
 
@@ -179,6 +182,23 @@ private:
         int hits = 0; // renders that found it here: a moving picture has none
     };
     QHash<UploadKey, Upload> m_uploads;
+    struct NestedKey {
+        const FrameLayers *frame = nullptr;
+        int width = 0;
+        int height = 0;
+        QRhiTexture::Format format = QRhiTexture::RGBA8;
+        bool operator==(const NestedKey &) const = default;
+    };
+    friend size_t qHash(const NestedKey &k, size_t seed)
+    {
+        return qHashMulti(seed, quintptr(k.frame), k.width, k.height, int(k.format));
+    }
+    // Memoized renderNested() results within a single render() call, so
+    // stacked partial-opacity/masked adjustment layers sharing a `below`
+    // FrameLayers don't explode into 2^K nested renders.
+    QHash<NestedKey, Texture *> m_nestedCache;
+    int m_nestedRenders = 0;
+    int m_nestedReuses = 0;
     qint64 m_uploadBytesKept = 0;
     static constexpr qint64 kUploadBudget = 192LL << 20;
     quint64 m_frameSerial = 0;

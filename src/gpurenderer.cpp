@@ -1030,11 +1030,23 @@ std::array<GpuRenderer::Texture *, 3> GpuRenderer::prepareTransition(QRhiCommand
 
 GpuRenderer::Texture *GpuRenderer::renderNested(QRhiCommandBuffer *cb, const FrameLayers &frame, QSize size)
 {
-    Texture *target = acquire(size, targetFormat(), true);
+    const QRhiTexture::Format format = targetFormat();
+    const bool cacheable = !frame.layers.isEmpty();
+    const NestedKey key{&frame, size.width(), size.height(), format};
+    if (cacheable) {
+        if (Texture *cached = m_nestedCache.value(key, nullptr)) {
+            ++m_nestedReuses;
+            return cached;
+        }
+    }
+    Texture *target = acquire(size, format, true);
     if (!target)
         return nullptr;
+    ++m_nestedRenders;
     composite(cb, target->target, target->pass, frame, QRectF(QPointF(0, 0), QSizeF(size)),
               frame.transparent ? QColor(Qt::transparent) : QColor(Qt::black), true, {}, size);
+    if (cacheable)
+        m_nestedCache.insert(key, target);
     return target;
 }
 
@@ -1390,6 +1402,9 @@ bool GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     ++m_frameSerial;
     m_uploadedBytes = 0;
     m_reusedUploads = 0;
+    m_nestedCache.clear();
+    m_nestedRenders = 0;
+    m_nestedReuses = 0;
     m_pipelineByPass.clear();
     for (Texture *texture : m_textures)
         texture->used = false;
@@ -1447,6 +1462,7 @@ bool GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     composite(cb, target, target->renderPassDescriptor(), frame, viewport, background, true, overlays,
               target->pixelSize());
 
+    m_nestedCache.clear();
     // Textures left over from bigger frames or more layers are freed once
     // they have sat unused for a while; the rest are reused next frame.
     trimPool();
