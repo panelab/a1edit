@@ -26,8 +26,7 @@ AudioDecoder::AudioDecoder(const QString &path, int sampleRate, int channels, bo
         m_format = nullptr;
         return;
     }
-    ff::tuneFastProbe(m_format);
-    if (avformat_find_stream_info(m_format, nullptr) < 0)
+    if (ff::ensureStreamInfo(m_format, AVMEDIA_TYPE_AUDIO, true) < 0)
         return;
     const AVCodec *decoder = nullptr;
     m_stream = av_find_best_stream(m_format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);

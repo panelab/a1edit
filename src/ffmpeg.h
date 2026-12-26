@@ -44,6 +44,20 @@ inline void tuneFastProbe(AVFormatContext *format)
     }
 }
 
+// Populates stream parameters for `wanted` (AVMEDIA_TYPE_VIDEO or
+// AVMEDIA_TYPE_AUDIO), skipping avformat_find_stream_info() on self-describing
+// containers whose headers already provide everything needed, and discarding
+// unused streams before probing when probing is required.
+// `needContainerStartTime`: true when the caller derives startPts from
+// format->start_time (VideoDecoder, AudioDecoder); false when only the target
+// stream's own timestamps/sample order matter (conform::make,
+// WaveformStore::compute). When `probed` is non-null, sets *probed to whether
+// avformat_find_stream_info() was called.
+int ensureStreamInfo(AVFormatContext *format, AVMediaType wanted,
+                     bool needContainerStartTime = true, bool *probed = nullptr);
+quint64 streamInfoProbeCount();
+quint64 streamInfoSkipCount();
+
 // libav prints every recoverable glitch in a broken file; only real errors
 // are worth the terminal.
 void quietLogs();

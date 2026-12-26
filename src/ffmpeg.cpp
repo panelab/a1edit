@@ -46,6 +46,176 @@ void quietLogs()
     av_log_set_level(qEnvironmentVariableIsSet("A1EDIT_FFMPEG_DEBUG") ? AV_LOG_INFO : AV_LOG_FATAL);
 }
 
+namespace {
+std::atomic<quint64> g_streamInfoProbes{0};
+std::atomic<quint64> g_streamInfoSkips{0};
+
+bool isAvStream(const AVStream *st)
+{
+    if (!st || !st->codecpar)
+        return false;
+    const AVMediaType type = st->codecpar->codec_type;
+    if (type == AVMEDIA_TYPE_AUDIO)
+        return true;
+    if (type == AVMEDIA_TYPE_VIDEO)
+        return (st->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0;
+    return false;
+}
+
+// Uncompressed PCM codec IDs uniquely determine their decoded sample format,
+// whereas demuxers (wav, aiff, mov, matroska) leave codecpar->format as
+// AV_SAMPLE_FMT_NONE until avformat_find_stream_info() opens the decoder.
+AVSampleFormat pcmSampleFormat(AVCodecID id)
+{
+    if (id < AV_CODEC_ID_FIRST_AUDIO || id >= AV_CODEC_ID_ADPCM_IMA_QT)
+        return AV_SAMPLE_FMT_NONE;
+    const AVCodec *dec = avcodec_find_decoder(id);
+    if (!dec || !dec->sample_fmts || dec->sample_fmts[0] == AV_SAMPLE_FMT_NONE
+        || dec->sample_fmts[1] != AV_SAMPLE_FMT_NONE)
+        return AV_SAMPLE_FMT_NONE;
+    return dec->sample_fmts[0];
+}
+}
+
+quint64 streamInfoProbeCount()
+{
+    return g_streamInfoProbes.load(std::memory_order_relaxed);
+}
+
+quint64 streamInfoSkipCount()
+{
+    return g_streamInfoSkips.load(std::memory_order_relaxed);
+}
+
+int ensureStreamInfo(AVFormatContext *format, AVMediaType wanted, bool needContainerStartTime, bool *probed)
+{
+    if (probed)
+        *probed = false;
+    if (!format)
+        return AVERROR(EINVAL);
+
+    const QByteArrayView demuxer = (format->iformat && format->iformat->name)
+        ? QByteArrayView(format->iformat->name) : QByteArrayView();
+
+    // Self-describing containers whose headers can supply stream parameters
+    // without packet probing. MP3 is intentionally excluded because it lacks
+    // reliable header sample_rate / encoder delay.
+    const bool selfDescribing = demuxer.startsWith("mov,")
+                             || demuxer.startsWith("matroska")
+                             || demuxer == "avi"
+                             || demuxer == "wav"
+                             || demuxer == "flac"
+                             || demuxer == "ogg"
+                             || demuxer == "aiff";
+
+    int avCount = 0;
+    bool allAvHaveStartTime = true;
+    for (unsigned i = 0; i < format->nb_streams; ++i) {
+        const AVStream *st = format->streams[i];
+        if (!isAvStream(st))
+            continue;
+        ++avCount;
+        if (st->start_time == AV_NOPTS_VALUE || st->time_base.num <= 0 || st->time_base.den <= 0)
+            allAvHaveStartTime = false;
+    }
+    if (avCount == 0)
+        allAvHaveStartTime = false;
+
+    int best = av_find_best_stream(format, wanted, -1, -1, nullptr, 0);
+    if (best >= 0 && wanted == AVMEDIA_TYPE_VIDEO
+        && (format->streams[best]->disposition & AV_DISPOSITION_ATTACHED_PIC))
+        best = -1;
+
+    AVSampleFormat inferredAudioFmt = AV_SAMPLE_FMT_NONE;
+    bool canSkip = selfDescribing && best >= 0;
+    if (canSkip && needContainerStartTime) {
+        if (format->start_time == AV_NOPTS_VALUE && avCount != 1 && !allAvHaveStartTime)
+            canSkip = false;
+    }
+    if (canSkip) {
+        const AVStream *st = format->streams[best];
+        const AVCodecParameters *par = st->codecpar;
+        const bool alwaysZeroStart = demuxer == "wav" || demuxer == "aiff" || demuxer == "flac";
+        if (!par || par->codec_id == AV_CODEC_ID_NONE || st->time_base.num <= 0 || st->time_base.den <= 0) {
+            canSkip = false;
+        } else if (!alwaysZeroStart && format->start_time == AV_NOPTS_VALUE && st->start_time == AV_NOPTS_VALUE) {
+            // Muxed containers like MKV can carry non-zero first-packet PTS
+            // while leaving stream->start_time unset until probing reads packets.
+            canSkip = false;
+        } else if (wanted == AVMEDIA_TYPE_AUDIO) {
+            if (par->sample_rate <= 0 || par->ch_layout.nb_channels <= 0) {
+                canSkip = false;
+            } else if (par->format == AV_SAMPLE_FMT_NONE) {
+                inferredAudioFmt = pcmSampleFormat(par->codec_id);
+                if (inferredAudioFmt == AV_SAMPLE_FMT_NONE)
+                    canSkip = false;
+            }
+        } else if (wanted == AVMEDIA_TYPE_VIDEO) {
+            const bool isStillDemuxer = demuxer.startsWith("image2")
+                                     || demuxer.endsWith("_pipe")
+                                     || demuxer == "ico";
+            // ProRes and DNxHD/DNxHR demuxers leave codecpar->format unset,
+            // yet hardwareCanDecode() does not depend on pixel format for them
+            // (unlike H.264/HEVC/VP9/AV1, which must probe for 10-bit/4:2:2).
+            const bool formatOk = par->format != AV_PIX_FMT_NONE
+                               || par->codec_id == AV_CODEC_ID_PRORES
+                               || par->codec_id == AV_CODEC_ID_DNXHD;
+            if (isStillDemuxer || par->width <= 0 || par->height <= 0 || !formatOk
+                || st->avg_frame_rate.num <= 0 || st->avg_frame_rate.den <= 0)
+                canSkip = false;
+        } else {
+            canSkip = false;
+        }
+    }
+
+    if (canSkip) {
+        if (wanted == AVMEDIA_TYPE_AUDIO && inferredAudioFmt != AV_SAMPLE_FMT_NONE)
+            format->streams[best]->codecpar->format = int(inferredAudioFmt);
+        if (format->start_time == AV_NOPTS_VALUE && allAvHaveStartTime) {
+            int64_t minStart = AV_NOPTS_VALUE;
+            for (unsigned i = 0; i < format->nb_streams; ++i) {
+                const AVStream *st = format->streams[i];
+                if (!isAvStream(st) || st->start_time == AV_NOPTS_VALUE
+                    || st->time_base.num <= 0 || st->time_base.den <= 0)
+                    continue;
+                const int64_t us = av_rescale_q(st->start_time, st->time_base, AV_TIME_BASE_Q);
+                if (minStart == AV_NOPTS_VALUE || us < minStart)
+                    minStart = us;
+            }
+            if (minStart != AV_NOPTS_VALUE)
+                format->start_time = minStart;
+        }
+        g_streamInfoSkips.fetch_add(1, std::memory_order_relaxed);
+        return 0;
+    }
+
+    // Discard non-A/V streams (subtitles, data, attachments, album art, and
+    // unknown streams once A/V streams are identified) before probing.
+    // Discard the other A/V stream type only when container start_time sync
+    // is already known or not required by the caller.
+    const bool canDiscardOtherAv = !needContainerStartTime
+                                || format->start_time != AV_NOPTS_VALUE
+                                || allAvHaveStartTime;
+    for (unsigned i = 0; i < format->nb_streams; ++i) {
+        AVStream *st = format->streams[i];
+        if (!st || !st->codecpar)
+            continue;
+        if (!isAvStream(st)) {
+            if (st->codecpar->codec_type != AVMEDIA_TYPE_UNKNOWN || avCount > 0)
+                st->discard = AVDISCARD_ALL;
+            continue;
+        }
+        if (canDiscardOtherAv && st->codecpar->codec_type != wanted)
+            st->discard = AVDISCARD_ALL;
+    }
+
+    tuneFastProbe(format);
+    g_streamInfoProbes.fetch_add(1, std::memory_order_relaxed);
+    if (probed)
+        *probed = true;
+    return avformat_find_stream_info(format, nullptr);
+}
+
 int displayRotation(const AVStream *stream)
 {
     const AVCodecParameters *par = stream->codecpar;
@@ -238,6 +408,12 @@ void endHardwareGuard()
 
 bool hardwareCanDecode(AVHWDeviceType type, AVCodecID codec, AVPixelFormat format)
 {
+    if (codec == AV_CODEC_ID_PRORES) {
+        // VideoToolbox decodes ProRes in hardware only on Apple Silicon; on
+        // an Intel Mac it does so in software a frame at a time plus a copy,
+        // slower than FFmpeg's threaded decoder.
+        return type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX && QSysInfo::currentCpuArchitecture() == QLatin1String("arm64");
+    }
     const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
     if (!descriptor)
         return true; // unknown until the first packet: let the decoder say
@@ -258,11 +434,6 @@ bool hardwareCanDecode(AVHWDeviceType type, AVCodecID codec, AVPixelFormat forma
     case AV_CODEC_ID_VP9:
     case AV_CODEC_ID_AV1:
         return is420 && bits <= 10;
-    case AV_CODEC_ID_PRORES:
-        // VideoToolbox decodes ProRes in hardware only on Apple Silicon; on
-        // an Intel Mac it does so in software a frame at a time plus a copy,
-        // slower than FFmpeg's threaded decoder.
-        return type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX && QSysInfo::currentCpuArchitecture() == QLatin1String("arm64");
     case AV_CODEC_ID_MPEG2VIDEO:
     case AV_CODEC_ID_MPEG4:
     case AV_CODEC_ID_VC1:
