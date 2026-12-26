@@ -126,6 +126,16 @@ public:
     // YUV to R'G'B' for `bits`-deep samples read as fractions of their code
     // range (0..1023 for 10-bit).
     static QMatrix4x4 yuvMatrix(int colorspace, bool fullRange, int bits = 8);
+    // Backends whose beginPass()/resourceUpdate() copies uploaded texture
+    // bytes synchronously into a staging buffer or driver texture while the
+    // caller's decoded frame is alive on the stack. OpenGL defers
+    // glTexSubImage2D until endFrame()/endOffscreenFrame(), so it must keep
+    // an owning QByteArray copy instead of QByteArray::fromRawData().
+    static bool canBorrowUploadData(QRhi::Implementation backend);
+    // Deterministic upload-cache variant key for Layer::Image so HDR
+    // inverseGraphics uploads hit the GPU cache on the source QImage's
+    // cacheKey() before running hdrsoft::sdrToWorking().
+    static quint64 imageUploadVariantKey(bool lifted, int working, const hdr::ToneMap &map, float hdrWhite, bool full);
 
     // What the last render() uploaded to the GPU (texture bytes) and how
     // many source textures it found already there; for tests and perf runs.
@@ -134,6 +144,8 @@ public:
     // Nested FrameLayers renders and within-frame cache hits in the last render().
     int nestedRenders() const { return m_nestedRenders; }
     int nestedReuses() const { return m_nestedReuses; }
+    // Source-pass FBO draws (fx.frag) executed in the last render().
+    int sourcePasses() const { return m_sourcePasses; }
     // Textures alive in the pool (render targets and kept uploads).
     int pooledTextures() const { return int(m_textures.size()); }
 
@@ -199,6 +211,7 @@ private:
     QHash<NestedKey, Texture *> m_nestedCache;
     int m_nestedRenders = 0;
     int m_nestedReuses = 0;
+    int m_sourcePasses = 0;
     qint64 m_uploadBytesKept = 0;
     static constexpr qint64 kUploadBudget = 192LL << 20;
     quint64 m_frameSerial = 0;

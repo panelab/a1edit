@@ -19280,6 +19280,480 @@ private slots:
 #endif
     }
 
+    void gpuBorrowUploadDataPolicyAndBenchmark()
+    {
+        // Vulkan, Metal, and D3D11 copy upload data synchronously inside
+        // beginPass()/resourceUpdate() while the decoded frame is still on the
+        // stack. OpenGL defers glTexSubImage2D until endFrame()/endOffscreenFrame(),
+        // so it must keep an owning QByteArray copy to avoid use-after-free.
+        QVERIFY(GpuRenderer::canBorrowUploadData(QRhi::Vulkan));
+        QVERIFY(GpuRenderer::canBorrowUploadData(QRhi::Metal));
+        QVERIFY(GpuRenderer::canBorrowUploadData(QRhi::D3D11));
+        QVERIFY(!GpuRenderer::canBorrowUploadData(QRhi::OpenGLES2));
+        QVERIFY(!GpuRenderer::canBorrowUploadData(QRhi::Null));
+        QVERIFY(!GpuRenderer::canBorrowUploadData(QRhi::D3D12));
+
+        // 240 1440p NV12 plane uploads (8 tracks x 30 frames = 1 s playback = 1.33 GB).
+        constexpr int w = 2560, h = 1440, count = 240;
+        const qint64 yBytes = qint64(w) * h;
+        const qint64 uvBytes = qint64(w) * (h / 2);
+        QByteArray yBuf(yBytes, 'Y');
+        QByteArray uvBuf(uvBytes, 'U');
+        const char *yPtr = yBuf.constData();
+        const char *uvPtr = uvBuf.constData();
+        volatile qint64 sink = 0;
+
+        auto runCopy = [&]() {
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < count; ++i) {
+                QByteArray yCopy(yPtr, yBytes);
+                QRhiTextureSubresourceUploadDescription yd(yCopy);
+                yd.setDataStride(quint32(w));
+                yd.setSourceSize(QSize(w, h));
+                QByteArray uvCopy(uvPtr, uvBytes);
+                QRhiTextureSubresourceUploadDescription uvd(uvCopy);
+                uvd.setDataStride(quint32(w));
+                uvd.setSourceSize(QSize(w / 2, h / 2));
+                sink += yd.data().size() + uvd.data().size() + yd.data().at(0) + uvd.data().at(0);
+            }
+            return t.nsecsElapsed() / 1e6;
+        };
+        auto runBorrow = [&]() {
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < count; ++i) {
+                QByteArray yView = QByteArray::fromRawData(yPtr, yBytes);
+                QRhiTextureSubresourceUploadDescription yd(yView);
+                yd.setDataStride(quint32(w));
+                yd.setSourceSize(QSize(w, h));
+                QByteArray uvView = QByteArray::fromRawData(uvPtr, uvBytes);
+                QRhiTextureSubresourceUploadDescription uvd(uvView);
+                uvd.setDataStride(quint32(w));
+                uvd.setSourceSize(QSize(w / 2, h / 2));
+                sink += yd.data().size() + uvd.data().size() + yd.data().at(0) + uvd.data().at(0);
+            }
+            return t.nsecsElapsed() / 1e6;
+        };
+        runCopy();
+        runBorrow();
+        double copyMs = runCopy(), borrowMs = runBorrow();
+        for (int r = 0; r < 2; ++r) {
+            copyMs = std::min(copyMs, runCopy());
+            borrowMs = std::min(borrowMs, runBorrow());
+        }
+        qInfo("BENCH Upload 240x 1440p NV12 (%.2f GB): copy %.2f ms, fromRawData %.4f ms (%.1fx)",
+              double(count) * (yBytes + uvBytes) / 1e9, copyMs, borrowMs, copyMs / std::max(borrowMs, 1e-6));
+        QVERIFY(borrowMs < copyMs);
+    }
+
+    void gpuHdrInverseGraphicsUploadCache()
+    {
+        hdr::ToneMap baseMap;
+        baseMap.method = hdr::ToneMap::Neutral;
+        baseMap.inverseGraphics = true;
+
+        // Non-lifted keys stay compact {0, 1} and never collide with lifted HDR keys.
+        QCOMPARE(GpuRenderer::imageUploadVariantKey(false, 0, baseMap, 203.0f, false), quint64(0));
+        QCOMPARE(GpuRenderer::imageUploadVariantKey(false, 0, baseMap, 203.0f, true), quint64(1));
+        QCOMPARE(GpuRenderer::imageUploadVariantKey(false, VideoFrame::Pq, baseMap, 203.0f, false), quint64(0));
+
+        const quint64 pqKey = GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, baseMap, 203.0f, false);
+        QVERIFY(pqKey >= (quint64(1) << 63));
+        QCOMPARE(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, baseMap, 203.0f, false), pqKey);
+
+        // Distinct working space, ToneMap parameters, hdrWhite, or 32F format must produce distinct keys.
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Hlg, baseMap, 203.0f, false) != pqKey);
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, colorpipe::AcesCct, baseMap, 203.0f, false) != pqKey);
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, baseMap, 203.0f, true) != pqKey);
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, baseMap, 300.0f, false) != pqKey);
+
+        hdr::ToneMap alt = baseMap;
+        alt.method = hdr::ToneMap::Filmic;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        alt = baseMap;
+        alt.knee = 0.6f;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        alt = baseMap;
+        alt.gain = 1.25f;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        alt = baseMap;
+        alt.contrast = 0.2f;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        alt = baseMap;
+        alt.highlightSat = 0.5f;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        alt = baseMap;
+        alt.gamutCompress = true;
+        QVERIFY(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false) != pqKey);
+        // Canonical -0.0f vs +0.0f produce the same key.
+        alt = baseMap;
+        alt.contrast = -0.0f;
+        QCOMPARE(GpuRenderer::imageUploadVariantKey(true, VideoFrame::Pq, alt, 203.0f, false), pqKey);
+
+        // End-to-end on QRhi::Null (runs under offscreen CI): 5 static 1080p titles
+        // exceed hdrsoft::sdrToWorking's 64 MB thread-local LRU (5 x 16 MB = 80 MB),
+        // which previously caused 0% upload cache hits and reconverted all 5 on every frame.
+        {
+            QRhiNullInitParams params;
+            std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Null, &params));
+            QVERIFY(rhi);
+            GpuRenderer gpu(rhi.get());
+            QVERIFY(gpu.isValid());
+            const QSize sz(1920, 1080);
+            std::unique_ptr<QRhiTexture> tex(rhi->newTexture(QRhiTexture::RGBA8, sz, 1, QRhiTexture::RenderTarget));
+            QVERIFY(tex->create());
+            std::unique_ptr<QRhiTextureRenderTarget> rt(rhi->newTextureRenderTarget({QRhiColorAttachment(tex.get())}));
+            std::unique_ptr<QRhiRenderPassDescriptor> pass(rt->newCompatibleRenderPassDescriptor());
+            rt->setRenderPassDescriptor(pass.get());
+            QVERIFY(rt->create());
+
+            FrameLayers frame;
+            frame.width = sz.width();
+            frame.height = sz.height();
+            frame.working = VideoFrame::Pq;
+            frame.output = 0;
+            frame.toneMap = baseMap;
+            for (int k = 0; k < 5; ++k) {
+                QImage img(sz, QImage::Format_ARGB32_Premultiplied);
+                img.fill(QColor(40 + k * 30, 100 + k * 20, 200 - k * 20, 220));
+                Layer layer;
+                layer.kind = Layer::Image;
+                layer.image = img;
+                layer.size = QSizeF(sz);
+                layer.center = QPointF(sz.width() / 2.0, sz.height() / 2.0);
+                frame.layers.append(layer);
+            }
+
+            auto renderOnce = [&](const FrameLayers &f) {
+                QRhiCommandBuffer *cb = nullptr;
+                QCOMPARE(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+                QVERIFY(gpu.render(cb, rt.get(), f, QRectF(QPointF(0, 0), QSizeF(sz)), Qt::black));
+                rhi->endOffscreenFrame();
+            };
+
+            renderOnce(frame);
+            const qint64 frame1Bytes = gpu.uploadedBytes();
+            QVERIFY(frame1Bytes > 0);
+            QCOMPARE(gpu.reusedUploads(), 0);
+
+            qint64 steadyBytes = 0;
+            int steadyReuses = 0;
+            const int frames = 10;
+            QElapsedTimer t;
+            t.start();
+            for (int i = 0; i < frames; ++i) {
+                renderOnce(frame);
+                QCOMPARE(gpu.uploadedBytes(), qint64(0));
+                QCOMPARE(gpu.reusedUploads(), 5);
+                steadyBytes += gpu.uploadedBytes();
+                steadyReuses += gpu.reusedUploads();
+            }
+            const double msPerFrame = t.nsecsElapsed() / 1e6 / frames;
+            qInfo("BENCH HDR inverseGraphics (5x 1080p titles, %d steady frames): frame1=%lld B, steady=%.1f MB/frame, reuses=%.1f/frame, %.2f ms/frame",
+                  frames, frame1Bytes, double(steadyBytes) / frames / (1024.0 * 1024.0), double(steadyReuses) / frames, msPerFrame);
+
+            // Changing m_outputMap or m_working must invalidate and re-upload once, then hit cache again.
+            FrameLayers filmic = frame;
+            filmic.toneMap.method = hdr::ToneMap::Filmic;
+            renderOnce(filmic);
+            QCOMPARE(gpu.uploadedBytes(), frame1Bytes);
+            QCOMPARE(gpu.reusedUploads(), 0);
+            renderOnce(filmic);
+            QCOMPARE(gpu.uploadedBytes(), qint64(0));
+            QCOMPARE(gpu.reusedUploads(), 5);
+
+            FrameLayers hlg = frame;
+            hlg.working = VideoFrame::Hlg;
+            renderOnce(hlg);
+            QCOMPARE(gpu.uploadedBytes(), frame1Bytes);
+            QCOMPARE(gpu.reusedUploads(), 0);
+            renderOnce(hlg);
+            QCOMPARE(gpu.uploadedBytes(), qint64(0));
+            QCOMPARE(gpu.reusedUploads(), 5);
+        }
+
+#if defined(A1EDIT_TEST_VULKAN)
+        if (QGuiApplication::platformName() != "offscreen") {
+            QVulkanInstance vulkan;
+            vulkan.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+            if (vulkan.create()) {
+                QRhiVulkanInitParams params;
+                params.inst = &vulkan;
+                std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Vulkan, &params));
+                if (rhi && rhi->isTextureFormatSupported(QRhiTexture::RGBA16F)) {
+                    GpuRenderer gpu(rhi.get());
+                    QVERIFY(gpu.isValid());
+                    const QSize sz(128, 72);
+                    std::unique_ptr<QRhiTexture> tex(rhi->newTexture(QRhiTexture::RGBA8, sz, 1,
+                                                                     QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+                    QVERIFY(tex->create());
+                    std::unique_ptr<QRhiTextureRenderTarget> rt(rhi->newTextureRenderTarget({QRhiColorAttachment(tex.get())}));
+                    std::unique_ptr<QRhiRenderPassDescriptor> pass(rt->newCompatibleRenderPassDescriptor());
+                    rt->setRenderPassDescriptor(pass.get());
+                    QVERIFY(rt->create());
+                    QImage graphic(sz, QImage::Format_ARGB32_Premultiplied);
+                    graphic.fill(QColor(220, 140, 60, 255));
+                    FrameLayers f;
+                    f.width = sz.width();
+                    f.height = sz.height();
+                    f.working = VideoFrame::Pq;
+                    f.output = 0;
+                    f.toneMap = baseMap;
+                    Layer l;
+                    l.kind = Layer::Image;
+                    l.image = graphic;
+                    l.size = QSizeF(sz);
+                    l.center = QPointF(sz.width() / 2.0, sz.height() / 2.0);
+                    f.layers.append(l);
+                    auto drawVk = [&](const FrameLayers &fl) {
+                        QRhiCommandBuffer *cb = nullptr;
+                        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                            return QImage();
+                        gpu.render(cb, rt.get(), fl, QRectF(QPointF(0, 0), QSizeF(sz)), Qt::black);
+                        QRhiReadbackResult res;
+                        QRhiResourceUpdateBatch *rb = rhi->nextResourceUpdateBatch();
+                        rb->readBackTexture({tex.get()}, &res);
+                        cb->resourceUpdate(rb);
+                        rhi->endOffscreenFrame();
+                        return QImage(reinterpret_cast<const uchar *>(res.data.constData()), sz.width(), sz.height(),
+                                      QImage::Format_RGBA8888_Premultiplied)
+                            .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    };
+                    const QImage firstPass = drawVk(f);
+                    QVERIFY(gpu.uploadedBytes() > 0);
+                    const QImage secondPass = drawVk(f);
+                    QCOMPARE(gpu.uploadedBytes(), qint64(0));
+                    QCOMPARE(gpu.reusedUploads(), 1);
+                    QCOMPARE(secondPass, firstPass);
+                }
+            }
+        }
+#endif
+    }
+
+    void gpuPlainNestedSkipsRedundantSourcePass()
+    {
+        auto makeNestedFrame = [](QSize sz, int nestCount) {
+            FrameLayers root;
+            root.width = sz.width();
+            root.height = sz.height();
+            for (int k = 0; k < nestCount; ++k) {
+                auto inner = std::make_shared<FrameLayers>();
+                inner->width = sz.width();
+                inner->height = sz.height();
+                inner->transparent = k > 0;
+                Layer solid;
+                solid.kind = Layer::Solid;
+                solid.solid = QColor(40 + k * 50, 90 + k * 30, 180 - k * 25, k == 0 ? 255 : 140);
+                solid.size = QSizeF(sz.width() * (1.0 - k * 0.15), sz.height() * (1.0 - k * 0.15));
+                solid.center = QPointF(sz.width() / 2.0, sz.height() / 2.0);
+                inner->layers.append(solid);
+
+                Layer nest;
+                nest.kind = Layer::Nested;
+                nest.nested = inner;
+                nest.size = QSizeF(sz);
+                nest.center = QPointF(sz.width() / 2.0, sz.height() / 2.0);
+                root.layers.append(nest);
+            }
+            return root;
+        };
+
+        // 1. On QRhi::Null (always executes under offscreen CI): verify FBO pass count
+        // drops by 1 per plain nest while non-plain nests still execute the source pass.
+        {
+            QRhiNullInitParams params;
+            std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Null, &params));
+            QVERIFY(rhi);
+            const QSize sz(1920, 1080);
+            std::unique_ptr<QRhiTexture> tex(rhi->newTexture(QRhiTexture::RGBA8, sz, 1, QRhiTexture::RenderTarget));
+            QVERIFY(tex->create());
+            std::unique_ptr<QRhiTextureRenderTarget> rt(rhi->newTextureRenderTarget({QRhiColorAttachment(tex.get())}));
+            std::unique_ptr<QRhiRenderPassDescriptor> pass(rt->newCompatibleRenderPassDescriptor());
+            rt->setRenderPassDescriptor(pass.get());
+            QVERIFY(rt->create());
+
+            {
+                GpuRenderer gpu(rhi.get());
+                QVERIFY(gpu.isValid());
+                const FrameLayers root = makeNestedFrame(sz, 4);
+                QRhiCommandBuffer *cb = nullptr;
+                QCOMPARE(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+                QVERIFY(gpu.render(cb, rt.get(), root, QRectF(QPointF(0, 0), QSizeF(sz)), Qt::black));
+                rhi->endOffscreenFrame();
+                QCOMPARE(gpu.nestedRenders(), 4);
+                QCOMPARE(gpu.sourcePasses(), 0);
+                QCOMPARE(gpu.pooledTextures(), 4);
+                qInfo("BENCH Plain Nested (Null, 4x 1080p nests): pooledTextures=%d, nestedRenders=%d, sourcePasses=%d",
+                      gpu.pooledTextures(), gpu.nestedRenders(), gpu.sourcePasses());
+            }
+
+            // Plain nest with composite-only properties (opacity, rotation, blend) and HDR working space still skips source pass.
+            {
+                GpuRenderer gpu(rhi.get());
+                QVERIFY(gpu.isValid());
+                FrameLayers root = makeNestedFrame(QSize(128, 72), 1);
+                root.working = VideoFrame::Pq;
+                root.layers[0].opacity = 0.6;
+                root.layers[0].rotation = 12.0;
+                root.layers[0].blend = effects::Multiply;
+                QRhiCommandBuffer *cb = nullptr;
+                QCOMPARE(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+                QVERIFY(gpu.render(cb, rt.get(), root, QRectF(QPointF(0, 0), QSizeF(128, 72)), Qt::black));
+                rhi->endOffscreenFrame();
+                QCOMPARE(gpu.nestedRenders(), 1);
+                QCOMPARE(gpu.sourcePasses(), 0);
+            }
+
+            // Non-plain nests MUST still execute the source pass.
+            GpuRenderer gpu(rhi.get());
+            QVERIFY(gpu.isValid());
+            auto checkNeedsSourcePass = [&](const char *label, auto mutate) {
+                FrameLayers root = makeNestedFrame(QSize(128, 72), 1);
+                mutate(root.layers[0]);
+                QRhiCommandBuffer *cb = nullptr;
+                QCOMPARE(rhi->beginOffscreenFrame(&cb), QRhi::FrameOpSuccess);
+                QVERIFY(gpu.render(cb, rt.get(), root, QRectF(QPointF(0, 0), QSizeF(128, 72)), Qt::black));
+                rhi->endOffscreenFrame();
+                QVERIFY2(gpu.sourcePasses() == 1, label);
+            };
+            checkNeedsSourcePass("color.active", [](Layer &l) { l.color.active = true; l.color.exposure = 0.5f; });
+            checkNeedsSourcePass("color.lut", [](Layer &l) {
+                auto lut = std::make_shared<ColorLut>();
+                lut->size = 2;
+                lut->image = ColorLut::make(2);
+                l.color.lut = lut;
+            });
+            checkNeedsSourcePass("source.flipH", [](Layer &l) { l.source.flipH = true; });
+            checkNeedsSourcePass("source.lens", [](Layer &l) { l.source.lens = 0.25f; });
+            checkNeedsSourcePass("crop", [](Layer &l) { l.crop = QMarginsF(0.1, 0, 0, 0); });
+            checkNeedsSourcePass("maskShape", [](Layer &l) { l.maskShape = 1; l.maskRect = QRectF(0.1, 0.1, 0.8, 0.8); });
+            checkNeedsSourcePass("colorMask", [](Layer &l) { l.colorMask.shape = 1; });
+            checkNeedsSourcePass("pad", [](Layer &l) { l.pad = 10; });
+            checkNeedsSourcePass("silhouette", [](Layer &l) { l.silhouette = true; });
+            checkNeedsSourcePass("blur", [](Layer &l) { l.blur = 4.0; });
+            checkNeedsSourcePass("motionSamples", [](Layer &l) { l.motionSamples.append(Layer::Sample{}); });
+            checkNeedsSourcePass("styles", [](Layer &l) { l.styles.append(StyleOp{}); });
+            checkNeedsSourcePass("fx", [](Layer &l) { layerfx::Pass p; p.kind = 1; l.fx.append(p); });
+        }
+
+#if defined(A1EDIT_TEST_VULKAN)
+        if (QGuiApplication::platformName() != "offscreen") {
+            QVulkanInstance vulkan;
+            vulkan.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+            if (vulkan.create()) {
+                QRhiVulkanInitParams params;
+                params.inst = &vulkan;
+                std::unique_ptr<QRhi> rhi(QRhi::create(QRhi::Vulkan, &params));
+                if (rhi) {
+                    GpuRenderer gpu(rhi.get());
+                    QVERIFY(gpu.isValid());
+                    const QSize sz(1920, 1080);
+                    std::unique_ptr<QRhiTexture> tex(rhi->newTexture(QRhiTexture::RGBA8, sz, 1,
+                                                                     QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+                    QVERIFY(tex->create());
+                    std::unique_ptr<QRhiTextureRenderTarget> rt(rhi->newTextureRenderTarget({QRhiColorAttachment(tex.get())}));
+                    std::unique_ptr<QRhiRenderPassDescriptor> pass(rt->newCompatibleRenderPassDescriptor());
+                    rt->setRenderPassDescriptor(pass.get());
+                    QVERIFY(rt->create());
+                    const FrameLayers root = makeNestedFrame(sz, 4);
+                    auto drawVk = [&](const FrameLayers &fl, QSize outSz, QRhiTexture *t, QRhiTextureRenderTarget *r, bool read) {
+                        QRhiCommandBuffer *cb = nullptr;
+                        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+                            return QImage();
+                        gpu.render(cb, r, fl, QRectF(QPointF(0, 0), QSizeF(outSz)), Qt::black);
+                        QRhiReadbackResult res;
+                        if (read) {
+                            QRhiResourceUpdateBatch *rb = rhi->nextResourceUpdateBatch();
+                            rb->readBackTexture({t}, &res);
+                            cb->resourceUpdate(rb);
+                        }
+                        rhi->endOffscreenFrame();
+                        if (!read)
+                            return QImage(1, 1, QImage::Format_ARGB32);
+                        QImage img(reinterpret_cast<const uchar *>(res.data.constData()), outSz.width(), outSz.height(),
+                                   QImage::Format_RGBA8888_Premultiplied);
+                        img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        return rhi->isYUpInFramebuffer() ? img.flipped(Qt::Vertical) : img;
+                    };
+                    const QImage actual = drawVk(root, sz, tex.get(), rt.get(), true);
+                    QVERIFY(!actual.isNull());
+                    QCOMPARE(gpu.nestedRenders(), 4);
+                    QCOMPARE(gpu.sourcePasses(), 0);
+                    QCOMPARE(gpu.pooledTextures(), 4);
+
+                    // Compare pixel-for-pixel against CPU Compositor::flatten.
+                    const QImage cpuFlat = Compositor::flatten(root, sz).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    int maxDiff = 0;
+                    for (int y = 0; y < sz.height(); y += 4)
+                        for (int x = 0; x < sz.width(); x += 4) {
+                            const QRgb a = actual.pixel(x, y), b = cpuFlat.pixel(x, y);
+                            maxDiff = std::max({maxDiff, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                                std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+                        }
+                    QVERIFY2(maxDiff <= 2, qPrintable(QString("plain nest GPU vs CPU maxDiff=%1").arg(maxDiff)));
+
+                    if (qEnvironmentVariableIsSet("A1EDIT_NESTED_REF_IN")) {
+                        const QImage ref = QImage(qEnvironmentVariable("A1EDIT_NESTED_REF_IN")).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        QCOMPARE(ref.size(), actual.size());
+                        int refDiff = 0;
+                        for (int y = 0; y < ref.height(); ++y)
+                            for (int x = 0; x < ref.width(); ++x) {
+                                const QRgb a = actual.pixel(x, y), b = ref.pixel(x, y);
+                                refDiff = std::max({refDiff, std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                                    std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+                            }
+                        qInfo("Plain Nested AFTER vs BEFORE GPU reference maxDiff=%d", refDiff);
+                        QCOMPARE(refDiff, 0);
+                    }
+
+                    // Benchmark 30 frames of 4x 1080p plain nests on Vulkan.
+                    for (int i = 0; i < 3; ++i)
+                        drawVk(root, sz, tex.get(), rt.get(), false);
+                    const int n = 30;
+                    QElapsedTimer t;
+                    t.start();
+                    for (int i = 0; i < n; ++i)
+                        drawVk(root, sz, tex.get(), rt.get(), false);
+                    const double ms = t.nsecsElapsed() / 1e6 / n;
+                    qInfo("BENCH Plain Nested (Vulkan, 4x 1080p nests): %.2f ms/frame, pooledTextures=%d, nestedRenders=%d, sourcePasses=%d",
+                          ms, gpu.pooledTextures(), gpu.nestedRenders(), gpu.sourcePasses());
+
+                    // Verify graded, cropped, masked, and blurred nests still run source pass and match CPU.
+                    const QSize checkSz(128, 72);
+                    std::unique_ptr<QRhiTexture> cTex(rhi->newTexture(QRhiTexture::RGBA8, checkSz, 1,
+                                                                      QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+                    QVERIFY(cTex->create());
+                    std::unique_ptr<QRhiTextureRenderTarget> cRt(rhi->newTextureRenderTarget({QRhiColorAttachment(cTex.get())}));
+                    std::unique_ptr<QRhiRenderPassDescriptor> cPass(cRt->newCompatibleRenderPassDescriptor());
+                    cRt->setRenderPassDescriptor(cPass.get());
+                    QVERIFY(cRt->create());
+                    auto checkGpuVsCpu = [&](const char *label, auto mutate) {
+                        FrameLayers fl = makeNestedFrame(checkSz, 1);
+                        mutate(fl.layers[0]);
+                        const QImage g = drawVk(fl, checkSz, cTex.get(), cRt.get(), true);
+                        QVERIFY2(gpu.sourcePasses() == 1, label);
+                        const QImage c = Compositor::flatten(fl, checkSz).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        qint64 sum = 0;
+                        for (int y = 0; y < checkSz.height(); ++y)
+                            for (int x = 0; x < checkSz.width(); ++x) {
+                                const QRgb a = g.pixel(x, y), b = c.pixel(x, y);
+                                sum += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+                            }
+                        const double mean = double(sum) / (checkSz.width() * checkSz.height() * 3.0);
+                        QVERIFY2(mean < 3.0, qPrintable(QString("%1: mean diff %2").arg(label).arg(mean)));
+                    };
+                    checkGpuVsCpu("graded", [](Layer &l) { l.color.active = true; l.color.exposure = 0.8f; });
+                    checkGpuVsCpu("cropped", [](Layer &l) { l.crop = QMarginsF(0.2, 0.1, 0.2, 0.1); });
+                    checkGpuVsCpu("masked", [](Layer &l) { l.maskShape = 1; l.maskRect = QRectF(0.2, 0.2, 0.6, 0.6); });
+                    checkGpuVsCpu("blurred", [](Layer &l) { l.blur = 4.0; });
+                }
+            }
+        }
+#endif
+    }
+
     // A 320 x 180 night scene for Glow and Particles: a dark blue sky
     // getting lighter toward the bottom, three street lights and a lit
     // window, so there is something bright to glow and dark to snow on.
