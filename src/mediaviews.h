@@ -225,6 +225,9 @@ public:
     int clippedColumns() const { return m_clippedColumns; }
     // Peaks this item has (100 a second), for tests.
     Q_INVOKABLE int peakCount() const { return int(m_peaks.size()); }
+    // Scene-graph column rebuilds (m_dirty or cache miss), for tests.
+    Q_INVOKABLE int rebuildCount() const { return m_rebuildCount; }
 private:
     int m_clippedColumns = 0;
+    int m_rebuildCount = 0;
 };

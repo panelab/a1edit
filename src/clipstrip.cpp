@@ -16,7 +16,7 @@ ClipStrip::ClipStrip(QQuickItem *parent)
     // transitioning to empty (returning nullptr tears down the SG node cleanly
     // with zero stale pixels or blending cost).
     setFlag(ItemHasContents, true);
-    connect(this, &QQuickItem::visibleChanged, this, &ClipStrip::refresh);
+    connect(this, &QQuickItem::visibleChanged, this, &ClipStrip::scheduleRefresh);
 }
 
 Timeline *ClipStrip::timeline() const
@@ -33,14 +33,21 @@ void ClipStrip::invalidateShortCache()
     m_short.clear();
     m_shortPpf = -1;
     m_shortMin = -1;
+    m_trackToRowFor.clear();
+    m_trackToRow.clear();
 }
 
 void ClipStrip::scheduleRefresh()
 {
     // polish() coalesces multiple signals arriving in the same tick and runs
     // updatePolish() before scene-graph sync of the very same frame (no
-    // 1-frame flicker lag like QTimer::singleShot(0)).
-    polish();
+    // 1-frame flicker lag like QTimer::singleShot(0)). Without a window
+    // (headless unit tests), refresh immediately so count()/clipAt() stay live.
+    m_refreshPending = true;
+    if (window())
+        polish();
+    else
+        refresh();
 }
 
 void ClipStrip::setTimeline(Timeline *timeline)
@@ -69,6 +76,33 @@ void ClipStrip::setTimeline(Timeline *timeline)
     refresh();
 }
 
+void ClipStrip::setVideo(bool video)
+{
+    if (m_video == video)
+        return;
+    m_video = video;
+    invalidateShortCache();
+    emit layoutChanged();
+    scheduleRefresh();
+}
+
+void ClipStrip::setRows(const QVariantList &rows)
+{
+    if (m_rows == rows)
+        return;
+    m_rows = rows;
+    m_rowSpans.resize(rows.size());
+    for (int i = 0; i < rows.size(); ++i) {
+        const QVariantList r = rows.at(i).toList();
+        if (r.size() >= 2)
+            m_rowSpans[i] = {r.at(0).toDouble() + 1.0, r.at(1).toDouble() - 2.0};
+        else
+            m_rowSpans[i] = {0.0, 0.0};
+    }
+    emit layoutChanged();
+    scheduleRefresh();
+}
+
 #define SETTER(name, member, type)                                                                                     \
     void ClipStrip::name(type value)                                                                                    \
     {                                                                                                                   \
@@ -76,12 +110,10 @@ void ClipStrip::setTimeline(Timeline *timeline)
             return;                                                                                                     \
         member = value;                                                                                                 \
         emit layoutChanged();                                                                                           \
-        refresh();                                                                                                      \
+        scheduleRefresh();                                                                                              \
     }
-SETTER(setVideo, m_video, bool)
 SETTER(setPpf, m_ppf, double)
 SETTER(setMinWidth, m_minWidth, double)
-SETTER(setRows, m_rows, const QVariantList &)
 SETTER(setLabelColors, m_labelColors, const QVariantList &)
 SETTER(setDefaultLabels, m_defaultLabels, const QVariantMap &)
 SETTER(setFallbackColors, m_fallbackColors, const QVariantMap &)
@@ -93,7 +125,7 @@ void ClipStrip::geometryChange(const QRectF &newGeometry, const QRectF &oldGeome
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     // A scroll moves it with the view: the bars move the other way.
     if (newGeometry != oldGeometry)
-        refresh();
+        scheduleRefresh();
 }
 
 void ClipStrip::updatePolish()
@@ -125,70 +157,105 @@ QColor ClipStrip::colorOf(int label, const QString &kind, bool video, bool still
 
 void ClipStrip::refresh()
 {
+    m_refreshPending = false;
     const int before = m_bars.size();
     QVector<Bar> bars;
     if (m_timeline && m_ppf > 0 && isVisible() && width() > 0 && height() > 0) {
         const TimelineState &state = m_timeline->state();
-        const double left = x(), right = x() + width();
-        if (m_hiddenFor != m_hidden) {
-            m_hiddenSet.clear();
-            for (const QVariant &id : std::as_const(m_hidden))
-                m_hiddenSet.insert(id.toInt());
-            m_hiddenFor = m_hidden;
-        }
-        if (state.clips.isEmpty()) {
-            invalidateShortCache();
-        } else if (!m_shortFor.isSharedWith(state.clips) || m_shortPpf != m_ppf || m_shortMin != m_minWidth) {
-            m_short.clear();
-            for (int i = 0; i < state.clips.size(); ++i) {
-                const Clip &c = state.clips.at(i);
-                if (c.duration > 0 && c.duration * m_ppf < m_minWidth)
-                    m_short.append(i);
+        if (state.clips.isEmpty() || m_rowSpans.isEmpty()) {
+            if (state.clips.isEmpty())
+                invalidateShortCache();
+        } else {
+            const double left = x(), right = x() + width();
+            const double rightFrame = right / m_ppf;
+            const double minEndFrame = (left - 1.0) / m_ppf;
+            if (m_hiddenFor != m_hidden) {
+                m_hiddenSet.clear();
+                for (const QVariant &id : std::as_const(m_hidden))
+                    m_hiddenSet.insert(id.toInt());
+                m_hiddenFor = m_hidden;
             }
-            std::sort(m_short.begin(), m_short.end(), [&](int a, int b) { return state.clips.at(a).start < state.clips.at(b).start; });
-            m_shortFor = state.clips;
-            m_shortPpf = m_ppf;
-            m_shortMin = m_minWidth;
-        }
-        // Short clips last under minWidth pixels: only those starting from
-        // that far left of the view can reach it.
-        if (!m_short.isEmpty()) {
-            const double firstStart = (left - std::max(1.0, m_minWidth)) / m_ppf;
-            auto from = std::lower_bound(m_short.cbegin(), m_short.cend(), firstStart,
-                                         [&](int i, double v) { return double(state.clips.at(i).start) < v; });
-            for (auto at = from; at != m_short.cend(); ++at) {
-                const Clip &clip = state.clips.at(*at);
-                if (clip.start * m_ppf > right)
-                    break;
-                appendBar(bars, clip, left, right);
-            }
-        }
-        // The wider clips in view with no item drawn for them yet, under
-        // where it will be.
-        if (!state.clips.isEmpty()) {
             if (!m_allFor.isSharedWith(state.clips)) {
-                m_all.resize(state.clips.size());
+                m_all.clear();
+                m_all.reserve(state.clips.size());
                 m_longest = 0;
                 for (int i = 0; i < state.clips.size(); ++i) {
-                    m_all[i] = i;
-                    m_longest = std::max(m_longest, state.clips.at(i).duration);
+                    const Clip &c = state.clips.at(i);
+                    if (c.duration > 0 && c.video == m_video) {
+                        m_all.append(i);
+                        m_longest = std::max(m_longest, c.duration);
+                    }
                 }
-                std::sort(m_all.begin(), m_all.end(), [&](int a, int b) { return state.clips.at(a).start < state.clips.at(b).start; });
+                std::sort(m_all.begin(), m_all.end(), [&](int a, int b) {
+                    return state.clips.at(a).start < state.clips.at(b).start;
+                });
                 m_allFor = state.clips;
             }
-            const double firstStart = left / m_ppf - double(m_longest);
-            auto from = std::lower_bound(m_all.cbegin(), m_all.cend(), firstStart,
-                                         [&](int i, double v) { return double(state.clips.at(i).start) < v; });
-            for (auto at = from; at != m_all.cend(); ++at) {
-                const Clip &clip = state.clips.at(*at);
-                if (clip.start * m_ppf > right)
-                    break;
-                if (clip.duration * m_ppf < m_minWidth || m_timeline->isDrawn(clip.id))
-                    continue;
-                appendBar(bars, clip, left, right);
+            if (!m_shortFor.isSharedWith(state.clips) || m_shortPpf != m_ppf || m_shortMin != m_minWidth) {
+                m_short.clear();
+                for (const int i : std::as_const(m_all)) {
+                    const Clip &c = state.clips.at(i);
+                    if (c.duration * m_ppf < m_minWidth)
+                        m_short.append(i);
+                }
+                m_shortFor = state.clips;
+                m_shortPpf = m_ppf;
+                m_shortMin = m_minWidth;
+            }
+            if (!m_all.isEmpty()) {
+                auto ensureTrackRows = [&] {
+                    if (!m_trackToRowFor.isSharedWith(state.tracks) || m_trackToRow.size() != state.tracks.size()) {
+                        m_trackToRow.resize(state.tracks.size());
+                        m_trackToRow.fill(-1);
+                        const QVector<int> order = state.displayOrder();
+                        for (int row = 0; row < order.size(); ++row) {
+                            const int track = order.at(row);
+                            if (track >= 0 && track < m_trackToRow.size())
+                                m_trackToRow[track] = row;
+                        }
+                        m_trackToRowFor = state.tracks;
+                    }
+                };
+                // Short clips last under minWidth pixels: only those starting from
+                // that far left of the view can reach it.
+                if (!m_short.isEmpty()) {
+                    ensureTrackRows();
+                    const double firstStart = (left - std::max(1.0, m_minWidth)) / m_ppf;
+                    auto from = std::lower_bound(m_short.cbegin(), m_short.cend(), firstStart,
+                                                 [&](int i, double v) { return double(state.clips.at(i).start) < v; });
+                    for (auto at = from; at != m_short.cend(); ++at) {
+                        const Clip &clip = state.clips.at(*at);
+                        if (clip.start > rightFrame)
+                            break;
+                        if (clip.start + clip.duration < minEndFrame)
+                            continue;
+                        appendBar(bars, clip, left, right);
+                    }
+                }
+                // The wider clips in view with no item drawn for them yet, under
+                // where it will be.
+                const double firstStart = left / m_ppf - double(m_longest);
+                auto from = std::lower_bound(m_all.cbegin(), m_all.cend(), firstStart,
+                                             [&](int i, double v) { return double(state.clips.at(i).start) < v; });
+                bool rowsReady = !m_short.isEmpty();
+                for (auto at = from; at != m_all.cend(); ++at) {
+                    const Clip &clip = state.clips.at(*at);
+                    if (clip.start > rightFrame)
+                        break;
+                    if (clip.start + clip.duration < minEndFrame || clip.duration * m_ppf < m_minWidth
+                        || m_timeline->isDrawn(clip.id))
+                        continue;
+                    if (!rowsReady) {
+                        ensureTrackRows();
+                        rowsReady = true;
+                    }
+                    appendBar(bars, clip, left, right);
+                }
             }
         }
     }
+    if (bars.isEmpty() && m_bars.isEmpty())
+        return;
     const bool changed = bars != m_bars;
     m_bars = std::move(bars);
     if (changed) {
@@ -205,20 +272,17 @@ void ClipStrip::appendBar(QVector<Bar> &bars, const Clip &clip, double left, dou
     const int trackCount = state.tracks.size();
     if (clip.duration <= 0 || clip.video != m_video || m_hiddenSet.contains(clip.id))
         return;
-    if (clip.track < 0 || clip.track >= trackCount)
+    if (clip.track < 0 || clip.track >= trackCount || clip.track >= m_trackToRow.size())
         return;
     const double x0 = clip.start * m_ppf;
     const double x1 = x0 + std::max(1.0, clip.duration * m_ppf);
     if (x1 < left || x0 > right)
         return;
-    const int row = state.displayRow(clip.track);
-    if (row < 0 || row >= trackCount || row >= m_rows.size())
+    const int row = m_trackToRow.at(clip.track);
+    if (row < 0 || row >= trackCount || row >= m_rowSpans.size())
         return;
-    const QVariantList r = m_rows.at(row).toList();
-    if (r.size() < 2)
-        return;
-    const double y = r.at(0).toDouble() + 1, h = r.at(1).toDouble() - 2;
-    if (h <= 0)
+    const RowSpan &span = m_rowSpans.at(row);
+    if (span.h <= 0)
         return;
     const bool media = clip.kind == QLatin1String("media");
     const bool selected = m_timeline->isSelected(clip.id);
@@ -238,11 +302,13 @@ void ClipStrip::appendBar(QVector<Bar> &bars, const Clip &clip, double left, dou
     // the strip (a long clip's bar would reach far past it).
     const double px0 = std::max(-1.0, std::floor(x0 - left));
     const double px1 = std::max(px0 + 1, std::min(right - left + 1, std::floor(x1 - left)));
-    bars.append({QRectF(px0, y, px1 - px0, h), color, clip.id});
+    bars.append({QRectF(px0, span.y, px1 - px0, span.h), color, clip.id});
 }
 
 int ClipStrip::clipAt(double x, double y) const
 {
+    if (m_refreshPending)
+        const_cast<ClipStrip *>(this)->refresh();
     // The last drawn wins, as on screen; a bar a pixel wide takes clicks a
     // pixel either side of it.
     for (int i = m_bars.size() - 1; i >= 0; --i)

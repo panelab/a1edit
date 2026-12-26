@@ -1063,14 +1063,20 @@ void WaveformItem::updatePolish()
 
 QSGNode *WaveformItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 {
-    // The visible part plus half a view either side, so scrolling a little
-    // reuses what's there (the GUI thread waits while this runs).
     const int w = int(width()), h = int(height());
-    const QRectF visible = viewportPart();
-    const int from = qBound(0, int(std::floor(visible.left() - visible.width() / 2)), qMax(0, w));
-    const int to = qBound(0, int(std::ceil(visible.right() + visible.width() / 2)), qMax(0, w));
+    int from = 0, to = qMax(0, w);
+    // Timeline clips already bound WaveformItem's width to the quantized cover
+    // span; drawing the whole [0, w) keeps overscan margins populated as the
+    // timeline scrolls without ItemObservesViewport. Only clip to viewportPart()
+    // if an uncropped caller creates a very wide item.
+    if (w > 16384) {
+        const QRectF visible = viewportPart();
+        from = qBound(0, int(std::floor(visible.left() - visible.width() / 2)), w);
+        to = qBound(0, int(std::ceil(visible.right() + visible.width() / 2)), w);
+    }
     const bool fresh = m_dirty || from < m_columnsFrom || to > m_columnsTo;
     if (fresh) {
+        ++m_rebuildCount;
         m_columns = columns(from, to);
         m_columnsFrom = from;
         m_columnsTo = to;
