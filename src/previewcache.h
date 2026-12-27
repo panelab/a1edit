@@ -66,6 +66,9 @@ public:
     // for many ranges in O(C log C + R (log C + K)) by reusing scene-wide JSON
     // and binary-searching overlapping clips/captions.
     static QVector<QByteArray> signatures(const SequenceSet &scene, const QVector<QPair<qint64, qint64>> &ranges, QHash<QString, qint64> *mtimes = nullptr);
+    // Compact JSON of a nested sequence's TimelineState, cached across
+    // revalidation passes keyed by TimelineState::operator== (bounded, thread-safe).
+    static QByteArray nestedSequenceJson(int id, const TimelineState &state);
     // 2 heavy, 1 live effects, 0 plain media, for one frame of the root.
     static int cost(const SequenceSet &scene, qint64 frame);
     // cost() at each of a sorted list of frames, in one pass.
@@ -99,6 +102,7 @@ private:
     void rebuildValidIndexLocked();
     explicit PreviewCache(QObject *parent = nullptr);
     void revalidate();
+    void revalidateAsync();
     void sweepMissing(); // preview files gone from disk, looked for on an I/O thread
     // Runs a revalidate the last setScene put off, now.
     void flushPending();
@@ -145,7 +149,13 @@ private:
     bool m_sweeping = false;
     QElapsedTimer m_sweepClock, m_mtimesClock;
     QHash<QString, qint64> m_mtimes; // media modification times, kept two seconds
+    quint64 m_mtimesEpoch = 0;
     QTimer *m_barTimer = nullptr;
+    QThreadPool *m_revalidatePool = nullptr;
+    std::atomic<quint64> m_revalidateGen{0};
+    quint64 m_audioToken = 0;
+    bool m_revalidateRunning = false;
+    bool m_revalidatePending = false;
     QThreadPool *m_smartPool = nullptr;
     QVector<QPair<qint64, qint64>> m_smart; // sorted, apart
     quint64 m_smartGeneration = 0;

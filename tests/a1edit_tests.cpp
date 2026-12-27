@@ -38478,6 +38478,402 @@ private slots:
         QVERIFY2(batchUs < naiveUs * 3 / 2, qPrintable(QString("batch %1 us, naive %2 us").arg(batchUs).arg(naiveUs)));
     }
 
+    // PreviewCache::setScene() debounced & 500 ms continuous-drag revalidation
+    // runs off the GUI thread, coalesces cleanly, and rejects stale workers on
+    // newer setScene / deleteRange / deleteAll.
+    void previewCacheAsyncRevalidateOffGui()
+    {
+        auto makeNestedScene = [](int nestedCount, int clipsPerNested) {
+            SequenceSet scene;
+            scene.root = 1;
+            TimelineState root = TimelineState::makeDefault(2, 2);
+            for (int n = 0; n < nestedCount; ++n) {
+                const int seqId = 10 + n;
+                TimelineState inner = TimelineState::makeDefault(2, 2);
+                for (int i = 0; i < clipsPerNested; ++i) {
+                    Clip vc;
+                    vc.id = i * 2 + 1;
+                    vc.kind = "media";
+                    vc.path = QString("/tmp/async_rev_%1_%2.mp4").arg(n).arg(i % 12);
+                    vc.track = i % 2;
+                    vc.video = true;
+                    vc.start = i * 30;
+                    vc.duration = 28;
+                    vc.effects = {effects::make("motion"), effects::make("opacity"), effects::make("bw")};
+                    inner.clips.append(vc);
+                }
+                scene.sequences.insert(seqId, inner);
+
+                Clip nv;
+                nv.id = 1000 + n;
+                nv.kind = "sequence";
+                nv.sequenceId = seqId;
+                nv.track = 0;
+                nv.video = true;
+                nv.start = n * 300;
+                nv.duration = 280;
+                nv.effects = {effects::make("motion")};
+                root.clips.append(nv);
+            }
+            Clip outer;
+            outer.id = 9000;
+            outer.kind = "media";
+            outer.path = "/tmp/async_rev_outer.mp4";
+            outer.track = 1;
+            outer.video = true;
+            outer.start = 5000;
+            outer.duration = 60;
+            outer.effects = {effects::make("opacity")};
+            root.clips.append(outer);
+            scene.sequences.insert(1, root);
+            return scene;
+        };
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString prevDir = dir.filePath("previews");
+        QVERIFY(QDir().mkpath(prevDir));
+
+        const SequenceSet scene = makeNestedScene(3, 150);
+        QVector<QPair<qint64, qint64>> ranges;
+        for (int i = 0; i < 12; ++i)
+            ranges.append({i * 75, i * 75 + 70});
+        const QVector<QByteArray> initSigs = PreviewCache::signatures(scene, ranges);
+        QJsonArray idx;
+        for (int i = 0; i < ranges.size(); ++i) {
+            const QString fname = QString("seg_%1.mp4").arg(i);
+            QFile f(prevDir + "/" + fname);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("dummy");
+            f.close();
+            idx.append(QJsonObject{{"from", double(ranges[i].first)},
+                                   {"to", double(ranges[i].second)},
+                                   {"signature", QString::fromLatin1(initSigs[i])},
+                                   {"file", fname}});
+        }
+        {
+            QFile f(prevDir + "/index.json");
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(QJsonDocument(idx).toJson(QJsonDocument::Compact));
+        }
+
+        PreviewCache *cache = PreviewCache::instance();
+        cache->setFolders(prevDir, prevDir);
+
+        QString path;
+        qint64 us = 0;
+
+        // 1. 500 ms continuous-drag branch returns immediately off the GUI thread
+        //    and commits valid segments asynchronously.
+        cache->setScene(scene);
+        QTest::qSleep(520);
+        SequenceSet dragEdit = scene;
+        dragEdit.sequences[1].clips.last().start = 5010;
+        QElapsedTimer dragTimer;
+        dragTimer.start();
+        cache->setScene(dragEdit);
+        const double dragGuiMs = dragTimer.nsecsElapsed() / 1e6;
+        // Worker commits via QueuedConnection, so before event dispatch lookup is still invalid.
+        QVERIFY(!cache->lookup(1, 10, &path, &us));
+        QTRY_VERIFY_WITH_TIMEOUT(cache->lookup(1, 10, &path, &us), 5000);
+        QVERIFY(cache->lookup(1, 310, &path, &us));
+
+        // 2. 150 ms debounced branch also keeps GUI slices fast and commits asynchronously.
+        SequenceSet debounceEdit = scene;
+        debounceEdit.sequences[1].clips.last().start = 5020;
+        cache->setScene(debounceEdit);
+        QVERIFY(!cache->lookup(1, 10, &path, &us));
+        QElapsedTimer waitDebounce;
+        waitDebounce.start();
+        double maxSliceMs = 0;
+        while (waitDebounce.elapsed() < 5000) {
+            QElapsedTimer slice;
+            slice.start();
+            QCoreApplication::processEvents();
+            maxSliceMs = std::max(maxSliceMs, slice.nsecsElapsed() / 1e6);
+            if (cache->lookup(1, 10, &path, &us))
+                break;
+            QThread::msleep(5);
+        }
+        QVERIFY(cache->lookup(1, 10, &path, &us));
+        qInfo("BENCH PreviewCache async revalidate: drag500ms_gui=%.3f ms, max_debounce_slice=%.3f ms",
+              dragGuiMs, maxSliceMs);
+        QVERIFY2(dragGuiMs < 25.0, qPrintable(QString("drag500ms_gui=%1 ms").arg(dragGuiMs)));
+
+        // 3. Newer setScene() invalidates an in-flight worker so stale validity is never committed.
+        SequenceSet validAgain = scene;
+        validAgain.sequences[1].clips.last().start = 5030;
+        cache->setScene(validAgain);
+        QTest::qSleep(520);
+        // Starts worker for validAgain2 (where [0, 70) is valid), then immediately
+        // supersedes with editedInside (where [0, 70) is invalid, [300, 370) stays valid).
+        SequenceSet validAgain2 = scene;
+        validAgain2.sequences[1].clips.last().start = 5040;
+        SequenceSet editedInside = scene;
+        editedInside.sequences[1].clips[0].effects.append(effects::make("invert"));
+        cache->setScene(validAgain2);
+        cache->setScene(editedInside);
+        QTRY_VERIFY_WITH_TIMEOUT(cache->lookup(1, 310, &path, &us), 5000);
+        QVERIFY(!cache->lookup(1, 10, &path, &us));
+
+        // 4. deleteRange() while an async worker is in flight must not resurrect deleted segments.
+        cache->setScene(validAgain);
+        QTest::qSleep(520);
+        cache->setScene(validAgain2); // kicks off async worker with all 12 segments
+        cache->deleteRange(0, 100);   // synchronously removes [0, 70) and [75, 145)
+        QVERIFY(!cache->lookup(1, 10, &path, &us));
+        QVERIFY(cache->lookup(1, 310, &path, &us));
+        QTest::qWait(250);
+        QVERIFY(!cache->lookup(1, 10, &path, &us));
+        QVERIFY(cache->lookup(1, 310, &path, &us));
+
+        // 5. deleteAll() clears m_valid synchronously and an in-flight worker never resurrects segments.
+        cache->setScene(validAgain);
+        QTest::qSleep(520);
+        cache->setScene(validAgain2); // kicks off async worker with remaining segments
+        cache->deleteAll();
+        QVERIFY(!cache->lookup(1, 310, &path, &us));
+        QTest::qWait(250);
+        QVERIFY(!cache->lookup(1, 310, &path, &us));
+
+        cache->setFolders({}, {});
+    }
+
+    // Cross-pass nested-sequence JSON cache preserves byte-for-byte SHA-1 parity
+    // while cutting repeated revalidation latency across 50 passes with 3 large nested sequences.
+    void previewCacheNestedSequenceJsonCache()
+    {
+        // Build a root sequence referencing 3 large nested sequences (200 video + 200 audio clips each).
+        SequenceSet scene;
+        scene.root = 1;
+        TimelineState root = TimelineState::makeDefault(2, 2);
+        for (int n = 0; n < 3; ++n) {
+            const int seqId = 100 + n;
+            TimelineState inner = TimelineState::makeDefault(2, 2);
+            for (int i = 0; i < 200; ++i) {
+                Clip vc;
+                vc.id = i * 2 + 1;
+                vc.kind = "media";
+                vc.path = QString("/tmp/nested_cache_%1_%2.mp4").arg(n).arg(i % 15);
+                vc.track = i % 2;
+                vc.video = true;
+                vc.start = i * 30;
+                vc.duration = 28;
+                vc.effects = {effects::make("motion"), effects::make("opacity"), effects::make("bw")};
+                inner.clips.append(vc);
+
+                Clip ac;
+                ac.id = i * 2 + 2;
+                ac.kind = "media";
+                ac.path = vc.path;
+                ac.track = 2 + (i % 2);
+                ac.video = false;
+                ac.start = i * 30;
+                ac.duration = 28;
+                ac.effects = {effects::make("volume")};
+                inner.clips.append(ac);
+            }
+            scene.sequences.insert(seqId, inner);
+
+            Clip nv;
+            nv.id = 2000 + n * 2;
+            nv.kind = "sequence";
+            nv.sequenceId = seqId;
+            nv.track = 0;
+            nv.video = true;
+            nv.start = n * 300;
+            nv.duration = 280;
+            nv.effects = {effects::make("motion")};
+            root.clips.append(nv);
+
+            Clip na;
+            na.id = 2000 + n * 2 + 1;
+            na.kind = "sequence";
+            na.sequenceId = seqId;
+            na.track = 2;
+            na.video = false;
+            na.start = n * 300;
+            na.duration = 280;
+            na.effects = {effects::make("volume")};
+            root.clips.append(na);
+        }
+        Clip outer;
+        outer.id = 9000;
+        outer.kind = "media";
+        outer.path = "/tmp/nested_cache_outer.mp4";
+        outer.track = 1;
+        outer.video = true;
+        outer.start = 5000;
+        outer.duration = 60;
+        outer.effects = {effects::make("opacity")};
+        root.clips.append(outer);
+        scene.sequences.insert(1, root);
+
+        // Direct uncached reference matching inner->toJson() byte-for-byte.
+        auto uncachedNestedJson = [](const TimelineState &inner) {
+            return QJsonDocument(inner.toJson()).toJson(QJsonDocument::Compact);
+        };
+        for (int n = 0; n < 3; ++n) {
+            const int seqId = 100 + n;
+            QCOMPARE(PreviewCache::nestedSequenceJson(seqId, scene.sequences[seqId]),
+                     uncachedNestedJson(scene.sequences[seqId]));
+        }
+
+        QVector<QPair<qint64, qint64>> ranges;
+        for (int i = 0; i < 12; ++i)
+            ranges.append({i * 75, i * 75 + 70});
+
+        // Verify single vs batch parity on nested scene.
+        QHash<QString, qint64> m1, m2;
+        const QVector<QByteArray> batch0 = PreviewCache::signatures(scene, ranges, &m1);
+        for (int i = 0; i < ranges.size(); ++i)
+            QCOMPARE(batch0[i], PreviewCache::signature(scene, ranges[i].first, ranges[i].second, &m2));
+
+        // Benchmark: 50 revalidation passes editing only the outer clip (nested sequences untouched).
+        constexpr int kPasses = 50;
+        QElapsedTimer tCachedBatch;
+        tCachedBatch.start();
+        for (int p = 0; p < kPasses; ++p) {
+            SequenceSet edited = scene;
+            edited.sequences[1].clips.last().start = 5000 + p;
+            QHash<QString, qint64> mtimes;
+            const QVector<QByteArray> sigs = PreviewCache::signatures(edited, ranges, &mtimes);
+            QCOMPARE(sigs, batch0);
+        }
+        const double cachedBatchMs = tCachedBatch.nsecsElapsed() / 1e6;
+
+        QElapsedTimer tCachedSingle;
+        tCachedSingle.start();
+        const QByteArray refSingle = PreviewCache::signature(scene, 0, 900);
+        for (int p = 0; p < kPasses; ++p) {
+            SequenceSet edited = scene;
+            edited.sequences[1].clips.last().start = 5000 + p;
+            QHash<QString, qint64> mtimes;
+            QCOMPARE(PreviewCache::signature(edited, 0, 900, &mtimes), refSingle);
+        }
+        const double cachedSingleMs = tCachedSingle.nsecsElapsed() / 1e6;
+
+        QElapsedTimer tCachedAudio;
+        tCachedAudio.start();
+        const QByteArray refAudio = AudioPreviews::signature(scene, 0, 900);
+        for (int p = 0; p < kPasses; ++p) {
+            SequenceSet edited = scene;
+            edited.sequences[1].clips.last().start = 5000 + p;
+            QCOMPARE(AudioPreviews::signature(edited, 0, 900), refAudio);
+        }
+        const double cachedAudioMs = tCachedAudio.nsecsElapsed() / 1e6;
+
+        // Measure uncached inner->toJson() cost for 5 passes and scale to 50 passes.
+        constexpr int kSamplePasses = 5;
+        QElapsedTimer tUncached;
+        tUncached.start();
+        for (int p = 0; p < kSamplePasses; ++p) {
+            for (int n = 0; n < 3; ++n) {
+                const QByteArray bytes = uncachedNestedJson(scene.sequences[100 + n]);
+                QVERIFY(!bytes.isEmpty());
+            }
+        }
+        const double uncached50Ms = (tUncached.nsecsElapsed() / 1e6) * (double(kPasses) / kSamplePasses);
+
+        qInfo("BENCH NestedSeqJsonCache (3x400 clips, 50 passes): uncached_toJson_est=%.2f ms, cached_batch=%.2f ms (%.1fx), cached_single=%.2f ms (%.1fx), cached_audio=%.2f ms (%.1fx)",
+              uncached50Ms, cachedBatchMs, uncached50Ms / std::max(0.01, cachedBatchMs),
+              cachedSingleMs, uncached50Ms / std::max(0.01, cachedSingleMs),
+              cachedAudioMs, uncached50Ms / std::max(0.01, cachedAudioMs));
+        QVERIFY2(cachedSingleMs < uncached50Ms,
+                 qPrintable(QString("cachedSingle %1 ms >= uncached50 %2 ms").arg(cachedSingleMs).arg(uncached50Ms)));
+
+        // Editing inside a nested sequence immediately invalidates the cache entry
+        // and matches uncached inner->toJson() byte-for-byte.
+        SequenceSet nestedClipEdit = scene;
+        nestedClipEdit.sequences[100].clips[0].duration = 25;
+        QCOMPARE(PreviewCache::nestedSequenceJson(100, nestedClipEdit.sequences[100]),
+                 uncachedNestedJson(nestedClipEdit.sequences[100]));
+        QVERIFY(PreviewCache::signature(nestedClipEdit, 0, 900) != refSingle);
+        QVERIFY(PreviewCache::signatures(nestedClipEdit, ranges)[0] != batch0[0]);
+        QCOMPARE(PreviewCache::signatures(nestedClipEdit, ranges)[0],
+                 PreviewCache::signature(nestedClipEdit, ranges[0].first, ranges[0].second));
+        QVERIFY(AudioPreviews::signature(nestedClipEdit, 0, 900) != refAudio);
+
+        // Editing a non-clip field inside a nested sequence also invalidates cleanly.
+        SequenceSet nestedVolEdit = scene;
+        nestedVolEdit.sequences[101].masterVolume = -9.0;
+        QCOMPARE(PreviewCache::nestedSequenceJson(101, nestedVolEdit.sequences[101]),
+                 uncachedNestedJson(nestedVolEdit.sequences[101]));
+        QVERIFY(PreviewCache::signature(nestedVolEdit, 0, 900) != refSingle);
+        QVERIFY(AudioPreviews::signature(nestedVolEdit, 0, 900) != refAudio);
+
+        // Bounded eviction (>64 distinct IDs) stays accurate for evicted and retained entries.
+        for (int i = 0; i < 96; ++i) {
+            TimelineState st = TimelineState::makeDefault(1, 1);
+            st.masterVolume = -0.5 * i;
+            QCOMPARE(PreviewCache::nestedSequenceJson(5000 + i, st), uncachedNestedJson(st));
+        }
+        // Re-query the first (evicted) ID after exceeding 64 entries.
+        {
+            TimelineState st = TimelineState::makeDefault(1, 1);
+            st.masterVolume = 0.0;
+            QCOMPARE(PreviewCache::nestedSequenceJson(5000, st), uncachedNestedJson(st));
+        }
+    }
+
+    // AudioPreviews::invalidate() bumps m_generation and advances the scene token
+    // so a stale async setSceneForToken() cannot commit over a newer invalidation.
+    void audioPreviewsInvalidateBumpsGeneration()
+    {
+        const QString prevCache = Compositor::cacheDirectoryPath();
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Compositor::setCacheDirectory(dir.path());
+        const QString folder = dir.filePath("previews");
+        QVERIFY(QDir().mkpath(folder));
+
+        TimelineState st = TimelineState::makeDefault(1, 1);
+        SequenceSet scene = single(st);
+
+        AudioPreviews *previews = AudioPreviews::instance();
+        previews->setFolder(folder);
+        previews->removeAll();
+        previews->setScene(scene);
+        QVERIFY(previews->render(scene, 0, 30, folder, [](double) { return true; }));
+        QCOMPARE(previews->validCount(), 1);
+
+        std::vector<float> buf(2048);
+        QVERIFY(previews->read(scene.root, 0, 1024, buf.data(), nullptr));
+
+        const quint64 gen0 = previews->generation();
+        const quint64 token1 = previews->invalidate();
+        QCOMPARE(previews->generation(), gen0 + 1);
+        QVERIFY(!previews->read(scene.root, 0, 1024, buf.data(), nullptr));
+
+        // A second invalidation bumps both generation and token.
+        const quint64 token2 = previews->invalidate();
+        QCOMPARE(previews->generation(), gen0 + 2);
+        QVERIFY(token2 != token1);
+
+        // A stale worker carrying token1 must be ignored and leave read() disabled.
+        previews->setSceneForToken(scene, token1);
+        QCOMPARE(previews->generation(), gen0 + 2);
+        QVERIFY(!previews->read(scene.root, 0, 1024, buf.data(), nullptr));
+
+        // A worker carrying the current token2 commits cleanly.
+        previews->setSceneForToken(scene, token2);
+        QCOMPARE(previews->generation(), gen0 + 3);
+        QVERIFY(previews->read(scene.root, 0, 1024, buf.data(), nullptr));
+        QCOMPARE(previews->validCount(), 1);
+
+        // Synchronous setScene() advances the token so an earlier invalidate token is rejected.
+        const quint64 token3 = previews->invalidate();
+        previews->setScene(scene);
+        QCOMPARE(previews->validCount(), 1);
+        const quint64 genAfterSync = previews->generation();
+        previews->setSceneForToken(scene, token3);
+        QCOMPARE(previews->generation(), genAfterSync);
+
+        previews->removeAll();
+        previews->setFolder({});
+        Compositor::setCacheDirectory(prevCache);
+    }
+
     // Usage counts reuse unchanged sequences and still add up exactly (#102).
     void usageCountsReuseUnchangedSequences()
     {

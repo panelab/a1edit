@@ -1,6 +1,9 @@
 #include "audiopreview.h"
 
 #include "compositor.h"
+#include "previewcache.h"
+
+#include <QByteArrayView>
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -48,7 +51,7 @@ struct AudioPreviews::SignatureBase {
     QJsonValue masterAuto, submixes;
     QJsonArray tracks;
     QVector<AudioClip> audioClips;      // non-video clips with precomputed spans, in clip order
-    QHash<int, QJsonObject> nested;     // sequence id -> its JSON
+    QHash<int, QByteArray> nested;      // sequence id -> its compact JSON
     QHash<QString, qint64> modified;    // media path -> mtime
 };
 
@@ -120,14 +123,22 @@ QByteArray AudioPreviews::signature(SignatureBase &base, const SequenceSet &scen
     }
     QList<int> ids(nested.begin(), nested.end());
     std::sort(ids.begin(), ids.end());
+    const QByteArray baseJson = QJsonDocument(parts).toJson(QJsonDocument::Compact);
+    if (ids.isEmpty())
+        return QCryptographicHash::hash(baseJson, QCryptographicHash::Sha1).toHex();
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    // Strip trailing ']' from compact JSON array to splice cached nested JSON byte-for-byte.
+    hash.addData(QByteArrayView(baseJson).first(baseJson.size() - 1));
     for (const int id : ids)
         if (const TimelineState *inner = scene.find(id)) {
-            auto json = base.nested.find(id);
-            if (json == base.nested.end())
-                json = base.nested.insert(id, inner->toJson());
-            parts.append(json.value());
+            auto json = base.nested.constFind(id);
+            if (json == base.nested.constEnd())
+                json = base.nested.insert(id, PreviewCache::nestedSequenceJson(id, *inner));
+            hash.addData(",");
+            hash.addData(*json);
         }
-    return QCryptographicHash::hash(QJsonDocument(parts).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1).toHex();
+    hash.addData("]");
+    return hash.result().toHex();
 }
 
 AudioPreviews::Mapped::~Mapped()
@@ -188,15 +199,37 @@ void AudioPreviews::setScene(const SequenceSet &scene)
         QMutexLocker lock(&m_mutex);
         loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
         m_scene = scene;
+        ++m_sceneToken;
         ++m_generation;
     }
     revalidate();
 }
 
-void AudioPreviews::invalidate()
+void AudioPreviews::setSceneForToken(const SequenceSet &scene, quint64 expectedToken)
+{
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_sceneToken != expectedToken)
+            return;
+        loadIndex(m_base.isEmpty() ? Compositor::cacheDirectoryPath() + "/previews" : m_base);
+        m_scene = scene;
+        ++m_generation;
+    }
+    revalidate();
+}
+
+quint64 AudioPreviews::invalidate()
 {
     QMutexLocker lock(&m_mutex);
     m_validRoot = -1; // read() finds nothing until revalidate() sets it again
+    ++m_generation;
+    return ++m_sceneToken;
+}
+
+quint64 AudioPreviews::generation() const
+{
+    QMutexLocker lock(&m_mutex);
+    return m_generation;
 }
 
 // Not under m_mutex: signing every stretch takes a while, and read() on
