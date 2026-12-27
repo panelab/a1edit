@@ -4938,6 +4938,66 @@ bool Timeline::trimClip(int id, bool head, qint64 delta, bool ripple, bool alone
     });
 }
 
+// A deliberate multi-selection trims by a common delta. Keep the usual
+// linked trim for a single pair (merged media can have inset components).
+QVariantMap Timeline::selectionTrimLimits(int id, bool head) const
+{
+    if (m_selection.size() < 2 || !m_selection.contains(id))
+        return {};
+    const auto lookup = m_state.finder(m_selection.size());
+    const Clip *primary = lookup(id);
+    if (!primary)
+        return {};
+    bool independent = !m_linkedSelection || !primary->link;
+    qint64 low = -std::numeric_limits<qint64>::max(), high = std::numeric_limits<qint64>::max();
+    QVariantMap edges;
+    for (int member : m_selection) {
+        const Clip *clip = lookup(member);
+        if (!clip)
+            return {};
+        independent |= clip->link != primary->link;
+        edges.insert(QString::number(member), head ? QStringLiteral("head") : QStringLiteral("tail"));
+        if (!m_state.editable(clip->track)) {
+            low = high = 0;
+            continue;
+        }
+        const auto &gaps = derived(member);
+        if (head) {
+            const auto room = gaps.gapBefore < 0 ? clip->start : gaps.gapBefore;
+            low = qMax(low, -qMin(room, m_state.roomBefore(*clip)));
+            high = qMin(high, clip->duration - 1);
+        } else {
+            low = qMax(low, 1 - clip->duration);
+            high = qMin(high, m_state.roomAfter(*clip));
+            if (gaps.gapAfter >= 0)
+                high = qMin(high, gaps.gapAfter);
+        }
+    }
+    if (!independent)
+        return {};
+    return {{"min", double(low)}, {"max", double(high)}, {"edges", edges}};
+}
+
+bool Timeline::trimSelection(int id, bool head, qint64 delta)
+{
+    const auto limits = selectionTrimLimits(id, head);
+    if (limits.isEmpty())
+        return trimClip(id, head, delta);
+    delta = qBound(limits.value("min").toLongLong(), delta, limits.value("max").toLongLong());
+    if (!delta)
+        return false;
+    return edit(tr("Trim Selected Clips"), [&](TimelineState &state) {
+        // Each selected edge is represented once, including linked audio.
+        for (int member : std::as_const(m_selection)) {
+            Clip *clip = state.find(member);
+            const int link = clip->link;
+            clip->link = 0;
+            state.trim(member, head, delta, false);
+            clip->link = link;
+        }
+    });
+}
+
 QVariantMap Timeline::rippleFollowers(int id, bool head) const
 {
     QVariantMap followers;
@@ -13563,6 +13623,31 @@ qint64 Timeline::gapOnTrack(int track, qint64 frame, bool forward) const
     return it == starts.begin() ? frame : *(it - 1);
 }
 
+// Automatic follow picks one visible edit, unlike D which selects across
+// all targeted tracks. A voice-over underneath a picture is not its link.
+bool Timeline::followPlayhead(qint64 frame)
+{
+    const auto pick = [&](int track) {
+        if (const Clip *clip = m_state.clipAt(track, frame); clip && clip->enabled) {
+            select(clip->id, false);
+            return true;
+        }
+        return false;
+    };
+    for (int i = int(m_state.tracks.size()) - 1; i >= 0; --i) {
+        const Track &track = m_state.tracks.at(i);
+        if (track.video && !track.hidden && pick(i))
+            return true;
+    }
+    for (int i = 0; i < m_state.tracks.size(); ++i) {
+        const Track &track = m_state.tracks.at(i);
+        if (!track.video && !track.muted && pick(i))
+            return true;
+    }
+    clearSelection();
+    return false;
+}
+
 bool Timeline::selectAtPlayhead(qint64 frame)
 {
     QList<int> ids;
@@ -14305,6 +14390,12 @@ QStringList Timeline::clipPartTexts(int id, qint64 frame) const
 
 qint64 Timeline::snap(qint64 frame, qint64 threshold, const QVariantList &exclude, qint64 playhead) const
 {
+    cacheSnapExclusions(exclude);
+    return m_state.snap(frame, threshold, m_snapExclude, playhead);
+}
+
+void Timeline::cacheSnapExclusions(const QVariantList &exclude) const
+{
     // A drag asks with the same exclude list on every mouse move: made into
     // a set once.
     if (exclude != m_snapExcludeList) {
@@ -14313,7 +14404,22 @@ qint64 Timeline::snap(qint64 frame, qint64 threshold, const QVariantList &exclud
         for (const QVariant &id : exclude)
             m_snapExclude.insert(id.toInt());
     }
-    return m_state.snap(frame, threshold, m_snapExclude, playhead);
+}
+
+// Return the landing frame and the edge to highlight. An exact hit
+// must win over a nearby edge, including when moving only between tracks.
+QVariantList Timeline::snapMove(qint64 start, qint64 length, qint64 threshold,
+                               const QVariantList &exclude, qint64 playhead) const
+{
+    // Reuse the exclusion cache shared with trims.
+    bool headHit = false, tailHit = false;
+    cacheSnapExclusions(exclude);
+    const auto head = m_state.snap(start, threshold, m_snapExclude, playhead, &headHit);
+    const auto end = start + length;
+    const auto tail = m_state.snap(end, threshold, m_snapExclude, playhead, &tailHit);
+    if (tailHit && tail >= length && (!headHit || std::abs(tail - end) < std::abs(head - start)))
+        return {tail - length, tail};
+    return {head, headHit ? head : qint64(-1)};
 }
 
 qint64 Timeline::nextMarker(qint64 frame) const

@@ -1,0 +1,17 @@
+[
+ {"wait": 1000},
+ {"eval": "Ui.activePanel = 'timeline'; Ui.snapping = false; timelinePanel.setView(1,0); timeline.addTitle(100,'One',8); timeline.nestSelection(); Ui.transitionClipboard = { id:timeline.selection[0], audio:timeline.clipAt(3,104) }; Ui.selectionFollowsPlayhead = true; program.seek(104); true"},
+ {"wait": 350},
+ {"check": "timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.id && Ui.transitionClipboard.audio > 0", "note": "an eight-frame nest takes focus over unrelated targeted audio"},
+ {"eval": "const t = Ui.transitionClipboard; let item = null; (function f(o) { if (!o || item) return; if (o.clipId === t.id && o.shownStart !== undefined && o.visible) { item = o; return } for (const c of Array.from(o.children || [])) f(c) })(timelinePanel); const p = item.mapToItem(null, item.width / 2, item.height * 0.6); t.x = Math.round(p.x); t.y = Math.round(p.y); t.w = item.width * timelinePanel.clipStretch; true"},
+ {"check": "Ui.transitionClipboard.w < 12", "note": "nest is narrower than the normal drag cutoff"},
+ {"queue": "[[Ui.transitionClipboard.x,Ui.transitionClipboard.y,'press']]", "wait": 100},
+ {"eval": "program.seek(150); true"},
+ {"wait": 150},
+ {"check": "timeline.selection.length === 1 && timeline.selection[0] === Ui.transitionClipboard.id", "note": "playhead movement cannot steal the pressed nest"},
+ {"queue": "[10,20,40].map(d => [Ui.transitionClipboard.x + d, Ui.transitionClipboard.y])", "wait": 150},
+ {"queue": "[[Ui.transitionClipboard.x+40,Ui.transitionClipboard.y,'release']]", "wait": 250},
+ {"check": "timeline.clip(Ui.transitionClipboard.id).start === 140 && timeline.clip(Ui.transitionClipboard.id).length === 8", "note": "the short nest moves without trimming"},
+ {"check": "timeline.clip(Ui.transitionClipboard.audio).start === 0", "note": "unrelated audio stays put"},
+ {"quit": 0}
+]

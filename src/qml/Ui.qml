@@ -1061,7 +1061,36 @@ QtObject {
     function undockPanel(id, geometry) { return floatPanels([id], geometry) }
     function undockGroup(slot, geometry) { return floatPanels((layout.frames[slot] || []).slice(), geometry) }
     // Docks a floating panel back in the frame it normally lives in.
-    function dockPanel(id) { movePanel(id, defaultSlot(id), -1) }
+    function dockPanel(id) {
+        const g = (layout.floating || {})[frameOf(id)]
+        if (id === "program" && g && g.returnSlot && layout.frames[g.returnSlot] && !isFloating(g.returnSlot))
+            movePanel(id, g.returnSlot, g.returnIndex)
+        else
+            movePanel(id, defaultSlot(id), -1)
+    }
+    readonly property bool programFloating: isFloating(frameOf("program"))
+    function toggleProgramWindow(editorScreen) {
+        maximizedPanel = ""
+        if (programFloating) {
+            dockPanel("program")
+        } else {
+            const from = frameOf("program")
+            const screens = Qt.application.screens
+            const others = screens.filter(s => s !== editorScreen)
+            const target = others.find(s => s.name === prefs.transmitScreen) || others[0] || editorScreen
+            const fraction = target === editorScreen ? 0.62 : 0.86
+            const w = Math.round(Math.min(target.width * fraction, (target.height * fraction - 110) * 16 / 9))
+            const h = Math.round(w * 9 / 16 + 110)
+            undockPanel("program", {
+                x: Math.round(target.virtualX + (target.width - w) / 2),
+                y: Math.round(target.virtualY + (target.height - h) / 2),
+                width: w, height: h, returnSlot: from || defaultSlot("program"),
+                returnIndex: (layout.frames[from] || []).indexOf("program")
+            })
+        }
+        activeMonitor = "program"
+        activePanel = "program"
+    }
     // A window's place changes nothing about the docked frames: the layout
     // is copied shallowly (no deep clone) and saved a moment later, not on
     // every pause in a drag.
@@ -1071,7 +1100,7 @@ QtObject {
             return
         const next = Object.assign({}, layout)
         next.floating = Object.assign({}, layout.floating || {})
-        next.floating[slot] = geometry
+        next.floating[slot] = Object.assign({}, old, geometry)
         layout = next
         persistLater()
     }

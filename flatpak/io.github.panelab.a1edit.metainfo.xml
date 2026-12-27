@@ -84,6 +84,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.0.12~beta" date="2026-12-27" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.12-beta</url>
+      <description>
+        <p>Pop out the Program Monitor, center clips in the frame and trim multiple clips together. Fixes playback freezes, nested clip movement and selection visibility at overview zoom.</p>
+      </description>
+    </release>
     <release version="0.0.11~beta" date="2026-12-27" type="development">
       <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.11-beta</url>
       <description>

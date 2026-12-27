@@ -44,7 +44,12 @@ Window {
         interval: 500
         onTriggered: if (floater.visible) Ui.setFloatingGeometry(floater.slot, { x: floater.x, y: floater.y, width: floater.width, height: floater.height })
     }
-    onClosing: Ui.closeFloating(slot)
+    onClosing: {
+        if (geometry.returnSlot && currentId === "program" && frame.panels.length === 1)
+            Ui.dockPanel("program")
+        else
+            Ui.closeFloating(slot)
+    }
     onActiveChanged: if (active && currentId !== "") Ui.activePanel = currentId
 
     DockFrame {

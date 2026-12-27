@@ -409,6 +409,16 @@ Item {
                 }
             }
             IconButton {
+                objectName: "programWindowToggle"
+                visible: frame.currentId === "program"
+                width: 24
+                implicitHeight: 22
+                icon: frame.floating ? "dockMonitor" : "popMonitor"
+                iconSize: 16
+                tip: frame.floating ? qsTr("Dock Program Monitor") : qsTr("Pop Out Program Monitor")
+                onClicked: Ui.run("window.popProgram")
+            }
+            IconButton {
                 width: 22
                 implicitHeight: 22
                 icon: "hamburger"

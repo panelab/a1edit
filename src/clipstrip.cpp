@@ -2,6 +2,8 @@
 
 #include "timeline.h"
 
+#include <QQuickWindow>
+#include <QSGSimpleRectNode>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
@@ -195,7 +197,7 @@ void ClipStrip::refresh()
                 m_short.clear();
                 for (const int i : std::as_const(m_all)) {
                     const Clip &c = state.clips.at(i);
-                    if (c.duration * m_ppf < m_minWidth)
+                    if (c.kind != "sequence" && c.duration * m_ppf < m_minWidth)
                         m_short.append(i);
                 }
                 m_shortFor = state.clips;
@@ -242,7 +244,7 @@ void ClipStrip::refresh()
                     const Clip &clip = state.clips.at(*at);
                     if (clip.start > rightFrame)
                         break;
-                    if (clip.start + clip.duration < minEndFrame || clip.duration * m_ppf < m_minWidth
+                    if (clip.start + clip.duration < minEndFrame || (clip.kind != "sequence" && clip.duration * m_ppf < m_minWidth)
                         || m_timeline->isDrawn(clip.id))
                         continue;
                     if (!rowsReady) {
@@ -302,7 +304,8 @@ void ClipStrip::appendBar(QVector<Bar> &bars, const Clip &clip, double left, dou
     // the strip (a long clip's bar would reach far past it).
     const double px0 = std::max(-1.0, std::floor(x0 - left));
     const double px1 = std::max(px0 + 1, std::min(right - left + 1, std::floor(x1 - left)));
-    bars.append({QRectF(px0, span.y, px1 - px0, span.h), color, clip.id});
+    bars.append({QRectF(px0, span.y, px1 - px0, span.h), color, clip.id,
+                 selected ? m_fallbackColors.value(QStringLiteral("outline")).value<QColor>() : QColor()});
 }
 
 int ClipStrip::clipAt(double x, double y) const
@@ -341,6 +344,43 @@ QSGNode *ClipStrip::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         m_geometryDirty = false;
         return nullptr;
     }
+    // Qt's software scene graph skips custom vertex materials. Reuse its
+    // native rectangles instead, keeping the batched path on GPU backends.
+    if (window() && window()->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+        auto *root = oldNode ? oldNode : new QSGNode;
+        if (oldNode && !m_geometryDirty)
+            return root;
+        auto *next = root->firstChild();
+        auto rect = [&](const QRectF &box, const QColor &color) {
+            if (next) {
+                auto *item = static_cast<QSGSimpleRectNode *>(next);
+                next = next->nextSibling();
+                item->setRect(box);
+                item->setColor(color);
+            } else {
+                root->appendChildNode(new QSGSimpleRectNode(box, color));
+            }
+        };
+        for (const Bar &bar : std::as_const(m_bars)) {
+            if (bar.outline.isValid()) {
+                rect(bar.rect, bar.outline);
+                if (bar.rect.width() > 4 && bar.rect.height() > 4)
+                    rect(bar.rect.adjusted(2, 2, -2, -2), bar.color);
+            } else {
+                rect(bar.rect, bar.color);
+                if (bar.rect.width() >= 3)
+                    rect(QRectF(bar.rect.x(), bar.rect.y(), 1, bar.rect.height()), bar.color.darker(150));
+            }
+        }
+        while (next) {
+            auto *unused = next;
+            next = next->nextSibling();
+            root->removeChildNode(unused);
+            delete unused;
+        }
+        m_geometryDirty = false;
+        return root;
+    }
     auto *node = static_cast<QSGGeometryNode *>(oldNode);
     if (!node) {
         node = new QSGGeometryNode;
@@ -356,7 +396,8 @@ QSGNode *ClipStrip::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     if (m_geometryDirty) {
         int quadCount = 0;
         for (const Bar &bar : std::as_const(m_bars))
-            quadCount += bar.rect.width() >= 3.0 ? 2 : 1;
+            quadCount += bar.outline.isValid() ? (bar.rect.width() > 4 && bar.rect.height() > 4 ? 2 : 1)
+                                                : (bar.rect.width() >= 3.0 ? 2 : 1);
         QSGGeometry *geom = node->geometry();
         geom->allocate(quadCount * 6);
         auto *v = geom->vertexDataAsColoredPoint2D();
@@ -365,6 +406,13 @@ QSGNode *ClipStrip::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
             const float y0 = float(bar.rect.y());
             const float x1 = float(bar.rect.x() + bar.rect.width());
             const float y1 = float(bar.rect.y() + bar.rect.height());
+            // Draw the selection in screen pixels, even at overview zoom.
+            if (bar.outline.isValid()) {
+                emitQuad(v, x0, y0, x1, y1, bar.outline);
+                if (bar.rect.width() > 4 && bar.rect.height() > 4)
+                    emitQuad(v, x0 + 2, y0 + 2, x1 - 2, y1 - 2, bar.color);
+                continue;
+            }
             emitQuad(v, x0, y0, x1, y1, bar.color);
             // A darker first column marks where one clip meets the next.
             if (bar.rect.width() >= 3.0) {

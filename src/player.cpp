@@ -922,6 +922,15 @@ void Player::renderLoop()
         m_wantPending = false;
 
         if (requested) {
+            // A backward seek or loop starts a new read-ahead window. Otherwise
+            // the old window can stay full for seconds, blocking new frames
+            // while the playhead catches up. Do this before cache hits too.
+            if (frame < m_frame.frame) {
+                m_ahead.clear();
+                m_jumpTo = -1;
+                wasPlaying = false;
+                prerolled.clear();
+            }
             // Frames behind the playhead leave the read-ahead, but the last
             // few are kept: scrubbing back over them shows them again rather
             // than rendering what was just made.
@@ -976,15 +985,15 @@ void Player::renderLoop()
             // is done.
             const TimelineState *root = m_renderScene.find(m_renderScene.root);
             const double period = root && root->fps() > 0 ? 1000.0 / root->fps() : 0;
-            const bool continuing = m_prefetch && wasPlaying && period > 0 && m_frame.generation == generation
+            const bool continuing = m_prefetch && wasPlaying && !m_optionsDirty && period > 0 && m_frame.generation == generation
                                     && m_frame.frame >= 0 && frame > m_frame.frame && frame - m_frame.frame <= qint64(4000 / period);
             if (!continuing) {
                 m_jumpTo = -1;
-            } else if (!m_ahead.empty() && m_ahead.begin()->second.generation == generation) {
-                // The read-ahead is in front of the clock (frames behind it
-                // left above): the clock gets there.
+            } else if (frame < m_jumpTo && !m_ahead.empty() && m_ahead.begin()->second.generation == generation) {
+                // Wait only for an intentional jump, never a cache hole left
+                // by a timeline edit. With prefetch off we must render here.
                 continue;
-            } else if (m_renderCost > period) {
+            } else if (m_renderCost > period && prefetchLimitLocked() > 0) {
                 auto newest = m_behind.lower_bound(frame + 1);
                 while (newest != m_behind.begin()) {
                     --newest;
@@ -1322,19 +1331,26 @@ void Player::startPlayback()
     const bool was = m_playing;
     m_playing = true;
     m_playFrom = m_position;
+    // A seek or restart isn't a run of dropped frames. Don't let it
+    // trigger a spurious Auto resolution step.
+    m_lastShown = -1;
+    // A trim preview overrides the requested frame until explicitly cleared.
+    // Play can arrive before the trim's release event.
+    m_previewFrame = -1;
     // A scrub just before Play: the frames played are exact ones.
     m_draftIdle.stop();
+    const bool scaleChanged = !was && m_pausedResolution != playingDivisor();
     {
         std::lock_guard lock(m_mutex);
+        if (scaleChanged || m_draft || m_drawnDraft) {
+            ++m_generation;
+            m_ahead.clear();
+            m_behind.clear();
+        }
         m_draft = false;
+        m_jumpTo = -1;
         m_renderOptions.paused = false; // playing: the hardware decoders take over
         m_optionsDirty = true;
-    }
-    if (!was && m_pausedResolution != playingDivisor()) {
-        std::lock_guard lock(m_mutex);
-        ++m_generation;
-        m_ahead.clear();
-        m_behind.clear();
     }
     if (was && m_audioLive && m_sink && !m_native) {
         // A seek, shuttle step or loop while playing: the device stream
@@ -1445,6 +1461,8 @@ void Player::advance()
         // The sound wraps by itself (AudioFeed::setLoop); the picture
         // follows it round instead of restarting, so there's no gap.
         frame = loopFrom + (frame - end) % (end - loopFrom);
+        if (frame < m_position)
+            m_lastShown = -1;
     } else if (frame >= end) {
         if (looping() && m_rate > 0 && end > 0) {
             m_position = loopFrom;

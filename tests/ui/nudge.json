@@ -16,5 +16,8 @@
  { "key": "Ctrl+Left" },
  { "wait": 100 },
  { "check": "timeline.clipBounds(Ui.transitionClipboard.clipId, program.position, true).x === Ui.transitionClipboard.mx", "note": "with the Timeline in focus Ctrl+Left keeps its timeline meaning" },
+ { "key": "Ctrl+Shift+C" },
+ { "wait": 100 },
+ { "check": "((b) => Math.abs(b.x + b.bx) < 0.01 && Math.abs(b.y + b.by) < 0.01)(timeline.clipBounds(Ui.transitionClipboard.clipId, program.position, true))", "note": "Center in Frame centers the graphic content including its layer offset" },
  { "quit": 0 }
 ]
