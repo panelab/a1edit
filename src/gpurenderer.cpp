@@ -73,6 +73,16 @@ QSize boundedSize(QSizeF wanted, QSizeF limit)
     return QSize(qBound(1, int(std::ceil(wanted.width())), t_textureLimit), qBound(1, int(std::ceil(wanted.height())), t_textureLimit));
 }
 
+// True when prepare()'s source pass (fx.frag) and post-source passes
+// (stylize, blur, layer fx, motion blur) have nothing to apply to a layer's
+// already-ready premultiplied texture.
+bool isPlainSourceLayer(const Layer &layer)
+{
+    return !layer.color.active && !layer.color.lut && !layer.source.active() && layer.crop.isNull()
+           && layer.maskShape == 0 && layer.colorMask.shape == 0 && layer.pad <= 0 && !layer.silhouette
+           && layer.styles.isEmpty() && layer.fx.isEmpty() && layer.blur <= 0.5 && layer.motionSamples.isEmpty();
+}
+
 }
 
 static std::atomic<int> g_pipelinesCompiling{0};
@@ -184,6 +194,44 @@ QMatrix4x4 GpuRenderer::yuvMatrix(int colorspace, bool fullRange, int bits)
                       float(ys), float(-gu * cs), float(-gv * cs), float(ys * yo - (gu + gv) * cs * co),
                       float(ys), float(bu * cs), 0, float(ys * yo + bu * cs * co),
                       0, 0, 0, 1);
+}
+
+bool GpuRenderer::canBorrowUploadData(QRhi::Implementation backend)
+{
+    return backend == QRhi::Vulkan || backend == QRhi::Metal || backend == QRhi::D3D11;
+}
+
+quint64 GpuRenderer::imageUploadVariantKey(bool lifted, int working, const hdr::ToneMap &map, float hdrWhite, bool full)
+{
+    if (!lifted)
+        return full ? 1u : 0u;
+    auto floatBits = [](float v) -> quint32 {
+        if (v == 0.0f)
+            v = 0.0f; // canonicalize -0.0f
+        quint32 bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        return bits;
+    };
+    quint64 h = 0x9e3779b97f4a7c15ULL;
+    auto mix = [&](quint64 v) {
+        v += 0x9e3779b97f4a7c15ULL;
+        v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        v = (v ^ (v >> 27)) * 0x94d049bb133111ebULL;
+        v ^= (v >> 31);
+        h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    };
+    mix(quint64(quint32(working)));
+    mix(quint64(full ? 1u : 0u));
+    mix(quint64(quint32(map.method)));
+    mix(quint64(floatBits(map.gain)));
+    mix(quint64(floatBits(map.contrast)));
+    mix(quint64(floatBits(map.knee)));
+    mix(quint64(floatBits(map.highlightSat)));
+    mix(quint64(map.gamutCompress ? 1u : 0u));
+    mix(quint64(map.inverseGraphics ? 1u : 0u));
+    mix(quint64(floatBits(hdrWhite)));
+    // High bit distinguishes lifted HDR keys from non-lifted {0, 1}.
+    return h | (quint64(1) << 63);
 }
 
 bool GpuRenderer::ensureBase(QRhiResourceUpdateBatch *updates)
@@ -768,11 +816,13 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
             Texture *texture = keptUpload(key);
             if (!texture) {
                 const qint64 bytes = qint64(frame.stride(plane)) * planeSize.height();
-                // Vulkan copies into its staging buffer when the batch is
-                // recorded. Borrow the decoded plane for that copy. Keep
-                // owned data on backends that can defer reading the batch.
+                // Vulkan, Metal, and D3D11 copy into a staging buffer or driver
+                // texture synchronously when beginPass()/resourceUpdate() runs
+                // while `frame` is still alive on the stack. OpenGL defers
+                // glTexSubImage2D until endFrame()/endOffscreenFrame(), so it
+                // must keep an owning QByteArray copy.
                 const auto *data = reinterpret_cast<const char *>(frame.data(plane));
-                const QByteArray pixels = m_rhi->backend() == QRhi::Vulkan
+                const QByteArray pixels = canBorrowUploadData(m_rhi->backend())
                     ? QByteArray::fromRawData(data, bytes) : QByteArray(data, bytes);
                 QRhiTextureSubresourceUploadDescription description(pixels);
                 description.setDataStride(quint32(frame.stride(plane)));
@@ -825,13 +875,18 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     } else if (layer.kind == Layer::Image && !layer.image.isNull()) {
         // Titles, stills and captions are the same QImage frame after frame:
         // kept on the GPU by its cache key, and ARGB32 premultiplied goes up
-        // as BGRA8 with no swizzled copy.
+        // as BGRA8 with no swizzled copy. Check the upload cache before
+        // running hdrsoft::sdrToWorking() so lifted HDR graphics stay cached
+        // across frames instead of reconverting and re-uploading every frame.
         lifted = m_working && m_outputMap.inverseGraphics;
-        const QImage picture = lifted ? hdrsoft::sdrToWorking(layer.image, m_working, true, m_outputMap) : layer.image;
-        const bool full = picture.depth() > 32 && deepFormat() == QRhiTexture::RGBA32F;
-        const UploadKey key{1, quint64(picture.cacheKey()), full ? 1u : 0u};
+        const bool deep = lifted || layer.image.depth() > 32;
+        const bool full = deep && deepFormat() == QRhiTexture::RGBA32F;
+        const UploadKey key{1, quint64(layer.image.cacheKey()),
+                            imageUploadVariantKey(lifted, m_working, m_outputMap,
+                                                  colorpipe::options().hdrWhite.load(), full)};
         Texture *texture = keptUpload(key);
         if (!texture) {
+            const QImage picture = lifted ? hdrsoft::sdrToWorking(layer.image, m_working, true, m_outputMap) : layer.image;
             if (full) // a 16-bit export's 16-bit stills, whole
                 texture = keepUpload(updates, key, picture.convertToFormat(QImage::Format_RGBA32FPx4_Premultiplied), QRhiTexture::RGBA32F);
             else if (picture.depth() > 32 && m_halfFloatTargets)
@@ -852,10 +907,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         // A plain picture (no grade, crop, mask, key, effects, blur or room
         // around it) in an SDR sequence is composited straight from its
         // texture: the source pass would copy it unchanged.
-        const bool plain = !m_working && !layer.color.active && !layer.color.lut && !layer.source.active() && layer.crop.isNull()
-                           && layer.maskShape == 0 && layer.colorMask.shape == 0 && layer.pad <= 0 && !layer.silhouette
-                           && layer.styles.isEmpty() && layer.fx.isEmpty() && layer.blur <= 0.5 && layer.motionSamples.isEmpty();
-        if (plain) {
+        if (!m_working && isPlainSourceLayer(layer)) {
             if (updates)
                 cb->resourceUpdate(updates);
             return texture;
@@ -866,6 +918,12 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
         Texture *nested = renderNested(cb, *layer.nested, nestedSize);
         if (!nested)
             return nullptr;
+        // `nested` is already a premultiplied render-target texture in
+        // `m_working` color space. When the nest clip has no source-pass
+        // grade, crop, mask, effects, styles, blur, pad or motion blur,
+        // composite it directly and skip a redundant full-res FBO copy pass.
+        if (isPlainSourceLayer(layer))
+            return nested;
         updates = m_rhi->nextResourceUpdateBatch();
         size = nestedSize;
         t0 = nested->texture;
@@ -980,6 +1038,7 @@ GpuRenderer::Texture *GpuRenderer::prepare(QRhiCommandBuffer *cb, const Layer &l
     }
     updates->updateDynamicBuffer(draw->uniforms, 0, sizeof(Uniforms), &u);
     bind(draw, t0, t1, t2, lutTexture, maskTexture);
+    ++m_sourcePasses;
     cb->beginPass(target->target, Qt::transparent, {1.0f, 0}, updates);
     drawQuad(cb, target->pass, kBlendReplace | kSourceShader, draw, size);
     cb->endPass();
@@ -1421,6 +1480,7 @@ bool GpuRenderer::render(QRhiCommandBuffer *cb, QRhiRenderTarget *target, const 
     m_nestedCache.clear();
     m_nestedRenders = 0;
     m_nestedReuses = 0;
+    m_sourcePasses = 0;
     m_pipelineByPass.clear();
     for (Texture *texture : m_textures)
         texture->used = false;
