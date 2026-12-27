@@ -228,8 +228,12 @@ ApplicationWindow {
             win.playheadSequence = timeline.activeSequence
             // A project saved or opened under a new path, same sequence: the
             // playhead stays.
-            if (switched)
+            if (switched) {
                 program.seek(win.playheads[key] || 0)
+                // Two tabs can share the same frame, so no seek signal fires.
+                if (Ui.selectionFollowsPlayhead)
+                    win.followSelection()
+            }
         }
     }
     function importSequenceList(path) {
@@ -677,6 +681,34 @@ ApplicationWindow {
             seen[c.link || ("c" + id)] = true
             timeline.slideClip(id, frames)
         }
+    }
+    // Use the same visual center as the monitor handles, including a
+    // graphic's content offset and rotation about a custom anchor.
+    function centerInFrame() {
+        const ids = timeline.selection.filter(id => timeline.clipIsVideo(id))
+        timeline.beginGesture()
+        try {
+            for (const id of ids) {
+                const clip = timeline.clip(id)
+                const frame = Math.max(clip.start, Math.min(clip.start + clip.length - 1, program.position))
+                const b = timeline.clipBounds(id, frame, prefs.mediaScaling === "fit")
+                if (!b.valid || b.motionIndex < 0)
+                    continue
+                const angle = b.rotation * Math.PI / 180
+                const dx = (b.bx || 0) - b.ax, dy = (b.by || 0) - b.ay
+                const x = -b.ax - Math.cos(angle) * dx + Math.sin(angle) * dy
+                const y = -b.ay - Math.sin(angle) * dx - Math.cos(angle) * dy
+                timeline.setParams(id, b.motionIndex, { x: x, y: y }, frame, qsTr("Center in Frame"))
+            }
+        } finally {
+            timeline.endGesture()
+        }
+    }
+    function nudgeTrack(rows) {
+        const ids = timeline.selection
+        const video = ids.find(id => timeline.clipIsVideo(id))
+        const group = video === undefined ? ids : timeline.dragGroup(video)
+        timeline.moveClips(group, 0, rows, true)
     }
     // Nudge Selected Object: the picked Graphics Studio layers, else the
     // selected clip's Motion position. Only while the Program Monitor or
@@ -1306,6 +1338,8 @@ ApplicationWindow {
               enabled: () => Ui.projectSelection.length === 1 && mediaPool.offlinePaths().includes(Ui.projectSelection[0]),
               run: () => offlineFileDialog.openEdit(Ui.projectSelection[0]) },
             { id: "new.hdBars", label: qsTr("HD Bars and Tone"), category: qsTr("File"), keys: [], run: () => win.addItem("hdBars") },
+            { id: "window.popProgram", label: qsTr("Pop Out Program Monitor"), category: qsTr("Window"), keys: ["Ctrl+Alt+P"],
+              checked: () => Ui.programFloating, run: () => Ui.toggleProgramWindow(win.screen) },
             { id: "window.videoOutput", label: qsTr("Maximize Video Output"), category: qsTr("Window"), keys: [], checked: () => videoOutput.shown,
               run: () => videoOutput.shown = !videoOutput.shown },
             // ---- end of menus, project panel and workspaces ----
@@ -1541,6 +1575,8 @@ ApplicationWindow {
                   else if (timeline.selection.length > 1)
                       timeline.setLinked(true)
               } },
+            { id: "clip.centerInFrame", label: qsTr("Center in Frame"), category: qsTr("Clip"), keys: ["Ctrl+Shift+C"],
+              enabled: () => timeline.selection.some(id => timeline.clipIsVideo(id)), run: () => win.centerInFrame() },
             { id: "clip.nest", label: qsTr("Nest…"), category: qsTr("Clip"), keys: ["Alt+N"], enabled: () => timeline.selection.length > 0, run: () => timeline.nestSelection() },
             { id: "clip.removeTransitions", label: qsTr("Remove Transitions"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0, run: () => timeline.removeTransitions() },
             { id: "clip.openInSource", label: qsTr("Open in Source Monitor"), category: qsTr("Clip"), keys: [], enabled: () => timeline.selection.length > 0,
@@ -1570,7 +1606,7 @@ ApplicationWindow {
               run: () => {
                   const clip = timeline.clip(timeline.selection[0])
                   const head = Math.abs(program.position - clip.start) < Math.abs(program.position - (clip.start + clip.length))
-                  timeline.trimClip(clip.clipId, head, head ? program.position - clip.start : program.position - clip.start - clip.length, false)
+                  timeline.trimSelection(clip.clipId, head, head ? program.position - clip.start : program.position - clip.start - clip.length)
               } },
             // On the selected clips' cuts (every one of them, as Premiere), or
             // with none selected the cut at the playhead on the targeted
@@ -1600,9 +1636,9 @@ ApplicationWindow {
             { id: "sequence.addVideoTrack", label: qsTr("Add Video Track"), category: qsTr("Sequence"), keys: [], run: () => timeline.addTrack(true) },
             { id: "sequence.addAudioTrack", label: qsTr("Add Audio Track"), category: qsTr("Sequence"), keys: [], run: () => timeline.addTrack(false) },
             { id: "sequence.nudgeUp", label: qsTr("Nudge Clip Selection Up"), category: qsTr("Sequence"), keys: ["Alt+Up"],
-              enabled: () => timeline.selection.length > 0, run: () => timeline.moveClips(timeline.selection, 0, -1) },
+              enabled: () => timeline.selection.length > 0, run: () => win.nudgeTrack(-1) },
             { id: "sequence.nudgeDown", label: qsTr("Nudge Clip Selection Down"), category: qsTr("Sequence"), keys: ["Alt+Down"],
-              enabled: () => timeline.selection.length > 0, run: () => timeline.moveClips(timeline.selection, 0, 1) },
+              enabled: () => timeline.selection.length > 0, run: () => win.nudgeTrack(1) },
             { id: "sequence.nudgeLeft", label: qsTr("Nudge Clip Selection Left One Frame"), category: qsTr("Sequence"), keys: ["Alt+Left"], run: () => timeline.nudgeSelection(-1) },
             { id: "sequence.nudgeRight", label: qsTr("Nudge Clip Selection Right One Frame"), category: qsTr("Sequence"), keys: ["Alt+Right"], run: () => timeline.nudgeSelection(1) },
             { id: "sequence.nudgeLeftMany", label: qsTr("Nudge Clip Selection Left Five Frames"), category: qsTr("Sequence"), keys: ["Alt+Shift+Left"], run: () => timeline.nudgeSelection(-prefs.trimLargeOffset) },
@@ -1641,7 +1677,7 @@ ApplicationWindow {
             { id: "sequence.previousGapTrack", label: qsTr("Go to Previous Gap in Track"), category: qsTr("Sequence"), keys: [],
               run: () => program.seek(timeline.gapOnTrack(timeline.videoTarget, program.position, false)) },
             { id: "sequence.selectionFollowsPlayhead", label: qsTr("Selection Follows Playhead"), category: qsTr("Sequence"), keys: [],
-              run: () => { Ui.selectionFollowsPlayhead = !Ui.selectionFollowsPlayhead; if (Ui.selectionFollowsPlayhead && !timeline.selectAtPlayhead(program.position)) timeline.clearSelection() } },
+              run: () => { Ui.selectionFollowsPlayhead = !Ui.selectionFollowsPlayhead; if (Ui.selectionFollowsPlayhead) win.followSelection() } },
             { id: "sequence.makeSubsequence", label: qsTr("Make Subsequence"), category: qsTr("Sequence"), keys: ["Shift+U"], enabled: () => timeline.selection.length > 0, run: () => timeline.makeSubsequence() },
             { id: "sequence.reverseMatchFrame", label: qsTr("Reverse Match Frame"), category: qsTr("Sequence"), keys: ["Shift+R"], enabled: () => session.sourcePath !== "",
               run: () => {
@@ -2650,23 +2686,21 @@ ApplicationWindow {
     }
     Connections { target: clipOps; function onAudioMarked(name, added) { if (added > 0) toast.show(qsTr("%1: %2 marker(s) added.").arg(name).arg(added)) } }
     Connections { target: program; function onPlayingChanged() { if (!program.playing && voiceOver.recording) voiceOver.stop() } }
+    function followSelection() {
+        // A press already owns the selection before it crosses the drag threshold.
+        if (Ui.openMenus > 0 || timelinePanel.dragMode !== "" || timelinePanel.dragIds.length)
+            return
+        if (timeline.followPlayhead(program.position)) {
+            Ui.selectedGap = null
+        } else {
+            const gap = timeline.gapAtPlayhead(program.position)
+            Ui.selectedGap = gap.start !== undefined ? timelinePanel.makeGap(gap.track, gap, false) : null
+        }
+    }
     Connections {
         target: program
         enabled: Ui.selectionFollowsPlayhead
-        // Don't wipe the user's pick or gap menu while a menu is open or a
-        // drag/trim is in progress (#59, #63).
-        function onPositionChanged() {
-            if (Ui.openMenus > 0 || timelinePanel.dragMode !== "")
-                return
-            if (!timeline.selectAtPlayhead(program.position)) {
-                timeline.clearSelection()
-                const gap = timeline.gapAtPlayhead(program.position)
-                if (gap.start !== undefined)
-                    Ui.selectedGap = timelinePanel.makeGap(gap.track, gap, false)
-                else
-                    Ui.selectedGap = null
-            }
-        }
+        function onPositionChanged() { win.followSelection() }
     }
     // Select All where the work is, as in Premiere: every keyframe of the
     // clip Effect Controls shows; on the timeline, with keyframes of a
@@ -3407,6 +3441,7 @@ ApplicationWindow {
             }
             Cmd { command: "clip.group" }
             Cmd { command: "clip.ungroup" }
+            Cmd { command: "clip.centerInFrame" }
             Cmd { command: "clip.nest" }
             PMenuSeparator {}
             Cmd { command: "clip.removeTransitions" }
@@ -3748,6 +3783,7 @@ ApplicationWindow {
             Cmd { command: "window.maximize" }
             Cmd { command: "window.maximizeActive" }
             Cmd { command: "window.fullScreen"; checkable: true; checked: win.visibility === Window.FullScreen }
+            Cmd { command: "window.popProgram"; checkable: true; checked: Ui.programFloating }
             Cmd { command: "window.videoOutput"; checkable: true; checked: videoOutput.shown }
             PMenuSeparator {}
             Cmd { command: "window.voiceEditor" }

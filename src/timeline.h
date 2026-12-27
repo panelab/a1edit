@@ -154,7 +154,8 @@ public:
         double from = -1e18, to = 1e18, minFrames = 0, wideFrames = 0;
         bool contains(const Clip &clip) const
         {
-            return clip.duration >= wideFrames && clip.start + std::max<double>(clip.duration, minFrames) >= from
+            // The compact strip handles clicks only. Keep nests draggable even at overview zoom.
+            return (clip.duration >= wideFrames || clip.kind == "sequence") && clip.start + std::max<double>(clip.duration, minFrames) >= from
                    && clip.start <= to;
         }
     };
@@ -502,6 +503,8 @@ public:
     Q_INVOKABLE bool nudgeSelection(qint64 frames);
     // `alone`: just this clip, not its linked partners (Alt on the edge).
     Q_INVOKABLE bool trimClip(int id, bool head, qint64 delta, bool ripple = false, bool alone = false);
+    Q_INVOKABLE QVariantMap selectionTrimLimits(int id, bool head) const;
+    Q_INVOKABLE bool trimSelection(int id, bool head, qint64 delta);
     // A roll's reach as {min, max} frames, from both clips' handles; {}
     // when there's no neighbour to roll against.
     Q_INVOKABLE QVariantMap rollLimits(int id, bool head) const;
@@ -1445,6 +1448,8 @@ public:
     // Select Clip at Playhead (D): the clips under the playhead on the
     // targeted tracks, with their links.
     Q_INVOKABLE bool selectAtPlayhead(qint64 frame);
+    Q_INVOKABLE bool followPlayhead(qint64 frame);
+    Q_INVOKABLE QVariantList snapMove(qint64 start, qint64 length, qint64 threshold, const QVariantList &exclude, qint64 playhead) const;
     // Select Next/Previous Clip (Ctrl+Down/Up): moves the selection to the
     // clip after or before it on the same track, or selects at the playhead.
     Q_INVOKABLE bool selectAdjacent(qint64 frame, bool forward);
@@ -1759,6 +1764,7 @@ private:
     struct BandMemo { Clip clip; int samples = 0; QString trackMode; QVariantMap curve; };
     mutable QHash<int, BandMemo> m_bandMemo; // bandCurve() per clip, while it's the same
     const GapCache &gapCache() const;
+    void cacheSnapExclusions(const QVariantList &exclude) const;
     mutable QVariantList m_snapExcludeList;
     mutable QSet<int> m_snapExclude;
     mutable QVariantList m_targetsCache;     // targetedTracksVariant(), until targetsChanged

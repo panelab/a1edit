@@ -281,6 +281,20 @@ Item {
     readonly property real drawLeft: !visible || isVideo ? 0 : Math.min(width, Math.max(0, panel.coverLeft - x))
     readonly property real drawRight: !visible || isVideo ? 0 : Math.max(drawLeft, Math.min(width, panel.coverRight - x))
 
+    // Keep the outline above thumbnails and waveforms, two screen pixels
+    // wide even while the timeline scales the clip layer during zoom.
+    Rectangle {
+        objectName: "clipSelectionOutline"
+        visible: clipItem.near && clipItem.selected
+        z: 32
+        transform: panel.unstretch
+        width: visible ? clipItem.width * panel.clipStretch : 0
+        height: clipItem.height
+        color: width <= 4 ? Style.clipOutline : "transparent"
+        border.width: 2
+        border.color: Style.clipOutline
+    }
+
     Rectangle {
         id: body
         anchors.fill: parent
@@ -292,9 +306,8 @@ Item {
                : clipItem.audioLook ? (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.14) : clipItem.baseColor)
                : (clipItem.selected ? Qt.lighter(clipItem.baseColor, 1.16) : clipItem.baseColor)
         opacity: clipItem.trackOff || !clipItem.clipEnabled ? 0.35 : (clipItem.moving ? 0.8 : 1)
-        border.width: clipItem.near && clipItem.selected ? 2 : 1
+        border.width: clipItem.selected ? 0 : 1
         border.color: !clipItem.near ? "transparent"
-                      : clipItem.selected ? Style.clipOutline
                       : hovered ? Qt.lighter(color, 1.45)
                       : Qt.darker(color, 1.55)
         // Clips its content; a clip too narrow for any has no clip node.
@@ -591,7 +604,7 @@ Item {
                             color: clipItem.audioTint
                         }
                         text: (panel.clipPrefs.sourceNames ? clipItem.sourceName : clipItem.name)
-                              + (clipItem.kind === "media" && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
+                              + ((clipItem.kind === "media" || clipItem.kind === "sequence") && clipItem.link !== 0 ? (clipItem.isVideo ? " [V]" : " [A]") : "")
                               + (Math.abs(clipItem.shownSpeed - 1) > 1e-6 || clipItem.reverse
                                  ? " [" + (clipItem.reverse ? "-" : "") + Math.round(clipItem.shownSpeed * 100) + "%]" : "")
                               + (clipItem.ixmlName !== "" ? " · " + clipItem.ixmlName : "")
@@ -905,16 +918,7 @@ Item {
             dragging = false
             const shift = (event.modifiers & Qt.ShiftModifier) !== 0
             if (Ui.tool === "razor") {
-                const frame = panel.razorFrame(pressAt.x)
-                if (shift) {
-                    timeline.clearSelection()
-                    timeline.splitAt(frame, true)
-                } else if (event.modifiers & Qt.AltModifier) {
-                    // Alt: only the clicked side of a linked pair, as in Premiere.
-                    timeline.splitClipOnly(clipItem.clipId, frame)
-                } else {
-                    timeline.splitClip(clipItem.clipId, frame)
-                }
+                panel.razorCut(clipItem.clipId, panel.razorFrame(pressAt.x), event.modifiers)
                 return
             }
             // Track Select picks everything forward (or back) of the click,
@@ -991,7 +995,7 @@ Item {
                 return
             }
             const dx = p.x - pressAt.x, dy = p.y - pressAt.y
-            if (!dragging && Math.abs(dx) < 4 && Math.abs(dy) < 4)
+            if (!dragging && Math.abs(dx) * panel.clipStretch < 4 && Math.abs(dy) < 4)
                 return
             dragging = true
             if (Ui.tool === "spectralRepair") {
@@ -1040,22 +1044,19 @@ Item {
             }
             if (Ui.tool !== "select" && Ui.tool !== "trackForward" && Ui.tool !== "trackBackward")
                 return
-            let f = Math.round(dx / panel.layoutPpf)
-            if (Ui.snapping) {
-                const snappedStart = panel.snap(clipItem.start + f, panel.dragIds)
-                if (snappedStart !== clipItem.start + f)
-                    f = snappedStart - clipItem.start
-                else
-                    f = panel.snap(clipItem.start + clipItem.length + f, panel.dragIds) - clipItem.start - clipItem.length
-            }
-            // Shift locks the drag to one axis: mostly sideways pins the
-            // clips to their tracks, mostly up or down keeps their time and
-            // moves them between tracks.
             const shifted = (event.modifiers & Qt.ShiftModifier) !== 0
-            const upDown = shifted && Math.abs(dy) > Math.abs(dx)
-            if (upDown)
+            const upDown = shifted && Math.abs(dy) > Math.abs(dx) * panel.clipStretch
+            let f = Math.max(-clipItem.start, Math.round(dx / panel.layoutPpf))
+            panel.snapLineFrame = -1
+            // A track change should not slide a nest a few frames sideways.
+            if (upDown || (Math.abs(dx) * panel.clipStretch < 4 && Math.abs(dy) >= 4)) {
                 f = 0
-            f = Math.max(f, -clipItem.start)
+            } else if (Ui.snapping) {
+                const hit = timeline.snapMove(clipItem.start + f, clipItem.length,
+                                              Math.max(1, Math.round(10 / panel.ppf)), panel.dragIds, program.position)
+                f = hit[0] - clipItem.start
+                panel.snapLineFrame = hit[1]
+            }
             panel.dragMode = "move"
             panel.dragFrames = f
             // Premiere's modifiers while dragging: Alt duplicates, Ctrl
@@ -1931,7 +1932,8 @@ Item {
         readonly property real overhang: Math.max(grab - inner, reach)
         width: inner + overhang
         height: parent.height
-        enabled: Ui.tool === "select" || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
+        enabled: (Ui.tool === "select" && !(clipItem.kind === "sequence" && clipItem.width * panel.clipStretch < panel.narrowWidth))
+                 || Ui.tool === "ripple" || Ui.tool === "roll" || Ui.tool === "rateStretch"
         hoverEnabled: true
         preventStealing: true
         // Premiere's trim cursors: red bracket, yellow for ripple, a double
@@ -2005,6 +2007,12 @@ Item {
             // to them made the first pixels of a linked trim stick.
             snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
             panel.dragMode = Ui.tool === "select" ? edge.selectMode(event) : Ui.tool === "rateStretch" ? "stretch" : Ui.tool
+            if (panel.dragMode === "trim" && !(event.modifiers & Qt.AltModifier)
+                    && !Ui.editMode(clipItem.clipId, head) && timeline.selectionCount > 1) {
+                panel.trimGroup = timeline.selectionTrimLimits(clipItem.clipId, head)
+                if (panel.trimGroup.edges)
+                    snapExclude = timeline.selection
+            }
             panel.dragFrames = 0
         }
         // The Selection tool trims; Ctrl makes it a ripple. With Trim's
@@ -2048,7 +2056,7 @@ Item {
                 d = panel.snap(point + d, snapExclude) - point
             if (panel.dragMode === "stretch")
                 d = head ? Math.min(clipItem.length - 1, d) : Math.max(1 - clipItem.length, d)
-            else if (panel.dragMode === "roll")
+            else if (panel.dragMode === "roll" || panel.trimGroup.edges)
                 d = panel.cutPreview.edges ? Math.max(panel.cutPreview.min, Math.min(panel.cutPreview.max, d)) : 0
             else
                 // A frame hold's tail has no end of media: it's one frame.
@@ -2085,6 +2093,7 @@ Item {
                 return
             }
             const d = panel.dragFrames, mode = panel.dragMode
+            const groupTrim = !!panel.trimGroup.edges
             const alone = panel.trimLink === 0 && clipItem.link !== 0 // Alt: this side only
             panel.resetDrag()
             panel.endTrimPreview()
@@ -2099,7 +2108,9 @@ Item {
                 Ui.trimSelectedEdits(d)
                 return
             }
-            if (mode === "roll")
+            if (groupTrim)
+                timeline.trimSelection(clipItem.clipId, head, d)
+            else if (mode === "roll")
                 timeline.rollEdit(clipItem.clipId, head, d)
             else if (mode === "stretch")
                 timeline.rateStretch(clipItem.clipId, head, d)

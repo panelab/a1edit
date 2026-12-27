@@ -72,6 +72,7 @@ private:
         QRectF rect;
         QColor color;
         int id = 0;
+        QColor outline;
         bool operator==(const Bar &) const = default;
     };
     struct RowSpan {

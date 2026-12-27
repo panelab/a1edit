@@ -1,14 +1,15 @@
 [
  {"wait": 1500},
- {"eval": "const a = timeline.addTitle(60, 'title', 90); Ui.transitionClipboard = { a: a }; true"},
+ {"eval": "Ui.snapping = false; timelinePanel.setView(4,0); const a = timeline.addTitle(60, 'title', 90); Ui.transitionClipboard = { a: a }; true"},
  {"wait": 400},
- {"press": [924, 680]}, {"move": [960, 680]}, {"move": [1100, 681]}, {"wait": 200}, {"release": [1100, 681]}, {"wait": 300},
+ {"eval": "const t=Ui.transitionClipboard; let item=null; (function find(o){ if (!o || item) return; if (o.clipId===t.a && o.shownStart!==undefined && o.visible) item=o; else for (const child of Array.from(o.children || [])) find(child) })(timelinePanel); const p=item.mapToItem(null,0,item.height*0.65); t.point=dx=>[Math.round(p.x)+dx, Math.round(p.y)]; true"},
+ {"press": "Ui.transitionClipboard.point(3)"}, {"move": "Ui.transitionClipboard.point(39)"}, {"move": "Ui.transitionClipboard.point(179)"}, {"wait": 200}, {"release": "Ui.transitionClipboard.point(179)"}, {"wait": 300},
  {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "a clip's start trims in as before"},
- {"press": [1101, 680]}, {"move": [1150, 680]}, {"move": [1400, 681]}, {"wait": 200}, {"release": [1400, 681]}, {"wait": 300},
+ {"press": "Ui.transitionClipboard.point(180)"}, {"move": "Ui.transitionClipboard.point(229)"}, {"move": "Ui.transitionClipboard.point(479)"}, {"wait": 200}, {"release": "Ui.transitionClipboard.point(479)"}, {"wait": 300},
  {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "its start dragged far past its end trims nothing: no one-frame sliver is left behind"},
- {"press": [1283, 680]}, {"move": [1250, 680]}, {"move": [900, 681]}, {"wait": 200}, {"release": [900, 681]}, {"wait": 300},
+ {"press": "Ui.transitionClipboard.point(362)"}, {"move": "Ui.transitionClipboard.point(329)"}, {"move": "Ui.transitionClipboard.point(-21)"}, {"wait": 200}, {"release": "Ui.transitionClipboard.point(-21)"}, {"wait": 300},
  {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 46 })()", "note": "nor does its end dragged far past its start"},
- {"press": [1283, 680]}, {"move": [1250, 680]}, {"move": [1103, 681]}, {"wait": 200}, {"release": [1103, 681]}, {"wait": 300},
+ {"press": "Ui.transitionClipboard.point(362)"}, {"move": "Ui.transitionClipboard.point(329)"}, {"move": "Ui.transitionClipboard.point(182)"}, {"wait": 200}, {"release": "Ui.transitionClipboard.point(182)"}, {"wait": 300},
  {"check": "(() => { const c = timeline.clip(Ui.transitionClipboard.a); return c.start === 104 && c.length === 1 })()", "note": "the end brought to the start (within a few pixels) still trims to one frame"},
  {"quit": 0}
 ]

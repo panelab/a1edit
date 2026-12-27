@@ -1,0 +1,22 @@
+[
+ {"wait": 1000},
+ {"eval": "Ui.showPanel('program'); Ui.transitionClipboard = { slot: Ui.frameOf('program'), item: programPanel, button: root => { let hit = null; (function find(o){ if (!o || hit) return; if (o.objectName === 'programWindowToggle' && o.visible) { hit = o; return } for (const c of Array.from(o.children || [])) find(c) })(root); return hit } }; program.seek(30); program.play(); true"},
+ {"wait": 450},
+ {"eval": "Ui.transitionClipboard.start = program.position; Ui.transitionClipboard.button(win.contentItem).clicked(); true"},
+ {"wait": 850},
+ {"check": "Ui.programFloating && win.inFloatingWindow(programPanel) && Ui.transitionClipboard.item === programPanel && programPanel.visible", "note": "the header button moves the existing Program Monitor into its own window"},
+ {"check": "program.playing && program.shownFrame() > Ui.transitionClipboard.start && Math.abs(program.shownFrame() - program.position) < 6", "note": "live playback keeps advancing while detached"},
+ {"eval": "program.pause(); const w = programPanel.Window.window; w.width = 720; w.height = 480; program.seek(125); true"},
+ {"wait": 750},
+ {"check": "program.shownFrame() === 125 && Ui.layout.floating[Ui.frameOf('program')].width === 720", "note": "the detached monitor resizes and follows timeline seeks"},
+ {"eval": "Ui.transitionClipboard.button(programPanel.Window.window.contentItem).clicked(); true"},
+ {"wait": 450},
+ {"check": "!Ui.programFloating && Ui.frameOf('program') === Ui.transitionClipboard.slot && programPanel.visible && program.position === 125", "note": "the dock button restores the original tab and playhead"},
+ {"key": "Ctrl+Alt+P"},
+ {"wait": 500},
+ {"check": "Ui.programFloating && win.inFloatingWindow(programPanel)", "note": "the shortcut pops out the monitor"},
+ {"eval": "if (Ui.programFloating) programPanel.Window.window.close(); true"},
+ {"wait": 450},
+ {"check": "!Ui.programFloating && Ui.frameOf('program') === Ui.transitionClipboard.slot && programPanel.visible && win.floatSlots.length === 0", "note": "closing the pop-out returns the monitor to the editor"},
+ {"quit": 0}
+]

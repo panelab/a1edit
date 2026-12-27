@@ -407,7 +407,19 @@ Item {
     }
     readonly property var stripPalette: Style.clipLabels.map(l => l.color || "#000000")
     readonly property var stripFallbacks: ({ video: Style.videoClip, audio: Style.audioClip, audioSelected: Style.audioClipSelected,
-                                             title: Style.titleClip, sequence: Style.sequenceClip })
+                                             title: Style.titleClip, sequence: Style.sequenceClip, outline: Style.clipOutline })
+    function razorCut(id, frame, modifiers) {
+        if (modifiers & Qt.ShiftModifier) {
+            timeline.clearSelection()
+            timeline.splitAt(frame, true)
+        } else if (modifiers & Qt.AltModifier) {
+            timeline.splitClipOnly(id, frame)
+        } else if (timeline.isSelected(id) && timeline.selectionCount > 1) {
+            timeline.splitAt(frame)
+        } else {
+            timeline.splitClip(id, frame)
+        }
+    }
     // A click on a narrow clip: picked (Shift adds), its menu, or cut.
     function stripPress(strip, mouse) {
         const id = strip.clipAt(mouse.x, mouse.y)
@@ -422,7 +434,7 @@ Item {
                 timeline.select(id, false)
             openClipMenu(id, 0)
         } else if (Ui.tool === "razor") {
-            timeline.splitClip(id, Math.round((strip.x + mouse.x) / ppf))
+            razorCut(id, razorFrame(strip.x + mouse.x), mouse.modifiers)
         } else {
             timeline.select(id, (mouse.modifiers & Qt.ShiftModifier) !== 0)
         }
@@ -459,7 +471,9 @@ Item {
     property string dragMode: ""
     property real dragFrames: 0
     // Resolve linked clips and adjacent edges once, before the pointer moves.
-    readonly property var cutPreview: dragMode === "roll" && trimId > 0 ? timeline.rollLimits(trimId, trimHead)
+    property var trimGroup: ({})
+    readonly property var cutPreview: dragMode === "trim" ? trimGroup
+                                      : dragMode === "roll" && trimId > 0 ? timeline.rollLimits(trimId, trimHead)
                                       : dragMode === "slide" && dragIds.length ? timeline.slidePreview(dragIds[0]) : ({})
     onCutPreviewChanged: syncPinnedClips()
     function syncPinnedClips() {
@@ -789,6 +803,7 @@ Item {
         dragCopy = false
         dragInsert = false
         dragRearrange = false
+        trimGroup = ({})
         trimId = 0
         trimLink = 0
         hint = ""
@@ -2903,6 +2918,7 @@ Item {
         PMenuItem { command: "clip.ungroup" }
         PMenuItem { command: "clip.synchronize" }
         PMenuItem { command: "clip.mergeClips" }
+        VItem { command: "clip.centerInFrame" }
         PMenuItem { command: "clip.nest" }
         VItem { command: "sequence.makeSubsequence" }
         PMenuItem { command: "sequence.revealNested" }
