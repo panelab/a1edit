@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.12-beta] - 2026-12-27
+
+Pop the Program Monitor out to another display, edit multiple clips together and keep the picture moving after a seek.
+
+### Added
+
+- Open the Program Monitor in a resizable window with the arrow in its header or Ctrl+Alt+P (Command+Option+P on Mac). Close the window to dock it again.
+- Center selected clips, graphics and nests in the frame with Ctrl+Shift+C (Command+Shift+C on Mac). Scale and rotation stay intact.
+- Drag a selected edge to trim multiple clips together, or use the razor to split selected clips at the same frame. Hold Alt or Option to edit just one.
+
+### Fixed
+
+- Fixed playback freezes after backward seeks, rapid seeks inside nests and switching from trim preview to playback.
+- Selection Follows Playhead prioritizes visible video and leaves unrelated voice-overs unselected.
+- Nested clips remain draggable at overview zoom. Snapping uses the nearer edge, and keyboard track moves carry linked sound with the picture.
+- Selected clips keep a visible outline when zoomed out. Narrow clips now also appear with software rendering.
+
 ## [0.0.11-beta] - 2026-12-27
 
 This beta focuses on smoother timeline editing, more predictable selection and better image pasting.
@@ -341,7 +358,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.11-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.12-beta...HEAD
+[0.0.12-beta]: https://github.com/panelab/a1edit/compare/v0.0.11-beta...v0.0.12-beta
 [0.0.11-beta]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...v0.0.11-beta
 [0.0.10-beta]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...v0.0.10-beta
 [0.0.9-beta]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...v0.0.9-beta
