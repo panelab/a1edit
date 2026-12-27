@@ -40193,6 +40193,217 @@ private slots:
         QCOMPARE(colorpipe::readableText({}), QByteArray());
     }
 
+    void logTransferDiskCachePersistsInvalidatesAndSwitchesDir()
+    {
+        const QString savedCacheDir = Compositor::cacheDirectoryPath();
+        const bool hadNoCacheEnv = qEnvironmentVariableIsSet("A1EDIT_NO_PROBE_CACHE");
+        const QByteArray savedNoCacheEnv = qgetenv("A1EDIT_NO_PROBE_CACHE");
+        auto restore = qScopeGuard([&] {
+            if (hadNoCacheEnv)
+                qputenv("A1EDIT_NO_PROBE_CACHE", savedNoCacheEnv);
+            else
+                qunsetenv("A1EDIT_NO_PROBE_CACHE");
+            Compositor::setCacheDirectory(savedCacheDir);
+            colorpipe::clearLogTransferCacheForTest();
+        });
+        qunsetenv("A1EDIT_NO_PROBE_CACHE");
+
+        QTemporaryDir mediaDir;
+        QTemporaryDir cacheDir1;
+        QTemporaryDir cacheDir2;
+        QTemporaryDir cacheDirNoCache;
+        QTemporaryDir cacheDirDebounce;
+        QVERIFY(mediaDir.isValid() && cacheDir1.isValid() && cacheDir2.isValid()
+                && cacheDirNoCache.isValid() && cacheDirDebounce.isValid());
+
+        auto writeClip = [&](const QString &name, const QByteArray &tag, qsizetype totalSize = 64 * 1024) -> QString {
+            const QString filePath = mediaDir.filePath(name);
+            QByteArray data(totalSize, '\x01');
+            if (!tag.isEmpty())
+                data.replace(1024, tag.size(), tag);
+            QFile f(filePath);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                return {};
+            if (f.write(data) != qint64(data.size()))
+                return {};
+            f.close();
+            return filePath;
+        };
+
+        const QString slogPath = writeClip("sony.mov", "<CaptureGammaEquation>s-log3-cine</CaptureGammaEquation>");
+        const QString applePath = writeClip("iphone.mov", "com.apple.quicktime.color com.apple.log metadata");
+        const QString sdrPath = writeClip("rec709.mov", {});
+        QVERIFY(!slogPath.isEmpty() && !applePath.isEmpty() && !sdrPath.isEmpty());
+
+        // 1. Cold scan populates RAM cache and MediaInfo::saveProbeCache() persists log-transfers.json.
+        Compositor::setCacheDirectory(cacheDir1.path());
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::logTransferFor(applePath), int(colorpipe::AppleLog));
+        QCOMPARE(colorpipe::logTransferFor(sdrPath), 0);
+        QVERIFY(colorpipe::logTransferBytesRead() == 3 * 64 * 1024);
+
+        MediaInfo::saveProbeCache();
+        const QString diskCache1 = cacheDir1.filePath("log-transfers.json");
+        QVERIFY(QFileInfo::exists(diskCache1));
+
+        // 2. Cold restart (clear RAM cache): disk cache hits with 0 media bytes read and populates cachedLogTransferFor().
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::cachedLogTransferFor(slogPath), -1);
+        QCOMPARE(colorpipe::cachedLogTransferFor(applePath), -1);
+        QCOMPARE(colorpipe::cachedLogTransferFor(sdrPath), -1);
+
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::logTransferFor(applePath), int(colorpipe::AppleLog));
+        QCOMPARE(colorpipe::logTransferFor(sdrPath), 0);
+        QCOMPARE(colorpipe::logTransferBytesRead(), qint64(0));
+        QCOMPARE(colorpipe::cachedLogTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::cachedLogTransferFor(applePath), int(colorpipe::AppleLog));
+        QCOMPARE(colorpipe::cachedLogTransferFor(sdrPath), 0);
+
+        // 3. Invalidation on file size change.
+        QVERIFY(!writeClip("rec709.mov", "Panasonic metadata v-log camera", 72 * 1024).isEmpty());
+        QCOMPARE(colorpipe::logTransferFor(sdrPath), int(colorpipe::VLog));
+        QCOMPARE(colorpipe::logTransferBytesRead(), qint64(72 * 1024));
+        QCOMPARE(colorpipe::cachedLogTransferFor(sdrPath), int(colorpipe::VLog));
+
+        // 4. Invalidation on mtime change with identical file size.
+        {
+            const qint64 bytesBefore = colorpipe::logTransferBytesRead();
+            QByteArray replacement(72 * 1024, '\x01');
+            const QByteArray canonTag = "Canon camera metadata canon log 3 profile";
+            replacement.replace(2048, canonTag.size(), canonTag);
+            QFile f(sdrPath);
+            QVERIFY(f.open(QIODevice::ReadWrite | QIODevice::Truncate));
+            QCOMPARE(f.write(replacement), qint64(replacement.size()));
+            f.flush();
+            QVERIFY(f.setFileTime(QDateTime::currentDateTimeUtc().addSecs(10), QFileDevice::FileModificationTime));
+            f.close();
+            QCOMPARE(colorpipe::logTransferFor(sdrPath), int(colorpipe::CanonLog3));
+            QCOMPARE(colorpipe::logTransferBytesRead() - bytesBefore, qint64(72 * 1024));
+            QCOMPARE(colorpipe::cachedLogTransferFor(sdrPath), int(colorpipe::CanonLog3));
+        }
+
+        // 5. A1EDIT_NO_PROBE_CACHE skips both disk load and disk save.
+        qputenv("A1EDIT_NO_PROBE_CACHE", "1");
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::logTransferBytesRead(), qint64(64 * 1024)); // bypassed diskCache1
+
+        Compositor::setCacheDirectory(cacheDirNoCache.path());
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::logTransferFor(applePath), int(colorpipe::AppleLog));
+        colorpipe::saveLogTransferCache();
+        QVERIFY(!QFileInfo::exists(cacheDirNoCache.filePath("log-transfers.json")));
+        qunsetenv("A1EDIT_NO_PROBE_CACHE");
+
+        // 6. Runtime Compositor::cacheDirectoryPath() switch reloads cleanly without cross-dir bleed.
+        Compositor::setCacheDirectory(cacheDir1.path());
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::logTransferBytesRead(), qint64(0)); // hit cacheDir1
+
+        Compositor::setCacheDirectory(cacheDir2.path());
+        // cacheDir2 is empty: slogPath must miss and scan from disk rather than reusing cacheDir1 RAM.
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        QCOMPARE(colorpipe::logTransferBytesRead(), qint64(64 * 1024));
+        colorpipe::saveLogTransferCache();
+        QVERIFY(QFileInfo::exists(cacheDir2.filePath("log-transfers.json")));
+
+        // Switching back to cacheDir1 reloads cacheDir1's disk cache cleanly (applePath hits with 0 reads).
+        Compositor::setCacheDirectory(cacheDir1.path());
+        const qint64 bytesBeforeSwitchBack = colorpipe::logTransferBytesRead();
+        QCOMPARE(colorpipe::logTransferFor(applePath), int(colorpipe::AppleLog));
+        QCOMPARE(colorpipe::logTransferBytesRead(), bytesBeforeSwitchBack);
+        QCOMPARE(colorpipe::cachedLogTransferFor(applePath), int(colorpipe::AppleLog));
+
+        // 7. Debounced background flush writes log-transfers.json automatically without explicit save.
+        Compositor::setCacheDirectory(cacheDirDebounce.path());
+        colorpipe::clearLogTransferCacheForTest();
+        QCOMPARE(colorpipe::logTransferFor(slogPath), int(colorpipe::SLog3));
+        const QString debounceFile = cacheDirDebounce.filePath("log-transfers.json");
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(debounceFile), 5000);
+    }
+
+    void logTransferDiskCacheBenchmark()
+    {
+        const QString savedCacheDir = Compositor::cacheDirectoryPath();
+        const bool hadNoCacheEnv = qEnvironmentVariableIsSet("A1EDIT_NO_PROBE_CACHE");
+        const QByteArray savedNoCacheEnv = qgetenv("A1EDIT_NO_PROBE_CACHE");
+        auto restore = qScopeGuard([&] {
+            if (hadNoCacheEnv)
+                qputenv("A1EDIT_NO_PROBE_CACHE", savedNoCacheEnv);
+            else
+                qunsetenv("A1EDIT_NO_PROBE_CACHE");
+            Compositor::setCacheDirectory(savedCacheDir);
+            colorpipe::clearLogTransferCacheForTest();
+        });
+        qunsetenv("A1EDIT_NO_PROBE_CACHE");
+
+        QTemporaryDir mediaDir;
+        QTemporaryDir cacheDir;
+        QVERIFY(mediaDir.isValid() && cacheDir.isValid());
+        Compositor::setCacheDirectory(cacheDir.path());
+
+        constexpr int kClipCount = 20;
+        constexpr qint64 kClipBytes = 8LL << 20; // 8 MiB per clip (160 MiB total)
+        QByteArray templateBytes(kClipBytes, '\x01');
+        // Mix non-printable payload with periodic headers like real compressed media.
+        for (qint64 off = 0; off < kClipBytes; off += 4096)
+            templateBytes[off] = char(0x80 | ((off >> 12) & 0x7f));
+
+        QStringList clips;
+        QList<int> expected;
+        clips.reserve(kClipCount);
+        expected.reserve(kClipCount);
+        for (int i = 0; i < kClipCount; ++i) {
+            const QString filePath = mediaDir.filePath(QStringLiteral("clip-%1.mov").arg(i, 2, 10, QChar('0')));
+            QByteArray payload = templateBytes;
+            int want = 0;
+            if (i % 2 == 0) {
+                const QByteArray xml = "<NonRealTimeMeta><CaptureGammaEquation>s-log3-cine</CaptureGammaEquation></NonRealTimeMeta>";
+                payload.replace(kClipBytes - 4096, xml.size(), xml);
+                want = colorpipe::SLog3;
+            }
+            QFile f(filePath);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(f.write(payload), kClipBytes);
+            f.close();
+            clips.append(filePath);
+            expected.append(want);
+        }
+
+        // BEFORE: cold scan (no disk cache yet) reads 4 MB head + 4 MB tail = 8 MiB per clip (160 MiB total).
+        colorpipe::clearLogTransferCacheForTest();
+        QElapsedTimer coldTimer;
+        coldTimer.start();
+        for (int i = 0; i < kClipCount; ++i)
+            QCOMPARE(colorpipe::logTransferFor(clips[i]), expected[i]);
+        const double coldMs = coldTimer.nsecsElapsed() / 1e6;
+        const qint64 coldBytes = colorpipe::logTransferBytesRead();
+        QCOMPARE(coldBytes, qint64(kClipCount) * kClipBytes);
+
+        colorpipe::saveLogTransferCache();
+        QVERIFY(QFileInfo::exists(cacheDir.filePath("log-transfers.json")));
+
+        // AFTER: cold restart (RAM cache cleared) hits log-transfers.json with 0 B of media reads.
+        colorpipe::clearLogTransferCacheForTest();
+        QElapsedTimer warmTimer;
+        warmTimer.start();
+        for (int i = 0; i < kClipCount; ++i)
+            QCOMPARE(colorpipe::logTransferFor(clips[i]), expected[i]);
+        const double warmMs = warmTimer.nsecsElapsed() / 1e6;
+        const qint64 warmBytes = colorpipe::logTransferBytesRead();
+        QCOMPARE(warmBytes, qint64(0));
+        for (int i = 0; i < kClipCount; ++i)
+            QCOMPARE(colorpipe::cachedLogTransferFor(clips[i]), expected[i]);
+
+        qInfo("BENCH logTransferFor cold-reopen (%d x 8 MiB = %.1f MiB): before=%.2f ms (%.1f MiB read), after=%.2f ms (%lld B read, %.1fx faster)",
+              kClipCount, double(coldBytes) / (1024.0 * 1024.0), coldMs, double(coldBytes) / (1024.0 * 1024.0),
+              warmMs, static_cast<long long>(warmBytes), coldMs / std::max(0.001, warmMs));
+        QVERIFY(warmMs < coldMs);
+    }
+
     void captionsInsideTheVideoAreFound()
     {
         if (m_colors.isEmpty())

@@ -1,5 +1,6 @@
 #include "mediainfo.h"
 
+#include "colorlut.h"
 #include "compositor.h"
 #include "imageload.h"
 #include "imageseq.h"
@@ -612,6 +613,7 @@ void MediaInfo::seedProbe(const QString &path, const QJsonObject &meta)
 
 void MediaInfo::saveProbeCache()
 {
+    colorpipe::saveLogTransferCache();
     const QString path = diskProbeCachePath();
     if (path.isEmpty() || !diskCacheDirty.exchange(false, std::memory_order_acq_rel))
         return;
