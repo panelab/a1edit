@@ -182,8 +182,7 @@ bool make(const QString &path, int rate, const QString &out)
     AVChannelLayout layout{};
     QFile file(out + ".part");
     do {
-        ff::tuneFastProbe(format);
-        if (avformat_find_stream_info(format, nullptr) < 0)
+        if (ff::ensureStreamInfo(format, AVMEDIA_TYPE_AUDIO, false) < 0)
             break;
         const AVCodec *decoder = nullptr;
         const int index = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);

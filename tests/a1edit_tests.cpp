@@ -2429,6 +2429,266 @@ private slots:
         QCOMPARE(peak(), 0.0f);
     }
 
+    void ensureStreamInfoSkipsAndDiscardsSafely()
+    {
+        if (m_tone.isEmpty())
+            QSKIP("ffmpeg isn't installed");
+        QTemporaryDir dir;
+        const QString wav = dir.filePath("tone.wav");
+        const QString aiff = dir.filePath("tone.aiff");
+        const QString flac = dir.filePath("tone.flac");
+        const QString mp3Art = dir.filePath("art.mp3");
+        const QString prores = dir.filePath("prores.mov");
+        const QString proresAlpha = dir.filePath("prores4444.mov");
+        const QString dnxhr = dir.filePath("dnxhr.mov");
+        const QString mp4 = dir.filePath("av.mp4");
+        const QString offsetMp4 = dir.filePath("offset_av.mp4");
+        const QString offsetMkv = dir.filePath("offset_av.mkv");
+        const QString offsetProres = dir.filePath("offset_prores.mov");
+        const QString cfa = dir.filePath("tone.cfa");
+        const QString wavCfa = dir.filePath("wav.cfa");
+
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_s16le", wav}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "pcm_s16be", aiff}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", "-c:a", "flac", flac}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.5",
+                        "-f", "lavfi", "-i", "color=blue:s=32x32:d=0.1",
+                        "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-c:v", "mjpeg",
+                        "-frames:v", "1", "-disposition:v:0", "attached_pic", mp3Art}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=red:s=64x48:r=24:d=0.5",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.5",
+                        "-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le",
+                        "-c:a", "pcm_s16le", prores}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=c=red@0.5:s=64x48:r=24:d=0.25",
+                        "-vf", "format=yuva444p10le",
+                        "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le", proresAlpha}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=green:s=256x128:r=24:d=0.5",
+                        "-c:v", "dnxhd", "-profile:v", "dnxhr_sq", "-pix_fmt", "yuv422p", dnxhr}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=blue:s=160x90:r=25:d=1",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", mp4}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=red:s=64x48:r=25:d=1",
+                        "-itsoffset", "0.25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", offsetMp4}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=red:s=64x48:r=25:d=1",
+                        "-itsoffset", "0.25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", offsetMkv}));
+        QVERIFY(ffmpeg({"-f", "lavfi", "-i", "color=red:s=64x48:r=25:d=1",
+                        "-itsoffset", "0.25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le",
+                        "-c:a", "pcm_s16le", offsetProres}));
+        QVERIFY(conform::make(mp4, 48000, cfa));
+
+        // 1. Direct ff::ensureStreamInfo() unit checks.
+        auto openFmt = [](const QString &p) -> AVFormatContext * {
+            AVFormatContext *fmt = nullptr;
+            return avformat_open_input(&fmt, p.toUtf8().constData(), nullptr, nullptr) >= 0 ? fmt : nullptr;
+        };
+
+        // WAV, CFA, AIFF skip avformat_find_stream_info() and populate sample format.
+        for (const QString &audioPath : {wav, cfa, aiff}) {
+            AVFormatContext *fmt = openFmt(audioPath);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = true;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_AUDIO, true, &probed) >= 0);
+            QVERIFY2(!probed, qPrintable(audioPath));
+            const int idx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+            QVERIFY(idx >= 0);
+            QVERIFY(fmt->streams[idx]->codecpar->format != AV_SAMPLE_FMT_NONE);
+            QCOMPARE(fmt->streams[idx]->codecpar->sample_rate, 48000);
+        }
+
+        // ProRes and DNxHR MOV skip avformat_find_stream_info() and synthesize start_time.
+        for (const QString &videoPath : {prores, proresAlpha, dnxhr, offsetProres}) {
+            AVFormatContext *fmt = openFmt(videoPath);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = true;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_VIDEO, true, &probed) >= 0);
+            QVERIFY2(!probed, qPrintable(videoPath));
+            QCOMPARE(fmt->start_time, qint64(0));
+        }
+
+        // hardwareCanDecode() stays accurate for ProRes even when codecpar->format is unset.
+        QVERIFY(!ff::hardwareCanDecode(AV_HWDEVICE_TYPE_VAAPI, AV_CODEC_ID_PRORES, AV_PIX_FMT_NONE));
+        QVERIFY(!ff::hardwareCanDecode(AV_HWDEVICE_TYPE_CUDA, AV_CODEC_ID_PRORES, AV_PIX_FMT_NONE));
+
+        // MP3 never skips probing, and embedded cover art (attached_pic) is discarded before probing.
+        {
+            AVFormatContext *fmt = openFmt(mp3Art);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = false;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_AUDIO, true, &probed) >= 0);
+            QVERIFY(probed);
+            bool sawAttachedPic = false;
+            for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+                if (fmt->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC) {
+                    sawAttachedPic = true;
+                    QCOMPARE(fmt->streams[i]->discard, AVDISCARD_ALL);
+                }
+            }
+            QVERIFY(sawAttachedPic);
+        }
+
+        // MP4 discards video before probing when opening audio (both needContainerStartTime values),
+        // and discards audio before probing when opening video.
+        for (const bool needStart : {true, false}) {
+            AVFormatContext *fmt = openFmt(mp4);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = false;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_AUDIO, needStart, &probed) >= 0);
+            QVERIFY(probed);
+            for (unsigned i = 0; i < fmt->nb_streams; ++i)
+                if (fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+                    QCOMPARE(fmt->streams[i]->discard, AVDISCARD_ALL);
+        }
+        {
+            AVFormatContext *fmt = openFmt(mp4);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = false;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_VIDEO, true, &probed) >= 0);
+            QVERIFY(probed);
+            for (unsigned i = 0; i < fmt->nb_streams; ++i)
+                if (fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+                    QCOMPARE(fmt->streams[i]->discard, AVDISCARD_ALL);
+        }
+
+        // MKV with unknown header start_time: needContainerStartTime=true keeps video so
+        // container start_time matches full probing identically; needContainerStartTime=false discards video.
+        {
+            AVFormatContext *ref = openFmt(offsetMkv);
+            QVERIFY(ref);
+            auto closeRef = qScopeGuard([&] { avformat_close_input(&ref); });
+            ff::tuneFastProbe(ref);
+            QVERIFY(avformat_find_stream_info(ref, nullptr) >= 0);
+
+            AVFormatContext *fmt = openFmt(offsetMkv);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = false;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_AUDIO, true, &probed) >= 0);
+            QVERIFY(probed);
+            for (unsigned i = 0; i < fmt->nb_streams; ++i)
+                if (fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+                    QVERIFY(fmt->streams[i]->discard != AVDISCARD_ALL);
+            QCOMPARE(fmt->start_time, ref->start_time);
+        }
+        {
+            AVFormatContext *fmt = openFmt(offsetMkv);
+            QVERIFY(fmt);
+            auto close = qScopeGuard([&] { avformat_close_input(&fmt); });
+            bool probed = false;
+            QVERIFY(ff::ensureStreamInfo(fmt, AVMEDIA_TYPE_AUDIO, false, &probed) >= 0);
+            QVERIFY(probed);
+            for (unsigned i = 0; i < fmt->nb_streams; ++i)
+                if (fmt->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+                    QCOMPARE(fmt->streams[i]->discard, AVDISCARD_ALL);
+        }
+
+        // 2. End-to-end AudioDecoder, VideoDecoder, conform::make, and WaveformStore::compute.
+        auto rangePeak = [](AudioDecoder &dec, qint64 start, int frames) {
+            std::vector<float> buf(size_t(frames) * 2);
+            dec.read(start, frames, buf.data());
+            float most = 0.0f;
+            for (const float v : buf)
+                most = std::max(most, std::abs(v));
+            return most;
+        };
+
+        // AudioDecoder skips probing on WAV and CFA, and decodes WAV/CFA/FLAC/MP4 cleanly.
+        for (const QString &p : {wav, cfa}) {
+            const quint64 skips0 = ff::streamInfoSkipCount();
+            const quint64 probes0 = ff::streamInfoProbeCount();
+            AudioDecoder dec(p, 48000, 2, false, false);
+            QVERIFY(dec.isOpen());
+            QCOMPARE(ff::streamInfoSkipCount(), skips0 + 1);
+            QCOMPARE(ff::streamInfoProbeCount(), probes0);
+            QVERIFY(rangePeak(dec, 0, 4800) > 0.05f);
+        }
+        for (const QString &p : {flac, mp4}) {
+            AudioDecoder dec(p, 48000, 2, false, false);
+            QVERIFY(dec.isOpen());
+            QVERIFY(rangePeak(dec, 0, 4800) > 0.05f);
+        }
+
+        // VideoDecoder skips probing on ProRes (422 + 4444 alpha) and DNxHR, and decodes identically.
+        {
+            const quint64 skips0 = ff::streamInfoSkipCount();
+            const quint64 probes0 = ff::streamInfoProbeCount();
+            VideoDecoder p422(prores, false);
+            VideoDecoder p4444(proresAlpha, false);
+            VideoDecoder dnx(dnxhr, false);
+            QVERIFY(p422.isOpen() && p4444.isOpen() && dnx.isOpen());
+            QCOMPARE(ff::streamInfoSkipCount(), skips0 + 3);
+            QCOMPARE(ff::streamInfoProbeCount(), probes0);
+            QVERIFY(p422.frame(0) != nullptr);
+            const VideoFramePtr alphaFrame = p4444.frame(0);
+            QVERIFY(alphaFrame != nullptr);
+            QCOMPARE(alphaFrame->format, VideoFrame::RGBA64);
+            QVERIFY(dnx.frame(0) != nullptr);
+        }
+
+        // WaveformStore::compute skips probing on WAV/CFA and produces valid peaks on all formats.
+        for (const QString &p : {wav, cfa}) {
+            const quint64 skips0 = ff::streamInfoSkipCount();
+            const quint64 probes0 = ff::streamInfoProbeCount();
+            const QVector<float> peaks = WaveformStore::compute(p);
+            QVERIFY(!peaks.isEmpty());
+            QCOMPARE(ff::streamInfoSkipCount(), skips0 + 1);
+            QCOMPARE(ff::streamInfoProbeCount(), probes0);
+            float most = 0.0f;
+            for (const float v : peaks)
+                most = std::max(most, v);
+            QVERIFY(most > 0.05f);
+        }
+        for (const QString &p : {flac, mp4}) {
+            const QVector<float> peaks = WaveformStore::compute(p);
+            QVERIFY(!peaks.isEmpty());
+            float most = 0.0f;
+            for (const float v : peaks)
+                most = std::max(most, v);
+            QVERIFY(most > 0.05f);
+        }
+
+        // conform::make skips probing on WAV and produces matching samples.
+        {
+            const quint64 skips0 = ff::streamInfoSkipCount();
+            const quint64 probes0 = ff::streamInfoProbeCount();
+            QVERIFY(conform::make(wav, 48000, wavCfa));
+            QCOMPARE(ff::streamInfoSkipCount(), skips0 + 1);
+            QCOMPARE(ff::streamInfoProbeCount(), probes0);
+            AudioDecoder orig(wav, 48000, 2, false, false);
+            AudioDecoder conf(wavCfa, 48000, 2, false, false);
+            QVERIFY(orig.isOpen() && conf.isOpen());
+            std::vector<float> a(4800 * 2), b(4800 * 2);
+            orig.read(4800, 4800, a.data());
+            conf.read(4800, 4800, b.data());
+            float maxDiff = 0.0f;
+            for (size_t i = 0; i < a.size(); ++i)
+                maxDiff = std::max(maxDiff, std::abs(a[i] - b[i]));
+            QVERIFY2(maxDiff < 1e-4f, qPrintable(QString::number(maxDiff)));
+        }
+
+        // 3. A/V startPts alignment: delayed audio (+250 ms) keeps leading silence on MP4, MKV, and ProRes MOV.
+        for (const QString &p : {offsetMp4, offsetMkv, offsetProres}) {
+            VideoDecoder vdec(p, false);
+            AudioDecoder adec(p, 48000, 2, false, false);
+            QVERIFY2(vdec.isOpen() && adec.isOpen(), qPrintable(p));
+            QVERIFY(vdec.frame(0) != nullptr);
+            const float earlyPeak = rangePeak(adec, 0, 7200);       // 0..150 ms: before audio starts
+            const float tonePeak = rangePeak(adec, 16800, 4800);   // 350..450 ms: inside 440 Hz tone
+            QVERIFY2(earlyPeak < 1e-3f && tonePeak > 0.05f,
+                     qPrintable(QStringLiteral("%1: early=%2 tone=%3").arg(p).arg(earlyPeak).arg(tonePeak)));
+        }
+    }
+
     void reusedDecoderReadsLikeNew()
     {
         if (m_tone.isEmpty())

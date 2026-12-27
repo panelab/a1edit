@@ -71,8 +71,7 @@ VideoDecoder::VideoDecoder(const QString &path, bool hardware, bool deferHardwar
         m_error = ff::errorString(result);
         return;
     }
-    ff::tuneFastProbe(m_format);
-    if ((result = avformat_find_stream_info(m_format, nullptr)) < 0) {
+    if ((result = ff::ensureStreamInfo(m_format, AVMEDIA_TYPE_VIDEO, true)) < 0) {
         if (openStillNative())
             return;
         m_error = ff::errorString(result);
