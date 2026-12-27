@@ -6,6 +6,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.11-beta] - 2026-12-27
+
+This beta focuses on smoother timeline editing, more predictable selection and better image pasting.
+
+### Fixed
+
+- Selecting a single clip now narrows a multi-selection. Removing a clip clears stale mask and background-removal controls.
+- Pasting respects the current system clipboard and preserves transparent images, including WebP. Text and graphics use the lowest available track above the video.
+
+### Performance
+
+- Reuse waveforms, thumbnails and paused frames while editing. Skip work for hidden timeline controls and covered layers.
+- Limit scrub memory and release unused decoders when switching projects. Apple Silicon can use more hardware decoders.
+- Avoid repeated autosaves when nothing has changed, reuse media search results and move startup scans off the UI thread.
+
 ## [0.0.10-beta] - 2026-12-25
 
 Much faster project opening with cancel support, persistent media probe caching, and full backward and forward project compatibility across versions.
@@ -326,7 +341,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.11-beta...HEAD
+[0.0.11-beta]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...v0.0.11-beta
 [0.0.10-beta]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...v0.0.10-beta
 [0.0.9-beta]: https://github.com/panelab/a1edit/compare/v0.0.8-beta...v0.0.9-beta
 [0.0.8-beta]: https://github.com/panelab/a1edit/compare/v0.0.7-beta...v0.0.8-beta
