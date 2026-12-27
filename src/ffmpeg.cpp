@@ -67,13 +67,26 @@ bool isAvStream(const AVStream *st)
 // AV_SAMPLE_FMT_NONE until avformat_find_stream_info() opens the decoder.
 AVSampleFormat pcmSampleFormat(AVCodecID id)
 {
-    if (id < AV_CODEC_ID_FIRST_AUDIO || id >= AV_CODEC_ID_ADPCM_IMA_QT)
+    // Decoder capability lists can be empty or advertise several output
+    // formats. Only infer formats fixed by the packed PCM codec itself.
+    switch (id) {
+    case AV_CODEC_ID_PCM_S16LE:
+    case AV_CODEC_ID_PCM_S16BE:
+        return AV_SAMPLE_FMT_S16;
+    case AV_CODEC_ID_PCM_S24LE:
+    case AV_CODEC_ID_PCM_S24BE:
+    case AV_CODEC_ID_PCM_S32LE:
+    case AV_CODEC_ID_PCM_S32BE:
+        return AV_SAMPLE_FMT_S32;
+    case AV_CODEC_ID_PCM_F32LE:
+    case AV_CODEC_ID_PCM_F32BE:
+        return AV_SAMPLE_FMT_FLT;
+    case AV_CODEC_ID_PCM_F64LE:
+    case AV_CODEC_ID_PCM_F64BE:
+        return AV_SAMPLE_FMT_DBL;
+    default:
         return AV_SAMPLE_FMT_NONE;
-    const AVCodec *dec = avcodec_find_decoder(id);
-    if (!dec || !dec->sample_fmts || dec->sample_fmts[0] == AV_SAMPLE_FMT_NONE
-        || dec->sample_fmts[1] != AV_SAMPLE_FMT_NONE)
-        return AV_SAMPLE_FMT_NONE;
-    return dec->sample_fmts[0];
+    }
 }
 }
 
