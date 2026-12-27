@@ -93,7 +93,6 @@ private:
     void folderChanged(const QString &folder);
     void check();
     int scan(const Folder &folder, bool queueOld);
-    bool handled(const QString &file) const;
     void markHandled(const QString &file);
     void loadLedger(const QString &folder);
     void saveLedger(const QString &folder) const;

@@ -41,6 +41,7 @@
 #include "hdrsoft.h"
 #include "hdroutput.h"
 #include "ofxhost.h"
+#include "ladspahost.h"
 #include "audioautotag.h"
 #include "keyedlistmodel.h"
 #include "audiopreview.h"
@@ -3078,6 +3079,9 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
             probe.unload();
         }
         Timeline timeline;
+        // Warm default system plug-in folders first so the count below reflects
+        // only the two test plug-ins built in `dir`.
+        timeline.scanAudioPlugins({});
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 2);
         QCOMPARE(timeline.scanAudioPlugins({dir.path()}), 0); // already known
         const EffectDef *def = effects::find("ladspa:9901");
@@ -3123,6 +3127,74 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &gain : i == 1 
         swapNode->process(effects::make("swapChannels"), 0, pair, 1, 48000);
         QCOMPARE(pair[0], -0.5f);
         QCOMPARE(pair[1], 0.25f);
+    }
+
+    void ladspaCatalogSkipsSynchronousScan()
+    {
+        if (QStandardPaths::findExecutable("cc").isEmpty())
+            QSKIP("no C compiler to build a test plug-in");
+        QTemporaryDir dir;
+        write(dir.path() + "/syncguard.c", R"(
+#include <stdlib.h>
+typedef float D;
+typedef struct { int h; D lo, hi; } Hint;
+typedef struct Desc {
+  unsigned long id; const char *label; int props; const char *name, *maker, *copy;
+  unsigned long count; const int *ports; const char *const *names; const Hint *hints; void *impl;
+  void *(*inst)(const struct Desc *, unsigned long); void (*connect)(void *, unsigned long, D *);
+  void (*activate)(void *); void (*run)(void *, unsigned long); void (*runAdd)(void *, unsigned long);
+  void (*gain)(void *, D); void (*deact)(void *); void (*cleanup)(void *);
+} Desc;
+typedef struct { D *p[3]; } Inst;
+static void *inst(const Desc *d, unsigned long r) { (void)d; (void)r; return calloc(1, sizeof(Inst)); }
+static void con(void *h, unsigned long port, D *at) { ((Inst *)h)->p[port] = at; }
+static void cleanup(void *h) { free(h); }
+static void runPass(void *h, unsigned long n) { Inst *i = h; for (unsigned long k = 0; k < n; ++k) i->p[2][k] = i->p[1][k] * *i->p[0]; }
+static const int ports[] = {4 | 1, 8 | 1, 8 | 2};
+static const char *const names[] = {"Gain", "In", "Out"};
+static const Hint hints[] = {{1 | 2 | 0x240, 0, 2}, {0, 0, 0}, {0, 0, 0}};
+static const Desc desc = {9951, "pcsyncguard", 0, "Sync Guard Gain", "A1Edit Tests", "None", 3, ports, names, hints, 0, inst, con, 0, runPass, 0, 0, 0, cleanup};
+const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &desc : 0; }
+)");
+        QProcess cc;
+        cc.start("cc", {"-shared", "-fPIC", "-O1", "-o", dir.path() + "/a1edit-syncguard.so", dir.path() + "/syncguard.c"});
+        QVERIFY(cc.waitForFinished(60000));
+        QVERIFY2(cc.exitCode() == 0, cc.readAllStandardError().constData());
+        {
+            QLibrary probe(dir.path() + "/a1edit-syncguard.so");
+            if (!probe.load())
+                QSKIP(qPrintable("cc's library doesn't load in this process: " + probe.errorString()));
+            probe.unload();
+        }
+        const bool hadEnv = qEnvironmentVariableIsSet("LADSPA_PATH");
+        const QByteArray prevEnv = qgetenv("LADSPA_PATH");
+        qputenv("LADSPA_PATH", QFile::encodeName(dir.path()));
+        const auto restoreEnv = qScopeGuard([&] {
+            if (hadEnv)
+                qputenv("LADSPA_PATH", prevEnv);
+            else
+                qunsetenv("LADSPA_PATH");
+        });
+
+        // Accessing the catalog must not synchronously dlopen() LADSPA binaries.
+        QElapsedTimer catalogTimer;
+        catalogTimer.start();
+        const QVector<EffectDef> &cat = effects::catalog();
+        const qint64 catalogUs = catalogTimer.nsecsElapsed() / 1000;
+        QVERIFY(!cat.isEmpty());
+        qInfo("effects::catalog() first call: %lld us (ladspa known=%lld)", catalogUs, qint64(ladspa::known().size()));
+        QVERIFY2(effects::find("ladspa:9951") == nullptr, "effects::catalog() synchronously scanned LADSPA_PATH");
+        const auto knownBefore = ladspa::known();
+        QVERIFY(std::none_of(knownBefore.cbegin(), knownBefore.cend(), [](const ladspa::Plugin &p) { return p.id == 9951; }));
+
+        // Background audio plug-in scanning still discovers LADSPA_PATH plug-ins.
+        // Pass dir.path() explicitly when it contains ':' (Windows drive letters)
+        // since ladspa::folders() splits LADSPA_PATH on ':'.
+        Timeline timeline;
+        QSignalSpy scanned(&timeline, &Timeline::pluginsScanned);
+        timeline.scanAudioPluginsLater(dir.path().contains(QLatin1Char(':')) ? QStringList{dir.path()} : QStringList{});
+        QVERIFY(scanned.wait(10000));
+        QVERIFY(effects::find("ladspa:9951") != nullptr);
     }
 
     void dragIsOneUndoStep()
@@ -16398,6 +16470,50 @@ private slots:
             QVERIFY(watch.remove(folder));
             QCOMPARE(watch.folders().size(), 0);
         }
+    }
+
+    void watchFoldersStartupScanIsAsync()
+    {
+        QTemporaryDir home;
+        qputenv("A1EDIT_HOME", home.path().toUtf8());
+        const auto unset = qScopeGuard([] { qunsetenv("A1EDIT_HOME"); });
+        QTemporaryDir root;
+        const QString folder = root.filePath("in");
+        QVERIFY(QDir().mkpath(folder));
+        constexpr int existingCount = 500;
+        for (int i = 0; i < existingCount; ++i) {
+            QFile file(QStringLiteral("%1/existing_%2.mp4").arg(folder).arg(i, 3, 10, QLatin1Char('0')));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("x");
+        }
+        {
+            WatchFolders setup(nullptr);
+            QVERIFY(setup.add(folder, "h264", {}));
+            QCOMPARE(setup.folders().size(), 1);
+        }
+        // A new media file arrives while the app is closed.
+        {
+            QFile arrived(folder + "/arrived_while_closed.mp4");
+            QVERIFY(arrived.open(QIODevice::WriteOnly));
+            arrived.write("new-media-payload");
+        }
+
+        QElapsedTimer ctorTimer;
+        ctorTimer.start();
+        WatchFolders watch(nullptr);
+        const qint64 ctorUs = ctorTimer.nsecsElapsed() / 1000;
+        qInfo("WatchFolders ctor with %d files: %lld us (pending=%d)", existingCount + 1, ctorUs, watch.pending());
+
+        // load() populated folders synchronously; startup directory scan runs asynchronously.
+        QCOMPARE(watch.folders().size(), 1);
+        QCOMPARE(watch.pending(), 0);
+
+        // The async startup scan discovers the newly arrived file while skipping the 500 old ones.
+        QTRY_COMPARE_WITH_TIMEOUT(watch.pending(), 1, 10000);
+        QCOMPARE(watch.rescan(), 0);
+        // encodeExisting() remains synchronous and picks up the 500 skipped files.
+        QCOMPARE(watch.encodeExisting(folder), existingCount);
+        QCOMPARE(watch.pending(), existingCount + 1);
     }
 
     void exportP2Card()
