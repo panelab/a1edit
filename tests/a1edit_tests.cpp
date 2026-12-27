@@ -26998,6 +26998,195 @@ private slots:
         QVERIFY(marked > 5);
     }
 
+    void animatedGraphicCacheAndImageStatThrottle()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        // 1. Missing image files are never negatively cached: creating the file
+        //    right after an offline render is seen immediately without waiting
+        //    for the 1,000 ms stat throttle or calling fileChanged().
+        const QString appearPath = dir.filePath("appear_later.png");
+        Effect appearImg = effects::make("image");
+        appearImg.strings["path"] = appearPath;
+        QCOMPARE(Compositor::layerBox(appearImg, 0).size(), QSizeF(320, 180));
+        {
+            TimelineState st = TimelineState::makeDefault(2, 1);
+            st.setFormat(640, 360, 30, 1);
+            Clip clip;
+            clip.id = st.nextId++;
+            clip.kind = "title";
+            clip.track = 0;
+            clip.video = true;
+            clip.start = 0;
+            clip.duration = 60;
+            clip.effects = {effects::make("motion"), effects::make("opacity"), appearImg};
+            st.clips.append(clip);
+            Compositor comp(RenderOptions{false});
+            const QImage offline = Compositor::flatten(comp.layers(st, 0, 1.0), QSize(640, 360));
+            QVERIFY(offline.pixelColor(320, 180) != QColor(Qt::green));
+
+            QImage green(80, 40, QImage::Format_ARGB32);
+            green.fill(Qt::green);
+            QVERIFY(green.save(appearPath, "PNG"));
+
+            QCOMPARE(Compositor::layerBox(appearImg, 0).size(), QSizeF(80, 40));
+            const QImage appeared = Compositor::flatten(comp.layers(st, 0, 1.0), QSize(640, 360));
+            QCOMPARE(appeared.pixelColor(320, 180), QColor(Qt::green));
+        }
+
+        // 2. Animated graphic with an image layer rendered across 120 frames:
+        //    at most 1 filesystem stat within the 1,000 ms TTL, and frames animate.
+        const QString imgPath = dir.filePath("animated_logo.png");
+        QImage red(160, 90, QImage::Format_ARGB32);
+        red.fill(Qt::red);
+        QVERIFY(red.save(imgPath, "PNG"));
+
+        TimelineState state = TimelineState::makeDefault(2, 1);
+        state.setFormat(1920, 1080, 30, 1);
+        Clip clip;
+        clip.id = state.nextId++;
+        clip.kind = "title";
+        clip.track = 0;
+        clip.video = true;
+        clip.start = 0;
+        clip.duration = 240;
+        Effect motion = effects::make("motion");
+        Effect opacity = effects::make("opacity");
+        Effect img = effects::make("image");
+        img.strings["path"] = imgPath;
+        img.params["x"].setKey(0, -120);
+        img.params["x"].setKey(120, 120);
+        Effect text = effects::make("text");
+        text.strings["text"] = "Animated Graphic";
+        text.strings["color"] = "#ffffff";
+        text.params["y"].value = -160;
+        clip.effects = {motion, opacity, img, text};
+        state.clips.append(clip);
+
+        SequenceSet scene;
+        scene.root = 1;
+        scene.sequences.insert(1, state);
+        Compositor comp(RenderOptions{false});
+
+        const Compositor::CacheStats before120 = Compositor::cacheStats();
+        QImage frame0Img, frame60Img;
+        QElapsedTimer timer;
+        timer.start();
+        for (int f = 0; f < 120; ++f) {
+            const FrameLayers fl = comp.layers(scene, f, 0.25);
+            QCOMPARE(fl.layers.size(), 1);
+            if (f == 0)
+                frame0Img = fl.layers[0].image;
+            else if (f == 60)
+                frame60Img = fl.layers[0].image;
+        }
+        const double totalUs = timer.nsecsElapsed() / 1e3;
+        const Compositor::CacheStats after120 = Compositor::cacheStats();
+        const quint64 statDelta = after120.imageStats - before120.imageStats;
+        const quint64 renderDelta = after120.graphicRenders - before120.graphicRenders;
+        QVERIFY2(statDelta <= 1, qPrintable(QString("Expected <=1 image stat over 120 frames, got %1").arg(statDelta)));
+        QCOMPARE(renderDelta, quint64(120));
+        QVERIFY(frame0Img != frame60Img);
+        // Verify pixel-identical output to direct renderGraphic().
+        const QImage direct60 = Compositor::renderGraphic(scene.sequences[1].clips[0].effects, 60.0, 0.25, QSize(1920, 1080), 30.0);
+        QCOMPARE(frame60Img, direct60);
+        qInfo("animatedGraphicCache: 120 frames -> %llu image stats, %llu renders in %.1f us (%.2f us/frame)",
+              static_cast<unsigned long long>(statDelta), static_cast<unsigned long long>(renderDelta),
+              totalUs, totalUs / 120.0);
+
+        // 3. Paused on the same frame while dragging Motion / Opacity (detaches
+        //    clip.effects): MUST hit the graphic cache with 0 re-renders & 0 stats.
+        const FrameLayers pausedBase = comp.layers(scene, 60, 0.25);
+        QCOMPARE(pausedBase.layers.size(), 1);
+        const Compositor::CacheStats beforeDrag = Compositor::cacheStats();
+        for (int step = 1; step <= 30; ++step) {
+            Clip *c = scene.sequences[1].find(clip.id);
+            c->effect("motion")->params["x"].value = step * 5.0;
+            c->effect("motion")->params["scale"].value = 100.0 + step;
+            c->effect("opacity")->params["opacity"].value = 100.0 - step;
+            const FrameLayers dragged = comp.layers(scene, 60, 0.25);
+            QCOMPARE(dragged.layers.size(), 1);
+            QCOMPARE(dragged.layers[0].center.x(), 960.0 + step * 5.0);
+            QVERIFY(std::abs(dragged.layers[0].opacity - (100.0 - step) / 100.0) < 1e-6);
+        }
+        const Compositor::CacheStats afterDrag = Compositor::cacheStats();
+        QCOMPARE(afterDrag.graphicRenders - beforeDrag.graphicRenders, quint64(0));
+        QCOMPARE(afterDrag.imageStats - beforeDrag.imageStats, quint64(0));
+
+        // 4. Layer text change invalidates cleanly.
+        {
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            Clip *c = scene.sequences[1].find(clip.id);
+            c->effect("text")->strings["text"] = "Changed Headline";
+            const FrameLayers fl = comp.layers(scene, 60, 0.25);
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b.graphicRenders, quint64(1));
+            QVERIFY(fl.layers[0].image != frame60Img);
+        }
+
+        // 5. Layer color change invalidates cleanly.
+        {
+            const QImage prevImg = comp.layers(scene, 60, 0.25).layers[0].image;
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            Clip *c = scene.sequences[1].find(clip.id);
+            c->effect("text")->strings["color"] = "#00ff00";
+            const FrameLayers fl = comp.layers(scene, 60, 0.25);
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b.graphicRenders, quint64(1));
+            QVERIFY(fl.layers[0].image != prevImg);
+        }
+
+        // 6. Sequence fps change invalidates cleanly.
+        {
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            scene.sequences[1].fpsNum = 60;
+            scene.sequences[1].fpsDen = 1;
+            comp.layers(scene, 60, 0.25);
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b.graphicRenders, quint64(1));
+        }
+
+        // 7. Preferences > Graphics change (graphicsGeneration) invalidates cleanly.
+        {
+            const effects::GraphicsOptions savedOpts = effects::graphicsOptions();
+            const auto restoreOpts = qScopeGuard([savedOpts] { effects::setGraphicsOptions(savedOpts); });
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            effects::GraphicsOptions modified = savedOpts;
+            modified.smartQuotes = !savedOpts.smartQuotes;
+            effects::setGraphicsOptions(modified);
+            comp.layers(scene, 60, 0.25);
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b.graphicRenders, quint64(1));
+        }
+
+        // 8. Image file overwrite + Compositor::fileChanged() bypasses TTL and reloads immediately.
+        {
+            const QImage beforeOverwrite = comp.layers(scene, 60, 0.25).layers[0].image;
+            // At frame 60, x is interpolated to 0 (center of 480x270 image -> 240, 135).
+            QCOMPARE(beforeOverwrite.pixelColor(240, 135), QColor(Qt::red));
+
+            QImage blue(160, 90, QImage::Format_ARGB32);
+            blue.fill(Qt::blue);
+            QVERIFY(blue.save(imgPath, "PNG"));
+            Compositor::fileChanged(imgPath);
+
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            const QImage afterOverwrite = comp.layers(scene, 60, 0.25).layers[0].image;
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b.graphicRenders, quint64(1));
+            QCOMPARE(Compositor::cacheStats().imageStats - b.imageStats, quint64(1));
+            QCOMPARE(afterOverwrite.pixelColor(240, 135), QColor(Qt::blue));
+
+            // flushFrames() also bypasses TTL immediately.
+            QImage yellow(160, 90, QImage::Format_ARGB32);
+            yellow.fill(Qt::yellow);
+            QVERIFY(yellow.save(imgPath, "PNG"));
+            Compositor::flushFrames();
+
+            const Compositor::CacheStats b2 = Compositor::cacheStats();
+            const QImage afterFlush = comp.layers(scene, 60, 0.25).layers[0].image;
+            QCOMPARE(Compositor::cacheStats().graphicRenders - b2.graphicRenders, quint64(1));
+            QCOMPARE(Compositor::cacheStats().imageStats - b2.imageStats, quint64(1));
+            QCOMPARE(afterFlush.pixelColor(240, 135), QColor(Qt::yellow));
+        }
+    }
+
     void maskPathTracking()
     {
         if (m_colors.isEmpty())
@@ -35249,6 +35438,138 @@ private slots:
         QVERIFY(!captionStyleToJson(CaptionStyle()).contains("animation"));
         QJsonObject old = captionStyleToJson(CaptionStyle());
         QCOMPARE(captionStyleFromJson(old).animation, QString("none"));
+    }
+
+    void animatedCaptionCacheAndFontLookup()
+    {
+        // 1. fontInstalled() caches lookups across repeated calls (installed and missing).
+        const QString missingFamily = QStringLiteral("NoSuchFontFamily_CacheTest_98765");
+        QVERIFY(!Compositor::fontInstalled(missingFamily));
+        const Compositor::CacheStats fontBefore = Compositor::cacheStats();
+        for (int i = 0; i < 50; ++i)
+            QVERIFY(!Compositor::fontInstalled(missingFamily));
+        QCOMPARE(Compositor::cacheStats().fontDbQueries - fontBefore.fontDbQueries, quint64(0));
+
+        // 2. Animated caption rendered across 120 consecutive frames:
+        //    0 font DB queries after warmup, pixel-identical to captionanim::render().
+        TimelineState state = TimelineState::makeDefault(1, 1);
+        state.setFormat(1920, 1080, 30, 1);
+        Caption cap;
+        cap.id = 1;
+        cap.start = 0;
+        cap.duration = 240;
+        cap.text = QStringLiteral("one two three four five six");
+        const QStringList words = cap.text.split(' ');
+        for (int i = 0; i < words.size(); ++i) {
+            cap.words.append(QJsonObject{
+                {QStringLiteral("text"), words[i]},
+                {QStringLiteral("start"), i * 20.0},
+                {QStringLiteral("end"), (i + 1) * 20.0},
+                {QStringLiteral("line"), 0},
+            });
+        }
+        state.captions.append(cap);
+        CaptionStyle style = captionanim::preset(QStringLiteral("pop"));
+        style.id = 1;
+        style.highlight = QStringLiteral("#00ff00");
+        state.captionStyles.append(style);
+        state.ensureCaptionTrack();
+        state.captionTracks[0].style = 1;
+        state.showCaptions = true;
+
+        SequenceSet scene;
+        scene.root = 1;
+        scene.sequences.insert(1, state);
+        Compositor comp(RenderOptions{false});
+
+        // Warm up once so initial font DB lookup is populated.
+        comp.layers(scene, 0, 0.25);
+
+        const Compositor::CacheStats before120 = Compositor::cacheStats();
+        QImage frame5Img, frame25Img;
+        QElapsedTimer timer;
+        timer.start();
+        for (int f = 0; f < 120; ++f) {
+            const FrameLayers fl = comp.layers(scene, f, 0.25);
+            QCOMPARE(fl.layers.size(), 1);
+            if (f == 5)
+                frame5Img = fl.layers[0].image;
+            else if (f == 25)
+                frame25Img = fl.layers[0].image;
+        }
+        const double totalUs = timer.nsecsElapsed() / 1e3;
+        const Compositor::CacheStats after120 = Compositor::cacheStats();
+        QCOMPARE(after120.fontDbQueries - before120.fontDbQueries, quint64(0));
+        // Frame 0 hit the warmup entry; frames 1..119 rendered (119 renders).
+        QCOMPARE(after120.captionRenders - before120.captionRenders, quint64(119));
+        QVERIFY(frame5Img != frame25Img);
+        QCOMPARE(frame5Img, captionanim::render(cap, style, 5, 30.0, QSize(480, 270)));
+        QCOMPARE(frame25Img, captionanim::render(cap, style, 25, 30.0, QSize(480, 270)));
+        qInfo("animatedCaptionCache: 120 frames -> %llu fontDb queries, %llu renders in %.1f us (%.2f us/frame)",
+              static_cast<unsigned long long>(after120.fontDbQueries - before120.fontDbQueries),
+              static_cast<unsigned long long>(after120.captionRenders - before120.captionRenders),
+              totalUs, totalUs / 120.0);
+
+        // 3. Paused on the same frame while detaching state.captions (unrelated
+        //    off-playhead edit) hits the caption cache with 0 re-renders.
+        comp.layers(scene, 25, 0.25);
+        {
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            Caption later;
+            later.id = 99;
+            later.start = 500;
+            later.duration = 30;
+            later.text = QStringLiteral("Later");
+            scene.sequences[1].captions.append(later);
+            const FrameLayers fl = comp.layers(scene, 25, 0.25);
+            QCOMPARE(Compositor::cacheStats().captionRenders - b.captionRenders, quint64(0));
+            QCOMPARE(fl.layers[0].image, frame25Img);
+        }
+
+        // 4. Changing style invalidates cleanly.
+        {
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            scene.sequences[1].captionStyles[0].highlight = QStringLiteral("#ff00ff");
+            const FrameLayers fl = comp.layers(scene, 25, 0.25);
+            QCOMPARE(Compositor::cacheStats().captionRenders - b.captionRenders, quint64(1));
+            QVERIFY(fl.layers[0].image != frame25Img);
+        }
+
+        // 5. Changing caption text/words invalidates cleanly.
+        {
+            const QImage prevImg = comp.layers(scene, 25, 0.25).layers[0].image;
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            scene.sequences[1].captions[0].words[1] = QJsonObject{
+                {QStringLiteral("text"), QStringLiteral("CHANGED")},
+                {QStringLiteral("start"), 20.0},
+                {QStringLiteral("end"), 40.0},
+                {QStringLiteral("line"), 0},
+            };
+            const FrameLayers fl = comp.layers(scene, 25, 0.25);
+            QCOMPARE(Compositor::cacheStats().captionRenders - b.captionRenders, quint64(1));
+            QVERIFY(fl.layers[0].image != prevImg);
+        }
+
+        // 6. Changing sequence fps invalidates cleanly.
+        {
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            scene.sequences[1].fpsNum = 60;
+            scene.sequences[1].fpsDen = 1;
+            comp.layers(scene, 25, 0.25);
+            QCOMPARE(Compositor::cacheStats().captionRenders - b.captionRenders, quint64(1));
+        }
+
+        // 7. Changing Preferences > Graphics (graphicsGeneration) invalidates cleanly.
+        {
+            const effects::GraphicsOptions savedOpts = effects::graphicsOptions();
+            const auto restoreOpts = qScopeGuard([savedOpts] { effects::setGraphicsOptions(savedOpts); });
+            const Compositor::CacheStats b = Compositor::cacheStats();
+            effects::GraphicsOptions modified = savedOpts;
+            modified.captionFont = QStringLiteral("DejaVu Sans");
+            effects::setGraphicsOptions(modified);
+            comp.layers(scene, 25, 0.25);
+            QCOMPARE(Compositor::cacheStats().captionRenders - b.captionRenders, quint64(1));
+        }
     }
 
     // A caption over a face moves up, within the 9x16 safe zone.
