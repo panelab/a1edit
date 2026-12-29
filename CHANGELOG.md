@@ -6,6 +6,28 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.13-beta] - 2026-12-29
+
+Premiere-style audio effects, complete factory presets across all audio effects, Essential Sound restoration, 16 track insert slots, and timeline drag/editing reliability fixes.
+
+### Added
+
+- Dedicated Premiere-style Clip/Track Fx Editors for **Hard Limiter** (Peak / True Peak mode, -100 to 0 dB Maximum Amplitude, -100 to +50 dB Input Boost, Look-Ahead, Release, Link Channels, and live Gain Reduction + Output meters) and **DeEsser** (interactive draggable frequency band spectrum graph, Broadband / Multiband mode, Threshold, Center Frequency, Bandwidth, Output Sibilance Only, and segmented LED Gain Reduction meter).
+- Up to 16 audio track effect insert slots (auto-expanding as slots fill, with scrollable insert well and wider, sharper mixer strips) plus **Save Effect Chain as Preset…** in the Audio Track Mixer.
+- Complete Premiere Pro-parity factory presets across all audio effects — including Parametric Equalizer (`Vocal Enhancer`, `Rap Vocals`, `Acoustic Guitar`, `Beefy Snare`, `Heavy Guitar`, `Kick`, `Loudness Maximizer`, `Old Time Radio`, `Generic Hi-Pass`, `Generic Low-Pass`, `Full Reset`, and more), DeNoise (`Light Noise Reduction`, `Moderate Noise Reduction`, `Heavy Noise Reduction`, `Hiss Reduction`, `Rumble Reduction`), DeEsser, Hard Limiter, Single-band Compressor, Multiband Compressor, Bass, Treble, Amplify, Dynamics, Reverbs, and Restoration effects.
+- Direct **Save Preset** and **Delete Preset** buttons in Clip/Track Fx Editor and Essential Sound headers.
+- **Rename…**, multi-effect **Save Preset…**, and **Undo** in Effect Controls right-click menu.
+- Restored the **Essential Sound** panel name and docked it in the Editing, Effects, Essentials, and Audio workspaces, with clip filename header, Preset selector/save/delete, and Loudness Auto-Match + Reset controls.
+- Musical `Frequency` (40–500 Hz) and `Harmonic Warmth` controls on the **Bass** audio effect.
+
+### Fixed
+
+- Fixed critical timeline drag, trim, and editing stalls: prevented `VisibleClipsModel` from resetting while clips are pinned during drags, committed zoom layout before starting clip/edge drags, fixed edge auto-scroll past the sequence end, and enabled dragging narrow clips directly on `ClipStrip`.
+- Fixed **Amplify** (`gain`) silently doing nothing on audio tracks and running out of order after clip limiters — Amplify now runs in exact chain order on clips, tracks, and multichannel buses.
+- Upgraded **Hard Limiter** with 4x oversampled True Peak limiting, **DeEsser** with phase-clean dynamic peaking EQ + bandpass sibilance detection, **Single-band Compressor** with live Gain Reduction metering, and smoother **DeNoise** behavior at light reduction amounts.
+- Fixed **Parametric Equalizer** graph editing: dragging disabled bands auto-enables them, clicking anywhere on the graph sculpts the nearest band, double-clicking a handle resets gain to 0 dB, and band labels stay visible inside the graph bounds.
+- Polished timeline track headers and Mix track row with sharper native typography and Premiere-style layout.
+
 ## [0.0.12-beta] - 2026-12-27
 
 Pop the Program Monitor out to another display, edit multiple clips together and keep the picture moving after a seek.
@@ -358,7 +380,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.12-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.13-beta...HEAD
+[0.0.13-beta]: https://github.com/panelab/a1edit/compare/v0.0.12-beta...v0.0.13-beta
 [0.0.12-beta]: https://github.com/panelab/a1edit/compare/v0.0.11-beta...v0.0.12-beta
 [0.0.11-beta]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...v0.0.11-beta
 [0.0.10-beta]: https://github.com/panelab/a1edit/compare/v0.0.9-beta...v0.0.10-beta

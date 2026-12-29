@@ -30,8 +30,8 @@ bool AudioRack::process(int slot, const Effect &e, double time, float *samples, 
 
 bool AudioRack::isWide(const QString &type)
 {
-    return type == QLatin1String("surroundReverb") || type == QLatin1String("binauralizer") || type == QLatin1String("pannerAmbisonics")
-        || type == QLatin1String("upmix51");
+    return type == QLatin1String("gain") || type == QLatin1String("surroundReverb") || type == QLatin1String("binauralizer")
+        || type == QLatin1String("pannerAmbisonics") || type == QLatin1String("upmix51");
 }
 
 bool AudioRack::processWide(int slot, const Effect &e, double time, float *samples, int frames, int channels, int rate)
@@ -246,7 +246,8 @@ int latency(const Effect &e, double time, int rate)
     }
     if (e.type == QLatin1String("limiter")) {
         const int look = ms("lookahead", 20);
-        return look > 0 ? look + 1 : 0;
+        const bool truePeak = e.param(QStringLiteral("truePeak"), time) >= 0.5;
+        return (look > 0 ? look + 1 : 0) + (truePeak ? 8 : 0);
     }
     if (e.type == QLatin1String("distortion")) {
         static const int factors[4] = {1, 2, 4, 8};

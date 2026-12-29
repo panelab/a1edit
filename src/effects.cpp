@@ -2039,7 +2039,9 @@ static QVector<EffectDef> builtinCatalog()
                   {{"center", tr("Center"), 1000, 20, 20000, 1, 0, " Hz"},
                    {"q", tr("Q"), 1, 0.1, 100, 0.05, 2, ""}}, {}});
         d.append({"bass", tr("Bass"), "Audio Effects/Filter and EQ", false, false,
-                  {{"boost", tr("Boost"), 0, -24, 24, 0.1, 1, " dB"}}, {}});
+                  {{"boost", tr("Boost"), 0, -24, 24, 0.1, 1, " dB"},
+                   {"frequency", tr("Frequency"), 160, 40, 500, 1, 0, " Hz"},
+                   {"warmth", tr("Harmonic Warmth"), 0, 0, 100, 1, 0, " %"}}, {}});
         d.append({"treble", tr("Treble"), "Audio Effects/Filter and EQ", false, false,
                   {{"boost", tr("Boost"), 0, -24, 24, 0.1, 1, " dB"}}, {}});
         d.append({"simpleNotch", tr("Simple Notch Filter"), "Audio Effects/Filter and EQ", false, false,
@@ -2473,10 +2475,11 @@ static QVector<EffectDef> builtinCatalog()
                    {"truePeak", tr("True Peak Limiting"), 0, 0, 1, 1, 0, "", {}, false},
                    {"sidechain", tr("Sidechain"), 0, 0, 16, 1, 0, "", sidechainChoices(), false}}, {}});
         d.append({"limiter", tr("Hard Limiter"), "Audio Effects/Amplitude and Compression", false, false,
-                  {{"ceiling", tr("Maximum Amplitude"), -1, -30, 0, 0.1, 1, " dB"},
-                   {"inputBoost", tr("Input Boost"), 0, 0, 30, 0.1, 1, " dB"},
+                  {{"ceiling", tr("Maximum Amplitude"), -1, -100, 0, 0.1, 1, " dB"},
+                   {"inputBoost", tr("Input Boost"), 0, -100, 50, 0.1, 1, " dB"},
                    {"lookahead", tr("Look-Ahead Time"), 7, 0, 20, 0.1, 1, " ms", {}, false},
-                   {"release", tr("Release Time"), 80, 1, 1000, 1, 0, " ms"},
+                   {"release", tr("Release Time"), 100, 1, 1000, 1, 0, " ms"},
+                   {"truePeak", tr("Peak Mode"), 0, 0, 1, 1, 0, "", {tr("Peak"), tr("True Peak")}, false},
                    {"hold", tr("Hold"), 0, 0, 50, 0.5, 1, " ms"},
                    {"knee", tr("Knee Width"), 0, 0, 10, 0.1, 1, " dB"},
                    {"makeup", tr("Apply Makeup Gain"), 0, 0, 1, 1, 0, "", {}, false},
@@ -2631,10 +2634,11 @@ static QVector<EffectDef> builtinCatalog()
                    {"complexity", tr("Complexity"), 100, 0, 100, 1, 0, ""},
                    {"clicksOnly", tr("Output Clicks Only"), 0, 0, 1, 1, 0, "", {}, false}}, {}});
         d.append({"deesser", tr("DeEsser"), "Audio Effects/Amplitude and Compression", false, false,
-                  {{"threshold", tr("Threshold"), -30, -60, 0, 0.5, 1, " dB"},
-                   {"frequency", tr("Center Frequency"), 6000, 2000, 12000, 50, 0, " Hz"},
+                  {{"threshold", tr("Threshold"), -30, -80, 0, 0.5, 1, " dB"},
+                   {"frequency", tr("Center Frequency"), 5000, 1000, 16000, 50, 0, " Hz"},
+                   {"bandwidth", tr("Bandwidth"), 3000, 200, 10000, 50, 0, " Hz"},
                    {"reduction", tr("Max Reduction"), 12, 0, 30, 0.5, 1, " dB"},
-                   {"mode", tr("Mode"), 0, 0, 1, 1, 0, "", {tr("Split Band"), tr("Wideband")}, false},
+                   {"mode", tr("Mode"), 0, 0, 1, 1, 0, "", {tr("Multiband"), tr("Broadband")}, false},
                    {"listen", tr("Output Sibilance Only"), 0, 0, 1, 1, 0, "", {}, false}}, {}});
         d.append({"upwardCompressor", tr("Upward Compressor"), "Audio Effects/Amplitude and Compression", false, false,
                   {{"threshold", tr("Threshold"), -30, -80, 0, 0.5, 1, " dB"},

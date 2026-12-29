@@ -17,6 +17,32 @@ inline double compressDb(double levelDb, double threshold, double ratio, double 
 }
 
 
+// ---- Amplify (smooth zipper-free gain, in exact chain order on clips and tracks) -------
+
+class AmplifyNode : public AudioNode {
+public:
+    bool wide() const override { return true; }
+    void process(const Effect &e, double time, float *samples, int frames, int rate) override
+    {
+        processWide(e, time, samples, frames, 2, rate);
+    }
+    void processWide(const Effect &e, double time, float *samples, int frames, int channels, int rate) override
+    {
+        const double db = e.param(u"gain"_s, time);
+        m_gain.set(db <= -95.9 ? 0.0 : dbToGain(db));
+        const double k = std::exp(-1.0 / (0.01 * std::max(1, rate)));
+        for (int i = 0; i < frames; ++i) {
+            const float g = float(m_gain.next(k));
+            for (int c = 0; c < channels; ++c)
+                samples[size_t(i) * channels + c] *= g;
+        }
+    }
+    void reset() override { m_gain.reset(); }
+
+private:
+    Smoothed m_gain;
+};
+
 // ---- Channel Mixer ---------------------------------------------------------------------
 
 class ChannelMixerNode : public AudioNode {
@@ -274,6 +300,7 @@ public:
             dc.setup(10, rate);
         if (m_tube)
             m_os.setup(4, Oversampler::kHighQuality);
+        float worst = 0;
         for (int i = 0; i < frames; ++i) {
             const double in = m_input.next(k);
             double l = samples[i * 2] * in, r = samples[i * 2 + 1] * in;
@@ -284,7 +311,9 @@ public:
             } else {
                 levelDb = gainToDb(std::max(std::abs(l), std::abs(r)));
             }
-            const double gain = dbToGain(-m_ballistics.run(compressDb(levelDb, threshold, ratio, knee), attack, release));
+            const double gr = m_ballistics.run(compressDb(levelDb, threshold, ratio, knee), attack, release);
+            worst = std::max(worst, float(gr));
+            const double gain = dbToGain(-gr);
             l *= gain;
             r *= gain;
             if (m_tube) {
@@ -306,10 +335,14 @@ public:
             samples[i * 2] = float(l * o);
             samples[i * 2 + 1] = float(r * o);
         }
+        meter = {worst, 0, 0, 0};
     }
+    const std::array<float, 4> *bandMeter() const override { return &meter; }
+    std::array<float, 4> meter{};
     int latency() const override { return m_tube ? Oversampler::latencyFor(4, Oversampler::kHighQuality) : 0; }
     void reset() override
     {
+        meter = {};
         m_ballistics = {};
         m_power = 0;
         m_os.clear();
@@ -737,22 +770,37 @@ private:
 };
 
 // ---- Hard Limiter ------------------------------------------------------------------------
-// Premiere's Hard Limiter: Input Boost, then a lookahead brickwall at
-// Maximum Amplitude that no sample crosses; Link Channels or each on its own.
+// Premiere's Hard Limiter: Input Boost (-100..+50 dB), Peak or 4x True Peak
+// detection, lookahead brickwall at Maximum Amplitude (-100..0 dB) that no
+// sample crosses; Link Channels or independent L/R limiting.
 
 class HardLimiterNode : public AudioNode {
 public:
+    static constexpr int kPeakDelay = 8; // Oversampler(4, 16) up-filter group delay
     void process(const Effect &e, double time, float *samples, int frames, int rate) override
     {
-        const double ceilingDb = std::min(0.0, e.param(u"ceiling"_s, time)), ceiling = dbToGain(ceilingDb);
-        m_input.set(dbToGain(e.param(u"inputBoost"_s, time)));
+        const double ceilingDb = std::clamp(e.param(u"ceiling"_s, time), -100.0, 0.0);
+        const double ceiling = ceilingDb <= -99.9 ? 0.0 : dbToGain(ceilingDb);
+        const double boostDb = std::clamp(e.param(u"inputBoost"_s, time), -100.0, 50.0);
+        m_input.set(boostDb <= -99.9 ? 0.0 : dbToGain(boostDb));
         const double release = coefficient(std::max(1.0, e.param(u"release"_s, time)), rate);
         const int look = int(std::clamp(e.param(u"lookahead"_s, time), 0.0, 20.0) * 0.001 * rate);
         const int hold = int(std::clamp(e.param(u"hold"_s, time), 0.0, 50.0) * 0.001 * rate);
         const double knee = std::clamp(e.param(u"knee"_s, time), 0.0, 10.0);
+        const bool truePeak = e.param(u"truePeak"_s, time) >= 0.5;
+        if (truePeak != m_truePeak) {
+            m_truePeak = truePeak;
+            if (truePeak) {
+                m_peakUp.setup(4);
+                m_peakUp.clear();
+                m_peakDelay.resize(kPeakDelay + 2);
+                m_peakDelay.clear();
+                m_peakBefore[0] = m_peakBefore[1] = 0;
+            }
+        }
         // Apply Makeup Gain (Audacity): what the ceiling took, given back,
         // so the limited sound peaks at 0 dB.
-        const double makeup = e.param(u"makeup"_s, time) >= 0.5 ? dbToGain(-ceilingDb) : 1.0;
+        const double makeup = e.param(u"makeup"_s, time) >= 0.5 && ceiling > 0 ? dbToGain(-ceilingDb) : 1.0;
         const bool link = e.param(u"link"_s, time) >= 0.5;
         for (auto &l : m_limit)
             l.setup(look, hold);
@@ -761,7 +809,32 @@ public:
         for (int i = 0; i < frames; ++i) {
             const float in = float(m_input.next(glide));
             float l = samples[i * 2] * in, r = samples[i * 2 + 1] * in;
-            if (link) {
+            if (truePeak) {
+                float up[4];
+                double chPeak[2] = {0, 0};
+                for (int c = 0; c < 2; ++c) {
+                    m_peakUp.up(c, c == 0 ? l : r, up);
+                    for (float v : up)
+                        chPeak[c] = std::max(chPeak[c], double(std::abs(v)));
+                }
+                m_peakDelay.write(l, r);
+                l = m_peakDelay.read(0, kPeakDelay);
+                r = m_peakDelay.read(1, kPeakDelay);
+                m_peakDelay.advance();
+                const double pL = std::max({chPeak[0], m_peakBefore[0], double(std::abs(l))});
+                const double pR = std::max({chPeak[1], m_peakBefore[1], double(std::abs(r))});
+                m_peakBefore[0] = chPeak[0];
+                m_peakBefore[1] = chPeak[1];
+                if (link) {
+                    m_limit[0].runPeak(l, r, std::max(pL, pR), ceiling, release, knee);
+                    worst = std::max(worst, float(-gainToDb(m_limit[0].gainNow)));
+                } else {
+                    float z0 = 0, z1 = 0;
+                    m_limit[0].runPeak(l, z0, pL, ceiling, release, knee);
+                    m_limit[1].runPeak(z1, r, pR, ceiling, release, knee);
+                    worst = std::max(worst, float(-gainToDb(std::min(m_limit[0].gainNow, m_limit[1].gainNow))));
+                }
+            } else if (link) {
                 m_limit[0].run(l, r, ceiling, release, knee);
                 worst = std::max(worst, float(-gainToDb(m_limit[0].gainNow)));
             } else {
@@ -781,14 +854,21 @@ public:
         for (auto &l : m_limit)
             l.clear();
         m_input.reset();
+        m_peakUp.clear();
+        m_peakDelay.clear();
+        m_peakBefore[0] = m_peakBefore[1] = 0;
         meter = {};
     }
     const std::array<float, 4> *bandMeter() const override { return &meter; }
-    int latency() const override { return m_limit[0].latency(); }
+    int latency() const override { return m_limit[0].latency() + (m_truePeak ? kPeakDelay : 0); }
     std::array<float, 4> meter{};
 
 private:
     LookaheadLimiter m_limit[2];
+    Oversampler m_peakUp;
+    DelayLine m_peakDelay;
+    double m_peakBefore[2] = {0, 0};
+    bool m_truePeak = false;
     Smoothed m_input;
 };
 
@@ -889,40 +969,67 @@ private:
 };
 
 // ---- DeEsser -----------------------------------------------------------------------------
-// A Linkwitz-Riley split at the center frequency; the esses band's RMS over
-// the threshold turns down the band (Split Band) or everything (Wideband),
-// at most Max Reduction. Output Sibilance Only lets you hear what it hears.
+// Studio-grade DeEsser: a cascaded bandpass detector isolates the sibilance
+// window [CenterFrequency - Bandwidth/2, CenterFrequency + Bandwidth/2].
+// When sibilance exceeds Threshold, Multiband applies a dynamic peaking cut
+// centered at CenterFrequency (zero bleed, exact attenuation at center, flat
+// outside the band), while Broadband attenuates the full signal. Output
+// Sibilance Only monitors the isolated detection band.
 
 class DeEsserNode : public AudioNode {
 public:
     void process(const Effect &e, double time, float *samples, int frames, int rate) override
     {
-        const double hz = std::clamp(e.param(u"frequency"_s, time), 1000.0, rate * 0.45);
-        if (hz != m_hz || rate != m_rate) {
-            m_hz = hz;
+        const double fc = std::clamp(e.param(u"frequency"_s, time), 1000.0, rate * 0.44);
+        const double bw = std::clamp(e.param(u"bandwidth"_s, time), 200.0, 10000.0);
+        const double q = std::clamp(fc / bw, 0.35, 16.0);
+        if (fc != m_fc || q != m_q || rate != m_rate) {
+            m_fc = fc;
+            m_q = q;
             m_rate = rate;
-            m_split.design(hz, rate);
+            // Cascaded 2nd-order bandpass sections: 0 dB at CenterFrequency, steep skirts outside Bandwidth.
+            for (auto &bp : m_detBp)
+                bp.design(BandPass, fc, 0, q, rate);
+            m_cutDb = NAN;
         }
         const double threshold = e.param(u"threshold"_s, time), most = std::max(0.0, e.param(u"reduction"_s, time));
-        const bool wide = e.param(u"mode"_s, time) >= 0.5, listen = e.param(u"listen"_s, time) >= 0.5;
-        const double attack = coefficient(0.5, rate), release = coefficient(60, rate), rms = coefficient(2, rate);
+        const bool broadband = e.param(u"mode"_s, time) >= 0.5, listen = e.param(u"listen"_s, time) >= 0.5;
+        const double attack = coefficient(0.5, rate), release = coefficient(55, rate), rms = coefficient(2, rate);
         float worst = 0;
         for (int i = 0; i < frames; ++i) {
-            float low[2], high[2];
+            float sib[2];
             for (int c = 0; c < 2; ++c)
-                m_split.run(samples[i * 2 + c], c, low[c], high[c]);
-            const double level = m_detector.runDb(high[0], high[1], true, rms);
+                sib[c] = m_detBp[1].run(m_detBp[0].run(samples[i * 2 + c], c), c);
+            const double level = m_detector.runDb(sib[0], sib[1], true, rms);
             const double reduction = m_ball.run(std::clamp(level - threshold, 0.0, most), attack, release);
             worst = std::max(worst, float(reduction));
-            const float g = float(dbToGain(-reduction));
-            for (int c = 0; c < 2; ++c)
-                samples[i * 2 + c] = listen ? high[c] : wide ? (low[c] + high[c]) * g : low[c] + high[c] * g;
+            if (listen) {
+                samples[i * 2] = sib[0];
+                samples[i * 2 + 1] = sib[1];
+            } else if (broadband) {
+                const float g = float(dbToGain(-reduction));
+                samples[i * 2] *= g;
+                samples[i * 2 + 1] *= g;
+            } else {
+                // Redesign dynamic peaking EQ only when gain reduction moves noticeably (or every 8 samples).
+                if (std::isnan(m_cutDb) || std::abs(reduction - m_cutDb) > 0.05) {
+                    m_cutDb = reduction;
+                    m_cut.design(Peak, fc, -reduction, q, rate);
+                }
+                if (m_cutDb > 0.01) {
+                    samples[i * 2] = m_cut.run(samples[i * 2], 0);
+                    samples[i * 2 + 1] = m_cut.run(samples[i * 2 + 1], 1);
+                }
+            }
         }
         meter = {worst, 0, 0, 0};
     }
     void reset() override
     {
-        m_split.clear();
+        for (auto &bp : m_detBp)
+            bp.clear();
+        m_cut.clear();
+        m_cutDb = NAN;
         m_detector = {};
         m_ball = {};
         meter = {};
@@ -931,8 +1038,9 @@ public:
     std::array<float, 4> meter{};
 
 private:
-    Lr4Split m_split;
-    double m_hz = -1;
+    Biquad m_detBp[2];
+    Biquad m_cut;
+    double m_fc = -1, m_q = -1, m_cutDb = NAN;
     int m_rate = 0;
     Detector m_detector;
     Ballistics m_ball;
@@ -1153,6 +1261,8 @@ private:
 
 std::unique_ptr<AudioNode> makeDynamicsNode(const QString &type)
 {
+    if (type == "gain")
+        return std::make_unique<AmplifyNode>();
     if (type == "audioChannelMixer")
         return std::make_unique<ChannelMixerNode>();
     if (type == "channelVolume")

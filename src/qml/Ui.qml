@@ -488,7 +488,7 @@ QtObject {
     readonly property var builtInWorkspaces: [
         { id: "editing", name: qsTr("Classic Editing"),
           frames: { A: ["source", "effectControls", "mixer", "lumetri", "scopes"], B: ["program"], C: [],
-                    D: ["project", "browser", "effects", "graphics", "markers", "history", "text"] },
+                    D: ["project", "browser", "effects", "sound", "graphics", "markers", "history", "text"] },
           sizes: { a: 0.42, c: 0, d: 0.25, top: 0.5 } },
         { id: "assembly", name: qsTr("Assembly"),
           frames: { A: ["project", "markers"], B: ["source", "effectControls", "mixer"], C: ["program"],
@@ -512,7 +512,7 @@ QtObject {
                     D: ["source", "effects", "markers", "history", "mixer", "graphics"] },
           sizes: { a: 0.3, c: 0.22, d: 0.24, top: 0.64 } },
         { id: "effects", name: qsTr("Effects"),
-          frames: { A: ["effectControls", "source", "mixer", "lumetri", "scopes"], B: ["program"], C: ["effects", "graphics"],
+          frames: { A: ["effectControls", "source", "mixer", "lumetri", "scopes"], B: ["program"], C: ["effects", "sound", "graphics"],
                     D: ["project", "markers", "history"] },
           sizes: { a: 0.34, c: 0.22, d: 0.22, top: 0.55 } },
         { id: "audio", name: qsTr("Audio"),
@@ -526,7 +526,7 @@ QtObject {
         // The rest of Premiere 25's list, after the six the old shortcuts knew.
         { id: "essentials", name: qsTr("Essentials"),
           frames: { A: ["source", "effectControls", "properties", "mixer", "metadata"], B: ["program"], C: [],
-                    D: ["project", "browser", "effects", "markers", "history", "info"] },
+                    D: ["project", "browser", "effects", "sound", "markers", "history", "info"] },
           sizes: { a: 0.4, c: 0, d: 0.28, top: 0.52 } },
         // Starter (24.x): the first-run layout, a big Program Monitor with
         // the Project panel and Properties beside it.
@@ -942,7 +942,7 @@ QtObject {
         case "markers": return qsTr("Markers")
         case "history": return qsTr("History")
         case "text": return qsTr("Text")
-        case "sound": return qsTr("Audio Studio")
+        case "sound": return qsTr("Essential Sound")
         case "info": return qsTr("Info")
         case "search": return qsTr("Search")
         case "sequenceIndex": return qsTr("Sequence Index: %1").arg(timeline.activeName)

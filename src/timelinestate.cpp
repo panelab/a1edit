@@ -3632,7 +3632,7 @@ TimelineState TimelineState::fromJson(const QJsonObject &json, QString *error)
             if (!id.toString().isEmpty() && !track.safe.contains(id.toString()))
                 track.safe.append(id.toString());
         for (const QJsonValue fx : object.value("effects").toArray())
-            if (track.effects.size() < 5)
+            if (track.effects.size() < TimelineState::kMaxTrackEffects)
                 track.effects.append(effectFromJson(fx.toObject()));
         track.output = object.value("output").toInt(-1);
         for (const QJsonValue send : object.value("sends").toArray())

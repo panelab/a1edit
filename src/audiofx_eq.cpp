@@ -99,14 +99,44 @@ public:
     {
         configure(e, time, m_band);
         runBands(&m_band, 1, samples, frames, rate);
+        if (m_type == "bass") {
+            const double warmth = std::clamp(e.param(u"warmth"_s, time) / 100.0, 0.0, 1.0);
+            if (warmth > 0.001) {
+                const double hz = std::clamp(e.param(u"frequency"_s, time) * 1.4, 60.0, 600.0);
+                if (hz != m_warmHz || rate != m_warmRate) {
+                    m_warmHz = hz;
+                    m_warmRate = rate;
+                    m_warmLp.design(LowPass, hz, 0, 0.707, rate);
+                    for (auto &dc : m_warmDc)
+                        dc.setup(20, rate);
+                }
+                const double drive = 1.0 + warmth * 3.5;
+                const double mix = warmth * 0.35;
+                for (int i = 0; i < frames; ++i) {
+                    for (int c = 0; c < 2; ++c) {
+                        const float x = samples[i * 2 + c];
+                        const float low = m_warmLp.run(x, c);
+                        const double sat = m_warmDc[c].run(std::tanh(low * drive) / drive);
+                        samples[i * 2 + c] = float(x + (sat - low) * mix);
+                    }
+                }
+            }
+        }
     }
-    void reset() override { m_band.reset(); }
+    void reset() override
+    {
+        m_band.reset();
+        m_warmLp.clear();
+        for (auto &dc : m_warmDc)
+            dc.clear();
+    }
     // Also used for the response curve.
     void configure(const Effect &e, double time, Band &band) const
     {
-        if (m_type == "bass")
-            band.set(LowShelf, 200, e.param(u"boost"_s, time), 0.707);
-        else if (m_type == "treble")
+        if (m_type == "bass") {
+            const double hz = std::clamp(e.param(u"frequency"_s, time), 40.0, 500.0);
+            band.set(LowShelf, hz > 0 ? hz : 160.0, e.param(u"boost"_s, time), 0.707);
+        } else if (m_type == "treble")
             band.set(HighShelf, 4000, e.param(u"boost"_s, time), 0.707);
         else if (m_type == "bandpass")
             band.set(BandPass, e.param(u"center"_s, time), 0, e.param(u"q"_s, time));
@@ -121,6 +151,10 @@ public:
 private:
     QString m_type;
     Band m_band;
+    Biquad m_warmLp;
+    DcBlocker m_warmDc[2];
+    double m_warmHz = -1;
+    int m_warmRate = 0;
 };
 
 

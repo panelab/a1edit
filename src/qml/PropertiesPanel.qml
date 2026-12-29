@@ -299,7 +299,7 @@ Item {
             PMenuSeparator {}
             PMenuItem { text: qsTr("Open in Effect Controls"); onTriggered: Ui.showPanel("effectControls") }
             PMenuItem { text: qsTr("Color Studio"); enabled: panel.hasVideo; onTriggered: Ui.showPanel("lumetri") }
-            PMenuItem { text: qsTr("Audio Studio"); enabled: panel.hasAudio; onTriggered: Ui.showPanel("sound") }
+            PMenuItem { text: qsTr("Essential Sound"); enabled: panel.hasAudio; onTriggered: Ui.showPanel("sound") }
             PMenuItem { command: "clip.revealInProject" }
             PMenuSeparator {}
             PMenuItem {

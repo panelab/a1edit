@@ -140,6 +140,7 @@ ColumnLayout {
             Item {
                 id: graph
                 objectName: "eqGraph"
+                property int draggingBand: -1
                 x: 8; y: 20
                 width: frame.width - 48
                 height: frame.height - 46
@@ -148,6 +149,63 @@ ColumnLayout {
                 function yOf(db) { return height * (view.dbSpan - Math.max(-view.dbSpan, Math.min(view.dbSpan, db))) / (2 * view.dbSpan) }
                 function dbAt(y) { return view.dbSpan - Math.max(0, Math.min(1, y / height)) * 2 * view.dbSpan }
                 Rectangle { anchors.fill: parent; color: Style.meterWell }
+                // Click anywhere on the empty graph to grab and sculpt the nearest bell/shelf band.
+                MouseArea {
+                    id: graphBgMouse
+                    anchors.fill: parent
+                    hoverEnabled: false
+                    preventStealing: true
+                    cursorShape: pressed ? Qt.SizeAllCursor : Qt.CrossCursor
+                    property int activeBand: -1
+                    function pickNearest(px, py) {
+                        let best = -1, bestDist = 1e12
+                        for (let i = 0; i < view.bands.length; ++i) {
+                            const b = view.bands[i]
+                            if (b.pass && !view.on(b))
+                                continue
+                            const hx = graph.xOf(view.host.value(b.hz))
+                            const hy = graph.yOf(b.pass ? view.curveAt(view.host.value(b.hz)) : view.host.value(b.db))
+                            const d = (hx - px) * (hx - px) + (hy - py) * (hy - py)
+                            if (d < bestDist) { bestDist = d; best = i }
+                        }
+                        return best
+                    }
+                    onPressed: (e) => {
+                        if (!view.host || !view.host.fx)
+                            return
+                        activeBand = pickNearest(e.x, e.y)
+                        if (activeBand < 0)
+                            return
+                        graph.draggingBand = activeBand
+                        timeline.beginGesture()
+                        const b = view.bands[activeBand]
+                        if (!view.on(b))
+                            view.host.set(b.on, 1)
+                        view.setFrequency(b, graph.hzAt(e.x))
+                        if (b.db)
+                            view.host.set(b.db, Math.round(graph.dbAt(e.y) * 10) / 10)
+                    }
+                    onPositionChanged: (e) => {
+                        if (!pressed || activeBand < 0)
+                            return
+                        const b = view.bands[activeBand]
+                        view.setFrequency(b, graph.hzAt(e.x))
+                        if (b.db)
+                            view.host.set(b.db, Math.round(graph.dbAt(e.y) * 10) / 10)
+                    }
+                    onReleased: {
+                        if (activeBand >= 0)
+                            timeline.endGesture()
+                        activeBand = -1
+                        graph.draggingBand = -1
+                    }
+                    onCanceled: {
+                        if (activeBand >= 0)
+                            timeline.endGesture()
+                        activeBand = -1
+                        graph.draggingBand = -1
+                    }
+                }
                 Canvas {
                     id: eqCanvas
                     anchors.fill: parent
@@ -226,39 +284,64 @@ ColumnLayout {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 1
-                            color: !handle.on ? "#777" : handleMouse.pressed ? "#5b78f0" : "white"
+                            color: !handle.on ? "#777" : (handleMouse.pressed || graph.draggingBand === handle.index) ? "#5b78f0" : "white"
+                            border.width: handleMouse.containsMouse || handleMouse.pressed ? 1 : 0
+                            border.color: "white"
                         }
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            y: -height - 18
+                            y: handle.y < 24 ? handle.height + 4 : -height - 6
                             text: handle.modelData.label
                             color: handle.on ? "white" : "#888"
                             font.family: Style.font
                             font.pixelSize: Style.body
                             font.bold: true
+                            renderType: Text.NativeRendering
                         }
                         MouseArea {
                             id: handleMouse
                             anchors.fill: parent
-                            anchors.margins: -5
+                            anchors.margins: -6
                             hoverEnabled: true
                             preventStealing: true
                             cursorShape: Qt.SizeAllCursor
                             MoveCursor {}
                             // One drag is one undo step (frequency, Q and gain
                             // were two or three per pointer move).
-                            onPressed: timeline.beginGesture()
-                            onReleased: timeline.endGesture()
-                            onCanceled: timeline.endGesture()
+                            onPressed: (e) => {
+                                if (e.modifiers & Qt.AltModifier) {
+                                    view.host.set(handle.modelData.on, handle.on ? 0 : 1)
+                                    return
+                                }
+                                graph.draggingBand = handle.index
+                                timeline.beginGesture()
+                                if (!handle.on)
+                                    view.host.set(handle.modelData.on, 1)
+                            }
+                            onReleased: {
+                                if (graph.draggingBand === handle.index)
+                                    timeline.endGesture()
+                                graph.draggingBand = -1
+                            }
+                            onCanceled: {
+                                if (graph.draggingBand === handle.index)
+                                    timeline.endGesture()
+                                graph.draggingBand = -1
+                            }
                             onPositionChanged: (e) => {
-                                if (!pressed)
+                                if (!pressed || graph.draggingBand !== handle.index)
                                     return
                                 const p = mapToItem(graph, e.x, e.y)
                                 view.setFrequency(handle.modelData, graph.hzAt(p.x))
                                 if (handle.modelData.db)
                                     view.host.set(handle.modelData.db, Math.round(graph.dbAt(p.y) * 10) / 10)
                             }
-                            onDoubleClicked: view.host.set(handle.modelData.on, handle.on ? 0 : 1)
+                            onDoubleClicked: {
+                                if (handle.modelData.db)
+                                    view.host.set(handle.modelData.db, 0)
+                                else
+                                    view.host.set(handle.modelData.on, handle.on ? 0 : 1)
+                            }
                             // The wheel sets the band's Q (narrower up).
                             onWheel: (w) => {
                                 if (!handle.modelData.q)
@@ -269,8 +352,10 @@ ColumnLayout {
                             }
                         }
                         PTip {
-                            visible: handleMouse.containsMouse
-                            text: handle.modelData.label + ": " + Math.round(handle.hz) + " Hz" + (handle.modelData.db ? ", " + handle.db.toFixed(1) + " dB" : "")
+                            visible: handleMouse.containsMouse || handleMouse.pressed
+                            text: handle.modelData.label + ": " + Math.round(handle.hz) + " Hz"
+                                  + (handle.modelData.db ? ", " + handle.db.toFixed(1) + " dB" : "")
+                                  + (handle.modelData.q && !handle.modelData.shelf ? ", Q " + view.host.value(handle.modelData.q).toFixed(2) : "")
                         }
                     }
                 }

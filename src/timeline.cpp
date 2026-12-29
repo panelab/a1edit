@@ -562,8 +562,9 @@ public:
             }
         }
         // A reset destroys every delegate, including any Qt is still
-        // incubating. During a zoom keep reusing slots until the idle sweep.
-        if (budget != kSpreadBudget && m_slotToRow.size() > kMaxWarmSlots + 64 && wantOrder.size() <= kMaxWarmSlots) {
+        // incubating or one currently dragged/trimmed. Never reset while
+        // clips are pinned; wait until the idle sweep after the gesture ends.
+        if (!pinned && budget != kSpreadBudget && m_slotToRow.size() > kMaxWarmSlots + 64 && wantOrder.size() <= kMaxWarmSlots) {
             beginResetModel();
             m_slotToRow.clear();
             m_slotToId.clear();
@@ -697,6 +698,8 @@ public:
 
     void trimPool()
     {
+        if (!m_tl->m_pinnedClipIds.isEmpty() || m_tl->m_pinnedTrimLink != 0)
+            return;
         if (m_slotToRow.size() > kMaxWarmSlots + 64 && !m_spreadTimer.isActive())
             sync();
         // Once the view rests, demote oldest warm slots beyond 64 to free and trim trailing free slots.
@@ -6170,7 +6173,7 @@ void remapSafeSlots(QStringList &safe, const std::function<int(int)> &map)
 
 bool Timeline::setTrackEffect(int track, int slot, const QString &type)
 {
-    if (!m_state.bus(track) || !m_state.bus(track)->frozen.isEmpty() || m_state.bus(track)->video || slot < 0 || slot >= 5)
+    if (!m_state.bus(track) || !m_state.bus(track)->frozen.isEmpty() || m_state.bus(track)->video || slot < 0 || slot >= TimelineState::kMaxTrackEffects)
         return false;
     if (!type.isEmpty()) {
         const EffectDef *def = effects::find(type);
@@ -6199,10 +6202,10 @@ bool Timeline::moveTrackEffect(int fromTrack, int fromSlot, int toTrack, int toS
     const Track *from = m_state.bus(fromTrack), *to = m_state.bus(toTrack);
     if (!from || !to || from->video || to->video || !to->frozen.isEmpty() || (!copy && !from->frozen.isEmpty()))
         return false;
-    if (fromSlot < 0 || fromSlot >= from->effects.size() || toSlot < 0 || toSlot >= 5)
+    if (fromSlot < 0 || fromSlot >= from->effects.size() || toSlot < 0 || toSlot >= TimelineState::kMaxTrackEffects)
         return false;
     const bool same = fromTrack == toTrack;
-    if ((copy || !same) && to->effects.size() >= 5)
+    if ((copy || !same) && to->effects.size() >= TimelineState::kMaxTrackEffects)
         return false;
     if (same && !copy && qMin(toSlot, int(to->effects.size()) - 1) == fromSlot)
         return false;
@@ -6276,7 +6279,7 @@ bool Timeline::pasteTrackEffects(int track, const QJsonArray &list, bool replace
         if (replace)
             fx.clear();
         for (const Effect &e : std::as_const(chain))
-            if (fx.size() < 5)
+            if (fx.size() < TimelineState::kMaxTrackEffects)
                 fx.append(e);
     });
 }

@@ -6588,15 +6588,15 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &desc : 0; }
         QVERIFY(timeline.moveTrackEffect(1, 0, 0, 0, true));
         QCOMPARE(types(0), (QStringList{"delay", "compressor", "reverb"}));
         QCOMPARE(types(1), QStringList{"delay"});
-        // A full strip takes no more.
-        QVERIFY(timeline.moveTrackEffect(1, 0, 0, 3, true));
-        QVERIFY(timeline.moveTrackEffect(1, 0, 0, 3, true));
-        QCOMPARE(types(0).size(), 5);
+        // A full strip (up to kMaxTrackEffects = 16) takes no more.
+        while (types(0).size() < TimelineState::kMaxTrackEffects)
+            QVERIFY(timeline.moveTrackEffect(1, 0, 0, types(0).size(), true));
+        QCOMPARE(types(0).size(), TimelineState::kMaxTrackEffects);
         QVERIFY(!timeline.moveTrackEffect(1, 0, 0, 0, true));
         QVERIFY(!timeline.moveTrackEffect(1, 0, 0, 0, false));
-        timeline.undo();
-        timeline.undo();
-        timeline.undo();
+        while (types(0).size() > 2)
+            timeline.undo();
+        // Undo the earlier move from track 0 -> track 1 to get back to [compressor, reverb, delay].
         timeline.undo();
         QCOMPARE(types(0), (QStringList{"compressor", "reverb", "delay"}));
     }
@@ -7507,7 +7507,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &desc : 0; }
         QVERIFY(timeline.setTrackEffect(a, 1, "compressor"));
         const QJsonArray chain = timeline.trackEffectsJson(a);
         QCOMPARE(chain.size(), 2);
-        // Replace, then fill the free slots up to five.
+        // Replace, then fill free slots past the old 5-slot cap up to kMaxTrackEffects (16).
         QVERIFY(timeline.setTrackEffect(b, 0, "reverb"));
         QVERIFY(timeline.pasteTrackEffects(b, chain, true));
         QCOMPARE(timeline.state().tracks[b].effects.size(), 2);
@@ -7515,7 +7515,7 @@ const Desc *ladspa_descriptor(unsigned long i) { return i == 0 ? &desc : 0; }
         QCOMPARE(timeline.state().tracks[b].effects[0].params.value("time").value, 400.0);
         QVERIFY(timeline.pasteTrackEffects(b, chain, false));
         QVERIFY(timeline.pasteTrackEffects(b, chain, false));
-        QCOMPARE(timeline.state().tracks[b].effects.size(), 5);
+        QCOMPARE(timeline.state().tracks[b].effects.size(), 6);
         timeline.undo();
         QCOMPARE(timeline.state().tracks[b].effects.size(), 4);
         // A clip's chain leaves out its intrinsic effects and its keys.
@@ -9269,14 +9269,16 @@ private slots:
     void moreDynamicsMeasureRight()
     {
         auto near = [](double value, double wanted, double tolerance) { return std::abs(value - wanted) <= tolerance; };
-        // DeEsser: a 12 kHz "ess" at -6 dB, threshold -30, takes the full
-        // 12 dB (less the low band's skirt); 500 Hz is untouched; listening
-        // gives the esses band only.
-        QVector<Effect> ess{rackEffect("deesser", {{"threshold", -30}, {"reduction", 12}, {"frequency", 4000}})};
-        QVERIFY2(near(toneThrough(ess, 12000, 0.5), -12, 1), qPrintable(QString::number(toneThrough(ess, 12000, 0.5))));
+        // DeEsser: a 4 kHz "ess" inside [CenterFrequency - Bandwidth/2, CenterFrequency + Bandwidth/2]
+        // at -6 dB with threshold -30 takes the full 12 dB; 500 Hz and 12 kHz (outside the 3 kHz band)
+        // stay untouched; Output Sibilance Only isolates the sibilance band around CenterFrequency.
+        QVector<Effect> ess{rackEffect("deesser", {{"threshold", -30}, {"reduction", 12}, {"frequency", 4000}, {"bandwidth", 3000}})};
+        QVERIFY2(near(toneThrough(ess, 4000, 0.5), -12, 1), qPrintable(QString::number(toneThrough(ess, 4000, 0.5))));
         QVERIFY(near(toneThrough(ess, 500, 0.5), 0, 0.2));
-        QVector<Effect> listen{rackEffect("deesser", {{"listen", 1}, {"frequency", 5000}})};
+        QVERIFY(near(toneThrough(ess, 12000, 0.5), 0, 0.5));
+        QVector<Effect> listen{rackEffect("deesser", {{"listen", 1}, {"frequency", 5000}, {"bandwidth", 3000}})};
         QVERIFY(toneThrough(listen, 500, 0.5) < -40);
+        QVERIFY(near(toneThrough(listen, 5000, 0.5), 0, 1.0));
         // Upward Compressor: -40 dB under a -30 threshold at 2:1 comes up
         // 5 dB; under the noise floor nothing moves.
         QVector<Effect> up{rackEffect("upwardCompressor", {{"threshold", -30}, {"ratio", 2}, {"floor", -60}})};
@@ -9919,8 +9921,23 @@ private slots:
             }
         }
         QVERIFY(checked > 60);
-        for (const char *type : {"multiband", "compressor", "limiter", "noiseGate", "deesser", "parametricEq", "graphicEq10", "pitch", "chorus", "audacityReverb", "reverb", "delay", "distortion"})
+        for (const char *type : {"multiband", "compressor", "singleBand", "limiter", "gain", "denoise", "bass", "treble", "bassTreble",
+                                 "noiseGate", "deesser", "parametricEq", "graphicEq10", "pitch", "chorus", "audacityReverb", "reverb", "delay", "distortion"})
             QVERIFY2(audiopresets::has(type), type);
+        // Verify Premiere-parity Parametric EQ & DeNoise preset names are present.
+        auto hasName = [](const QString &type, const QString &name) {
+            for (const QVariant &v : audiopresets::forType(type))
+                if (v.toMap().value("name").toString() == name)
+                    return true;
+            return false;
+        };
+        for (const char *n : {"Acoustic Guitar", "Beefy Snare", "Full Reset", "Generic Hi-Pass", "Generic Low-Pass",
+                              "Heavy Guitar", "Kick", "Loudness Maximizer", "Old Time Radio", "Rap Vocals", "Vocal Enhancer"})
+            QVERIFY2(hasName("parametricEq", n), n);
+        QVERIFY(hasName("denoise", "Light Noise Reduction"));
+        QVERIFY(hasName("deesser", "Male DeEsser"));
+        QVERIFY(hasName("deesser", "Female DeEsser"));
+        QVERIFY(hasName("limiter", "Broadcast (-1 dB True Peak)"));
         // A preset on a track effect is one undo step.
         MediaPool pool;
         Timeline timeline(&pool);
@@ -9928,7 +9945,11 @@ private slots:
         for (int t = 0; t < timeline.state().tracks.size(); ++t)
             if (!timeline.state().tracks[t].video) { audio = t; break; }
         QVERIFY(timeline.setTrackEffect(audio, 0, "compressor"));
-        const QVariantMap heavy = audiopresets::forType("compressor")[3].toMap().value("values").toMap();
+        QVariantMap heavy;
+        for (const QVariant &v : audiopresets::forType("compressor"))
+            if (v.toMap().value("name").toString() == "Heavy Squash")
+                heavy = v.toMap().value("values").toMap();
+        QVERIFY(!heavy.isEmpty());
         QVERIFY(timeline.setTrackEffectParams(audio, 0, heavy, "Apply Preset"));
         QCOMPARE(timeline.state().tracks[audio].effects[0].params.value("ratio").value, 10.0);
         timeline.undo();
@@ -42280,6 +42301,100 @@ private slots:
         QCOMPARE(statsDelta, quint64(0));
         qInfo("lutStatCache: 1000 loadCube + 1000 bake -> %llu stats in %.1f us (%.2f us/frame)",
               static_cast<unsigned long long>(statsDelta), totalUs, totalUs / 1000.0);
+    }
+
+    void audioEffectsAndTimelineUpgrades()
+    {
+        const int rate = 48000;
+        // 1. Track FX supports > 5 slots (up to 16) and round-trips through JSON.
+        {
+            MediaPool pool;
+            Timeline timeline(&pool);
+            int audio = -1;
+            for (int t = 0; t < timeline.state().tracks.size(); ++t)
+                if (!timeline.state().tracks[t].video) { audio = t; break; }
+            QVERIFY(audio >= 0);
+            const QStringList chain = {"gain", "denoise", "multiband", "deesser", "parametricEq", "singleBand", "bass", "limiter"};
+            for (int i = 0; i < chain.size(); ++i)
+                QVERIFY2(timeline.setTrackEffect(audio, i, chain[i]), qPrintable(chain[i]));
+            QCOMPARE(timeline.state().tracks[audio].effects.size(), chain.size());
+            const TimelineState loaded = TimelineState::fromJson(timeline.state().toJson());
+            QCOMPARE(loaded.tracks[audio].effects.size(), chain.size());
+            for (int i = 0; i < chain.size(); ++i)
+                QCOMPARE(loaded.tracks[audio].effects[i].type, chain[i]);
+
+            // Save track effect chain as a reusable preset.
+            QTemporaryDir dir;
+            PresetLibrary lib(&timeline, dir.path());
+            QVERIFY(lib.saveTrackPreset("Vocal Stack", audio, "Full vocal chain"));
+            QCOMPARE(lib.presets().size(), 1);
+            QCOMPARE(lib.presets()[0].toMap().value("name").toString(), QString("Vocal Stack"));
+        }
+
+        // 2. Amplify ("gain") runs in exact chain order: +18 dB Amplify -> Hard Limiter (-1 dB True Peak)
+        //    never exceeds the -1 dB ceiling and reports non-zero gain reduction.
+        {
+            QVector<Effect> chain{
+                rackEffect("gain", {{"gain", 18}}),
+                rackEffect("limiter", {{"ceiling", -1}, {"inputBoost", 0}, {"truePeak", 1}, {"lookahead", 7}, {"release", 100}})
+            };
+            AudioFx fx;
+            std::vector<float> buf(size_t(rate) * 2);
+            for (int i = 0; i < rate; ++i)
+                buf[size_t(i) * 2] = buf[size_t(i) * 2 + 1] = float(0.5 * std::sin(2 * M_PI * 1000 * i / rate));
+            fx.process(chain, 0, buf.data(), rate, rate);
+            float peak = 0;
+            for (int i = rate / 4; i < rate; ++i)
+                peak = std::max(peak, std::abs(buf[size_t(i) * 2]));
+            const float limit = float(std::pow(10.0, -1.0 / 20.0));
+            QVERIFY2(peak <= limit + 1e-4f, qPrintable(QString::number(peak)));
+            QVERIFY2(fx.bandReduction[0] > 6.0f, qPrintable(QString::number(fx.bandReduction[0])));
+        }
+
+        // 3. Single-band Compressor reports real gain reduction via bandReduction[0].
+        {
+            QVector<Effect> sb{rackEffect("singleBand", {{"threshold", -24}, {"ratio", 4}, {"attack", 2}, {"release", 100}, {"output", 0}})};
+            AudioFx fx;
+            std::vector<float> buf(size_t(rate / 2) * 2);
+            for (int i = 0; i < rate / 2; ++i)
+                buf[size_t(i) * 2] = buf[size_t(i) * 2 + 1] = float(0.5 * std::sin(2 * M_PI * 440 * i / rate));
+            fx.process(sb, 0, buf.data(), rate / 2, rate);
+            QVERIFY2(fx.bandReduction[0] > 8.0f, qPrintable(QString::number(fx.bandReduction[0])));
+        }
+
+        // 4. Bass effect boosts lows at custom frequency and supports harmonic warmth cleanly.
+        {
+            QVector<Effect> bass{rackEffect("bass", {{"boost", 6}, {"frequency", 100}, {"warmth", 40}})};
+            QVERIFY(toneThrough(bass, 60, 0.2) > 4.0);
+            QVERIFY(std::abs(toneThrough(bass, 4000, 0.2)) < 0.8);
+        }
+
+        // 5. VisibleClipsModel never emits modelReset while a clip is pinned during drag.
+        {
+            Timeline timeline;
+            TimelineState st = TimelineState::makeDefault(2, 2);
+            st.clips.reserve(340);
+            for (int i = 0; i < 340; ++i) {
+                Clip c;
+                c.id = i + 1;
+                c.video = true;
+                c.track = 0;
+                c.start = i * 10;
+                c.duration = 8;
+                c.name = "V";
+                c.path = "/tmp/clip.mp4";
+                st.clips.append(c);
+            }
+            st.nextId = 341;
+            timeline.reset(st);
+            timeline.setViewRange(0, 10000, 1, 0);
+            QSignalSpy resetSpy(timeline.visibleClips(), &QAbstractItemModel::modelReset);
+            timeline.setPinnedClips({1}, 0);
+            timeline.setViewRange(0, 50, 1, 0);
+            timeline.trimVisiblePool();
+            QCOMPARE(resetSpy.count(), 0);
+            timeline.setPinnedClips({}, 0);
+        }
     }
 
 private:

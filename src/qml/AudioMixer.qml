@@ -24,6 +24,17 @@ Item {
     function shown(label) { return !hiddenKeys.includes(timeline.activeSequence + ":" + label) }
     readonly property var audioTracks: timeline.tracks.filter(t => !t.video && shown("track" + t.uid))
     readonly property var submixStrips: clipMixer ? [] : timeline.submixes.filter(s => shown(s.label))
+    // Dynamic insert slot count: starts at 5, and automatically reveals the
+    // next free slot (up to 16) whenever any track fills its last slot.
+    readonly property int insertSlotCount: {
+        let highest = 0
+        for (const t of audioTracks)
+            highest = Math.max(highest, t.effectCount || 0)
+        for (const s of submixStrips)
+            highest = Math.max(highest, s.effectCount || 0)
+        return Math.max(5, Math.min(16, highest + 1))
+    }
+    readonly property int visibleInsertRows: Math.min(8, insertSlotCount)
     // Meter Input(s) Only: the track meters show the recording input.
     readonly property bool meterInputs: !clipMixer && prefs.audioMeterInputs === true
     Binding { target: voiceOver; property: "metering"; value: mixer.meterInputs && mixer.visible; when: !mixer.clipMixer }
@@ -705,6 +716,18 @@ Item {
             enabled: !!Ui.effectChainClipboard && timeline.selectionCount > 0
             onTriggered: timeline.applyEffects(timeline.selection, Ui.effectChainClipboard, qsTr("Paste Effect Chain"))
         }
+        PMenuItem {
+            text: qsTr("Save Effect Chain as Preset…")
+            enabled: (slotMenu.info.effectCount || 0) > 0
+            onTriggered: {
+                const track = slotMenu.track
+                const suggested = (slotMenu.info.name || qsTr("Track")) + " " + qsTr("FX Chain")
+                prompt.ask(qsTr("Save Track FX Preset"), suggested, (text) => {
+                    if (text.trim() !== "")
+                        library.saveTrackPreset(text.trim(), track)
+                })
+            }
+        }
         PMenuSeparator {}
         // Submenus come in through insertMenu; a Repeater can't make menus.
         Instantiator {
@@ -762,7 +785,7 @@ Item {
         property bool touching: false
         property bool latched: false
         property real heldValue: 0
-        width: 88
+        width: 118
         color: master ? Style.panelAlt : "transparent"
         border.color: Style.line
 
@@ -914,157 +937,171 @@ Item {
             anchors.margins: 4
             spacing: 3
 
-            // Effect inserts: five slots, then the sends, in one dark well
-            // as current Premiere draws them.
+            // Effect inserts: dynamic slots (5..16, auto-growing as slots fill),
+            // then the sends, in one dark well as current Premiere draws them.
             Rectangle {
                 id: slotBox
-                readonly property int row: 18
+                readonly property int row: 20
+                readonly property int insertsHeight: mixer.visibleInsertRows * row + 4
                 visible: mixer.showEffects && !mixer.clipMixer
                 Layout.fillWidth: true
-                Layout.preferredHeight: 5 * row + 4 + (strip.master || strip.submix ? 0 : 2 * row + 3)
+                Layout.preferredHeight: insertsHeight + (strip.master || strip.submix ? 0 : 2 * row + 3)
                 radius: 5
                 color: Style.gray(0.115)
                 border.color: Style.gray(0.27)
                 opacity: strip.master ? 0.4 : 1
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    Repeater {
-                        model: 5
-                        Item {
-                            id: slot
-                            required property int index
-                            readonly property string effect: strip.master ? "" : ((strip.trackInfo.effectNames || [])[index] || "")
-                            // Bypassed inserts read struck through and faded, as in Premiere.
-                            readonly property bool bypassed: slot.effect !== "" && (strip.trackInfo.effectsOn || [])[index] === false
-                            objectName: "mixerInsert" + index
-                            width: parent.width
-                            height: slotBox.row
-                            Rectangle {
-                                anchors { fill: parent; margins: 1 }
-                                radius: 3
-                                color: slotMouse.containsMouse ? Style.hover : "transparent"
-                            }
-                            Rectangle { visible: slot.index < 4; anchors.bottom: parent.bottom; x: 4; width: parent.width - 8; height: 1; color: Style.gray(0.19) }
-                            // A filled slot's lamp: lit while it plays, dark bypassed.
-                            Rectangle {
-                                visible: slot.effect !== ""
-                                x: 5
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 5; height: 5; radius: 2.5
-                                color: slot.bypassed ? Style.gray(0.35) : Style.accent
-                            }
-                            Text {
-                                x: slot.effect !== "" ? 14 : 6
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - x - 16
-                                text: slot.effect
-                                font.strikeout: slot.bypassed
-                                opacity: slot.bypassed ? 0.55 : 1
-                                color: Style.strong
-                                font.family: Style.font
-                                font.pixelSize: Style.small
-                                elide: Text.ElideRight
-                            }
-                            Icon {
-                                visible: !strip.master
-                                anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
-                                name: "chevronDown"
-                                size: 10
-                                color: arrowMouse.containsMouse ? Style.strong : Style.textDim
-                            }
-                            function openMenu() {
-                                slotMenu.strip = strip
-                                slotMenu.slot = slot.index
-                                slotMenu.filled = slot.effect !== ""
-                                const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
-                                const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
-                                slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
-                                slotMenu.popup(slot, 0, slot.height)
-                            }
-                            // An empty slot: a click picks its effect. A filled one:
-                            // double-click edits it (its window opens), the arrow
-                            // or a right-click gives its menu, as in Premiere.
-                            // Drop an insert dragged from another slot: it moves
-                            // here (Alt copies), settings and automation with it.
-                            DropArea {
-                                anchors.fill: parent
-                                keys: ["a1edit/mixer-fx"]
-                                enabled: !strip.master
-                                Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; visible: parent.containsDrag; radius: 3 }
-                                onDropped: (drop) => {
-                                    drop.accept()
-                                    timeline.moveTrackEffect(fxDrag.fromTrack, fxDrag.fromSlot, strip.trackIndex, slot.index, fxDrag.copy)
+                Flickable {
+                    id: insertFlick
+                    x: 2; y: 2
+                    width: parent.width - 4
+                    height: mixer.visibleInsertRows * slotBox.row
+                    contentWidth: width
+                    contentHeight: mixer.insertSlotCount * slotBox.row
+                    clip: true
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: PScrollBar { visible: insertFlick.contentHeight > insertFlick.height }
+                    Column {
+                        width: insertFlick.width
+                        Repeater {
+                            model: mixer.insertSlotCount
+                            Item {
+                                id: slot
+                                required property int index
+                                readonly property string effect: strip.master ? "" : ((strip.trackInfo.effectNames || [])[index] || "")
+                                // Bypassed inserts read struck through and faded, as in Premiere.
+                                readonly property bool bypassed: slot.effect !== "" && (strip.trackInfo.effectsOn || [])[index] === false
+                                objectName: "mixerInsert" + index
+                                width: parent.width
+                                height: slotBox.row
+                                Rectangle {
+                                    anchors { fill: parent; margins: 1 }
+                                    radius: 3
+                                    color: slotMouse.containsMouse ? Style.hover : "transparent"
                                 }
-                            }
-                            MouseArea {
-                                id: slotMouse
-                                objectName: "mixerInsertArea"
-                                anchors.fill: parent
-                                enabled: !strip.master
-                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                hoverEnabled: true
-                                // A filled slot drags out as a chip (the one shared chip).
-                                drag.target: slot.effect !== "" ? fxDrag : null
-                                drag.threshold: 6
-                                onPressed: (event) => {
-                                    if (slot.effect === "" || event.button !== Qt.LeftButton)
-                                        return
-                                    const p = slot.mapToItem(mixer, 0, 0)
-                                    fxDrag.x = p.x; fxDrag.y = p.y; fxDrag.width = slot.width
-                                    fxDrag.text = slot.effect
-                                    fxDrag.fromTrack = strip.trackIndex
-                                    fxDrag.fromSlot = slot.index
+                                Rectangle { visible: slot.index < mixer.insertSlotCount - 1; anchors.bottom: parent.bottom; x: 4; width: parent.width - 8; height: 1; color: Style.gray(0.19) }
+                                // A filled slot's lamp: lit while it plays, dark bypassed.
+                                Rectangle {
+                                    visible: slot.effect !== ""
+                                    x: 5
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 6; height: 6; radius: 3
+                                    color: slot.bypassed ? Style.gray(0.35) : Style.accent
                                 }
-                                drag.onActiveChanged: if (drag.active) fxDrag.Drag.active = true
-                                onReleased: (event) => {
-                                    if (!fxDrag.Drag.active)
-                                        return
-                                    fxDrag.copy = (event.modifiers & Qt.AltModifier) !== 0
-                                    fxDrag.Drag.drop()
-                                    fxDrag.Drag.active = false
+                                Text {
+                                    x: slot.effect !== "" ? 15 : 6
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - x - 16
+                                    text: slot.effect
+                                    font.strikeout: slot.bypassed
+                                    opacity: slot.bypassed ? 0.55 : 1
+                                    color: Style.strong
+                                    font.family: Style.font
+                                    font.pixelSize: Style.body - 1
+                                    renderType: Text.NativeRendering
+                                    elide: Text.ElideRight
                                 }
-                                onCanceled: fxDrag.Drag.active = false
-                                onClicked: (event) => {
-                                    if (slot.effect === "" || event.button === Qt.RightButton)
-                                        slot.openMenu()
+                                Icon {
+                                    visible: !strip.master
+                                    anchors { right: parent.right; rightMargin: 3; verticalCenter: parent.verticalCenter }
+                                    name: "chevronDown"
+                                    size: 10
+                                    color: arrowMouse.containsMouse ? Style.strong : Style.textDim
                                 }
-                                onDoubleClicked: (event) => { if (slot.effect !== "" && event.button === Qt.LeftButton) Ui.openTrackFx(strip.trackIndex, slot.index) }
+                                function openMenu() {
+                                    slotMenu.strip = strip
+                                    slotMenu.slot = slot.index
+                                    slotMenu.filled = slot.effect !== ""
+                                    const fx = slotMenu.filled ? timeline.trackEffects(strip.trackIndex)[slot.index] : null
+                                    const user = fx ? ((prefs.audioUserPresets || {})[fx.type] || []).map(p => ({ name: "★ " + p.name, values: p.values })) : []
+                                    slotMenu.presets = fx ? audioTap.presets(fx.type).concat(user) : []
+                                    slotMenu.popup(slot, 0, slot.height)
+                                }
+                                // An empty slot: a click picks its effect. A filled one:
+                                // double-click edits it (its window opens), the arrow
+                                // or a right-click gives its menu, as in Premiere.
+                                // Drop an insert dragged from another slot: it moves
+                                // here (Alt copies), settings and automation with it.
+                                DropArea {
+                                    anchors.fill: parent
+                                    keys: ["a1edit/mixer-fx"]
+                                    enabled: !strip.master
+                                    Rectangle { anchors.fill: parent; color: "transparent"; border.color: Style.accent; visible: parent.containsDrag; radius: 3 }
+                                    onDropped: (drop) => {
+                                        drop.accept()
+                                        timeline.moveTrackEffect(fxDrag.fromTrack, fxDrag.fromSlot, strip.trackIndex, slot.index, fxDrag.copy)
+                                    }
+                                }
+                                MouseArea {
+                                    id: slotMouse
+                                    objectName: "mixerInsertArea"
+                                    anchors.fill: parent
+                                    enabled: !strip.master
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    hoverEnabled: true
+                                    // A filled slot drags out as a chip (the one shared chip).
+                                    drag.target: slot.effect !== "" ? fxDrag : null
+                                    drag.threshold: 6
+                                    onPressed: (event) => {
+                                        if (slot.effect === "" || event.button !== Qt.LeftButton)
+                                            return
+                                        const p = slot.mapToItem(mixer, 0, 0)
+                                        fxDrag.x = p.x; fxDrag.y = p.y; fxDrag.width = slot.width
+                                        fxDrag.text = slot.effect
+                                        fxDrag.fromTrack = strip.trackIndex
+                                        fxDrag.fromSlot = slot.index
+                                    }
+                                    drag.onActiveChanged: if (drag.active) fxDrag.Drag.active = true
+                                    onReleased: (event) => {
+                                        if (!fxDrag.Drag.active)
+                                            return
+                                        fxDrag.copy = (event.modifiers & Qt.AltModifier) !== 0
+                                        fxDrag.Drag.drop()
+                                        fxDrag.Drag.active = false
+                                    }
+                                    onCanceled: fxDrag.Drag.active = false
+                                    onClicked: (event) => {
+                                        if (slot.effect === "" || event.button === Qt.RightButton)
+                                            slot.openMenu()
+                                    }
+                                    onDoubleClicked: (event) => { if (slot.effect !== "" && event.button === Qt.LeftButton) Ui.openTrackFx(strip.trackIndex, slot.index) }
+                                }
+                                MouseArea {
+                                    id: arrowMouse
+                                    enabled: !strip.master
+                                    anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                                    width: 16
+                                    hoverEnabled: true
+                                    onClicked: slot.openMenu()
+                                }
+                                PTip { text: slot.effect === "" ? qsTr("Effect Selection (slot %1 of 16)").arg(slot.index + 1) : slot.bypassed ? qsTr("%1, bypassed (double-click to edit)").arg(slot.effect) : qsTr("%1 (double-click to edit)").arg(slot.effect); visible: slotMouse.containsMouse }
                             }
-                            MouseArea {
-                                id: arrowMouse
-                                enabled: !strip.master
-                                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-                                width: 16
-                                hoverEnabled: true
-                                onClicked: slot.openMenu()
-                            }
-                            PTip { text: slot.effect === "" ? qsTr("Effect Selection") : slot.bypassed ? qsTr("%1, bypassed (double-click to edit)").arg(slot.effect) : qsTr("%1 (double-click to edit)").arg(slot.effect); visible: slotMouse.containsMouse }
                         }
                     }
                 }
                 // The insert chain's delay, when it has one.
                 Text {
                     objectName: "mixerFxLatency"
-                    // In the last slot's corner, while that slot is free.
-                    visible: !strip.master && (strip.trackInfo.fxLatencyMs || 0) >= 0.05 && !(strip.trackInfo.effectNames || [])[4]
-                    anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 4 * slotBox.row + 2 + (slotBox.row - height) / 2 }
+                    // In the last visible slot's corner, while that slot is free.
+                    visible: !strip.master && (strip.trackInfo.fxLatencyMs || 0) >= 0.05 && !(strip.trackInfo.effectNames || [])[mixer.visibleInsertRows - 1]
+                    anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: (mixer.visibleInsertRows - 1) * slotBox.row + 2 + (slotBox.row - height) / 2 }
                     text: qsTr("%1 ms").arg(Number(strip.trackInfo.fxLatencyMs || 0).toFixed(1))
                     color: Style.textDim
-                    font.pixelSize: Math.max(9, Style.small - 2)
+                    font.pixelSize: Math.max(9, Style.small - 1)
+                    renderType: Text.NativeRendering
                     PTip { text: qsTr("Delay through this track's effects (compensated in playback)"); visible: latencyMouse.containsMouse }
                     MouseArea { id: latencyMouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
                 }
                 // Sends: under the inserts, as in Premiere's box.
                 Rectangle {
                     visible: !strip.master && !strip.submix
-                    x: 0; y: 5 * slotBox.row + 3
+                    x: 0; y: slotBox.insertsHeight - 1
                     width: parent.width; height: 1
                     color: Style.gray(0.27)
                 }
                 Column {
                     visible: !strip.master && !strip.submix
-                    x: 2; y: 5 * slotBox.row + 5
+                    x: 2; y: slotBox.insertsHeight + 1
                     width: parent.width - 4
                     Repeater {
                         model: 2
@@ -1413,9 +1450,9 @@ Item {
                 // From the slot box's own measures (18 px rows, 4 px under the
                 // effects, 3 px gap): with 16 px rows the sends bracket began
                 // about 10 px above the sends.
-                readonly property int slotRow: 18
-                Bracket { visible: mixer.showEffects; y: 22; height: 5 * parent.slotRow; glyph: "fx" }
-                Bracket { visible: mixer.showEffects; y: 22 + 5 * parent.slotRow + 4 + 3; height: 2 * parent.slotRow; glyph: "sends" }
+                readonly property int slotRow: 20
+                Bracket { visible: mixer.showEffects; y: 22; height: mixer.visibleInsertRows * parent.slotRow; glyph: "fx" }
+                Bracket { visible: mixer.showEffects; y: 22 + mixer.visibleInsertRows * parent.slotRow + 4 + 3; height: 2 * parent.slotRow; glyph: "sends" }
             }
             Flickable {
                 WheelScroller {}

@@ -141,6 +141,10 @@ Item {
         id: sweepTimer
         interval: 700
         onTriggered: {
+            if (tl.dragMode !== "" || tl.dragIds.length > 0 || tl.trimId > 0) {
+                restart()
+                return
+            }
             // A busy frame can leave delegates or their body loaders under
             // construction. Wait before freeing their model rows and contexts.
             for (let i = 0; i < clipDelegates.count; ++i) {
@@ -192,6 +196,10 @@ Item {
         id: zoomRest
         interval: 150
         onTriggered: {
+            if (tl.dragMode !== "" || tl.dragIds.length > 0 || tl.trimId > 0) {
+                restart()
+                return
+            }
             thumbnailTick.stop()
             tl.thumbnailPpf = tl.ppf
             tl.commitZoomLayout()
@@ -391,7 +399,13 @@ Item {
     Component.onDestruction: Ui.timelineViews = Ui.timelineViews.filter(v => v !== tl)
     Connections {
         target: timeline
-        function onModelReset() { tl.pushViewRange() }
+        function onModelReset() {
+            if (tl.dragMode !== "" || tl.dragIds.length > 0 || tl.trimId > 0) {
+                tl.resetDrag()
+                tl.endTrimPreview()
+            }
+            tl.pushViewRange()
+        }
     }
     // Clips narrower than this (pixels) get no item: a ClipStrip per half
     // draws them as bars of their colour, one item for all of them.
@@ -420,13 +434,15 @@ Item {
             timeline.splitClip(id, frame)
         }
     }
-    // A click on a narrow clip: picked (Shift adds), its menu, or cut.
-    function stripPress(strip, mouse) {
+    // A click or drag on a narrow clip: picked (Shift adds), dragged to move,
+    // its menu, or cut.
+    function stripPress(strip, mouse, dragState) {
         const id = strip.clipAt(mouse.x, mouse.y)
         if (!id || (Ui.tool !== "select" && Ui.tool !== "razor")) {
             mouse.accepted = false
             return
         }
+        tl.commitZoomLayout()
         Ui.activePanel = "timeline"
         Ui.activeMonitor = "program"
         if (mouse.button === Qt.RightButton) {
@@ -436,7 +452,30 @@ Item {
         } else if (Ui.tool === "razor") {
             razorCut(id, razorFrame(strip.x + mouse.x), mouse.modifiers)
         } else {
-            timeline.select(id, (mouse.modifiers & Qt.ShiftModifier) !== 0)
+            const shift = (mouse.modifiers & Qt.ShiftModifier) !== 0
+            const alt = (mouse.modifiers & Qt.AltModifier) !== 0
+            const wasSelected = timeline.isSelected(id)
+            const c = timeline.clip(id)
+            if (dragState && c && c.clipId) {
+                tl.dragCancelled = false
+                dragState.clipId = id
+                dragState.startFrame = c.start
+                dragState.length = c.length
+                dragState.row = tl.rowOfTrack[c.track] !== undefined ? tl.rowOfTrack[c.track] : tl.rowAt(mouse.y)
+                dragState.isVideo = c.isVideo === true
+                dragState.pressX = strip.x + mouse.x
+                dragState.pressY = mouse.y
+                dragState.dragging = false
+                dragState.narrowOnRelease = wasSelected && !shift && !alt
+            }
+            if (alt)
+                timeline.selectSingle(id, shift)
+            else if (!wasSelected || shift)
+                timeline.select(id, shift)
+            if (dragState && c && c.clipId) {
+                tl.dragIds = timeline.dragGroup(id)
+                tl.dragVideo = c.isVideo === true
+            }
         }
     }
     component Strip: ClipStrip {
@@ -454,10 +493,89 @@ Item {
         fallbackColors: tl.stripFallbacks
         hidden: tl.dragIds
         MouseArea {
+            id: stripMouse
             anchors.fill: parent
             enabled: strip.count > 0
+            preventStealing: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onPressed: (mouse) => tl.stripPress(strip, mouse)
+            property int clipId: 0
+            property real startFrame: 0
+            property real length: 1
+            property int row: 0
+            property bool isVideo: true
+            property real pressX: 0
+            property real pressY: 0
+            property bool dragging: false
+            property bool narrowOnRelease: false
+            onPressed: (mouse) => {
+                clipId = 0
+                dragging = false
+                narrowOnRelease = false
+                tl.stripPress(strip, mouse, stripMouse)
+            }
+            onPositionChanged: (mouse) => {
+                if (!pressed || clipId <= 0 || Ui.tool !== "select" || tl.dragCancelled)
+                    return
+                const curX = strip.x + mouse.x
+                const dx = curX - pressX, dy = mouse.y - pressY
+                if (!dragging && Math.abs(dx) < 4 && Math.abs(dy) < 4)
+                    return
+                dragging = true
+                const shifted = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                const upDown = shifted && Math.abs(dy) > Math.abs(dx)
+                let f = Math.max(-startFrame, Math.round(dx / Math.max(0.0001, tl.ppf)))
+                tl.snapLineFrame = -1
+                if (upDown || (Math.abs(dx) < 4 && Math.abs(dy) >= 4)) {
+                    f = 0
+                } else if (Ui.snapping) {
+                    const hit = timeline.snapMove(startFrame + f, length,
+                                                  Math.max(1, Math.round(10 / tl.ppf)), tl.dragIds, program.position)
+                    f = hit[0] - startFrame
+                    tl.snapLineFrame = hit[1]
+                }
+                tl.dragMode = "move"
+                tl.dragFrames = f
+                tl.dragCopy = (mouse.modifiers & Qt.AltModifier) !== 0
+                tl.dragInsert = (mouse.modifiers & Qt.ControlModifier) !== 0
+                const pinned = shifted && !upDown
+                tl.dragRows = pinned ? 0 : tl.rowAt(tl.rowY(row) + tl.heightOf(row) / 2 + dy) - row
+                tl.showHint(tl.signedTimecode(f), strip, mouse.x, mouse.y)
+            }
+            onReleased: (mouse) => {
+                if (mouse.button === Qt.RightButton)
+                    return
+                if (tl.dragCancelled) {
+                    tl.dragCancelled = false
+                    clipId = 0
+                    dragging = false
+                    narrowOnRelease = false
+                    return
+                }
+                if (dragging && clipId > 0) {
+                    const ids = tl.dragIds, frames = tl.dragFrames, rows = tl.dragRows
+                    const copy = tl.dragCopy, insert = tl.dragInsert
+                    tl.resetDrag()
+                    if (insert)
+                        timeline.insertMoveClips(ids, frames, rows, copy)
+                    else if (copy && (frames !== 0 || rows !== 0))
+                        timeline.duplicateClips(ids, frames, rows)
+                    else if (frames !== 0 || rows !== 0)
+                        timeline.moveClips(ids, frames, rows, true)
+                } else {
+                    tl.resetDrag()
+                    if (narrowOnRelease && clipId > 0 && !(mouse.modifiers & (Qt.ShiftModifier | Qt.AltModifier)))
+                        timeline.select(clipId, false)
+                }
+                clipId = 0
+                dragging = false
+                narrowOnRelease = false
+            }
+            onCanceled: {
+                tl.resetDrag()
+                clipId = 0
+                dragging = false
+                narrowOnRelease = false
+            }
         }
     }
     // Bucket the right edge itself. Rounding the width up separately
@@ -530,7 +648,7 @@ Item {
             const before = lanes.contentX
             // Extend scrollable tail dynamically while dragging past the sequence end (#66).
             if (step > 0 && lanes.contentX + step > tl.maxContentX())
-                tl.dragExtraWidth += step * 2
+                tl.dragExtraWidth = Math.min(200000, tl.dragExtraWidth + step * 2)
             lanes.contentX = Math.max(0, Math.min(tl.maxContentX(), lanes.contentX + step))
             if (lanes.contentX !== before && tl.dragRefresh)
                 tl.dragRefresh()
@@ -772,7 +890,7 @@ Item {
     }
     // The furthest the view scrolls at the current zoom (as zoomBy keeps it).
     function maxContentX(ppf) {
-        return Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * (ppf || Ui.pxPerFrame) - lanes.width)
+        return Math.max(0, (timeline.duration + Math.max(300, timeline.fps * 60)) * (ppf || Ui.pxPerFrame) + tl.dragExtraWidth - lanes.width)
     }
     // Page Up / Page Down: a screen of time back or forward; the playhead
     // goes to the left edge of the new view, as in Premiere.
@@ -1703,28 +1821,58 @@ Item {
                             timeline.historyIndex
                             return timeline.masterAutomationKeys().length > 0
                         }
+                        readonly property real shownDb: {
+                            if (tl.mixHeight <= 0)
+                                return 0
+                            timeline.masterVolume
+                            timeline.historyIndex
+                            return mixTrackHeader.automated ? timeline.masterVolumeAt(program.position) : timeline.masterVolume
+                        }
                         Rectangle { width: parent.width; height: 1; color: Style.border }
+                        Icon {
+                            x: 34
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "unlock"
+                            size: 14
+                            color: Style.textDim
+                        }
                         Text {
-                            x: 10
+                            x: 56
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Mix")
                             color: Style.text
-                            font.pixelSize: Style.small
-                            font.weight: Font.DemiBold
+                            font.family: Style.font
+                            font.pixelSize: Style.body
+                            font.weight: Font.Medium
+                            renderType: Text.NativeRendering
                         }
-                        Text {
-                            anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                            text: {
-                                if (tl.mixHeight <= 0)
-                                    return ""
-                                timeline.masterVolume
-                                timeline.historyIndex
-                                const mode = mixTrackHeader.automationMode
-                                const db = mixTrackHeader.automated ? timeline.masterVolumeAt(program.position) : timeline.masterVolume
-                                return db.toFixed(1) + " dB" + (mode === "off" ? "" : "  ·  " + mode)
+                        HotNumber {
+                            objectName: "mixTrackDb"
+                            anchors { right: mixStereoIcon.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                            value: mixTrackHeader.shownDb
+                            from: -96; to: 15; step: 0.1; decimals: 1
+                            resetValue: 0
+                            onEdited: (v) => {
+                                if (mixTrackHeader.automated && mixTrackHeader.automationMode !== "off")
+                                    timeline.writeTrackAutomation(-2, "volume", v, program.position)
+                                else
+                                    timeline.setMasterVolume(v)
                             }
-                            color: Style.textDim
-                            font.pixelSize: Style.small
+                        }
+                        // Stereo mix bus indicator (matches Premiere's Mix row icon).
+                        Canvas {
+                            id: mixStereoIcon
+                            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                            width: 16; height: 11
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.fillStyle = Style.text
+                                ctx.beginPath()
+                                ctx.moveTo(1, 1); ctx.lineTo(7, 5.5); ctx.lineTo(1, 10); ctx.closePath()
+                                ctx.moveTo(15, 1); ctx.lineTo(9, 5.5); ctx.lineTo(15, 10); ctx.closePath()
+                                ctx.fill()
+                            }
                         }
                     }
                 }
