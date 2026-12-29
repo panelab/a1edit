@@ -6,6 +6,22 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.14-beta] - 2026-12-29
+
+Exact-frame timeline focus, redesigned studio ruler and playhead, Export dialog overflow fix, zero-lag atomic AI/CLI batch engine, and complete first-class CLI/MCP tooling.
+
+### Added
+
+- Atomic **`edit_batch`** command and `Timeline::beginBatch()` / `endBatch()` transaction engine for zero-lag bulk AI/CLI edits in a single undo step and single UI repaint, plus `--args -` stdin JSON support in `a1edit run`.
+- Complete first-class MCP/CLI tools for every major editing workflow: `title_add`, `synthetic_add`, full keyframe suite (`keyframe_add` batch + interpolation modes, `keyframe_list`, `keyframe_remove`, `keyframe_clear`, `keyframe_setInterpolation`, `keyframe_setHandles`), clip effect suite (`effect_setParams`, `effect_setEnabled`, `effect_reset`, `effect_reorder`, `effect_copy`), track & 16-slot mixer FX suite (`track_list`, `track_add`, `track_remove`, `track_set`, `track_fx_list`, `track_fx_set`, `track_fx_setParams`, `track_fx_preset`), transitions (`transition_list`, `transition_add`, `transition_remove`), audio (`audio_matchLoudness`, `audio_essentialSound`), playhead & timeline focus (`playhead_get`, `playhead_set`), selection (`selection_get`, `selection_set`), markers, captions (`caption_list`, `caption_set`, `caption_remove`, `caption_upgradeToGraphic`), and `preset_save`.
+- Redesigned timeline top ruler and playhead: studio dark-slate ruler with 3-tier crisp ticks, refined upper In/Out range bar, sleek `2 px` render bar, clean shield playhead handle without a top spike, active 1-frame highlight column when zoomed in, hover ghost hairline with live timecode pill, and a **Center Playhead** (`◎`) toolbar button.
+
+### Fixed
+
+- Fixed exact-frame focusing on the timeline ruler: playhead snapping now checks screen pixel distance (`<= 6 px`, `12 px` with Shift) instead of forcing a 1-frame minimum snap radius when zoomed in, clicking inside a frame selects that exact frame (`Math.floor`), and zooming without a cursor anchor centers cleanly around the visible playhead or middle of the timeline.
+- Fixed Export dialog body/footer overlap on shorter windows by always clipping `PDialog` bodies, backing the footer with an opaque `z: 10` surface, wrapping the left Destinations/Queue column in a clipped `ScrollView`, and clipping the middle Settings `ScrollView`.
+- Eliminated GUI-thread lag during AI/CLI edits via O(changed)-clip fast diffing in `commandregistry.cpp` and coalesced agent action toasts in `AgentBridge`.
+
 ## [0.0.13-beta] - 2026-12-29
 
 Premiere-style audio effects, complete factory presets across all audio effects, Essential Sound restoration, 16 track insert slots, and timeline drag/editing reliability fixes.
@@ -380,7 +396,8 @@ The changes below are since the earlier test builds.
 - The packaged Windows build had no Vulkan headers, so it skipped the
   Vulkan check the interface makes before falling back to the CPU.
 
-[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.13-beta...HEAD
+[Unreleased]: https://github.com/panelab/a1edit/compare/v0.0.14-beta...HEAD
+[0.0.14-beta]: https://github.com/panelab/a1edit/compare/v0.0.13-beta...v0.0.14-beta
 [0.0.13-beta]: https://github.com/panelab/a1edit/compare/v0.0.12-beta...v0.0.13-beta
 [0.0.12-beta]: https://github.com/panelab/a1edit/compare/v0.0.11-beta...v0.0.12-beta
 [0.0.11-beta]: https://github.com/panelab/a1edit/compare/v0.0.10-beta...v0.0.11-beta

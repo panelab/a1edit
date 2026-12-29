@@ -84,6 +84,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.0.14~beta" date="2026-12-29" type="development">
+      <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.14-beta</url>
+      <description>
+        <p>Exact-frame timeline focus and zoom centering, redesigned top ruler and shield playhead, Export dialog overflow fix, zero-lag atomic AI/CLI batch editing, and complete first-class CLI/MCP coverage for keyframes, effects, tracks, transitions, captions, and presets.</p>
+      </description>
+    </release>
     <release version="0.0.13~beta" date="2026-12-29" type="development">
       <url type="details">https://github.com/panelab/a1edit/releases/tag/v0.0.13-beta</url>
       <description>
