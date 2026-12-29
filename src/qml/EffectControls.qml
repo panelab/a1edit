@@ -154,12 +154,37 @@ Item {
         id: effectMenu
         readonly property var fx: controls.menuHeader ? controls.menuHeader.effectData : null
         readonly property int targetClip: controls.menuHeader ? controls.menuHeader.clipId : 0
+        function presetTargets() {
+            if (!fx)
+                return []
+            const picked = controls.selectedEffects.filter(e => e.clipId === targetClip).map(e => e.index)
+            if (picked.length > 1 && picked.includes(fx.index))
+                return picked
+            return [fx.index]
+        }
+        PMenuItem {
+            text: qsTr("Rename…")
+            enabled: !!effectMenu.fx && controls.menuHeader.canToggle
+            onTriggered: Ui.run("internal.renameEffect:" + effectMenu.targetClip + ":" + effectMenu.fx.index)
+        }
+        PMenuItem {
+            text: qsTr("Save Preset…")
+            enabled: !!effectMenu.fx && controls.menuHeader.canToggle
+            onTriggered: Ui.run("internal.savePreset:" + effectMenu.targetClip + ":" + effectMenu.presetTargets().join(","))
+        }
+        PMenuSeparator {}
+        PMenuItem {
+            text: qsTr("Undo")
+            enabled: timeline.canUndo
+            onTriggered: timeline.undo()
+        }
+        PMenuSeparator {}
         PMenuItem {
             text: qsTr("Cut")
             enabled: !!effectMenu.fx && controls.menuHeader.removable
-            onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index])) project.noteInternalCopy(); controls.menuHeader.removed() }
+            onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, effectMenu.presetTargets())) project.noteInternalCopy(); controls.menuHeader.removed() }
         }
-        PMenuItem { text: qsTr("Copy"); enabled: !!effectMenu.fx; onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, [effectMenu.fx.index])) project.noteInternalCopy() } }
+        PMenuItem { text: qsTr("Copy"); enabled: !!effectMenu.fx; onTriggered: { if (timeline.copyEffects(effectMenu.targetClip, effectMenu.presetTargets())) project.noteInternalCopy() } }
         PMenuItem { text: qsTr("Paste"); enabled: timeline.hasEffectClipboard() && effectMenu.targetClip > 0; onTriggered: timeline.pasteEffects([effectMenu.targetClip]) }
         PMenuItem {
             text: qsTr("Clear")
@@ -190,11 +215,6 @@ Item {
                 program.compareEffect = { clip: effectMenu.targetClip, index: effectMenu.fx.index, name: effectMenu.fx.name || "" }
                 program.compare = true
             }
-        }
-        PMenuItem {
-            text: qsTr("Save Preset…")
-            enabled: !!effectMenu.fx && controls.menuHeader.canToggle
-            onTriggered: Ui.run("internal.savePreset:" + effectMenu.targetClip + ":" + controls.menuHeader.blockKey)
         }
         PMenuSeparator {}
         PMenuItem { text: qsTr("Reset Effect"); enabled: !!effectMenu.fx; onTriggered: controls.menuHeader.reset() }

@@ -121,7 +121,10 @@ Item {
     ]
     readonly property var userPresets: { try { return JSON.parse(prefs.soundPresets) } catch (e) { return [] } }
     readonly property var presets: builtInPresets.concat(userPresets).filter(p => p.type === type)
+    property string activePresetName: ""
+    readonly property bool activePresetIsUser: userPresets.some(p => p.type === type && p.name === activePresetName)
     function applyPreset(preset) {
+        activePresetName = preset ? preset.name : ""
         for (const fxType of managed)
             if (!(fxType in preset.fx))
                 remove(fxType)
@@ -142,6 +145,7 @@ Item {
         const list = userPresets.filter(p => !(p.name === name && p.type === type))
         list.push({ name: name, type: type, fx: fx })
         prefs.set("soundPresets", JSON.stringify(list))
+        activePresetName = name
     }
     // Clarity's EQ: the picked preset with its gains scaled by an amount
     // (0-10, 5 as the preset has them).
@@ -331,19 +335,31 @@ Item {
             width: parent.width
             spacing: 0
 
-            // Audio type: four big buttons until one is picked.
+            // Audio type header (matches Premiere Pro Essential Sound layout).
             Item {
                 width: parent.width
-                height: panel.type === "" ? 210 : 64
+                height: panel.type === "" ? 228 : 108
                 Column {
                     anchors.fill: parent
                     anchors.margins: 10
-                    spacing: 6
+                    spacing: 8
                     Text {
-                        text: panel.type === "" ? qsTr("Audio Type") : qsTr("%n clip(s) · %1", "", panel.ids.length).arg(
-                                  { dialogue: qsTr("Dialogue"), music: qsTr("Music"), sfx: qsTr("SFX"), ambience: qsTr("Ambience") }[panel.type])
+                        width: parent.width
+                        text: panel.ids.length === 1 ? (panel.first.name || qsTr("Audio Clip")) : qsTr("%n clips selected", "", panel.ids.length)
+                        color: Style.strong
+                        font.family: Style.font
+                        font.pixelSize: Style.body
+                        font.weight: Font.Medium
+                        renderType: Text.NativeRendering
+                        elide: Text.ElideRight
+                    }
+                    Rectangle { width: parent.width; height: 1; color: Style.line }
+                    Text {
+                        visible: panel.type === ""
+                        text: qsTr("Assign Audio Type")
                         color: Style.textDim
                         font.pixelSize: Style.small
+                        renderType: Text.NativeRendering
                     }
                     Repeater {
                         model: panel.type === "" ? [{ id: "dialogue", name: qsTr("Dialogue") }, { id: "music", name: qsTr("Music") },
@@ -358,9 +374,23 @@ Item {
                     RowLayout {
                         visible: panel.type !== ""
                         width: parent.width
+                        spacing: 8
+                        Text {
+                            Layout.fillWidth: true
+                            text: ({ dialogue: qsTr("Dialogue"), music: qsTr("Music"), sfx: qsTr("SFX"), ambience: qsTr("Ambience") })[panel.type] || ""
+                            color: Style.strong
+                            font.family: Style.font
+                            font.pixelSize: Style.body + 1
+                            font.weight: Font.DemiBold
+                            renderType: Text.NativeRendering
+                        }
+                        PButton { text: qsTr("Clear Audio Type"); compact: true; onClicked: { panel.activePresetName = ""; panel.setType("") } }
+                    }
+                    RowLayout {
+                        visible: panel.type !== ""
+                        width: parent.width
                         spacing: 6
-                        PButton { text: qsTr("Clear Audio Type"); compact: true; onClicked: panel.setType("") }
-                        // Preset: apply one, or keep these settings as one.
+                        Text { text: qsTr("Preset:"); color: Style.textDim; font.pixelSize: Style.body; renderType: Text.NativeRendering }
                         PComboBox {
                             id: presetBox
                             objectName: "soundPreset"
@@ -368,7 +398,7 @@ Item {
                             Layout.preferredWidth: 80
                             Layout.minimumWidth: 60
                             boxed: true
-                            displayText: qsTr("Preset")
+                            displayText: panel.activePresetName !== "" ? panel.activePresetName : qsTr("(Custom)")
                             model: panel.presets.map(p => p.name)
                             onActivated: (index) => panel.applyPreset(panel.presets[index])
                         }
@@ -395,6 +425,19 @@ Item {
                                 }
                             }
                         }
+                        IconButton {
+                            objectName: "soundPresetDelete"
+                            icon: "trash"
+                            iconSize: 13
+                            enabled: panel.activePresetIsUser
+                            tip: qsTr("Delete selected user preset")
+                            onClicked: {
+                                if (panel.activePresetIsUser) {
+                                    panel.deletePreset(panel.activePresetName)
+                                    panel.activePresetName = ""
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -406,15 +449,29 @@ Item {
                     x: 12
                     width: parent.width - 24
                     spacing: 8
-                    PButton { text: qsTr("Auto-Match"); onClicked: timeline.matchLoudnessLater(panel.ids, panel.targets[panel.type]) }
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("Target %1 LUFS · now %2 LUFS").arg(panel.targets[panel.type] || -23)
-                              .arg(panel.measured <= -69 ? "-∞" : (panel.measured + panel.value("volume", "level", 0)).toFixed(1))
-                        color: Style.textDim
-                        font.pixelSize: Style.small
-                        elide: Text.ElideRight
+                    PButton {
+                        objectName: "soundAutoMatch"
+                        text: qsTr("Auto-Match")
+                        onClicked: timeline.matchLoudnessLater(panel.ids, panel.targets[panel.type])
                     }
+                    PButton {
+                        objectName: "soundLoudnessReset"
+                        text: qsTr("Reset")
+                        onClicked: timeline.setAudioLevel(panel.ids, 0, false)
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                Text {
+                    x: 12
+                    width: parent.width - 24
+                    text: panel.measured <= -69
+                          ? qsTr("Target loudness: %1.00 LUFS").arg(panel.targets[panel.type] || -23)
+                          : qsTr("Auto-Match target: %1.00 LUFS · Current: %2 LUFS").arg(panel.targets[panel.type] || -23)
+                                .arg((panel.measured + panel.value("volume", "level", 0)).toFixed(2))
+                    color: Style.textDim
+                    font.pixelSize: Style.small
+                    renderType: Text.NativeRendering
+                    elide: Text.ElideRight
                 }
             }
 

@@ -211,10 +211,10 @@ Rectangle {
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Style.border }
 
-    // Compact rounded cells on the controls' row: the source patch, the
-    // lock between them, then the track target.
+    // Compact cells on the controls' row: the source patch, the
+    // lock between them, then the track target (matching Premiere's layout).
     readonly property color cellBlue: Style.patch
-    readonly property real cellHeight: Math.min(20, Math.max(16, height - 6))
+    readonly property real cellHeight: Math.min(22, Math.max(18, height - 6))
     // Lock at the top of the Header Editor's list (where it starts, after
     // Sync Lock): between the patch and target cells, as Premiere draws it;
     // moved further down, it takes its place among the buttons (moving it
@@ -222,9 +222,9 @@ Rectangle {
     readonly property bool lockFirst: { const i = buttons.indexOf("lock"); return i >= 0 && i <= 1 }
     Row {
         id: cells
-        x: 4
-        y: Math.max(2, Math.round(Math.min(header.baseHeight, header.height) / 2 - 3 - header.cellHeight / 2))
-        spacing: 3
+        x: 6
+        y: Math.max(2, Math.round(Math.min(header.baseHeight, header.height) / 2 - header.cellHeight / 2))
+        spacing: 4
         // Source patch: where Insert and Overwrite put the Source clip.
         // Click moves it here (or switches it off and on); Alt-click
         // leaves the kind out of the next edit; drag it to another track.
@@ -233,9 +233,9 @@ Rectangle {
             objectName: "patch"
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Source Patch")
-            width: 24
+            width: 26
             height: header.cellHeight
-            radius: 0
+            radius: 2
             color: header.isTarget && header.patched ? header.cellBlue : targetMouse.containsMouse ? Style.hover : "transparent"
             border.width: header.isTarget && !header.patched ? 1 : 0
             border.color: header.cellBlue
@@ -247,6 +247,8 @@ Rectangle {
                 color: header.patched ? Style.inkOn(header.cellBlue) : Style.textDim
                 font.family: Style.font
                 font.pixelSize: Style.body
+                font.weight: Font.Medium
+                renderType: Text.NativeRendering
             }
             MouseArea {
                 id: targetMouse
@@ -318,9 +320,9 @@ Rectangle {
         // Track target: Paste, Match Frame and Up/Down edits use it.
         Rectangle {
             id: targetCell
-            width: 24
+            width: 28
             height: header.cellHeight
-            radius: 0
+            radius: 2
             objectName: "target"
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Target Track %1").arg(header.track.name || "")
@@ -329,9 +331,11 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: header.track.name || ""
-                color: header.targeted ? Style.inkOn(header.cellBlue) : Style.text
+                color: header.targeted ? Style.inkOn(header.cellBlue) : Style.textDim
                 font.family: Style.font
                 font.pixelSize: Style.body
+                font.weight: Font.Medium
+                renderType: Text.NativeRendering
             }
             // Clicking the lit target switches targeting off for the kind.
             // Click toggles this track's target; Ctrl-drag sweeps the
@@ -398,17 +402,17 @@ Rectangle {
                 })[modelData] || null
             }
         }
-        // Track type badge, as Premiere's: Standard (stereo), Mono, 5.1 or
-        // Adaptive, the clips the track takes.
+        // Track type badge, as Premiere's: shown for non-standard formats (Mono, 5.1, Adaptive)
+        // or when expanded so collapsed Standard tracks keep Premiere's clean header row.
         Rectangle {
             objectName: "trackTypeBadge"
             readonly property string kind: header.track.kind || ""
             readonly property string tag: kind === "mono" ? "M" : kind === "5.1" ? "5.1" : kind === "adaptive" ? "AD" : "ST"
-            visible: header.track.video === false
+            visible: header.track.video === false && (header.expanded || (kind !== "" && kind !== "standard"))
             Layout.preferredWidth: badgeText.implicitWidth + 8
             Layout.preferredHeight: 14
             Layout.alignment: Qt.AlignVCenter
-            radius: 0
+            radius: 2
             color: "transparent"
             border.color: kind === "5.1" ? Style.accent : Style.edge(0.3)
             Text {
@@ -419,6 +423,7 @@ Rectangle {
                 font.family: Style.font
                 font.pixelSize: Style.small - 1
                 font.weight: Font.DemiBold
+                renderType: Text.NativeRendering
             }
             MouseArea { id: badgeMouse; anchors.fill: parent; hoverEnabled: true }
             PTip {
@@ -558,9 +563,9 @@ Rectangle {
         implicitHeight: 24
         Rectangle {
             anchors.centerIn: parent
-            width: 18
-            height: 17
-            radius: 0
+            width: 19
+            height: 18
+            radius: 2
             // Off, just the letter; on, filled with its color.
             color: chip.on ? chip.onColor : chipMouse.containsMouse ? Style.hover : "transparent"
             border.width: 0
@@ -568,10 +573,11 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 text: chip.letter
-                color: chip.on ? Style.inkOn(chip.onColor) : chipMouse.containsMouse ? Style.strong : Style.textDim
+                color: chip.on ? Style.inkOn(chip.onColor) : chipMouse.containsMouse ? Style.strong : Style.text
                 font.family: Style.font
                 font.pixelSize: Style.small
-                font.bold: true
+                font.weight: Font.DemiBold
+                renderType: Text.NativeRendering
             }
         }
         MouseArea {

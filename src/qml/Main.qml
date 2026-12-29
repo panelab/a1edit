@@ -2049,7 +2049,7 @@ ApplicationWindow {
                       trackFxEditor.showClip(id, fx.index)
               } },
             { id: "window.clipMixer", label: qsTr("Audio Clip Mixer"), category: qsTr("Window"), keys: ["Shift+9"], run: () => { Ui.showPanel("clipMixer"); Ui.focusPanelSearch("clipMixer") } },
-            { id: "window.sound", label: qsTr("Audio Studio"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("sound"); Ui.focusPanelSearch("sound") } },
+            { id: "window.sound", label: qsTr("Essential Sound"), category: qsTr("Window"), keys: [], run: () => { Ui.showPanel("sound"); Ui.focusPanelSearch("sound") } },
             // Audio Track Mixer panel. Loop and Meter Input(s) Only share
             // their keys with Unlink and Clear In, so they come in through
             // panelKeys while the mixer is the active panel.
@@ -2298,8 +2298,21 @@ ApplicationWindow {
             }
             if (id.startsWith("internal.savePreset:")) {
                 const parts = id.split(":")
+                const clipId = parseInt(parts[1])
+                const indexes = parts[2].split(",").map(s => parseInt(s)).filter(n => !isNaN(n))
+                if (indexes.length > 0)
+                    savePresetDialog.openDialog(clipId, indexes)
+                return
+            }
+            if (id.startsWith("internal.renameEffect:")) {
+                const parts = id.split(":")
                 const clipId = parseInt(parts[1]), index = parseInt(parts[2])
-                savePresetDialog.openDialog(clipId, [index])
+                const clip = timeline.clip(clipId)
+                const fx = clip && clip.effects ? clip.effects.find(e => e.index === index) : null
+                if (fx)
+                    prompt.ask(qsTr("Rename Effect"), fx.instanceName || fx.name || "", (text) => {
+                        timeline.setString(clipId, index, "instanceName", text.trim())
+                    })
                 return
             }
             if (id === "internal.transitionDuration" && Ui.selectedTransition) {

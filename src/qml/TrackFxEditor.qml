@@ -140,10 +140,12 @@ Window {
              : qsTr("Track Fx Editor - %1: %2, Slot %3").arg(fx.name).arg(trackName).arg(slot + 1)
     flags: Qt.Tool
     color: Style.panel
-    readonly property int defaultWidth: type === "dynamics" ? 640 : type === "multiband" ? 560 : type === "denoise" ? 640 : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "graphicEq30" ? 980
-         : type === "graphicEq20" ? 760 : eqType ? 600 : meterType ? 520 : 460
-    readonly property int defaultHeight: type === "dynamics" ? 560 : type === "multiband" ? 620 : type === "denoise" ? 400 : type === "parametricEq" ? 640 : type === "compressor" ? 760 : eqType ? 480
-          : type === "loudnessRadar" ? 600 : meterType ? 520 : Math.min(560, 120 + (fx ? fx.params.length : 0) * 30)
+    readonly property int defaultWidth: type === "dynamics" ? 640 : type === "multiband" ? 620 : type === "denoise" ? 640
+         : type === "parametricEq" ? 980 : type === "compressor" ? 640 : type === "limiter" ? 540 : type === "deesser" ? 580
+         : type === "graphicEq30" ? 980 : type === "graphicEq20" ? 760 : eqType ? 600 : meterType ? 520 : 480
+    readonly property int defaultHeight: type === "dynamics" ? 560 : type === "multiband" ? 620 : type === "denoise" ? 400
+         : type === "parametricEq" ? 640 : type === "compressor" ? 760 : type === "limiter" ? 340 : type === "deesser" ? 520
+         : eqType ? 480 : type === "loudnessRadar" ? 600 : meterType ? 520 : Math.min(560, 140 + (fx ? fx.params.length : 0) * 30)
     width: defaultWidth
     height: defaultHeight
     minimumWidth: 360
@@ -416,111 +418,9 @@ Window {
         }
     }
 
-    // ---- Presets: the effect's own, then (Default) resets everything ------------------
-    readonly property var presets: ({
-        denoise: [{ name: qsTr("Light Noise Reduction"), values: { amount: 20, focus: 0 } },
-                  { name: qsTr("Heavy Noise Reduction"), values: { amount: 80, focus: 0 } },
-                  { name: qsTr("Hiss Reduction"), values: { amount: 60, focus: 4 } },
-                  { name: qsTr("Rumble Reduction"), values: { amount: 60, focus: 1 } }],
-        multiband: [{ name: qsTr("Broadcast"), values: { low: 137, mid: 1147, high: 6910,
-                        thresh1: -20.2, gain1: 1, ratio1: 3, thresh2: -17.6, gain2: 0, ratio2: 2,
-                        thresh3: -24.8, gain3: 1, ratio3: 2, thresh4: -25, gain4: 3, ratio4: 3,
-                        attack1: 1, attack2: 1, attack3: 1, attack4: 1, release1: 100, release2: 100, release3: 100, release4: 100,
-                        limitThresh: -10, margin: -0.1, limitAttack: 4, limitRelease: 500, brickwall: 1 } },
-                    { name: qsTr("Voice Clarity"), values: { low: 180, mid: 2500, high: 7000,
-                        thresh1: -30, ratio1: 4, gain1: -3, thresh2: -22, ratio2: 2.5, gain2: 2, thresh3: -24, ratio3: 2, gain3: 3, thresh4: -28, ratio4: 3, gain4: 0 } },
-                    { name: qsTr("Tighten Low End"), values: { low: 120, thresh1: -28, ratio1: 6, gain1: 2, attack1: 10, release1: 150 } },
-                    { name: qsTr("Tame Highs"), values: { high: 6000, thresh4: -32, ratio4: 5, gain4: -2 } }],
-        reverb: [{ name: qsTr("Small Room"), values: { roomSize: 25, damping: 60, mix: 18 } },
-                 { name: qsTr("Large Hall"), values: { roomSize: 90, damping: 30, mix: 30 } },
-                 { name: qsTr("Plate"), values: { roomSize: 60, damping: 10, width: 100, mix: 25 } }],
-        chorus: [{ name: qsTr("Classic Chorus"), values: { mode: 0, rate: 0.8, depth: 50, feedback: 10, mix: 50 } },
-                 { name: qsTr("Jet Flanger"), values: { mode: 1, rate: 0.2, depth: 80, feedback: 70, mix: 50 } }],
-        compressor: [{ name: qsTr("Voice Leveler"), values: { threshold: -24, ratio: 4, attack: 5, release: 120, makeup: 6 } }],
-        parametricEq: [{ name: qsTr("Vocal Presence"), values: { hpOn: 1, hpFrequency: 80, gain1: -2, frequency1: 250, gain4: 3, frequency4: 4000, q4: 1.2 } },
-                       { name: qsTr("Loudness Contour"), values: { lowGain: 6, lowFrequency: 90, highGain: 4, highFrequency: 9000, gain3: -2, frequency3: 1000, q3: 0.8 } },
-                       { name: qsTr("Telephone"), values: { hpOn: 1, hpFrequency: 400, hpSlope: 3, lpOn: 1, lpFrequency: 3400, lpSlope: 3, gain3: 4, frequency3: 1500 } },
-                       { name: qsTr("Remove Rumble"), values: { hpOn: 1, hpFrequency: 60, hpSlope: 5 } }],
-        graphicEq10: [{ name: qsTr("Smiley"), values: { band1: 6, band2: 4, band3: 2, band5: -2, band6: -2, band8: 2, band9: 4, band10: 6 } },
-                      { name: qsTr("Mid Scoop"), values: { band5: -4, band6: -6, band7: -4 } }],
-        notch: [{ name: qsTr("50 Hz Hum and Harmonics"), values: { notch1: 1, frequency1: 50, notch2: 1, frequency2: 100, notch3: 1, frequency3: 150, notch4: 1, frequency4: 200 } },
-                { name: qsTr("60 Hz Hum and Harmonics"), values: { notch1: 1, frequency1: 60, notch2: 1, frequency2: 120, notch3: 1, frequency3: 180, notch4: 1, frequency4: 240 } }],
-        singleBand: [{ name: qsTr("Voice Leveler"), values: { threshold: -24, ratio: 4, attack: 5, release: 120, output: 6 } },
-                     { name: qsTr("Gentle Glue"), values: { threshold: -18, ratio: 2, attack: 30, release: 200, output: 2 } }],
-        tubeCompressor: [{ name: qsTr("Warm Vocal"), values: { input: 3, threshold: -22, ratio: 3, attack: 8, release: 150, output: 2 } }],
-        dynamics: [{ name: qsTr("Noise Gate"), values: { gateOn: 1, gateThreshold: -45, compOn: 0 } },
-                   { name: qsTr("Voice Compressor"), values: { compOn: 1, compThreshold: -24, compRatio: 4, compAuto: 1, limOn: 1, limThreshold: -1 } }],
-        phaser: [{ name: qsTr("Slow Sweep"), values: { stages: 8, rate: 0.15, depth: 80, feedback: 40 } },
-                 { name: qsTr("Fast Wobble"), values: { stages: 4, rate: 4, depth: 50, feedback: 20 } }],
-        flanger: [{ name: qsTr("Jet"), values: { initial: 0.3, final: 6, feedback: 80, rate: 0.12 } },
-                  { name: qsTr("Through Zero"), values: { initial: 0.1, final: 2, feedback: 0, inverted: 1, rate: 0.3 } }],
-        analogDelay: [{ name: qsTr("Slapback"), values: { mode: 0, delay: 110, feedback: 10, wet: 45 } },
-                      { name: qsTr("Dub Echo"), values: { mode: 1, delay: 375, feedback: 75, trash: 30, wet: 60 } }],
-        multitapDelay: [{ name: qsTr("Even Steps"), values: { delay1: 0.25, delay2: 0.5, delay3: 0.75, delay4: 1, mix: 40 } }],
-        surroundReverb: [{ name: qsTr("Small Room"), values: { decay: 600, roomSize: 20, preDelay: 8, wet: 25 } },
-                         { name: qsTr("Concert Hall"), values: { decay: 2600, roomSize: 85, preDelay: 30, wet: 35 } }],
-        convolutionReverb: [{ name: qsTr("Bright Plate"), values: { impulse: 5, dampHigh: 0, mix: 30 } },
-                            { name: qsTr("Big Cathedral"), values: { impulse: 4, roomSize: 140, mix: 45 } }],
-        mastering: [{ name: qsTr("Loud and Clear"), values: { highGain: 2, exciter: 20, widener: 60, maximizer: 60 } },
-                    { name: qsTr("Warm Master"), values: { lowGain: 2, highGain: -1, exciterMode: 2, exciter: 15, maximizer: 40 } }],
-        guitarSuite: [{ name: qsTr("Clean Combo"), values: { compressor: 40, distortion: 0, amp: 1 } },
-                      { name: qsTr("Heavy Stack"), values: { compressor: 60, distortion: 85, distortionType: 0, amp: 2 } }],
-        adaptiveNoise: [{ name: qsTr("Light Hiss"), values: { reduce: 6, noisiness: 20 } },
-                        { name: qsTr("Heavy Noise"), values: { reduce: 24, noisiness: 60, decay: 250 } }],
-        loudnessRadar: [{ name: qsTr("EBU R128"), values: { target: -23, peakMax: -1 } },
-                        { name: qsTr("ATSC A/85"), values: { target: -24, peakMax: -2 } },
-                        { name: qsTr("Streaming (-14 LUFS)"), values: { target: -14, peakMax: -1 } }],
-        loudnessMeter: [{ name: qsTr("EBU R128"), values: { target: -23, peakMax: -1 } },
-                        { name: qsTr("ATSC A/85"), values: { target: -24, peakMax: -2 } },
-                        { name: qsTr("Streaming (-14 LUFS)"), values: { target: -14, peakMax: -1 } }],
-        gain: [{ name: qsTr("+6 dB"), values: { gain: 6 } }, { name: qsTr("-6 dB"), values: { gain: -6 } }, { name: qsTr("+12 dB"), values: { gain: 12 } }],
-        limiter: [{ name: qsTr("Limit to -0.1 dB"), values: { ceiling: -0.1, inputBoost: 0, release: 80 } },
-                  { name: qsTr("Limit to -3 dB"), values: { ceiling: -3, inputBoost: 0, release: 80 } },
-                  { name: qsTr("Boost and Limit"), values: { ceiling: -1, inputBoost: 6, release: 50 } }],
-        eq: [{ name: qsTr("Bass Boost"), values: { low: 6, lowFrequency: 120 } },
-             { name: qsTr("Presence"), values: { mid: 4, midFrequency: 3500, midQ: 1 } },
-             { name: qsTr("De-mud"), values: { mid: -4, midFrequency: 300, midQ: 1.4 } }],
-        highpass: [{ name: qsTr("Rumble (80 Hz)"), values: { cutoff: 80 } }, { name: qsTr("Voice (120 Hz)"), values: { cutoff: 120 } }],
-        lowpass: [{ name: qsTr("Hiss (10 kHz)"), values: { cutoff: 10000 } }, { name: qsTr("Muffled (1 kHz)"), values: { cutoff: 1000 } }],
-        dehummer: [{ name: qsTr("50 Hz Hum"), values: { frequency: 0 } }, { name: qsTr("60 Hz Hum"), values: { frequency: 1 } },
-                   { name: qsTr("Heavy 60 Hz Buzz"), values: { frequency: 1, harmonics: 8, reduction: 45 } }],
-        declick: [{ name: qsTr("Light"), values: { sensitivity: 30 } }, { name: qsTr("Heavy"), values: { sensitivity: 85 } }],
-        deesser: [{ name: qsTr("Male Voice"), values: { frequency: 5000, threshold: -30 } }, { name: qsTr("Female Voice"), values: { frequency: 7000, threshold: -30 } }],
-        dereverb: [{ name: qsTr("Light"), values: { amount: 25 } }, { name: qsTr("Heavy"), values: { amount: 75 } }],
-        stereo: [{ name: qsTr("Mono"), values: { width: 0 } }, { name: qsTr("Wide"), values: { width: 180 } }],
-        distortion: [{ name: qsTr("Warm"), values: { drive: 15, mix: 50 } }, { name: qsTr("Fuzz"), values: { drive: 90, mix: 100 } }],
-        pitch: [{ name: qsTr("Octave Up"), values: { semitones: 12, cents: 0 } }, { name: qsTr("Octave Down"), values: { semitones: -12, cents: 0 } },
-                { name: qsTr("Fifth Up"), values: { semitones: 7, cents: 0 } }],
-        delay: [{ name: qsTr("Slapback"), values: { time: 90, feedback: 0, mix: 35 } }, { name: qsTr("Long Echo"), values: { time: 600, feedback: 45, mix: 30 } }],
-        channelMixer: [{ name: qsTr("Swap Channels"), values: { ll: 0, lr: 100, rl: 100, rr: 0 } },
-                       { name: qsTr("Mono Sum"), values: { ll: 50, lr: 50, rl: 50, rr: 50 } },
-                       { name: qsTr("Left Only"), values: { ll: 100, lr: 100, rl: 0, rr: 0 } }],
-        channelVolume: [{ name: qsTr("Mute Left"), values: { left: -96, right: 0 } }, { name: qsTr("Mute Right"), values: { left: 0, right: -96 } }],
-        bass: [{ name: qsTr("Boost"), values: { boost: 6 } }, { name: qsTr("Cut"), values: { boost: -6 } }],
-        treble: [{ name: qsTr("Boost"), values: { boost: 6 } }, { name: qsTr("Cut"), values: { boost: -6 } }],
-        bandpass: [{ name: qsTr("Telephone"), values: { center: 1500, q: 0.7 } }, { name: qsTr("Narrow 1 kHz"), values: { center: 1000, q: 8 } }],
-        simpleNotch: [{ name: qsTr("50 Hz Hum"), values: { center: 50, q: 10 } }, { name: qsTr("60 Hz Hum"), values: { center: 60, q: 10 } }],
-        graphicEq20: [{ name: qsTr("Smiley"), values: { band1: 6, band2: 5, band3: 4, band4: 2, band8: -2, band9: -3, band10: -3, band11: -2, band15: 2, band16: 3, band17: 4, band18: 5, band19: 6 } }],
-        graphicEq30: [{ name: qsTr("Voice Clarity"), values: { band4: -6, band5: -4, band10: -2, band11: -2, band21: 3, band22: 3, band23: 3, band24: 2 } }],
-        scientificFilter: [{ name: qsTr("Steep Low Pass 8 kHz"), values: { type: 3, mode: 0, order: 8, cutoff: 8000 } },
-                           { name: qsTr("Butterworth High Pass 100 Hz"), values: { type: 1, mode: 1, order: 4, cutoff: 100 } },
-                           { name: qsTr("Voice Band"), values: { type: 2, mode: 2, order: 4, cutoff: 300, highCutoff: 3400 } }],
-        fftFilter: [{ name: qsTr("Remove Lows"), values: { point1: -60, point2: -40, point3: -6 } },
-                    { name: qsTr("Remove Highs"), values: { point7: -20, point8: -60 } },
-                    { name: qsTr("Telephone"), values: { point1: -60, point2: -60, point3: -30, point7: -40, point8: -60 } }],
-        vocalEnhancer: [{ name: qsTr("Low Tone"), values: { mode: 0 } }, { name: qsTr("High Tone"), values: { mode: 1 } }, { name: qsTr("Music"), values: { mode: 2 } }],
-        pannerAmbisonics: [{ name: qsTr("Front Left"), values: { pan: 45, elevation: 0 } }, { name: qsTr("Behind"), values: { pan: 180, elevation: 0 } },
-                           { name: qsTr("Overhead"), values: { pan: 0, elevation: 70 } }],
-        binauralizer: [{ name: qsTr("Turn Left"), values: { pan: 90, tilt: 0, roll: 0 } }, { name: qsTr("Turn Right"), values: { pan: -90, tilt: 0, roll: 0 } },
-                       { name: qsTr("Look Up"), values: { pan: 0, tilt: 45, roll: 0 } }]
-    })
-    // The built-in presets (audiopresets.cpp) and this editor's own, by name.
+    // ---- Presets: served from audiopresets.cpp + user presets in prefs -----------------
     function presetList(kind) {
-        const list = audioTap.presets(kind)
-        for (const p of (presets[kind] || []))
-            if (!list.some(q => q.name === p.name))
-                list.push(p)
-        return list.concat(userPresets(kind))
+        return audioTap.presets(kind).concat(userPresets(kind))
     }
     // Which of `list` ({name, values}; null values is (Default)) the
     // effect's values now equal, -1 for none. A preset names only the
@@ -613,15 +513,16 @@ Window {
             }
             Text { text: qsTr("Presets:"); color: Style.textDim; font.pixelSize: Style.body }
             PComboBox {
+                id: fxPresetBox
                 Layout.fillWidth: true
                 boxed: true
                 objectName: "fxPresetBox"
                 readonly property var list: [{ name: qsTr("(Default)"), values: null }].concat(editor.presetList(editor.type))
                 model: list.map(p => p.user ? "★ " + p.name : p.name)
                 // The preset the values now match shows as picked, as in
-                // Premiere; once a value is changed by hand, "(Custom)". The
-                // box used to stay on whatever was last clicked (or blank).
+                // Premiere; once a value is changed by hand, "(Custom)".
                 readonly property int matching: editor.matchingPreset(list)
+                readonly property var activePreset: matching >= 0 ? list[matching] : null
                 currentIndex: matching
                 displayText: matching >= 0 ? currentText : qsTr("(Custom)")
                 onActivated: (index) => {
@@ -631,10 +532,25 @@ Window {
                 }
             }
             IconButton {
+                objectName: "fxPresetSave"
+                icon: "save"
+                iconSize: 14
+                tip: qsTr("Save current settings as a preset")
+                onClicked: presetPrompt.ask(qsTr("Save Preset"), "", (text) => editor.saveUserPreset(text))
+            }
+            IconButton {
+                objectName: "fxPresetDelete"
+                icon: "trash"
+                iconSize: 14
+                enabled: !!(fxPresetBox.activePreset && fxPresetBox.activePreset.user)
+                tip: qsTr("Delete selected user preset")
+                onClicked: if (fxPresetBox.activePreset && fxPresetBox.activePreset.user) editor.deleteUserPreset(fxPresetBox.activePreset.name)
+            }
+            IconButton {
                 objectName: "fxPresetMenu"
                 icon: "more"
                 iconSize: 14
-                tip: qsTr("Save or delete your presets")
+                tip: qsTr("Manage user presets")
                 onClicked: userPresetMenu.popup()
             }
             PMenu {
@@ -664,6 +580,7 @@ Window {
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             sourceComponent: editor.type === "denoise" ? denoisePanel : editor.type === "multiband" ? multibandPanel
+                           : editor.type === "limiter" ? limiterPanel : editor.type === "deesser" ? deesserPanel
                            : editor.type === "compressor" ? dpPanel
                            : editor.type === "dynamics" ? knobDynamicsPanel
                            : editor.eqType ? eqPanel : editor.meterType ? loudnessPanel
@@ -1201,6 +1118,452 @@ Window {
     Component { id: dpPanel; DynamicsProcessingPanel { host: editor } }
     Component { id: knobDynamicsPanel; DynamicsPanel { host: editor } }
     Component { id: loudnessPanel; LoudnessPanel { host: editor } }
+
+    // ---- Hard Limiter (Premiere Pro layout: Peak/True Peak, tick sliders, Link Channels, GR meter) ----
+    Component {
+        id: limiterPanel
+        RowLayout {
+            spacing: 16
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 12
+                // Peak vs True Peak radio selector.
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 20
+                    PRadio {
+                        objectName: "limiterPeakMode"
+                        text: qsTr("Peak")
+                        source: () => editor.value("truePeak") < 0.5
+                        onClicked: editor.set("truePeak", 0)
+                    }
+                    PRadio {
+                        objectName: "limiterTruePeakMode"
+                        text: qsTr("True Peak")
+                        source: () => editor.value("truePeak") >= 0.5
+                        onClicked: editor.set("truePeak", 1)
+                    }
+                }
+                // Premiere-style tick-marked slider row.
+                component LimiterRow: RowLayout {
+                    id: lrow
+                    property string label
+                    property string key
+                    property real from: -100
+                    property real to: 0
+                    property real step: 0.1
+                    property int decimals: 1
+                    property string suffix: " dB"
+                    property var ticks: []
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Text {
+                        Layout.preferredWidth: 132
+                        horizontalAlignment: Text.AlignRight
+                        text: lrow.label
+                        color: Style.text
+                        font.family: Style.font
+                        font.pixelSize: Style.body
+                        renderType: Text.NativeRendering
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: 34
+                        Repeater {
+                            model: lrow.ticks
+                            Text {
+                                required property real modelData
+                                readonly property real frac: (modelData - lrow.from) / Math.max(1e-6, lrow.to - lrow.from)
+                                x: lslider.leftPadding + (lslider.availableWidth - 14) * frac + 7 - width / 2
+                                y: 0
+                                text: modelData
+                                color: Style.textDim
+                                font.family: Style.font
+                                font.pixelSize: 10
+                                renderType: Text.NativeRendering
+                            }
+                        }
+                        PSlider {
+                            id: lslider
+                            objectName: "fxSlider_" + lrow.key
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                            from: lrow.from; to: lrow.to
+                            value: editor.value(lrow.key)
+                            resetValue: editor.param(lrow.key) ? editor.param(lrow.key).defaultValue : NaN
+                            onMoved: editor.set(lrow.key, Math.round(value / lrow.step) * lrow.step)
+                        }
+                    }
+                    HotNumber {
+                        objectName: "fxNumber_" + lrow.key
+                        Layout.preferredWidth: 74
+                        value: editor.value(lrow.key)
+                        resetValue: editor.param(lrow.key) ? editor.param(lrow.key).defaultValue : NaN
+                        from: lrow.from; to: lrow.to
+                        decimals: lrow.decimals; step: lrow.step; suffix: lrow.suffix
+                        onEdited: (v) => editor.set(lrow.key, v)
+                    }
+                }
+                LimiterRow { label: qsTr("Maximum Amplitude:"); key: "ceiling"; from: -100; to: 0; step: 0.1; decimals: 1; suffix: " dB"; ticks: [-100, -80, -60, -40, -20, 0] }
+                LimiterRow { label: qsTr("Input Boost:"); key: "inputBoost"; from: -100; to: 50; step: 0.1; decimals: 1; suffix: " dB"; ticks: [-100, -50, 0, 50] }
+                LimiterRow { label: qsTr("Look-Ahead Time:"); key: "lookahead"; from: 0; to: 20; step: 0.1; decimals: 1; suffix: " ms"; ticks: [0, 4, 8, 12, 16, 20] }
+                LimiterRow { label: qsTr("Release Time:"); key: "release"; from: 1; to: 1000; step: 1; decimals: 0; suffix: " ms"; ticks: [1, 250, 500, 750, 1000] }
+                RowLayout {
+                    Layout.leftMargin: 142
+                    spacing: 16
+                    PCheckBox {
+                        objectName: "limiterLink"
+                        text: qsTr("Link Channels")
+                        source: () => editor.value("link") >= 0.5
+                        onToggled: editor.set("link", checked ? 1 : 0)
+                    }
+                    PCheckBox {
+                        objectName: "limiterMakeup"
+                        text: qsTr("Apply Makeup Gain")
+                        source: () => editor.value("makeup") >= 0.5
+                        onToggled: editor.set("makeup", checked ? 1 : 0)
+                    }
+                }
+                Item { Layout.fillHeight: true }
+            }
+            // Gain Reduction + Output Level meters on the right.
+            ColumnLayout {
+                Layout.preferredWidth: 64
+                Layout.fillHeight: true
+                spacing: 4
+                Text { Layout.alignment: Qt.AlignHCenter; text: qsTr("GR"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillHeight: true
+                    spacing: 5
+                    Rectangle {
+                        Layout.fillHeight: true
+                        width: 10
+                        color: Style.meterWell
+                        border.color: Style.line
+                        Rectangle {
+                            width: parent.width - 2
+                            x: 1; y: 1
+                            height: Math.max(0, (parent.height - 2) * Math.min(1, (editor.reduction[0] || 0) / 24))
+                            color: Style.meterWarm
+                        }
+                    }
+                    DbMeter { Layout.fillHeight: true; level: editor.outputLevels[0] }
+                    DbMeter { Layout.fillHeight: true; level: editor.outputLevels[1] }
+                }
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "-" + (editor.reduction[0] || 0).toFixed(1) + " dB"
+                    color: Style.accentInk
+                    font.pixelSize: Style.small
+                    renderType: Text.NativeRendering
+                }
+            }
+        }
+    }
+
+    // ---- DeEsser (Premiere Pro layout: interactive frequency band graph, Mode, Threshold, GR LED meter) ----
+    Component {
+        id: deesserPanel
+        ColumnLayout {
+            id: deess
+            spacing: 10
+            readonly property real centerHz: editor.value("frequency")
+            readonly property real bwHz: Math.max(200, editor.value("bandwidth"))
+            readonly property real loBand: Math.max(400, centerHz - bwHz / 2)
+            readonly property real hiBand: Math.min(20000, centerHz + bwHz / 2)
+
+            // Interactive sibilance band spectrum graph (20 Hz..20 kHz, 0..-120 dB).
+            Item {
+                id: deessGraph
+                objectName: "deesserGraph"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 200
+                Layout.rightMargin: 30
+                Layout.bottomMargin: 18
+                function xOf(hz) { return width * Math.log(Math.max(20, Math.min(20000, hz)) / 20) / Math.log(1000) }
+                function hzAt(x) { return 20 * Math.pow(1000, Math.max(0, Math.min(1, x / Math.max(1, width)))) }
+                function yOf(db) { return height * Math.max(0, Math.min(1, -db / 120)) }
+
+                Rectangle { anchors.fill: parent; color: "#4d554f"; border.color: Style.line }
+                Canvas {
+                    id: deessCanvas
+                    anchors.fill: parent
+                    renderStrategy: Canvas.Cooperative
+                    property var spectrum: editor.spectrum
+                    property real lo: deess.loBand
+                    property real hi: deess.hiBand
+                    property real thresh: editor.value("threshold")
+                    onSpectrumChanged: requestPaint()
+                    onLoChanged: requestPaint()
+                    onHiChanged: requestPaint()
+                    onThreshChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        // Subtle graph grid.
+                        ctx.strokeStyle = Qt.rgba(0, 0, 0, 0.22)
+                        ctx.lineWidth = 1
+                        for (const hz of [30, 40, 60, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 7000, 10000, 20000]) {
+                            const x = Math.round(deessGraph.xOf(hz)) + 0.5
+                            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke()
+                        }
+                        for (let d = -10; d >= -110; d -= 10) {
+                            const y = Math.round(deessGraph.yOf(d)) + 0.5
+                            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke()
+                        }
+                        // Live spectrum under the sibilance window.
+                        const s = spectrum
+                        if (s && s.length > 1) {
+                            ctx.fillStyle = Qt.rgba(0.18, 0.45, 0.72, 0.65)
+                            ctx.beginPath()
+                            ctx.moveTo(0, height)
+                            for (let i = 0; i < s.length; ++i)
+                                ctx.lineTo(width * (i + 0.5) / s.length, deessGraph.yOf(s[i]))
+                            ctx.lineTo(width, height)
+                            ctx.closePath()
+                            ctx.fill()
+                        }
+                        // Highlighted dark sibilance detection band (Premiere Pro style).
+                        const x0 = deessGraph.xOf(lo), x1 = deessGraph.xOf(hi)
+                        ctx.fillStyle = Qt.rgba(0.06, 0.06, 0.07, 0.78)
+                        ctx.fillRect(x0, 0, Math.max(4, x1 - x0), height)
+                        // Band boundary lines.
+                        ctx.strokeStyle = "#e0e0e0"
+                        ctx.lineWidth = 2
+                        ctx.beginPath()
+                        ctx.moveTo(x0, 0); ctx.lineTo(x0, height)
+                        ctx.moveTo(x1, 0); ctx.lineTo(x1, height)
+                        ctx.stroke()
+                        // Threshold reference line inside the sibilance window.
+                        const ty = Math.round(deessGraph.yOf(editor.value("threshold"))) + 0.5
+                        ctx.strokeStyle = Style.accent
+                        ctx.lineWidth = 1.5
+                        ctx.beginPath(); ctx.moveTo(x0, ty); ctx.lineTo(x1, ty); ctx.stroke()
+                    }
+                }
+                // Drag center of band to move CenterFrequency; drag left/right edges to resize Bandwidth.
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    preventStealing: true
+                    property string mode: "" // "center", "left", "right"
+                    property real startCenter: 5000
+                    property real startBw: 3000
+                    property real startX: 0
+                    cursorShape: {
+                        if (mode === "left" || mode === "right") return Qt.SizeHorCursor
+                        if (mode === "center") return Qt.SizeAllCursor
+                        const x0 = deessGraph.xOf(deess.loBand), x1 = deessGraph.xOf(deess.hiBand)
+                        if (Math.abs(mouseX - x0) <= 6 || Math.abs(mouseX - x1) <= 6) return Qt.SizeHorCursor
+                        if (mouseX >= x0 && mouseX <= x1) return Qt.OpenHandCursor
+                        return Qt.ArrowCursor
+                    }
+                    onPressed: (e) => {
+                        const x0 = deessGraph.xOf(deess.loBand), x1 = deessGraph.xOf(deess.hiBand)
+                        startX = e.x
+                        startCenter = deess.centerHz
+                        startBw = deess.bwHz
+                        if (Math.abs(e.x - x0) <= 7) mode = "left"
+                        else if (Math.abs(e.x - x1) <= 7) mode = "right"
+                        else mode = "center"
+                        timeline.beginGesture()
+                        if (mode === "center" && (e.x < x0 || e.x > x1))
+                            editor.set("frequency", Math.round(Math.max(1000, Math.min(16000, deessGraph.hzAt(e.x)))))
+                    }
+                    onPositionChanged: (e) => {
+                        if (!pressed)
+                            return
+                        const hz = deessGraph.hzAt(e.x)
+                        if (mode === "center") {
+                            editor.set("frequency", Math.round(Math.max(1000, Math.min(16000, hz))))
+                        } else if (mode === "left") {
+                            const hi = Math.min(20000, startCenter + startBw / 2)
+                            const lo = Math.max(400, Math.min(hi - 200, hz))
+                            editor.set("frequency", Math.round(Math.max(1000, Math.min(16000, (lo + hi) / 2))))
+                            editor.set("bandwidth", Math.round(Math.max(200, Math.min(10000, hi - lo))))
+                        } else if (mode === "right") {
+                            const lo = Math.max(400, startCenter - startBw / 2)
+                            const hi = Math.max(lo + 200, Math.min(20000, hz))
+                            editor.set("frequency", Math.round(Math.max(1000, Math.min(16000, (lo + hi) / 2))))
+                            editor.set("bandwidth", Math.round(Math.max(200, Math.min(10000, hi - lo))))
+                        }
+                    }
+                    onReleased: { timeline.endGesture(); mode = "" }
+                    onCanceled: { timeline.endGesture(); mode = "" }
+                }
+                // Hz labels along bottom.
+                Repeater {
+                    model: [["Hz", 20], ["30", 30], ["40", 40], ["60", 60], ["100", 100], ["200", 200], ["300", 300], ["500", 500],
+                            ["1k", 1000], ["2k", 2000], ["3k", 3000], ["5k", 5000], ["7k", 7000], ["10k", 10000], ["20k", 20000]]
+                    Text {
+                        required property var modelData
+                        x: Math.max(0, deessGraph.xOf(modelData[1]) - width / 2)
+                        y: deessGraph.height + 4
+                        text: modelData[0]
+                        color: [100, 1000, 10000].includes(modelData[1]) ? Style.text : Style.textDim
+                        font.pixelSize: 10
+                        font.bold: [100, 1000, 10000].includes(modelData[1])
+                        renderType: Text.NativeRendering
+                    }
+                }
+                // dB labels on right.
+                Repeater {
+                    model: [0, -20, -40, -60, -80, -100, -120]
+                    Text {
+                        required property real modelData
+                        x: deessGraph.width + 5
+                        y: deessGraph.yOf(modelData) - 6
+                        text: modelData === 0 ? "dB" : modelData
+                        color: Style.textDim
+                        font.pixelSize: 10
+                        renderType: Text.NativeRendering
+                    }
+                }
+            }
+
+            // Bottom controls + Gain Reduction LED meter (Premiere Pro layout).
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    RowLayout {
+                        spacing: 12
+                        Text { Layout.preferredWidth: 112; horizontalAlignment: Text.AlignRight; text: qsTr("Mode:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                        PRadio {
+                            objectName: "deesserBroadband"
+                            text: qsTr("Broadband")
+                            source: () => editor.value("mode") >= 0.5
+                            onClicked: editor.set("mode", 1)
+                        }
+                        PRadio {
+                            objectName: "deesserMultiband"
+                            text: qsTr("Multiband")
+                            source: () => editor.value("mode") < 0.5
+                            onClicked: editor.set("mode", 0)
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Text { Layout.preferredWidth: 112; horizontalAlignment: Text.AlignRight; text: qsTr("Threshold:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                        Item {
+                            Layout.fillWidth: true
+                            implicitHeight: 32
+                            Repeater {
+                                model: [-80, -60, -40, -20, 0]
+                                Text {
+                                    required property real modelData
+                                    x: deessThresh.leftPadding + (deessThresh.availableWidth - 14) * ((modelData + 80) / 80) + 7 - width / 2
+                                    y: 0
+                                    text: modelData
+                                    color: Style.textDim
+                                    font.pixelSize: 10
+                                    renderType: Text.NativeRendering
+                                }
+                            }
+                            PSlider {
+                                id: deessThresh
+                                objectName: "fxSlider_threshold"
+                                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                                from: -80; to: 0
+                                value: editor.value("threshold")
+                                resetValue: -30
+                                onMoved: editor.set("threshold", Math.round(value * 2) / 2)
+                            }
+                        }
+                        HotNumber {
+                            Layout.preferredWidth: 68
+                            value: editor.value("threshold")
+                            from: -80; to: 0; step: 0.5; decimals: 1; suffix: " dB"
+                            resetValue: -30
+                            onEdited: (v) => editor.set("threshold", v)
+                        }
+                    }
+                    RowLayout {
+                        spacing: 12
+                        Text { Layout.preferredWidth: 112; horizontalAlignment: Text.AlignRight; text: qsTr("Center Frequency:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                        HotNumber {
+                            objectName: "deesserCenterFreq"
+                            value: editor.value("frequency")
+                            from: 1000; to: 16000; step: 50; decimals: 0; suffix: " Hz"
+                            resetValue: 5000
+                            onEdited: (v) => editor.set("frequency", v)
+                        }
+                        Text { Layout.leftMargin: 12; text: qsTr("Bandwidth:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                        HotNumber {
+                            objectName: "deesserBandwidth"
+                            value: editor.value("bandwidth")
+                            from: 200; to: 10000; step: 50; decimals: 0; suffix: " Hz"
+                            resetValue: 3000
+                            onEdited: (v) => editor.set("bandwidth", v)
+                        }
+                    }
+                    RowLayout {
+                        spacing: 12
+                        Text { Layout.preferredWidth: 112; horizontalAlignment: Text.AlignRight; text: qsTr("Max Reduction:"); color: Style.text; font.pixelSize: Style.body; renderType: Text.NativeRendering }
+                        HotNumber {
+                            value: editor.value("reduction")
+                            from: 0; to: 30; step: 0.5; decimals: 1; suffix: " dB"
+                            resetValue: 12
+                            onEdited: (v) => editor.set("reduction", v)
+                        }
+                        PCheckBox {
+                            Layout.leftMargin: 16
+                            objectName: "deesserSibilanceOnly"
+                            text: qsTr("Output Sibilance Only")
+                            source: () => editor.value("listen") >= 0.5
+                            onToggled: editor.set("listen", checked ? 1 : 0)
+                        }
+                    }
+                }
+                // Vertical segmented LED Gain Reduction meter (0 to -24 dB).
+                ColumnLayout {
+                    Layout.preferredWidth: 88
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 4
+                    Text { Layout.alignment: Qt.AlignHCenter; text: qsTr("Gain Reduction"); color: Style.textDim; font.pixelSize: Style.small; renderType: Text.NativeRendering }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 4
+                        Column {
+                            spacing: 2
+                            Repeater {
+                                model: 16
+                                Rectangle {
+                                    required property int index
+                                    readonly property real segDb: (index + 1) * 1.5
+                                    readonly property bool lit: (editor.reduction[0] || 0) >= segDb - 0.5
+                                    width: 16; height: 5; radius: 1
+                                    color: lit ? (segDb > 12 ? Style.meterHot : Style.meterWarm) : Style.meterWell
+                                    border.color: Style.line
+                                }
+                            }
+                        }
+                        Column {
+                            height: 110
+                            Repeater {
+                                model: ["0", "-6", "-12", "-18", "-24"]
+                                Text {
+                                    required property string modelData
+                                    height: 22
+                                    text: modelData
+                                    color: Style.textDim
+                                    font.pixelSize: 9
+                                    renderType: Text.NativeRendering
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // ---- Dynamics: transfer curve with a live dot, gain reduction history, controls ----
     Component {

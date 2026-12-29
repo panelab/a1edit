@@ -874,6 +874,7 @@ Item {
             return null
         }
         onPressed: (event) => {
+            panel.commitZoomLayout()
             panel.dragCancelled = false
             narrowOnRelease = false
             Ui.selectedTransition = null
@@ -947,6 +948,9 @@ Item {
             if (Ui.selectedKeys.some(k => k.band))
                 Ui.selectedKeys = []
             Ui.selectedEdits = []
+            // Pin before selection so model sync cannot evict this delegate mid-press.
+            panel.dragIds = timeline.dragGroup(clipItem.clipId)
+            panel.dragVideo = clipItem.isVideo
             // Alt-click picks one side of a linked or grouped clip, as in Premiere.
             const alt = (event.modifiers & Qt.AltModifier) !== 0
             if (alt)
@@ -971,6 +975,8 @@ Item {
             move(event)
         }
         function move(event) {
+            if (!clipItem.parent)
+                return
             const p = mapToItem(clipItem.parent, event.x, event.y)
             if (Ui.tool === "razor")
                 panel.razorX = panel.razorFrame(p.x) * panel.layoutPpf
@@ -1985,6 +1991,7 @@ Item {
             }
         }
         onPressed: (event) => {
+            panel.commitZoomLayout()
             Ui.activePanel = "timeline"
             if (event.button === Qt.RightButton) {
                 if (!clipItem.selected)
@@ -1993,16 +2000,16 @@ Item {
                 cutMenuLoader.item.popup()
                 return
             }
-            // Shift-click adds an edit point; the clip selection stays.
-            if (!clipItem.selected && !(event.modifiers & Qt.ShiftModifier))
-                timeline.select(clipItem.clipId, false)
             moved = false
             panel.dragCancelled = false
-            pressX = mapToItem(clipItem.parent, event.x, 0).x
             panel.trimId = clipItem.clipId
             panel.trimHead = head
             // Alt trims just this side of a linked clip, as the hint says.
             panel.trimLink = (event.modifiers & Qt.AltModifier) ? 0 : clipItem.link
+            // Shift-click adds an edit point; the clip selection stays.
+            if (!clipItem.selected && !(event.modifiers & Qt.ShiftModifier))
+                timeline.select(clipItem.clipId, false)
+            pressX = mapToItem(clipItem.parent, event.x, 0).x
             // The linked partners' edges sit on the same frame: snapping
             // to them made the first pixels of a linked trim stick.
             snapExclude = panel.trimLink !== 0 && timeline.linkedSelection ? timeline.dragGroup(clipItem.clipId) : [clipItem.clipId]
@@ -2040,7 +2047,7 @@ Item {
             move(event)
         }
         function move(event) {
-            if (!pressed || panel.dragCancelled || (pressedButtons & Qt.RightButton))
+            if (!pressed || !clipItem.parent || panel.dragCancelled || (pressedButtons & Qt.RightButton))
                 return
             const x = mapToItem(clipItem.parent, event.x, 0).x
             if (moved)

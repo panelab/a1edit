@@ -4396,7 +4396,6 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                          kBypass = QStringLiteral("bypass"),
                          kMute = QStringLiteral("mute"),
                          kLevel = QStringLiteral("level"),
-                         kGainKey = QStringLiteral("gain"),
                          kChannelGain = QStringLiteral("channelGain"),
                          kLeft = QStringLiteral("left"),
                          kRight = QStringLiteral("right"),
@@ -4502,7 +4501,7 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             // The clip's effects, on all its channels where they can.
             bool clipFx = false;
             for (const Effect &effect : clip.effects)
-                clipFx |= effect.enabled && effect.type != "volume" && effect.type != "panner" && effect.type != "gain"
+                clipFx |= effect.enabled && effect.type != "volume" && effect.type != "panner"
                           && effect.type != "channelGain";
             if (clipFx && srcCh >= 2) {
                 FxEntry &entry = m_audioFx[decoderKey(sequenceId, clip.id) ^ (qint64(0x77) << 48)];
@@ -4531,9 +4530,6 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 if (clip.param(kVolume, kMute, time, 0) >= 0.5)
                     return 0.0;
                 double gain = (bypass ? 1.0 : dbToGain(clip.param(kVolume, kLevel, time, 0))) * edgeState(*state, clip, frame, true).opacity;
-                for (const Effect &effect : clip.effects)
-                    if (effect.enabled && effect.type == kGainKey)
-                        gain *= dbToGain(effect.param(kGainKey, time));
                 return gain;
             };
             double gainStart = gainAt(0);
@@ -4788,11 +4784,11 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
                 }
             }
 
-        // Stateful effects (EQ, dynamics, delay) run on the clip's own
-        // audio before its volume and pan, as Premiere's clip effects do.
+        // Stateful effects (EQ, dynamics, amplify, delay) run on the clip's own
+        // audio in exact chain order before its volume and pan, as Premiere's clip effects do.
         bool hasFx = false;
         for (const Effect &effect : clip.effects)
-            hasFx |= effect.enabled && effect.type != "volume" && effect.type != "panner" && effect.type != "gain"
+            hasFx |= effect.enabled && effect.type != "volume" && effect.type != "panner"
                      && effect.type != "channelGain";
         if (hasFx) {
             FxEntry &entry = m_audioFx[decoderKey(sequenceId, clip.id)];
@@ -4829,9 +4825,6 @@ void Compositor::mix(const SequenceSet &set, int sequenceId, qint64 startSample,
             const bool muted = clip.param(kVolume, kMute, time, 0) >= 0.5;
             double gain = muted ? 0.0 : (bypass ? 1.0 : dbToGain(clip.param(kVolume, kLevel, time, 0)))
                           * edgeState(*state, clip, frame, true).opacity;
-            for (const Effect &effect : clip.effects)
-                if (effect.enabled && effect.type == kGainKey)
-                    gain *= dbToGain(effect.param(kGainKey, time));
             double sideLeft = 1, sideRight = 1;
             if (const Effect *sides = clip.effect(kChannelGain); sides && sides->enabled && sides->param(kBypass, time) < 0.5) {
                 sideLeft = dbToGain(sides->param(kLeft, time));

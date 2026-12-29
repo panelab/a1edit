@@ -677,6 +677,26 @@ bool PresetLibrary::savePreset(const QString &name, int clipId, const QVariantLi
     return true;
 }
 
+bool PresetLibrary::saveTrackPreset(const QString &name, int track, const QString &description)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    QJsonArray list = m_timeline->trackEffectsJson(track);
+    if (list.isEmpty())
+        return false;
+    QJsonObject json{{"name", trimmed}, {"kind", "effects"}, {"effects", list}, {"type", "scale"}, {"span", 0}};
+    if (!description.trimmed().isEmpty())
+        json.insert("description", description.trimmed());
+    if (!writeJson(fileNameFor(presetDir(), trimmed), json)) {
+        emit message(tr("Couldn't save the preset."));
+        return false;
+    }
+    announceChanged();
+    emit message(tr("Saved preset %1").arg(trimmed));
+    return true;
+}
+
 bool PresetLibrary::setPresetProperties(const QString &path, const QString &name, const QString &type,
                                         const QString &description)
 {

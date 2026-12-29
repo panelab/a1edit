@@ -440,6 +440,7 @@ struct TimelineState {
     QString masterAutomation = "read";
     bool masterSafe = false; // the Mix fader's Safe During Write
     static constexpr int kMasterBus = -2;
+    static constexpr int kMaxTrackEffects = 16;
     double masterAt(double frame) const { return masterAutomation != "off" && masterAuto.animated() ? masterAuto.at(frame) : masterVolume; }
     int nextId = 1;
     int nextLink = 1;

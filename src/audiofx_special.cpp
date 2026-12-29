@@ -583,10 +583,13 @@ public:
             }
         }
         SpectralDenoiser::Settings set;
+        // Scale floor and oversubtraction smoothly so Light Noise Reduction
+        // (15-25%) stays transparent without musical/watery artifacts while
+        // Heavy Noise Reduction (75-100%) still digs deep.
         set.floorGain = float(dbToGain(-30 * amount));
-        set.oversubtract = float(1 + amount);
+        set.oversubtract = float(0.7 + 1.3 * amount * amount);
         set.weights = m_weights.data();
-        set.smoothBins = 1;
+        set.smoothBins = amount < 0.35 ? 2 : 1;
         // Gains fall at most ~ 60 dB per 100 ms and rise over a few hops.
         const double hopSeconds = double(m_stft.hop()) / rate;
         set.release = float(dbToGain(-60 * hopSeconds / 0.1));
