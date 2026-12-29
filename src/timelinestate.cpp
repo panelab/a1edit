@@ -3400,6 +3400,32 @@ QJsonObject TimelineState::audioMixJson() const
                        {"submixes", submixArray}};
 }
 
+QJsonObject TimelineState::clipToJson(const Clip &clip)
+{
+    QJsonArray effectArray;
+    for (const Effect &effect : clip.effects)
+        effectArray.append(effectToJson(effect));
+    QJsonObject clipObject{
+        {"id", clip.id}, {"kind", clip.kind}, {"path", clip.path}, {"sequenceId", clip.sequenceId},
+        {"name", clip.name}, {"track", clip.track}, {"start", double(clip.start)},
+        {"duration", double(clip.duration)}, {"in", double(clip.in)}, {"sourceUs", double(clip.sourceUs)},
+        {"speed", clip.speed}, {"reverse", clip.reverse}, {"maintainPitch", clip.maintainPitch}, {"stretchQuality", clip.stretchQuality}, {"stretchMode", clip.stretchMode}, {"soundType", clip.soundType}, {"ignoreTranscript", clip.ignoreTranscript}, {"channels", clip.channels}, {"sourceChannels", clip.sourceChannels}, {"interpolation", clip.interpolation}, {"fieldMode", clip.fieldMode}, {"reverseFields", clip.reverseFields}, {"angle", clip.angle}, {"video", clip.video},
+        {"holdAt", clip.holdAt}, {"holdFilters", clip.holdFilters}, {"fit", clip.fit}, {"link", clip.link}, {"group", clip.group},
+        {"colorClip", QJsonObject::fromVariantMap(clip.colorClip)},
+        {"label", clip.label}, {"enabled", clip.enabled}, {"effects", effectArray},
+        {"transIn", double(clip.transIn)}, {"transOut", double(clip.transOut)},
+        {"transInType", clip.transInType}, {"transOutType", clip.transOutType},
+        {"transInSettings", QJsonObject::fromVariantMap(clip.transInSettings)},
+        {"transOutSettings", QJsonObject::fromVariantMap(clip.transOutSettings)},
+        {"item", QJsonObject::fromVariantMap(clip.item)},
+        {"markers", markersToJson(clip.markers)}};
+    if (clip.headSec >= 0)
+        clipObject.insert("headSec", clip.headSec);
+    if (clip.tailSec >= 0)
+        clipObject.insert("tailSec", clip.tailSec);
+    return clipObject;
+}
+
 QJsonObject TimelineState::toJson() const
 {
     QJsonArray trackArray, submixArray;

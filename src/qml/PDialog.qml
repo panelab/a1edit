@@ -185,7 +185,9 @@ Window {
                 contentHeight: dialog.resizable ? height : body.childrenRect.height
                 // Scrolls only when the body can't fit on the screen.
                 interactive: contentHeight > height + 0.5
-                clip: interactive
+                // Always clip the body so tall or scrolled panes never bleed
+                // into the footer bar or past the dialog edges.
+                clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: PScrollBar { visible: bodyFlick.interactive }
                 Item {
@@ -195,18 +197,25 @@ Window {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Style.line; opacity: 0.6 }
-
-            RowLayout {
+            Rectangle {
                 Layout.fillWidth: true
-                Layout.leftMargin: 14
-                Layout.rightMargin: 14
-                Layout.topMargin: 12
-                Layout.bottomMargin: 12
-                spacing: 6
-                RowLayout { id: footerLeftRow; spacing: 6 }
-                Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
-                RowLayout { id: buttonRow; spacing: 8 }
+                Layout.preferredHeight: footerRow.implicitHeight + 25
+                color: Style.panel
+                z: 10
+                Rectangle {
+                    anchors { left: parent.left; right: parent.right; top: parent.top }
+                    height: 1
+                    color: Style.line
+                    opacity: 0.6
+                }
+                RowLayout {
+                    id: footerRow
+                    anchors { fill: parent; leftMargin: 14; rightMargin: 14; topMargin: 13; bottomMargin: 12 }
+                    spacing: 6
+                    RowLayout { id: footerLeftRow; spacing: 6 }
+                    Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
+                    RowLayout { id: buttonRow; spacing: 8 }
+                }
             }
         }
     }

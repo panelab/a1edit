@@ -38,6 +38,8 @@ public:
     // Main.qml's command list (Ui.registry), so ui_run and commands_list
     // reach every menu command.
     Q_INVOKABLE void setUiRegistry(QObject *registry);
+    // Optional callback to center the playhead in the open Timeline panel.
+    void setRevealPlayhead(std::function<void()> fn);
     // The dialog's answer to confirmRequested.
     Q_INVOKABLE void answer(bool yes);
     // Runs a registry command for the panels (Animated Captions, Remove
@@ -59,6 +61,7 @@ signals:
     void confirmExpired(); // the question went unanswered for two minutes (a no)
     void answered(); // answer() was called
     void acted(const QString &text); // for a toast
+    void revealPlayheadRequested(); // center playhead in open Timeline panel
 
 private:
     // Asks in the dialog; `answered` gets the answer (no after two minutes).

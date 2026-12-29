@@ -481,6 +481,13 @@ public:
     Q_INVOKABLE void beginGesture();
     Q_INVOKABLE void endGesture();
     bool inGesture() const { return m_gesture != 0; }
+    // Atomic batch editing (used by edit.batch / CLI bulk edits): coalesces
+    // many Timeline::edit() mutations into a single StateCommand and a single
+    // UI/model update on endBatch(), preventing UI lag during AI bursts.
+    void beginBatch(const QString &label = {});
+    void endBatch();
+    void flushBatch();
+    bool inBatch() const { return m_batchDepth > 0; }
     // Audio Gain on master clips (the Project panel): a master Amplify
     // named Audio Gain, so every instance of the media plays at that gain;
     // relative adds to what it had. 0 dB set removes it.
@@ -1878,6 +1885,11 @@ private:
     int m_gesture = 0;        // the press in progress, 0 outside one
     int m_gestureDepth = 0;
     int m_gestureSerial = 0;
+    int m_batchDepth = 0;
+    bool m_batchDirty = false;
+    int m_batchSeq = 0;
+    QString m_batchLabel;
+    TimelineState m_batchBefore;
     QSet<int> m_selection;
     // The UI repeatedly selects small linked sets from the same snapshot.
     struct SelectionIndex {

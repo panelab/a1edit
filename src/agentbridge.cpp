@@ -11,6 +11,7 @@
 AgentBridge::AgentBridge(const agent::Context &context, QObject *parent) : QObject(parent), m_context(context)
 {
     m_context.headless = false;
+    m_context.revealPlayhead = [this] { emit revealPlayheadRequested(); };
     // Destructive tools ask in the dialog without waiting: the request
     // finishes (and its response goes out) when I answer.
     m_context.ask = [this](const QString &question, const std::function<void(bool)> &answered) { ask(question, answered); };
@@ -50,11 +51,25 @@ AgentBridge::AgentBridge(const agent::Context &context, QObject *parent) : QObje
         return out;
     };
     m_server = new McpServer(&m_context, this);
-    connect(m_server, &McpServer::toolCalled, this, [this](const QString &name, bool ok, const QString &undoText) {
+    // Coalesce bursty agent toast updates so rapid CLI/MCP calls never flood
+    // QML with toast animations or starve the UI thread.
+    auto *toastTimer = new QTimer(this);
+    toastTimer->setSingleShot(true);
+    toastTimer->setInterval(120);
+    auto pendingToast = std::make_shared<QString>();
+    connect(toastTimer, &QTimer::timeout, this, [this, pendingToast] {
+        if (!pendingToast->isEmpty()) {
+            const QString msg = std::exchange(*pendingToast, QString());
+            emit acted(msg);
+        }
+    });
+    connect(m_server, &McpServer::toolCalled, this, [this, toastTimer, pendingToast](const QString &name, bool ok, const QString &undoText) {
         m_lastAction = ok ? undoText : QString();
         emit changed();
-        if (ok && !undoText.isEmpty() && name != "edit_undo" && name != "edit_redo")
-            emit acted(undoText);
+        if (ok && !undoText.isEmpty() && name != "edit_undo" && name != "edit_redo") {
+            *pendingToast = undoText;
+            toastTimer->start();
+        }
     });
     m_transport = new mcp::LocalTransport(m_server, this);
     connect(m_transport, &mcp::LocalTransport::connectionsChanged, this, &AgentBridge::changed);
@@ -81,6 +96,11 @@ void AgentBridge::setReadOnly(bool on)
 void AgentBridge::setUiRegistry(QObject *registry)
 {
     m_registry = registry;
+}
+
+void AgentBridge::setRevealPlayhead(std::function<void()> fn)
+{
+    m_context.revealPlayhead = std::move(fn);
 }
 
 void AgentBridge::answer(bool yes)

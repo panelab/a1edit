@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
@@ -166,6 +167,11 @@ int run(QStringList args, bool json)
     takeValue(args, "--socket", &socketName);
     takeValue(args, "--args", &argsJson);
     takeValue(args, "--project", &projectFlag);
+    if (argsJson == QLatin1String("-")) {
+        QFile in;
+        if (in.open(stdin, QIODevice::ReadOnly))
+            argsJson = QString::fromUtf8(in.readAll());
+    }
     QJsonObject callArgs = QJsonDocument::fromJson(argsJson.toUtf8()).object();
     if (!argsJson.isEmpty() && callArgs.isEmpty() && argsJson.trimmed() != "{}")
         return fail("--args takes a JSON object", json);

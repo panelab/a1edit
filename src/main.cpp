@@ -1366,10 +1366,11 @@ int main(int argc, char *argv[])
     agentContext.project = &project;
     agentContext.transcriber = &transcriber;
     agentContext.presets = &library;
+    agentContext.player = &program;
     agentContext.objects = {{"timeline", &timeline},   {"mediaPool", &pool},         {"project", &project},
                             {"transcriber", &transcriber}, {"transcriptTools", &transcriptTools}, {"presets", &library},
-                            {"clipOps", &clipOps},     {"voiceOver", &voiceOver},   {"matteTool", &matteTool},
-                            {"motionTools", &motionTools}, {"screenTools", &screenTools}};
+                            {"program", &program},     {"clipOps", &clipOps},     {"voiceOver", &voiceOver},
+                            {"matteTool", &matteTool}, {"motionTools", &motionTools}, {"screenTools", &screenTools}};
     AgentBridge agentBridge(agentContext);
     context->setContextProperty("agentBridge", &agentBridge);
     context->setContextProperty("mediaJobs", MediaJobs::instance());

@@ -4,6 +4,7 @@
 // I would make by hand (and undoes the same way).
 
 #include "agentjobs.h"
+#include "audiopresets.h"
 #include "captionanim.h"
 #include "commandregistry.h"
 #include "compositor.h"
@@ -864,9 +865,141 @@ void registerEdits(Registry &r)
                return true;
            }});
 
-    r.add({"keyframe.add", "Add a keyframe", "Animates a parameter (if it wasn't) and sets a keyframe at a sequence frame.",
+    r.add({"keyframe.add", "Add keyframe(s)",
+           "Animates a parameter (if it wasn't) and sets one keyframe (`frame`, `value`) or a batch (`keyframes`: [{frame, value, interpolation}]). "
+           "Supports interpolation: Linear, Bezier, Auto Bezier, Continuous Bezier, Hold, Ease In, Ease Out.",
            {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("param", "string", "Parameter key"),
-            arg("frame", "integer", "Sequence frame"), arg("value", "number", "Value")},
+            opt("frame", "integer", "Sequence frame (omit when passing `keyframes`)", -1),
+            opt("value", "number", "Value (omit when passing `keyframes`)", 0.0),
+            opt("interpolation", "string", "Interpolation mode", "",
+                {"", "Linear", "Bezier", "Auto Bezier", "Continuous Bezier", "Hold", "Ease In", "Ease Out"}),
+            list("keyframes", "object", "Optional array of {frame, value, interpolation} to add in one call", false)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip")), index = int(call.integer("effect"));
+               const QString param = call.string("param");
+               const Clip *c = timeline->state().find(id);
+               if (!c || index < 0 || index >= c->effects.size())
+                   return failed(call, "no such clip or effect");
+               bool animatable = false;
+               if (const EffectDef *def = effects::find(c->effects[index].type))
+                   for (const ParamDef &p : def->params)
+                       animatable |= p.key == param && p.animatable;
+               if (!animatable)
+                   return failed(call, "\"" + param + "\" can't be animated on this effect");
+               auto interpCode = [](const QString &name) -> int {
+                   const QString n = name.trimmed().toLower();
+                   if (n == "linear") return 0;
+                   if (n == "hold") return 1;
+                   if (n == "bezier") return 2;
+                   if (n == "ease in" || n == "easein") return 3;
+                   if (n == "ease out" || n == "easeout") return 4;
+                   if (n == "auto bezier" || n == "autobezier") return 5;
+                   if (n == "continuous bezier" || n == "continuousbezier") return 6;
+                   return -1;
+               };
+               QJsonArray batch = call.array("keyframes");
+               if (batch.isEmpty()) {
+                   if (call.integer("frame") < 0)
+                       return failed(call, "pass either `frame` + `value` or `keyframes`");
+                   batch.append(QJsonObject{{"frame", double(call.integer("frame"))},
+                                            {"value", call.number("value")},
+                                            {"interpolation", call.string("interpolation")}});
+               }
+               int added = 0;
+               qint64 lastFrame = 0;
+               for (const QJsonValue &v : std::as_const(batch)) {
+                   const QJsonObject k = v.toObject();
+                   const qint64 frame = qint64(k.value("frame").toDouble());
+                   const double val = k.value("value").toDouble();
+                   const Clip *cur = timeline->state().find(id);
+                   if (cur && index < cur->effects.size() && !cur->effects[index].params.value(param).animated())
+                       timeline->setAnimated(id, index, param, true, frame);
+                   timeline->setParam(id, index, param, val, frame);
+                   const int ic = interpCode(k.value("interpolation").toString(call.string("interpolation")));
+                   if (ic >= 0)
+                       timeline->setKeyInterpolation(id, index, param, double(frame), ic);
+                   lastFrame = frame;
+                   ++added;
+               }
+               return QJsonObject{{"clip", id}, {"effect", index}, {"param", param}, {"frame", double(lastFrame)}, {"count", added}};
+           }});
+
+    r.add({"keyframe.list", "List keyframes",
+           "Reads all keyframes (frame, value, interpolation, handles) on a clip effect, optionally filtered to one parameter.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"),
+            opt("param", "string", "Optional parameter key filter", "")},
+           Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip")), index = int(call.integer("effect"));
+               const Clip *c = timeline->state().find(id);
+               if (!c || index < 0 || index >= c->effects.size())
+                   return failed(call, "no such clip or effect");
+               const QString filter = call.string("param");
+               static const char *interpNames[] = {"Linear", "Hold", "Bezier", "Ease In", "Ease Out", "Auto Bezier", "Continuous Bezier"};
+               QJsonObject out;
+               const Effect &ef = c->effects[index];
+               for (auto it = ef.params.constBegin(); it != ef.params.constEnd(); ++it) {
+                   if (!filter.isEmpty() && it.key() != filter)
+                       continue;
+                   if (!it.value().animated() && filter.isEmpty())
+                       continue;
+                   const QVariantMap graph = timeline->paramGraph(id, index, it.key(), 2);
+                   QJsonArray keys;
+                   for (const QVariant &kv : graph.value("keys").toList()) {
+                       const QVariantMap km = kv.toMap();
+                       const int ic = std::clamp(km.value("interpolation").toInt(), 0, 6);
+                       keys.append(QJsonObject{{"frame", km.value("frame").toDouble()},
+                                               {"value", km.value("value").toDouble()},
+                                               {"interpolation", QString::fromLatin1(interpNames[ic])},
+                                               {"inSpeed", km.value("inSpeed").toDouble()},
+                                               {"inInfluence", km.value("inInfluence").toDouble()},
+                                               {"outSpeed", km.value("outSpeed").toDouble()},
+                                               {"outInfluence", km.value("outInfluence").toDouble()}});
+                   }
+                   out.insert(it.key(), keys);
+               }
+               return QJsonObject{{"clip", id}, {"effect", index}, {"keyframes", out}};
+           }});
+
+    r.add({"keyframe.remove", "Remove keyframe(s)",
+           "Removes one or more keyframes at sequence frame(s) from an animated parameter.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("param", "string", "Parameter key"),
+            list("frames", "number", "Sequence frame(s) to remove")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip")), index = int(call.integer("effect"));
+               const QString param = call.string("param");
+               const Clip *c = timeline->state().find(id);
+               if (!c || index < 0 || index >= c->effects.size())
+                   return failed(call, "no such clip or effect");
+               int removed = 0;
+               for (const QJsonValue &fv : call.array("frames")) {
+                   const qint64 frame = std::llround(fv.toDouble());
+                   const Clip *cur = timeline->state().find(id);
+                   if (!cur || index >= cur->effects.size())
+                       break;
+                   const QVariantList keys = timeline->paramGraph(id, index, param, 2).value("keys").toList();
+                   bool hasKey = false;
+                   for (const QVariant &kv : keys)
+                       if (std::abs(kv.toMap().value("frame").toDouble() - double(frame)) < 0.5) { hasKey = true; break; }
+                   if (hasKey && timeline->toggleKey(id, index, param, frame))
+                       ++removed;
+               }
+               return QJsonObject{{"removed", removed}};
+           }});
+
+    r.add({"keyframe.clear", "Clear keyframes",
+           "Turns animation off and removes all keyframes on one parameter, or on every animated parameter of an effect if `param` is omitted.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"),
+            opt("param", "string", "Optional parameter key (omit to clear all parameters on this effect)", ""),
+            opt("frame", "integer", "Sequence frame whose value is kept", -1)},
            Edits, [](Call &call) -> QJsonValue {
                Timeline *timeline = tl(call);
                if (!timeline)
@@ -875,17 +1008,698 @@ void registerEdits(Registry &r)
                const Clip *c = timeline->state().find(id);
                if (!c || index < 0 || index >= c->effects.size())
                    return failed(call, "no such clip or effect");
-               const qint64 frame = call.integer("frame");
-               bool animatable = false;
-               if (const EffectDef *def = effects::find(c->effects[index].type))
-                   for (const ParamDef &p : def->params)
-                       animatable |= p.key == call.string("param") && p.animatable;
-               if (!animatable)
-                   return failed(call, "\"" + call.string("param") + "\" can't be animated on this effect");
-               if (!c->effects[index].params.value(call.string("param")).animated())
-                   timeline->setAnimated(id, index, call.string("param"), true, frame);
-               timeline->setParam(id, index, call.string("param"), call.number("value"), frame);
-               return QJsonObject{{"clip", id}, {"effect", index}, {"param", call.string("param")}, {"frame", double(frame)}};
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : c->start;
+               const QString only = call.string("param");
+               QStringList targets;
+               if (!only.isEmpty()) {
+                   targets.append(only);
+               } else {
+                   for (auto it = c->effects[index].params.constBegin(); it != c->effects[index].params.constEnd(); ++it)
+                       if (it.value().animated())
+                           targets.append(it.key());
+               }
+               int cleared = 0;
+               for (const QString &k : targets)
+                   if (timeline->setAnimated(id, index, k, false, frame))
+                       ++cleared;
+               return QJsonObject{{"cleared", cleared}};
+           }});
+
+    r.add({"keyframe.setInterpolation", "Set keyframe interpolation",
+           "Changes temporal interpolation (Linear, Bezier, Auto Bezier, Continuous Bezier, Hold, Ease In, Ease Out) on a keyframe.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("param", "string", "Parameter key"),
+            arg("frame", "number", "Sequence frame"),
+            arg("interpolation", "string", "Interpolation mode",
+                {"Linear", "Bezier", "Auto Bezier", "Continuous Bezier", "Hold", "Ease In", "Ease Out"})},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const QString n = call.string("interpolation").trimmed().toLower();
+               int ic = 0;
+               if (n == "hold") ic = 1;
+               else if (n == "bezier") ic = 2;
+               else if (n == "ease in") ic = 3;
+               else if (n == "ease out") ic = 4;
+               else if (n == "auto bezier") ic = 5;
+               else if (n == "continuous bezier") ic = 6;
+               if (!timeline->setKeyInterpolation(int(call.integer("clip")), int(call.integer("effect")),
+                                                  call.string("param"), call.number("frame"), ic))
+                   return failed(call, "no such keyframe");
+               return true;
+           }});
+
+    r.add({"keyframe.setHandles", "Set keyframe Bezier handles",
+           "Sets Bezier velocity and influence (0..100%) on a keyframe for custom easing curves.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("param", "string", "Parameter key"),
+            arg("frame", "number", "Sequence frame"),
+            arg("inSpeed", "number", "Incoming velocity"), arg("inInfluence", "number", "Incoming influence (0..100)"),
+            arg("outSpeed", "number", "Outgoing velocity"), arg("outInfluence", "number", "Outgoing influence (0..100)")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->setKeyHandles(int(call.integer("clip")), int(call.integer("effect")), call.string("param"),
+                                            call.number("frame"), call.number("inSpeed"), call.number("inInfluence"),
+                                            call.number("outSpeed"), call.number("outInfluence"), 2))
+                   return failed(call, "no such keyframe");
+               return true;
+           }});
+
+    r.add({"effect.setParams", "Set multiple effect parameters",
+           "Sets multiple numeric parameters, string/color settings, and optional enabled state on a clip effect in one call.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"),
+            opt("params", "object", "Map of {paramKey: number}", QJsonObject()),
+            opt("strings", "object", "Map of {stringKey: string}", QJsonObject()),
+            opt("frame", "integer", "Sequence frame for animated values/colors", -1),
+            opt("enabled", "any", "Optional boolean to enable/disable the effect")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip")), index = int(call.integer("effect"));
+               const Clip *c = timeline->state().find(id);
+               if (!c || index < 0 || index >= c->effects.size())
+                   return failed(call, "no such clip or effect");
+               const qint64 frame = call.integer("frame") >= 0 ? call.integer("frame") : c->start;
+               const EffectDef *def = effects::find(c->effects[index].type);
+               int changed = 0;
+               if (call.args.value("enabled").isBool())
+                   if (timeline->setEffectEnabled(id, index, call.args.value("enabled").toBool()))
+                       ++changed;
+               const QJsonObject params = call.args.value("params").toObject();
+               for (auto it = params.constBegin(); it != params.constEnd(); ++it)
+                   if (timeline->setParam(id, index, it.key(), it.value().toDouble(), frame))
+                       ++changed;
+               const QJsonObject strings = call.args.value("strings").toObject();
+               for (auto it = strings.constBegin(); it != strings.constEnd(); ++it) {
+                   bool isColor = false;
+                   for (const StringDef &sd : def ? def->strings : QVector<StringDef>{})
+                       if (sd.key == it.key() && sd.kind == "color")
+                           isColor = true;
+                   const bool ok = isColor ? timeline->setColor(id, index, it.key(), it.value().toString(), frame)
+                                           : timeline->setString(id, index, it.key(), it.value().toString());
+                   if (ok)
+                       ++changed;
+               }
+               return QJsonObject{{"clip", id}, {"effect", index}, {"changed", changed}};
+           }});
+
+    r.add({"effect.setEnabled", "Enable or bypass a clip effect",
+           "Toggles whether a clip effect is enabled or bypassed.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index"), arg("enabled", "boolean", "True to enable, false to bypass")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               timeline->setEffectEnabled(int(call.integer("clip")), int(call.integer("effect")), call.boolean("enabled"));
+               return true;
+           }});
+
+    r.add({"effect.reset", "Reset a clip effect",
+           "Resets all parameters and clears all keyframes on a clip effect back to defaults.",
+           {arg("clip", "integer", "Clip id"), arg("effect", "integer", "Effect index")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               timeline->resetEffect(int(call.integer("clip")), int(call.integer("effect")));
+               return true;
+           }});
+
+    r.add({"effect.reorder", "Reorder a clip effect",
+           "Moves an effect in a clip's effect stack from index `from` to index `to`.",
+           {arg("clip", "integer", "Clip id"), arg("from", "integer", "Current index"), arg("to", "integer", "Target index")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->moveEffect(int(call.integer("clip")), int(call.integer("from")), int(call.integer("to"))))
+                   return failed(call, "couldn't reorder effect");
+               return true;
+           }});
+
+    r.add({"effect.copy", "Copy effects between clips",
+           "Copies non-intrinsic (or selected) effects from one clip onto target clip(s).",
+           {arg("fromClip", "integer", "Source clip id"), list("toClips", "integer", "Target clip ids"),
+            list("effects", "integer", "Optional effect indexes to copy (default: all non-intrinsic)", false)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int srcId = int(call.integer("fromClip"));
+               const Clip *src = timeline->state().find(srcId);
+               if (!src)
+                   return failed(call, "no such source clip");
+               QVariantList idxs = call.ids("effects");
+               if (idxs.isEmpty())
+                   for (int i = 0; i < src->effects.size(); ++i) {
+                       const EffectDef *d = effects::find(src->effects[i].type);
+                       if (!d || !d->intrinsic)
+                           idxs.append(i);
+                   }
+               const QJsonArray chain = timeline->effectsJson(srcId, idxs);
+               if (chain.isEmpty())
+                   return failed(call, "no effects to copy");
+               if (!timeline->applyEffects(call.ids("toClips"), chain, QObject::tr("Copy Effects")))
+                   return failed(call, "couldn't paste effects");
+               return QJsonObject{{"copied", chain.size()}};
+           }});
+
+    r.add({"title.add", "Add a title clip",
+           "Places a new Title (text graphic) clip directly on a video track at exact `start` and `duration`, with optional styling.",
+           {arg("start", "integer", "First sequence frame"), arg("duration", "integer", "Duration in frames"),
+            arg("text", "string", "Text content"),
+            opt("track", "integer", "Video track index (default: 0 / V1)", 0),
+            opt("font", "string", "Font family", ""), opt("size", "number", "Font pixel size", 0.0),
+            opt("weight", "string", "Font weight (e.g. Regular, Medium, Bold)", ""),
+            opt("color", "string", "Text hex color (e.g. #ffffff)", ""),
+            opt("align", "string", "Text alignment", "", {"", "Left", "Center", "Right"}),
+            opt("x", "number", "Horizontal offset in pixels", 0.0),
+            opt("y", "number", "Vertical offset in pixels", 0.0)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const qint64 start = call.integer("start");
+               const qint64 duration = std::max<qint64>(1, call.integer("duration"));
+               const int track = int(call.integer("track"));
+               const QString text = call.string("text");
+               int id = 0;
+               timeline->editWith(QObject::tr("New Title"), [&](TimelineState &st) {
+                   if (track < 0 || track >= st.tracks.size() || !st.tracks[track].video)
+                       return;
+                   id = st.placeTitle(start, track, duration, text);
+                   if (Clip *c = st.find(id)) {
+                       for (Effect &e : c->effects) {
+                           if (e.type != "text")
+                               continue;
+                           if (!call.string("font").isEmpty()) e.strings["font"] = call.string("font");
+                           if (call.number("size") > 0) e.params["size"].value = call.number("size");
+                           if (!call.string("weight").isEmpty()) e.strings["weight"] = call.string("weight");
+                           if (!call.string("color").isEmpty()) e.strings["color"] = call.string("color");
+                           if (!call.string("align").isEmpty()) e.strings["align"] = call.string("align");
+                           if (call.args.contains("x")) e.params["x"].value = call.number("x");
+                           if (call.args.contains("y")) e.params["y"].value = call.number("y");
+                           break;
+                       }
+                   }
+               });
+               if (id <= 0)
+                   return failed(call, "couldn't place title (check video track index)");
+               const Clip *c = timeline->state().find(id);
+               return c ? QJsonValue(clipJson(timeline, timeline->state(), *c, false)) : QJsonValue(QJsonObject{{"id", id}});
+           }});
+
+    r.add({"synthetic.add", "Add a synthetic clip",
+           "Places a Color Matte, Black Video, Transparent Video, Adjustment Layer, or Bars and Tone clip directly on a track.",
+           {arg("kind", "string", "Synthetic clip kind", {"matte", "black", "transparent", "adjustment", "bars", "hdBars", "leader"}),
+            arg("start", "integer", "First sequence frame"), arg("duration", "integer", "Duration in frames"),
+            opt("track", "integer", "Video track index (default: 0 / V1)", 0),
+            opt("color", "string", "Hex color for matte (e.g. #101820)", "#000000"),
+            opt("name", "string", "Optional clip name", "")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               QVariantMap item;
+               if (call.string("kind") == "matte")
+                   item.insert("color", call.string("color"));
+               if (!call.string("name").isEmpty())
+                   item.insert("name", call.string("name"));
+               QList<int> ids;
+               timeline->editWith(QObject::tr("New Item"), [&](TimelineState &st) {
+                   ids = st.placeSynthetic(call.string("kind"), call.integer("start"), int(call.integer("track")), -1,
+                                           std::max<qint64>(1, call.integer("duration")), item);
+               });
+               if (ids.isEmpty())
+                   return failed(call, "couldn't place synthetic clip (check track index)");
+               QJsonArray out;
+               for (int id : ids)
+                   if (const Clip *c = timeline->state().find(id))
+                       out.append(clipJson(timeline, timeline->state(), *c, false));
+               return QJsonObject{{"clips", out}};
+           }});
+
+    r.add({"track.list", "List tracks",
+           "Lists all tracks with their properties (mute, solo, lock, hidden, syncLock, volume, pan) and active audio FX slot count.",
+           {}, Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const TimelineState &st = timeline->state();
+               QJsonArray out;
+               for (int i = 0; i < st.tracks.size(); ++i) {
+                   QJsonObject o = trackJson(st, i);
+                   o.insert("volume", st.tracks[i].volume);
+                   o.insert("pan", st.tracks[i].pan);
+                   o.insert("fxCount", int(st.tracks[i].effects.size()));
+                   out.append(o);
+               }
+               return out;
+           }});
+
+    r.add({"track.add", "Add track(s)",
+           "Adds one or more video or audio tracks to the active sequence.",
+           {arg("video", "boolean", "True for video track, false for audio track"),
+            opt("count", "integer", "Number of tracks to add", 1)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int n = std::clamp(int(call.integer("count")), 1, 16);
+               int added = 0;
+               for (int i = 0; i < n; ++i)
+                   if (timeline->addTrack(call.boolean("video")))
+                       ++added;
+               return QJsonObject{{"added", added}, {"tracks", int(timeline->state().tracks.size())}};
+           }});
+
+    r.add({"track.remove", "Remove a track",
+           "Removes a track (and any clips on it) by track index.",
+           {arg("track", "integer", "Track index")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->removeTrack(int(call.integer("track"))))
+                   return failed(call, "couldn't remove track");
+               return true;
+           }});
+
+    r.add({"track.set", "Set track properties",
+           "Updates track properties: name, muted, solo, locked, hidden, syncLock, volume (dB), pan (-100..100).",
+           {arg("track", "integer", "Track index"),
+            opt("name", "any", "Track name"), opt("muted", "any", "Muted boolean"), opt("solo", "any", "Solo boolean"),
+            opt("locked", "any", "Locked boolean"), opt("hidden", "any", "Hidden boolean"),
+            opt("syncLock", "any", "Sync lock boolean"), opt("volume", "any", "Track volume in dB"),
+            opt("pan", "any", "Track pan (-100..100)")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int track = int(call.integer("track"));
+               if (track < 0 || track >= timeline->state().tracks.size())
+                   return failed(call, "no such track");
+               int changed = 0;
+               for (const QString &key : {"name", "muted", "solo", "locked", "hidden", "syncLock", "volume", "pan"}) {
+                   if (call.args.contains(key) && !call.args.value(key).isNull() && !call.args.value(key).isUndefined())
+                       if (timeline->setTrackFlag(track, key, call.args.value(key).toVariant()))
+                           ++changed;
+               }
+               return QJsonObject{{"track", track}, {"changed", changed}};
+           }});
+
+    r.add({"track.fx.list", "List track audio effects",
+           "Lists all active audio insert effects (slots 0..15) on an audio track or Mix bus (-1).",
+           {arg("track", "integer", "Audio track index (or -1 for Mix bus)")},
+           Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               return QJsonArray::fromVariantList(timeline->trackEffects(int(call.integer("track"))));
+           }});
+
+    r.add({"track.fx.set", "Set a track audio effect slot",
+           "Sets, configures, or clears (empty `type`) an audio insert effect in slots 0..15 on an audio track or Mix bus (-1).",
+           {arg("track", "integer", "Audio track index (or -1 for Mix bus)"),
+            arg("slot", "integer", "Effect slot (0..15)"),
+            arg("type", "string", "Effect type (e.g. denoise, parametricEq, bass, deesser, singleBand, multiband, limiter, gain; empty clears)"),
+            opt("enabled", "any", "Optional enabled boolean"),
+            opt("preset", "string", "Optional factory preset name to apply", ""),
+            opt("params", "object", "Optional {paramKey: number} map", QJsonObject()),
+            opt("strings", "object", "Optional {stringKey: string} map", QJsonObject())},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int track = int(call.integer("track")), slot = int(call.integer("slot"));
+               const QString type = call.string("type");
+               if (slot < 0 || slot >= TimelineState::kMaxTrackEffects)
+                   return failed(call, QStringLiteral("slot must be 0..%1").arg(TimelineState::kMaxTrackEffects - 1));
+               timeline->setTrackEffect(track, slot, type);
+               int actualSlot = slot;
+               if (!type.isEmpty()) {
+                   const Track *bus = timeline->state().bus(track);
+                   if (bus && !bus->effects.isEmpty())
+                       actualSlot = std::min(slot, int(bus->effects.size()) - 1);
+                   if (call.args.value("enabled").isBool())
+                       timeline->setTrackEffectEnabled(track, actualSlot, call.args.value("enabled").toBool());
+                   const QString presetName = call.string("preset");
+                   if (!presetName.isEmpty()) {
+                       for (const QVariant &pv : audiopresets::forType(type)) {
+                           const QVariantMap pm = pv.toMap();
+                           if (pm.value("name").toString().compare(presetName, Qt::CaseInsensitive) == 0) {
+                               timeline->setTrackEffectParams(track, actualSlot, pm.value("values").toMap(), presetName);
+                               break;
+                           }
+                       }
+                   }
+                   const QJsonObject params = call.args.value("params").toObject();
+                   if (!params.isEmpty())
+                       timeline->setTrackEffectParams(track, actualSlot, params.toVariantMap());
+                   const QJsonObject strings = call.args.value("strings").toObject();
+                   for (auto it = strings.constBegin(); it != strings.constEnd(); ++it)
+                       timeline->setTrackEffectString(track, actualSlot, it.key(), it.value().toString());
+               }
+               return QJsonObject{{"track", track}, {"slot", actualSlot}, {"type", type}};
+           }});
+
+    r.add({"track.fx.setParams", "Update track audio effect parameters",
+           "Updates multiple numeric parameters, string settings, and enabled state on an existing track audio effect slot.",
+           {arg("track", "integer", "Audio track index (or -1 for Mix bus)"),
+            arg("slot", "integer", "Effect slot (0..15)"),
+            opt("params", "object", "Map of {paramKey: number}", QJsonObject()),
+            opt("strings", "object", "Map of {stringKey: string}", QJsonObject()),
+            opt("enabled", "any", "Optional enabled boolean")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int track = int(call.integer("track")), slot = int(call.integer("slot"));
+               if (call.args.value("enabled").isBool())
+                   timeline->setTrackEffectEnabled(track, slot, call.args.value("enabled").toBool());
+               const QJsonObject params = call.args.value("params").toObject();
+               if (!params.isEmpty())
+                   timeline->setTrackEffectParams(track, slot, params.toVariantMap());
+               const QJsonObject strings = call.args.value("strings").toObject();
+               for (auto it = strings.constBegin(); it != strings.constEnd(); ++it)
+                   timeline->setTrackEffectString(track, slot, it.key(), it.value().toString());
+               return QJsonObject{{"track", track}, {"slot", slot}};
+           }});
+
+    r.add({"track.fx.preset", "Apply factory preset to track FX",
+           "Lists or applies a built-in Premiere-style audio preset (e.g. 'Vocal Enhancer', 'Light Noise Reduction') to a track FX slot.",
+           {arg("track", "integer", "Audio track index (or -1 for Mix bus)"),
+            arg("slot", "integer", "Effect slot (0..15)"),
+            arg("preset", "string", "Factory preset name")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int track = int(call.integer("track")), slot = int(call.integer("slot"));
+               const Track *bus = timeline->state().bus(track);
+               if (!bus || slot < 0 || slot >= bus->effects.size())
+                   return failed(call, "no effect in that track slot");
+               const QString type = bus->effects[slot].type;
+               const QString wanted = call.string("preset");
+               for (const QVariant &pv : audiopresets::forType(type)) {
+                   const QVariantMap pm = pv.toMap();
+                   if (pm.value("name").toString().compare(wanted, Qt::CaseInsensitive) == 0) {
+                       timeline->setTrackEffectParams(track, slot, pm.value("values").toMap(), pm.value("name").toString());
+                       return QJsonObject{{"track", track}, {"slot", slot}, {"preset", pm.value("name").toString()}};
+                   }
+               }
+               return failed(call, "no preset named \"" + wanted + "\" for " + type);
+           }});
+
+    r.add({"transition.list", "List transitions",
+           "Lists every available video and audio transition type.",
+           {}, Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               return QJsonArray::fromVariantList(timeline->transitionCatalog());
+           }});
+
+    r.add({"transition.add", "Add a transition",
+           "Adds a video or audio transition to the head or tail of a clip with an explicit duration in frames.",
+           {arg("clip", "integer", "Clip id"), arg("edge", "string", "Which edge", {"head", "tail"}),
+            opt("type", "string", "Transition type (default: Cross Dissolve / Constant Power)", ""),
+            opt("duration", "integer", "Duration in frames", 24)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip"));
+               const bool head = call.string("edge") == "head";
+               const qint64 dur = std::max<qint64>(1, call.integer("duration"));
+               const QString type = call.string("type");
+               bool ok = false;
+               timeline->editWith(QObject::tr("Add Transition"), [&](TimelineState &st) {
+                   ok = st.setTransition(id, head, dur, type);
+               });
+               if (!ok)
+                   return failed(call, "couldn't add transition");
+               return QJsonObject{{"clip", id}, {"edge", call.string("edge")}, {"duration", double(dur)}};
+           }});
+
+    r.add({"transition.remove", "Remove a transition",
+           "Removes the transition on the head or tail of a clip.",
+           {arg("clip", "integer", "Clip id"), arg("edge", "string", "Which edge", {"head", "tail"})},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int id = int(call.integer("clip"));
+               const bool head = call.string("edge") == "head";
+               bool ok = false;
+               timeline->editWith(QObject::tr("Remove Transition"), [&](TimelineState &st) {
+                   ok = st.setTransition(id, head, 0, QString());
+               });
+               if (!ok)
+                   return failed(call, "no transition on that edge");
+               return true;
+           }});
+
+    r.add({"audio.matchLoudness", "Auto-match clip loudness",
+           "Measures each audio clip and adjusts its volume so it plays at `targetLufs` (e.g. -16 for Dialogue, -23 for Broadcast).",
+           {list("clips", "integer", "Audio clip ids"), opt("targetLufs", "number", "Target loudness in LUFS", -16.0)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const int n = timeline->matchLoudness(call.ids("clips"), call.number("targetLufs"));
+               return QJsonObject{{"matched", n}, {"targetLufs", call.number("targetLufs")}};
+           }});
+
+    r.add({"audio.essentialSound", "Configure Essential Sound",
+           "Tags audio clip(s) with an Essential Sound role (dialogue, music, sfx, ambience, or clear), optionally applying a preset and loudness auto-match.",
+           {list("clips", "integer", "Audio clip ids"),
+            arg("role", "string", "Essential Sound audio type", {"dialogue", "music", "sfx", "ambience", "clear"}),
+            opt("preset", "string", "Optional preset path to apply", ""),
+            opt("autoMatchLufs", "number", "Optional target LUFS (0 to skip)", 0.0)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const QVariantList ids = call.ids("clips");
+               const QString role = call.string("role") == "clear" ? QString() : call.string("role");
+               timeline->setClipValue(ids, QStringLiteral("soundType"), role);
+               if (!call.string("preset").isEmpty() && call.context.presets)
+                   call.context.presets->applyPreset(call.string("preset"), ids);
+               int matched = 0;
+               if (call.number("autoMatchLufs") < 0)
+                   matched = timeline->matchLoudness(ids, call.number("autoMatchLufs"));
+               return QJsonObject{{"clips", ids.size()}, {"role", role}, {"matched", matched}};
+           }});
+
+    r.add({"playhead.get", "Read playhead position",
+           "Returns the current playhead frame and timecode in the open window.",
+           {}, Reads | NeedsWindow, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline || !call.context.player)
+                   return failed(call, "only in the running app");
+               const qint64 frame = call.context.player->property("position").toLongLong();
+               return QJsonObject{{"frame", double(frame)}, {"timecode", timeline->state().timecode(frame)}};
+           }});
+
+    r.add({"playhead.set", "Seek playhead",
+           "Seeks the Program Monitor playhead to an exact sequence frame, optionally centering the timeline on it.",
+           {arg("frame", "integer", "Sequence frame"), opt("focus", "boolean", "Center timeline on the playhead", false)},
+           Reads | NeedsWindow, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline || !call.context.player)
+                   return failed(call, "only in the running app");
+               const qint64 frame = std::max<qint64>(0, call.integer("frame"));
+               QMetaObject::invokeMethod(call.context.player, "seek", Q_ARG(qint64, frame));
+               if (call.boolean("focus") && call.context.revealPlayhead)
+                   call.context.revealPlayhead();
+               return QJsonObject{{"frame", double(frame)}, {"timecode", timeline->state().timecode(frame)}};
+           }});
+
+    r.add({"selection.get", "Read selected clips",
+           "Returns the currently selected clip ids.",
+           {}, Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               return QJsonArray::fromVariantList(timeline->selection());
+           }});
+
+    r.add({"selection.set", "Set selected clips",
+           "Selects the given clip ids (empty list clears selection).",
+           {list("clips", "integer", "Clip ids to select")},
+           Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               timeline->clearSelection();
+               for (const QVariant &v : call.ids("clips"))
+                   timeline->select(v.toInt(), true);
+               return QJsonArray::fromVariantList(timeline->selection());
+           }});
+
+    r.add({"marker.list", "List markers",
+           "Lists all sequence markers.",
+           {}, Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               QJsonArray out;
+               for (const Marker &m : timeline->state().markers)
+                   out.append(QJsonObject{{"frame", double(m.frame)}, {"duration", double(m.duration)},
+                                          {"name", m.name}, {"comment", m.comment}, {"color", m.color}, {"type", m.type}});
+               return out;
+           }});
+
+    r.add({"marker.remove", "Remove a marker",
+           "Removes the sequence marker at `frame`.",
+           {arg("frame", "integer", "Marker sequence frame")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->removeMarker(call.integer("frame")))
+                   return failed(call, "no marker at that frame");
+               return true;
+           }});
+
+    r.add({"caption.list", "List captions",
+           "Lists all captions on the active sequence.",
+           {}, Reads, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               QJsonArray out;
+               for (const Caption &c : timeline->state().captions)
+                   out.append(QJsonObject{{"id", c.id}, {"start", double(c.start)}, {"duration", double(c.duration)},
+                                          {"text", c.text}, {"track", c.track}});
+               return out;
+           }});
+
+    r.add({"caption.set", "Edit a caption",
+           "Updates a caption's start frame, duration, and text.",
+           {arg("id", "integer", "Caption id"), arg("start", "integer", "Start frame"),
+            arg("duration", "integer", "Duration in frames"), arg("text", "string", "Caption text")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->setCaption(int(call.integer("id")), call.integer("start"), call.integer("duration"), call.string("text")))
+                   return failed(call, "no such caption");
+               return true;
+           }});
+
+    r.add({"caption.remove", "Remove a caption",
+           "Deletes a caption by id.",
+           {arg("id", "integer", "Caption id")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               if (!timeline->removeCaption(int(call.integer("id"))))
+                   return failed(call, "no such caption");
+               return true;
+           }});
+
+    r.add({"caption.upgradeToGraphic", "Upgrade captions to title graphics",
+           "Converts caption id(s) into editable Title graphic clips on video tracks.",
+           {list("captions", "integer", "Caption ids")},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const QVariantList made = timeline->upgradeCaptionsToGraphics(call.ids("captions"));
+               return QJsonObject{{"clips", QJsonArray::fromVariantList(made)}};
+           }});
+
+    r.add({"preset.save", "Save an effect preset",
+           "Saves a clip's effects or an audio track's effect chain as a reusable preset.",
+           {arg("name", "string", "Preset name"),
+            opt("clip", "integer", "Clip id to save from (-1 if saving from `track`)", -1),
+            opt("track", "integer", "Audio track index to save from (-2 if saving from `clip`; -1 for Mix bus)", -2),
+            list("effects", "integer", "Optional clip effect indexes (default: all non-intrinsic)", false),
+            opt("type", "string", "Keyframe anchor type for clip presets", "scale", {"scale", "in", "out"}),
+            opt("description", "string", "Optional description", "")},
+           Reads, [](Call &call) -> QJsonValue {
+               if (!need(call, call.context.presets, "the preset library"))
+                   return {};
+               if (call.context.readOnly)
+                   return failed(call, "read-only mode");
+               const QString name = call.string("name").trimmed();
+               if (name.isEmpty())
+                   return failed(call, "preset name can't be empty");
+               if (call.integer("track") >= -1) {
+                   if (!call.context.presets->saveTrackPreset(name, int(call.integer("track")), call.string("description")))
+                       return failed(call, "couldn't save track preset (track has no effects?)");
+                   return QJsonObject{{"saved", name}, {"track", int(call.integer("track"))}};
+               }
+               const int cid = int(call.integer("clip"));
+               Timeline *timeline = tl(call);
+               if (!timeline || cid <= 0)
+                   return failed(call, "pass either `clip` or `track`");
+               const Clip *c = timeline->state().find(cid);
+               if (!c)
+                   return failed(call, "no such clip");
+               QVariantList idxs = call.ids("effects");
+               if (idxs.isEmpty())
+                   for (int i = 0; i < c->effects.size(); ++i) {
+                       const EffectDef *d = effects::find(c->effects[i].type);
+                       if (!d || !d->intrinsic)
+                           idxs.append(i);
+                   }
+               if (!call.context.presets->savePreset(name, cid, idxs, call.string("type"), call.string("description")))
+                   return failed(call, "couldn't save clip preset");
+               return QJsonObject{{"saved", name}, {"clip", cid}};
+           }});
+
+    r.add({"edit.batch", "Run an atomic batch of edits",
+           "Executes a list of commands [{command, args}] inside ONE atomic timeline batch and ONE undo step, eliminating UI lag during bulk AI/CLI edits (hundreds of clips, titles, keyframes, or effects in milliseconds).",
+           {list("steps", "object", "Array of {command: string, args: object}"),
+            opt("label", "string", "Undo step label", "Batch Edit"),
+            opt("stopOnError", "boolean", "Abort remaining steps on first failure", true)},
+           Edits, [](Call &call) -> QJsonValue {
+               Timeline *timeline = tl(call);
+               if (!timeline)
+                   return {};
+               const QJsonArray steps = call.array("steps");
+               if (steps.isEmpty())
+                   return QJsonObject{{"count", 0}, {"results", QJsonArray()}};
+               const bool stopOnError = call.boolean("stopOnError");
+               const QString label = call.string("label").isEmpty() ? QStringLiteral("Batch Edit") : call.string("label");
+               QJsonArray results;
+               int succeeded = 0;
+               timeline->beginBatch(label);
+               struct Guard {
+                   Timeline *t;
+                   ~Guard() { t->endBatch(); }
+               } guard{timeline};
+               for (int i = 0; i < steps.size(); ++i) {
+                   const QJsonObject stepObj = steps.at(i).toObject();
+                   const QString cmdId = stepObj.value("command").toString(stepObj.value("id").toString());
+                   if (cmdId.isEmpty() || cmdId == "edit.batch" || cmdId == "edit_batch") {
+                       const QString err = cmdId.isEmpty() ? QStringLiteral("step %1 missing `command`").arg(i)
+                                                           : QStringLiteral("edit_batch cannot nest itself");
+                       if (stopOnError)
+                           return failed(call, err);
+                       results.append(QJsonObject{{"index", i}, {"ok", false}, {"error", err}});
+                       continue;
+                   }
+                   Options inner;
+                   inner.synchronous = true;
+                   inner.skipDiff = true;
+                   const Outcome o = Registry::instance().call(call.context, cmdId, stepObj.value("args").toObject(), inner, call.progress);
+                   if (!o.ok) {
+                       if (stopOnError)
+                           return failed(call, QStringLiteral("step %1 (%2): %3").arg(i).arg(cmdId, o.error));
+                       results.append(QJsonObject{{"index", i}, {"command", cmdId}, {"ok", false}, {"error", o.error}});
+                   } else {
+                       ++succeeded;
+                       results.append(QJsonObject{{"index", i}, {"command", cmdId}, {"ok", true}, {"result", o.value}});
+                   }
+               }
+               return QJsonObject{{"count", steps.size()}, {"succeeded", succeeded}, {"results", results}};
            }});
 
     r.add({"puppet.addPin", "Add a Puppet pin",

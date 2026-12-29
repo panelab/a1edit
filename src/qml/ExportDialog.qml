@@ -395,16 +395,21 @@ PDialog {
 
 
         // ---- Left: preset, format, destination, queue ----
-        // Held at 270 and clipped: its rows (Location and Browse, the queue
-        // buttons) were wider and ran under the sections in the middle.
-        ColumnLayout {
-            Layout.preferredWidth: 270
+        // Scrollable and clipped so Queue, Watch Folders, and When Done stay
+        // accessible on shorter windows without overflowing into the footer.
+        ScrollView {
+            WheelScroller {}
+            id: leftScroll
+            Layout.preferredWidth: 276
             Layout.minimumWidth: 270
-            Layout.maximumWidth: 270
+            Layout.maximumWidth: 280
             Layout.fillHeight: true
+            contentWidth: availableWidth
             clip: true
-            spacing: 8
-            enabled: !exporter.running
+            ColumnLayout {
+                width: leftScroll.availableWidth - 6
+                spacing: 8
+                enabled: !exporter.running
             Heading { text: qsTr("Destinations") }
             PCheckBox { text: qsTr("Media File"); checked: true; enabled: false }
             PCheckBox {
@@ -619,7 +624,7 @@ PDialog {
             Heading { text: qsTr("Queue") }
             Rectangle {
                 Layout.fillWidth: true
-                Layout.fillHeight: true
+                Layout.preferredHeight: 112
                 Layout.minimumHeight: 80
                 color: Style.field
                 border.color: Style.fieldBorder
@@ -703,6 +708,7 @@ PDialog {
                 text: exporter.afterQueueFolder
                 onEditingFinished: { exporter.afterQueueFolder = text.trim(); prefs.set("exportAfterQueueFolder", text.trim()) }
             }
+            }
         }
 
         // ---- Middle: the sections ----
@@ -713,6 +719,7 @@ PDialog {
             Layout.minimumWidth: 400
             Layout.fillHeight: true
             contentWidth: availableWidth
+            clip: true
             enabled: !exporter.running
             ColumnLayout {
                 width: scroll.availableWidth - 12
