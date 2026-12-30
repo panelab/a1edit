@@ -179,6 +179,10 @@ Item {
         lanes.contentX = Math.round(Math.max(0, Math.min(maxX, targetX)))
         pushViewRange()
     }
+    Connections {
+        target: typeof agentBridge !== "undefined" ? agentBridge : null
+        function onRevealPlayheadRequested() { tl.revealPlayhead() }
+    }
     property real dragExtraWidth: 0
     onDragModeChanged: if (dragMode === "") dragExtraWidth = 0
     // A zoom is running (the scale changed in the last 150 ms): clips keep
@@ -866,7 +870,9 @@ Item {
             return
         }
         const headX = program.position * ppf - lanes.contentX
-        const ax = anchorX === undefined ? Math.min(lanes.width / 2, headX) : anchorX
+        const headVisible = headX >= 0 && headX <= lanes.width
+        const ax = anchorX !== undefined ? Math.max(0, Math.min(lanes.width, anchorX))
+                 : (headVisible ? headX : lanes.width * 0.5)
         const frame = (lanes.contentX + ax) / ppf
         const next = Math.max(minPpf, Math.min(80, ppf * factor))
         // The frame under the pointer stays under it; the view never runs
@@ -1515,6 +1521,7 @@ Item {
                     onMoved: tl.zoomBy(Math.exp(value) / Ui.pxPerFrame)
                 }
                 IconButton { objectName: "timelineZoomIn"; square: true; text: "+"; tip: qsTr("Zoom In"); shortcut: Ui.keyText("sequence.zoomIn"); onClicked: tl.zoomBy(1.5) }
+                IconButton { objectName: "timelineCenterPlayhead"; square: true; text: "◎"; tip: qsTr("Center Playhead in Timeline"); onClicked: tl.revealPlayhead() }
                 IconButton { objectName: "timelineZoomFit"; square: true; text: qsTr("Fit"); tip: qsTr("Zoom to Sequence (%1)").arg(timeline.formatText); shortcut: Ui.keyText("sequence.zoomFit"); onClicked: tl.zoomToFit() }
                 }
             }
@@ -1602,15 +1609,17 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.preferredHeight: 28
+            Layout.preferredHeight: 30
             spacing: 0
             Rectangle {
                 Layout.preferredWidth: tl.headerWidth
                 Layout.fillHeight: true
-                color: Style.panelAlt
+                color: Style.light ? Style.panelAlt : Style.gray(0.090)
+                Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 1; color: Style.border }
+                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Style.line }
                 Row {
                     anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
-                    spacing: 2
+                    spacing: 3
                     IconButton { icon: "plus"; iconSize: 10; implicitHeight: 20; tint: Style.textDim; text: "V"; tip: qsTr("Add Video Track"); onClicked: timeline.addTrack(true) }
                     IconButton { icon: "plus"; iconSize: 10; implicitHeight: 20; tint: Style.textDim; text: "A"; tip: qsTr("Add Audio Track"); onClicked: timeline.addTrack(false) }
                     IconButton { icon: "plus"; iconSize: 10; implicitHeight: 20; tint: Style.textDim; text: "…"; tip: qsTr("Add Tracks…"); onClicked: tl.openAddTracks() }
@@ -1618,6 +1627,7 @@ Item {
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Style.border }
             }
             TimeRuler {
+                id: mainRuler
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 ppf: tl.ppf
@@ -1635,8 +1645,18 @@ Item {
                     program.pause()
                     // Preferences > Timeline > Snap playhead in Timeline when Snap
                     // is enabled; Shift-drag snaps to edits and markers regardless.
+                    // Check pixel distance so zooming in lets you focus any single
+                    // frame right next to an edit without being yanked to the cut.
                     const snapIt = scrubShift || (Ui.snapping && prefs.timelineSnapPlayhead)
-                    program.scrub(snapIt ? timeline.snap(frame, Math.max(1, Math.round((scrubShift ? 12 : 6) / tl.ppf)), [], -1) : frame)
+                    if (snapIt) {
+                        const pxLimit = scrubShift ? 12 : 6
+                        const maxFrames = Math.ceil(pxLimit / Math.max(0.001, tl.ppf))
+                        const cand = timeline.snap(frame, maxFrames, [], -1)
+                        const ref = exactScrubFrame >= 0 ? exactScrubFrame : frame
+                        program.scrub(Math.abs(cand - ref) * tl.ppf <= pxLimit ? cand : frame)
+                    } else {
+                        program.scrub(frame)
+                    }
                 }
             }
         }
@@ -2692,8 +2712,17 @@ Item {
                             font.features: { "tnum": 1 }
                         }
                     }
+                    // Active 1-frame highlight column over tracks when zoomed in.
                     Rectangle {
-                        x: program.position * tl.ppf
+                        visible: tl.ppf >= 8
+                        x: Math.round(program.position * tl.ppf)
+                        width: Math.max(2, Math.round(tl.ppf))
+                        height: lanes.contentHeight
+                        color: Qt.alpha(Style.playhead, 0.07)
+                        z: 49
+                    }
+                    Rectangle {
+                        x: Math.round(program.position * tl.ppf)
                         width: 1
                         height: lanes.contentHeight
                         color: Style.playhead

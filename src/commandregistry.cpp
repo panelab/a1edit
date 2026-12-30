@@ -346,8 +346,49 @@ QJsonArray snapshotDiff(const StateSnapshot &a, const StateSnapshot &b)
         } else {
             if (l->name != r->name)
                 out.append(QJsonObject{{"path", sub + ".name"}, {"op", "change"}, {"before", l->name}, {"after", r->name}});
-            if (!(l->state == r->state))
-                append(diff(l->state.toJson(), r->state.toJson(), sub + ".state"));
+            if (!(l->state == r->state)) {
+                // Fast path: when only clips (and optionally nextId/nextLink)
+                // changed, avoid serializing hundreds of unchanged clips to JSON
+                // on the GUI thread. Produces the exact same diff as diff(toJson()).
+                TimelineState lRest = l->state;
+                TimelineState rRest = r->state;
+                lRest.clips.clear();
+                rRest.clips.clear();
+                lRest.nextId = rRest.nextId;
+                lRest.nextLink = rRest.nextLink;
+                if (lRest == rRest) {
+                    const QString statePath = sub + ".state";
+                    if (!(l->state.clips == r->state.clips)) {
+                        QHash<int, const Clip *> leftClips, rightClips;
+                        QList<int> clipOrder;
+                        for (const Clip &c : l->state.clips) {
+                            leftClips.insert(c.id, &c);
+                            clipOrder.append(c.id);
+                        }
+                        for (const Clip &c : r->state.clips) {
+                            rightClips.insert(c.id, &c);
+                            if (!leftClips.contains(c.id))
+                                clipOrder.append(c.id);
+                        }
+                        for (const int cid : std::as_const(clipOrder)) {
+                            const QString cpath = statePath + ".clips[id=" + QString::number(cid) + "]";
+                            const Clip *lc = leftClips.value(cid), *rc = rightClips.value(cid);
+                            if (!lc)
+                                out.append(QJsonObject{{"path", cpath}, {"op", "add"}, {"after", TimelineState::clipToJson(*rc)}});
+                            else if (!rc)
+                                out.append(QJsonObject{{"path", cpath}, {"op", "remove"}, {"before", TimelineState::clipToJson(*lc)}});
+                            else if (!(*lc == *rc))
+                                append(diff(TimelineState::clipToJson(*lc), TimelineState::clipToJson(*rc), cpath));
+                        }
+                    }
+                    if (l->state.nextId != r->state.nextId)
+                        out.append(QJsonObject{{"path", statePath + ".nextId"}, {"op", "change"}, {"before", l->state.nextId}, {"after", r->state.nextId}});
+                    if (l->state.nextLink != r->state.nextLink)
+                        out.append(QJsonObject{{"path", statePath + ".nextLink"}, {"op", "change"}, {"before", l->state.nextLink}, {"after", r->state.nextLink}});
+                } else {
+                    append(diff(l->state.toJson(), r->state.toJson(), sub + ".state"));
+                }
+            }
         }
     }
     return out;
@@ -509,16 +550,26 @@ void finishRun(const std::shared_ptr<Running> &r, const QJsonValue &value)
     Context &context = r->call.context;
     if (r->grouped && r->stack) {
         r->stack->endMacro();
-        outcome.diff = snapshotDiff(r->before, takeSnapshot(context));
-        outcome.changed = !outcome.diff.isEmpty();
+        const StateSnapshot after = takeSnapshot(context);
+        if (r->options.skipDiff && !r->call.dryRun) {
+            outcome.changed = r->before.active != after.active || r->before.media != after.media || !(r->before.sequences == after.sequences);
+        } else {
+            outcome.diff = snapshotDiff(r->before, after);
+            outcome.changed = !outcome.diff.isEmpty();
+        }
         // An empty step, a failure or a dry run leaves no trace; so does an
         // empty step reopened after a wait.
         const bool drop = r->call.dryRun || !outcome.changed || !r->call.error.isEmpty();
         if (drop || r->resumed)
             dropStep(r->stack, r->stepBefore, drop);
     } else if (r->edits) {
-        outcome.diff = snapshotDiff(r->before, takeSnapshot(context));
-        outcome.changed = !outcome.diff.isEmpty();
+        const StateSnapshot after = takeSnapshot(context);
+        if (r->options.skipDiff && !r->call.dryRun) {
+            outcome.changed = r->before.active != after.active || r->before.media != after.media || !(r->before.sequences == after.sequences);
+        } else {
+            outcome.diff = snapshotDiff(r->before, after);
+            outcome.changed = !outcome.diff.isEmpty();
+        }
     }
     if (!r->call.error.isEmpty()) {
         outcome.error = r->call.error;

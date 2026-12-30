@@ -651,6 +651,7 @@ struct TimelineState {
 
     // Files
     QJsonObject toJson() const;
+    static QJsonObject clipToJson(const Clip &clip);
     // Only the audio mix state (`masterAuto`, non-video `tracks` without
     // UI-only height/name/locked fields, and `submixes`), matching toJson().
     QJsonObject audioMixJson() const;

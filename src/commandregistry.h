@@ -70,11 +70,14 @@ struct Context {
     QPointer<Project> project;
     QPointer<Transcriber> transcriber;
     QPointer<PresetLibrary> presets;
+    QPointer<QObject> player; // Program monitor Player (playhead position/seek)
     // Objects reflected as "<name>.<method>" commands.
     QHash<QString, QPointer<QObject>> objects;
     // The app window's command list (Main.qml), run by id.
     std::function<bool(const QString &id)> runUiCommand;
     std::function<QJsonArray()> uiCommands;
+    // Centers/reveals the playhead in the open Timeline panel.
+    std::function<void()> revealPlayhead;
     // Asks me in the app before a destructive command; headless it is the
     // call's own "confirm": true.
     std::function<bool(const QString &question)> confirm;
@@ -147,6 +150,7 @@ struct Options {
     bool dryRun = false;
     QString undoLabel;   // "Agent: remove silences"; defaults to the title
     bool synchronous = false; // callAsync finishes before returning (as call)
+    bool skipDiff = false;    // omit per-field JSON diff (still sets `changed`)
 };
 
 struct Outcome {

@@ -42397,6 +42397,127 @@ private slots:
         }
     }
 
+    void agentBatchAndFullCliCoverage()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Timeline timeline;
+        MediaPool pool;
+        PresetLibrary presets(&timeline, dir.path());
+        agent::Context ctx;
+        ctx.timeline = &timeline;
+        ctx.pool = &pool;
+        ctx.presets = &presets;
+        ctx.headless = true;
+        auto &reg = agent::Registry::instance();
+
+        // 1. edit.batch: 50 title.add + effect.setParams steps execute in ONE undo step & ONE changed() signal!
+        QSignalSpy changedSpy(&timeline, &Timeline::changed);
+        const int undoBefore = timeline.undoStack()->index();
+        QJsonArray steps;
+        for (int i = 0; i < 50; ++i) {
+            steps.append(QJsonObject{{"command", "title_add"},
+                                     {"args", QJsonObject{{"start", i * 20}, {"duration", 18}, {"track", 0},
+                                                          {"text", QStringLiteral("Line %1").arg(i)}, {"size", 62}, {"color", "#ffffff"}}}});
+        }
+        const agent::Outcome batchOut = reg.call(ctx, "edit.batch", QJsonObject{{"steps", steps}, {"label", "Add 50 Subtitles"}});
+        QVERIFY2(batchOut.ok, qPrintable(batchOut.error));
+        QCOMPARE(batchOut.value.toObject().value("succeeded").toInt(), 50);
+        QCOMPARE(timeline.state().clips.size(), 50);
+        // Atomic batch emits Timeline::changed exactly ONCE (eliminating UI lag) and pushes ONE undo step!
+        QCOMPARE(changedSpy.count(), 1);
+        QCOMPARE(timeline.undoStack()->index(), undoBefore + 1);
+
+        // Single undo reverts all 50 clips cleanly.
+        timeline.undo();
+        QCOMPARE(timeline.state().clips.size(), 0);
+        timeline.redo();
+        QCOMPARE(timeline.state().clips.size(), 50);
+
+        // 2. Fast O(changed) snapshotDiff matches full agent::diff(before, after) byte-for-byte!
+        const int firstId = timeline.state().clips.first().id;
+        const QJsonObject snapBefore = agent::snapshot(ctx);
+        const agent::Outcome setOut = reg.call(ctx, "effect.setParams",
+                                               QJsonObject{{"clip", firstId}, {"effect", 0},
+                                                           {"params", QJsonObject{{"size", 54}, {"y", 270}}},
+                                                           {"strings", QJsonObject{{"text", "Updated"}}}});
+        QVERIFY2(setOut.ok, qPrintable(setOut.error));
+        QCOMPARE(setOut.diff, agent::diff(snapBefore, agent::snapshot(ctx)));
+
+        // 3. Full keyframe suite: batch add with interpolation, list, setInterpolation, setHandles, remove, clear.
+        const agent::Outcome kfAdd = reg.call(
+            ctx, "keyframe.add",
+            QJsonObject{{"clip", firstId}, {"effect", 1}, {"param", "scale"},
+                        {"keyframes", QJsonArray{QJsonObject{{"frame", 0}, {"value", 90}, {"interpolation", "Ease Out"}},
+                                                 QJsonObject{{"frame", 6}, {"value", 105}, {"interpolation", "Bezier"}},
+                                                 QJsonObject{{"frame", 12}, {"value", 100}, {"interpolation", "Linear"}}}}});
+        QVERIFY2(kfAdd.ok, qPrintable(kfAdd.error));
+        QCOMPARE(kfAdd.value.toObject().value("count").toInt(), 3);
+
+        const agent::Outcome kfList = reg.call(ctx, "keyframe.list", QJsonObject{{"clip", firstId}, {"effect", 1}, {"param", "scale"}});
+        QVERIFY2(kfList.ok, qPrintable(kfList.error));
+        QCOMPARE(kfList.value.toObject().value("keyframes").toObject().value("scale").toArray().size(), 3);
+
+        QVERIFY(reg.call(ctx, "keyframe.setInterpolation",
+                         QJsonObject{{"clip", firstId}, {"effect", 1}, {"param", "scale"}, {"frame", 0}, {"interpolation", "Hold"}}).ok);
+        QVERIFY(reg.call(ctx, "keyframe.setHandles",
+                         QJsonObject{{"clip", firstId}, {"effect", 1}, {"param", "scale"}, {"frame", 6},
+                                     {"inSpeed", 0}, {"inInfluence", 50}, {"outSpeed", 0}, {"outInfluence", 50}}).ok);
+        const agent::Outcome kfRem = reg.call(ctx, "keyframe.remove",
+                                              QJsonObject{{"clip", firstId}, {"effect", 1}, {"param", "scale"}, {"frames", QJsonArray{6}}});
+        QVERIFY2(kfRem.ok, qPrintable(kfRem.error));
+        QCOMPARE(kfRem.value.toObject().value("removed").toInt(), 1);
+
+        const agent::Outcome kfClear = reg.call(ctx, "keyframe.clear", QJsonObject{{"clip", firstId}, {"effect", 1}});
+        QVERIFY2(kfClear.ok, qPrintable(kfClear.error));
+        QCOMPARE(kfClear.value.toObject().value("cleared").toInt(), 1);
+
+        // 4. Effect reset, enable/disable, synthetic.add, transitions, tracks & 16-slot track FX + presets.
+        QVERIFY(reg.call(ctx, "effect.setEnabled", QJsonObject{{"clip", firstId}, {"effect", 0}, {"enabled", false}}).ok);
+        QVERIFY(reg.call(ctx, "effect.reset", QJsonObject{{"clip", firstId}, {"effect", 1}}).ok);
+        QVERIFY(reg.call(ctx, "synthetic.add",
+                         QJsonObject{{"kind", "matte"}, {"start", 1200}, {"duration", 60}, {"track", 0}, {"color", "#112233"}}).ok);
+        QVERIFY(reg.call(ctx, "transition.list", QJsonObject{}).value.toArray().size() > 0);
+        QVERIFY(reg.call(ctx, "transition.add", QJsonObject{{"clip", firstId}, {"edge", "tail"}, {"duration", 8}}).ok);
+        QVERIFY(reg.call(ctx, "transition.remove", QJsonObject{{"clip", firstId}, {"edge", "tail"}}).ok);
+
+        const agent::Outcome tList = reg.call(ctx, "track.list", QJsonObject{});
+        QVERIFY2(tList.ok, qPrintable(tList.error));
+        int audioTrack = -1;
+        for (const QJsonValue &tv : tList.value.toArray())
+            if (!tv.toObject().value("video").toBool()) { audioTrack = tv.toObject().value("index").toInt(); break; }
+        QVERIFY(audioTrack >= 0);
+
+        QVERIFY(reg.call(ctx, "track.set", QJsonObject{{"track", audioTrack}, {"name", "Voice"}, {"volume", -2.0}}).ok);
+        const agent::Outcome fxSet = reg.call(
+            ctx, "track.fx.set",
+            QJsonObject{{"track", audioTrack}, {"slot", 6}, {"type", "parametricEq"}, {"preset", "Vocal Enhancer"}});
+        QVERIFY2(fxSet.ok, qPrintable(fxSet.error));
+        const int eqSlot = fxSet.value.toObject().value("slot").toInt();
+        QVERIFY2(reg.call(ctx, "track.fx.preset",
+                          QJsonObject{{"track", audioTrack}, {"slot", eqSlot}, {"preset", "Rap Vocals"}}).ok,
+                 "track.fx.preset should apply Rap Vocals");
+        const agent::Outcome fxList = reg.call(ctx, "track.fx.list", QJsonObject{{"track", audioTrack}});
+        QVERIFY2(fxList.ok, qPrintable(fxList.error));
+        QVERIFY(fxList.value.toArray().size() >= 1);
+        QVERIFY(reg.call(ctx, "preset.save", QJsonObject{{"name", "CLI Voice Chain"}, {"track", audioTrack}}).ok);
+
+        // 5. Selection, markers, captions & upgradeToGraphic.
+        QVERIFY(reg.call(ctx, "selection.set", QJsonObject{{"clips", QJsonArray{firstId}}}).ok);
+        QCOMPARE(reg.call(ctx, "selection.get", QJsonObject{}).value.toArray().first().toInt(), firstId);
+        QVERIFY(reg.call(ctx, "marker.add", QJsonObject{{"frame", 10}, {"name", "Beat"}}).ok);
+        QCOMPARE(reg.call(ctx, "marker.list", QJsonObject{}).value.toArray().size(), 1);
+        QVERIFY(reg.call(ctx, "marker.remove", QJsonObject{{"frame", 10}}).ok);
+        const agent::Outcome capAdd = reg.call(ctx, "caption.add", QJsonObject{{"start", 0}, {"duration", 30}, {"text", "Hello"}});
+        QVERIFY(capAdd.ok);
+        const int capId = capAdd.value.toObject().value("id").toInt();
+        QVERIFY(reg.call(ctx, "caption.set", QJsonObject{{"id", capId}, {"start", 0}, {"duration", 45}, {"text", "Hello World"}}).ok);
+        QCOMPARE(reg.call(ctx, "caption.list", QJsonObject{}).value.toArray().size(), 1);
+        const agent::Outcome upg = reg.call(ctx, "caption.upgradeToGraphic", QJsonObject{{"captions", QJsonArray{capId}}});
+        QVERIFY(upg.ok);
+        QCOMPARE(upg.value.toObject().value("clips").toArray().size(), 1);
+    }
+
 private:
     static void write(const QString &path, const QByteArray &contents)
     {

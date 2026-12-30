@@ -18,6 +18,10 @@ Item {
     // The In/Out bar while its ends or middle are dragged; -1 otherwise.
     property real dragIn: -1
     property real dragOut: -1
+    // Exact fractional frame of the pointer during scrub so pixel-radius snap
+    // never steals clicks from an adjacent frame when zoomed in.
+    property real exactScrubFrame: -1
+    property real hoverX: -1
     readonly property real shownIn: dragIn >= 0 ? dragIn : inPoint
     readonly property real shownOut: dragOut >= 0 ? dragOut : outPoint
     signal scrub(real frame)
@@ -26,7 +30,28 @@ Item {
 
     clip: true
 
-    Rectangle { anchors.fill: parent; color: Style.panelAlt }
+    // Crisp studio dark-slate ruler surface with subtle top/bottom hairlines.
+    Rectangle {
+        anchors.fill: parent
+        color: Style.light ? Style.panelAlt : Style.gray(0.090)
+        Rectangle { anchors { left: parent.left; right: parent.right; top: parent.top } height: 1; color: Style.border }
+        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Style.line }
+    }
+
+    // Active 1-frame span highlight when zoomed in (Premiere-style frame focus band).
+    Rectangle {
+        visible: ruler.ppf >= 6
+        x: Math.round(ruler.position * ruler.ppf - ruler.offset)
+        y: 1
+        width: Math.max(2, Math.round(ruler.ppf))
+        height: parent.height - 3
+        color: Qt.alpha(Style.playhead, 0.14)
+        Rectangle {
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            width: 1
+            color: Qt.alpha(Style.playhead, 0.25)
+        }
+    }
 
     // Ticks are scene-graph items, so scrolling moves them without
     // repainting anything.
@@ -36,18 +61,18 @@ Item {
         for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600])
             units.push(s * nominal)
         for (const u of units)
-            if (u * ppf >= 110)
+            if (u * ppf >= 96)
                 return u
         return units[units.length - 1]
     }
     readonly property int parts: major === 1 ? 1 : major === 2 ? 2 : (major % 5 === 0 ? 5 : 4)
     readonly property real minor: major / parts
     readonly property real firstTick: Math.floor(offset / ppf / major) * major
-    // Ticks are at least 22 px apart (a major tick spans 110 px or more, in
+    // Ticks are at least 18 px apart (a major tick spans 96 px or more, in
     // at most five parts), so a count from the width alone covers it at any
     // zoom. A count that followed the zoom made the Repeater rebuild every
     // tick and label on each zoom step; the spare ticks wait past the edge.
-    readonly property int tickCount: Math.max(Math.ceil(width / 22) + 6, Math.ceil(width / (minor * ppf)) + parts + 1)
+    readonly property int tickCount: Math.max(Math.ceil(width / 18) + 6, Math.ceil(width / (minor * ppf)) + parts + 1)
 
     Repeater {
         model: ruler.tickCount
@@ -55,60 +80,62 @@ Item {
             required property int index
             readonly property real frame: ruler.firstTick + index * ruler.minor
             readonly property bool isMajor: index % ruler.parts === 0
+            readonly property bool isMid: !isMajor && ruler.parts === 4 && (index % 2 === 0)
             visible: x <= ruler.width
             x: Math.round(frame * ruler.ppf - ruler.offset)
-            y: ruler.height - height - 3
+            y: ruler.height - height - 2
             width: 1
-            height: isMajor ? 10 : 4
-            color: Style.textFaint
+            height: isMajor ? 10 : isMid ? 6 : 4
+            color: isMajor ? Style.textDim : Qt.alpha(Style.textFaint, isMid ? 0.85 : 0.55)
             Text {
                 // Sequence menu > Time Ruler Numbers hides them.
                 visible: parent.isMajor && parent.visible && prefs.timelineRulerNumbers !== false
-                x: 4
-                y: -12
+                x: 5
+                y: -13
                 // displayFormat: a format switch relabels at once.
                 text: !visible ? "" : (timeline.displayFormat, timeline.audioDisplayFormat,
                                        timeline.audioUnits ? timeline.audioTimecode(parent.frame) : timeline.timecode(Math.round(parent.frame)))
                 color: Style.textDim
-                font.pixelSize: Math.max(8, Style.small - 1)
+                font.family: Style.font
+                font.pixelSize: Math.max(9, Style.small - 1)
                 font.features: { "tnum": 1 }
+                renderType: Text.NativeRendering
             }
         }
     }
 
-    // The marked In to Out, as Premiere shades it: a light band the height
-    // of the ruler with an edge at each end, and a grip in its middle that
-    // moves the whole range. The render bar keeps the bottom line to itself.
+    // Refined In/Out range bar: clean top accent band with crisp end caps so
+    // it never muddies the ruler background or tick readability.
     Rectangle {
         id: rangeBand
         visible: ruler.shownIn >= 0 || ruler.shownOut >= 0
         x: Math.max(0, ruler.shownIn) * ruler.ppf - ruler.offset
+        y: 1
         width: Math.max(2, (ruler.shownOut >= 0 ? ruler.shownOut : ruler.duration) * ruler.ppf - ruler.offset - x)
-        height: parent.height
-        color: Qt.alpha(Style.accent, ruler.dragIn >= 0 ? 0.30 : 0.18)
+        height: 9
+        color: Qt.alpha(Style.accent, ruler.dragIn >= 0 ? 0.38 : 0.24)
         Rectangle {
-            width: rangeMouse.activeMode === "in" ? 2 : 1
-            height: parent.height
-            color: width > 1 ? Style.strong : Qt.alpha(Style.accent, 0.9)
+            width: rangeMouse.activeMode === "in" ? 2 : 1.5
+            height: ruler.height - 3
+            color: rangeMouse.activeMode === "in" ? Style.strong : Qt.alpha(Style.accent, 0.92)
         }
         Rectangle {
             anchors.right: parent.right
-            width: rangeMouse.activeMode === "out" ? 2 : 1
-            height: parent.height
-            color: width > 1 ? Style.strong : Qt.alpha(Style.accent, 0.9)
+            width: rangeMouse.activeMode === "out" ? 2 : 1.5
+            height: ruler.height - 3
+            color: rangeMouse.activeMode === "out" ? Style.strong : Qt.alpha(Style.accent, 0.92)
         }
-        // The grip: three short lines, lit under the pointer.
+        // The grip: three crisp short lines, lit under the pointer.
         Row {
             visible: rangeMouse.hasGrip
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height - 12
+            anchors.centerIn: parent
             spacing: 2
             Repeater {
                 model: 3
                 Rectangle {
                     width: 1.5
-                    height: 7
-                    color: rangeMouse.activeMode === "move" ? "white" : Qt.rgba(1, 1, 1, 0.6)
+                    height: 5
+                    color: rangeMouse.activeMode === "move" ? "white" : Qt.rgba(1, 1, 1, 0.65)
                 }
             }
         }
@@ -131,7 +158,8 @@ Item {
             x: entry.from * ruler.ppf - ruler.offset
             anchors.bottom: parent.bottom
             width: Math.max(1, (entry.to - entry.from) * ruler.ppf)
-            height: 3
+            height: 2
+            opacity: 0.88
             color: entry.state === "rendered" ? Style.rendered : entry.state === "heavy" ? Style.renderHeavy
                  : entry.state === "smart" ? Style.renderSmart : Style.renderRealtime
             z: 4
@@ -184,37 +212,105 @@ Item {
         color: Style.strong
         opacity: 0.6
     }
+    // Hover ghost hairline + crisp frame preview readout on the ruler.
+    readonly property real hoverFrame: hoverX >= 0
+        ? Math.max(0, ruler.ppf >= 4 ? Math.floor((hoverX + ruler.offset) / ruler.ppf) : Math.round((hoverX + ruler.offset) / ruler.ppf))
+        : -1
+    Rectangle {
+        visible: ruler.hoverX >= 0 && !rulerMouse.pressed
+        x: Math.round(ruler.hoverFrame * ruler.ppf - ruler.offset)
+        y: 1
+        width: 1
+        height: parent.height - 3
+        color: Qt.alpha(Style.strong, 0.35)
+        z: 2
+    }
+    Rectangle {
+        id: hoverPill
+        visible: ruler.hoverX >= 0 && ruler.width > 120
+        readonly property real anchorX: Math.round((rulerMouse.pressed ? ruler.position : ruler.hoverFrame) * ruler.ppf - ruler.offset)
+        x: Math.max(4, Math.min(ruler.width - width - 4, anchorX - width / 2))
+        y: 2
+        width: hoverPillText.implicitWidth + 10
+        height: 14
+        radius: 3
+        color: Qt.alpha(Style.window, 0.92)
+        border.width: 1
+        border.color: rulerMouse.pressed ? Style.playhead : Style.line
+        z: 15
+        Text {
+            id: hoverPillText
+            anchors.centerIn: parent
+            text: !hoverPill.visible ? "" : (timeline.displayFormat,
+                  timeline.timecode(Math.round(rulerMouse.pressed ? ruler.position : ruler.hoverFrame)))
+            color: rulerMouse.pressed ? Style.strong : Style.text
+            font.family: Style.font
+            font.pixelSize: 9
+            font.features: { "tnum": 1 }
+            renderType: Text.NativeRendering
+        }
+    }
+
+    // Precision shield playhead handle (no spike poking above the cap).
     Item {
-        z: 3
-        x: ruler.position * ruler.ppf - ruler.offset
+        z: 6
+        x: Math.round(ruler.position * ruler.ppf - ruler.offset)
         height: parent.height
-        Rectangle {
+        Canvas {
+            id: playheadCap
             x: -6
-            y: parent.height - 16
-            width: 12
-            height: 8
-            radius: 0
-            color: Style.playhead
+            y: ruler.height - 17
+            width: 13
+            height: 15
+            property color fillCol: Style.playhead
+            onFillColChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.beginPath()
+                ctx.moveTo(1.5, 1)
+                ctx.lineTo(11.5, 1)
+                ctx.lineTo(11.5, 8.5)
+                ctx.lineTo(6.5, 14)
+                ctx.lineTo(1.5, 8.5)
+                ctx.closePath()
+                ctx.fillStyle = fillCol
+                ctx.fill()
+                ctx.lineWidth = 1
+                ctx.strokeStyle = Qt.rgba(0, 0, 0, 0.35)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.moveTo(2.5, 2)
+                ctx.lineTo(10.5, 2)
+                ctx.strokeStyle = Qt.rgba(1, 1, 1, 0.38)
+                ctx.stroke()
+            }
         }
-        Rectangle {
-            x: -4.2
-            y: parent.height - 12
-            width: 8.5
-            height: 8.5
-            rotation: 45
-            color: Style.playhead
-        }
-        Rectangle { x: 0; width: 1; height: parent.height; color: Style.playhead }
+        Rectangle { x: 0; y: ruler.height - 4; width: 1; height: 4; color: Style.playhead }
     }
     MouseArea {
+        id: rulerMouse
         anchors.fill: parent
+        hoverEnabled: true
         preventStealing: true
-        function scrubTo(x) { ruler.scrub(Math.max(0, Math.round((x + ruler.offset) / ruler.ppf))) }
+        cursorShape: pressed ? Qt.SizeHorCursor : Qt.PointingHandCursor
+        function scrubTo(x) {
+            const raw = Math.max(0, (x + ruler.offset) / ruler.ppf)
+            ruler.exactScrubFrame = raw
+            ruler.scrub(ruler.ppf >= 4 ? Math.floor(raw) : Math.round(raw))
+        }
         // Shift while dragging the playhead snaps it to edits and markers.
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        onEntered: ruler.hoverX = mouseX
+        onExited: ruler.hoverX = -1
         onPressed: (event) => {
             Ui.activePanel = "timeline"
             Ui.activeMonitor = "program"
+            if (event.button === Qt.MiddleButton) {
+                scrubTo(event.x)
+                ruler.revealPlayheadRequested()
+                return
+            }
             // Right-click: Premiere's ruler menu (marks, markers); over a
             // range marker's bar, that marker's Edit and Clear too. A
             // right-click on a picked range keeps the picks, so the menu's
@@ -230,9 +326,22 @@ Item {
             }
             Ui.pickedMarkers = []
             ruler.scrubShift = (event.modifiers & Qt.ShiftModifier) !== 0
+            ruler.hoverX = event.x
             scrubTo(event.x)
         }
-        onPositionChanged: (event) => { if (pressed && (pressedButtons & Qt.LeftButton)) { ruler.scrubShift = (event.modifiers & Qt.ShiftModifier) !== 0; scrubTo(event.x) } }
+        onDoubleClicked: (event) => {
+            if (event.button === Qt.LeftButton) {
+                scrubTo(event.x)
+                ruler.revealPlayheadRequested()
+            }
+        }
+        onPositionChanged: (event) => {
+            ruler.hoverX = event.x
+            if (pressed && (pressedButtons & Qt.LeftButton)) {
+                ruler.scrubShift = (event.modifiers & Qt.ShiftModifier) !== 0
+                scrubTo(event.x)
+            }
+        }
     }
     // One menu for the ruler and every marker on it: `menuMarker` is the
     // marker right-clicked, -1 for the bare ruler.

@@ -2110,6 +2110,15 @@ bool Timeline::edit(const QString &label, Edit &&apply, const QString &mergeKey)
     const bool same = next == m_state;
     if (same && !m_forceDuck)
         return false;
+    // Inside an atomic batch (e.g. AI edit.batch), mutate m_state directly and
+    // defer StateCommand + applyState() + auto-duck until endBatch() / flushBatch().
+    if (m_batchDepth > 0 && m_active == m_batchSeq) {
+        m_state = std::move(next);
+        if (m_batchLabel.isEmpty())
+            m_batchLabel = label;
+        m_batchDirty = true;
+        return true;
+    }
     // Compared again only when ducking may have changed something (it was
     // a second full compare of every clip on every drag step).
     const bool needDuck = !m_skipAutoDuck && (!clipsShared || m_hasAutoDuck || m_forceDuck);
@@ -2167,6 +2176,7 @@ bool Timeline::editWith(const QString &label, const std::function<void(TimelineS
 
 bool Timeline::editAllWith(const QString &label, const std::function<void(QVector<SequenceEntry> &)> &apply)
 {
+    flushBatch();
     QVector<SequenceEntry> next = library();
     apply(next);
     for (SequenceEntry &entry : next)
@@ -14596,4 +14606,44 @@ void Timeline::endGesture()
         return;
     if (--m_gestureDepth == 0)
         m_gesture = 0;
+}
+
+void Timeline::beginBatch(const QString &label)
+{
+    if (m_batchDepth++ == 0) {
+        m_batchDirty = false;
+        m_batchSeq = m_active;
+        m_batchLabel = label;
+        m_batchBefore = m_state;
+    }
+}
+
+void Timeline::flushBatch()
+{
+    if (!m_batchDirty)
+        return;
+    m_batchDirty = false;
+    TimelineState finalState = m_state;
+    m_state = m_batchBefore;
+    const bool needDuck = !m_skipAutoDuck && (!finalState.clips.isSharedWith(m_batchBefore.clips) || m_hasAutoDuck || m_forceDuck);
+    if (needDuck)
+        updateAutoDuck(finalState);
+    m_forceDuck = false;
+    if (!(finalState == m_batchBefore)) {
+        const QString lbl = m_batchLabel.isEmpty() ? tr("Batch Edit") : m_batchLabel;
+        m_undo->push(new StateCommand(this, m_batchSeq, m_batchBefore, finalState, lbl, QString(), m_gesture));
+    }
+    m_batchBefore = m_state;
+    m_batchSeq = m_active;
+}
+
+void Timeline::endBatch()
+{
+    if (m_batchDepth == 0)
+        return;
+    if (--m_batchDepth == 0) {
+        flushBatch();
+        m_batchLabel.clear();
+        m_batchBefore = TimelineState();
+    }
 }
