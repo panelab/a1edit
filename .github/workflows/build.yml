@@ -211,7 +211,7 @@ jobs:
       - name: FFmpeg cache (macOS)
         if: runner.os == 'macOS'
         id: ffmpeg-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/a1edit-ffmpeg
           key: ffmpeg-${{ matrix.artifact }}-12.0-${{ hashFiles('bin/build-ffmpeg') }}
@@ -233,7 +233,7 @@ jobs:
       # mean building it again next time.
       - name: FFmpeg cache save (macOS)
         if: runner.os == 'macOS' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/a1edit-ffmpeg
           key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
