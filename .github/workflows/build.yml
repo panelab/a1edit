@@ -59,7 +59,7 @@ jobs:
       matrix: ${{ steps.pick.outputs.matrix }}
     steps:
       - id: pick
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             // 22.04 (glibc 2.35): the AppImage and .deb then start on Ubuntu
